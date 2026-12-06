@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+# Ping init: proves that the kernel starts and runs our /init, without relying on
+# USB gadget, display or frontlight. After a few seconds it reboots into the
+# bootloader; the host then sees LK fastboot (0e8d:201c).
+# Touches nothing on the eMMC and does not drive the e-ink panel.
+
+/bin/busybox mkdir -p /proc /sys /dev
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+echo "b6-init-ping: started" > /dev/kmsg
+
+# Best-effort visible sign (may be an unconnected LCD backlight output on this device)
+for led in /sys/class/leds/lcd-backlight /sys/class/leds/*light*; do
+  [ -w "$led/brightness" ] || continue
+  echo 255 > "$led/brightness"; /bin/busybox sleep 1; echo 0 > "$led/brightness"
+  break
+done
+
+/bin/busybox sleep 5
+echo "b6-init-ping: rebooting to bootloader" > /dev/kmsg
+exec /bin/reboot-bootloader

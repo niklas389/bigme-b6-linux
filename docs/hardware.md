@@ -55,3 +55,13 @@ Treat nodes without a matching driver string in the kernel as unverified.
 | TPS65185 | no mainline driver known | moderate |
 | MT6765 SoC | partial (see porting-options.md) | strong evidence |
 | E-ink waveform engine | none; needs a DRM driver | certain |
+
+## Frontlight and panel (added 2026-12-06)
+
+| Finding | Source | Confidence |
+|---|---|---|
+| Panel is black-and-white only | Niklas | certain |
+| Frontlight driver chip **LM3630A** at I²C 0x36, enable pins `fl_enable_output0/1`; kernel driver with warm/cold channels (`LM3630a_warm_light_set`, `LM3630a_cold_light_set`, `LM3630A_SET_COLD_LIGHT`) | `dtbo_a` DTS fragment@69, kernel strings | certain (presence); interface (ioctl vs. sysfs) unknown |
+| LK drives the panel via an **ICN6211** MIPI-DSI→RGB bridge (I²C writes `icn6211_write_bytes`), 2 DSI lanes | LK log in `expdb` | certain |
+| `/sys/class/leds` exists but is not readable from the adb shell (unrooted) | adb | certain |
+| USB device controller name `musb-hdrc` | adb `/sys/class/udc` | certain |

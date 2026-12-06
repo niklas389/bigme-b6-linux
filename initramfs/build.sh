@@ -2,12 +2,17 @@
 # Build the minimal test boot image: stock kernel + DTB + our initramfs.
 #
 # Usage: initramfs/build.sh /path/to/boot_a.bin [out.img]
-# Needs: python3, curl, tar, xz, ar (binutils). Downloads Debian's static arm64 busybox
-# (or set BUSYBOX=/path/to/static/aarch64/busybox).
+#        INIT=init-ping initramfs/build.sh ...   # sign-of-life image (reboots into fastboot)
+# Needs: python3, curl, tar, xz, ar (binutils), aarch64-linux-gnu-as/-ld.
+# Downloads Debian's static arm64 busybox (or set BUSYBOX=/path/to/static/aarch64/busybox).
 set -euo pipefail
 
 TEMPLATE=${1:?usage: $0 boot_a.bin [out.img]}
-OUT=${2:-work/b6-linux-test.img}
+INIT=${INIT:-init}
+case $INIT in init) DEF=work/b6-linux-test.img ;; *) DEF=work/b6-linux-${INIT#init-}.img ;; esac
+OUT=${2:-$DEF}
+AS=${AS:-aarch64-linux-gnu-as}
+LD=${LD:-aarch64-linux-gnu-ld}
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 WORK=$REPO/work/initramfs
@@ -33,7 +38,10 @@ file "$BUSYBOX" 2>/dev/null | grep -q "aarch64.*static" || \
   echo "warning: $BUSYBOX does not look like a static aarch64 binary"
 
 install -m 0755 "$BUSYBOX" "$WORK/root/bin/busybox"
-install -m 0755 "$HERE/init" "$WORK/root/init"
+install -m 0755 "$HERE/$INIT" "$WORK/root/init"
+"$AS" -o "$WORK/reboot-bootloader.o" "$HERE/reboot-bootloader.S"
+"$LD" -static -o "$WORK/reboot-bootloader" "$WORK/reboot-bootloader.o"
+install -m 0755 "$WORK/reboot-bootloader" "$WORK/root/bin/reboot-bootloader"
 mkdir -p "$WORK/root"/{proc,sys,dev,tmp,run,mnt,sbin,etc}
 
 python3 "$REPO/tools/mkcpio.py" "$WORK/root" -o "$WORK/initramfs.cpio.gz" \
@@ -41,4 +49,5 @@ python3 "$REPO/tools/mkcpio.py" "$WORK/root" -o "$WORK/initramfs.cpio.gz" \
 mkdir -p "$(dirname "$OUT")"
 python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --ramdisk "$WORK/initramfs.cpio.gz"
 echo
-echo "Test without flashing:  fastboot boot $OUT"
+echo "fastboot boot is broken on the May 2026 LK; test via slot B:"
+echo "  fastboot flash boot_b $OUT && fastboot --set-active=b && fastboot reboot   (docs/first-boot.md)"

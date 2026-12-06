@@ -27,6 +27,19 @@ mkdir -p /dev/graphics && ln -sf /dev/fb0 /dev/graphics/fb0
 exec >/dev/kmsg 2>&1
 echo "b6-init: started"
 
+# Fallback sign of life (started first, so a hang in the setup below cannot block it):
+# if no host configures the USB gadget within 90 s,
+# reboot into LK fastboot (visible on the host as 0e8d:201c).
+(
+  i=0
+  while [ $i -lt 90 ]; do
+    [ "$(cat /sys/class/udc/$(ls /sys/class/udc 2>/dev/null | head -n1)/state 2>/dev/null)" = configured ] && exit 0
+    sleep 1; i=$((i+1))
+  done
+  echo "b6-init: gadget not configured after 90 s, rebooting to bootloader"
+  sync; exec /bin/reboot-bootloader
+) &
+
 # Visible sign of life without touching the panel: blink the frontlight
 blink() {
   for led in /sys/class/leds/*backlight* /sys/class/leds/*light*; do
