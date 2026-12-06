@@ -17,14 +17,42 @@ Source: `lk_a.bin` strings and image headers, `boot_a.bin` tail.
 
 Symptom: device loops unless Vol-Down is held (earlier also: hangs on cold boot unless USB is connected).
 
+### Observed on 2026-12-06 (host side, USB connected, no buttons)
+
+Source: host kernel log, 120 enumerations over ~30 min (`work/device/2026-12-06_coldboot-loop_host-usb.log`, local only).
+
+| Finding | Confidence |
+|---|---|
+| Only `0e8d:2000` "MT65xx Preloader" ever enumerates; no LK fastboot (`0e8d:201c`/`18d1:*`), no adb/MTP | certain |
+| Fixed cycle of ~30.3 s: preloader up 2.8 s → off 5.5 s → preloader up 2.8 s → off 19.1 s → repeat | certain |
+| Each preloader window ends after ~2.8 s → normal preloader USB-handshake timeout, then it continues booting | strong evidence |
+| Two resets per cycle: the 5.5 s gap is too short for a kernel boot (reset in LK or very early); the 19 s gap may reach LK/kernel before a reset | guess — needs the pllk/expdb log |
+| Host: `cdc_acm` binds interface 1.0 as `/dev/ttyACMn`, interface 1.1 fails (-22, harmless). On this host the ESP32 debug unit takes `ttyACM0` | certain |
+
 Earlier diagnosis (Android project): preloader waiting in a BROM/USB handshake.
+The observation above contradicts a *hang* in the handshake: the preloader times out and the device resets later.
 The preloader lives in the eMMC boot partition and is signed; not patchable.
 
 ### Diagnosis steps
 1. Reproduce one failed loop, then boot with Vol-Down, `adb reboot bootloader`,
    and run `fastboot oem dump_pllk_log > pllk.log` (preloader + LK log).
 2. Alternatively read `expdb` with mtkclient right after a failed loop (MTK stores boot logs there).
-3. `mtkclient gettargetconfig` → shows whether SBC (secure boot), SLA, DAA are enabled.
+3. ~~`mtkclient gettargetconfig`~~ done, see below.
+
+### mtkclient target config
+
+Source: mtkclient `.state` file written during the partition dump (dumps were taken with mtkclient, confirmed by Niklas).
+
+| Field | Value | Confidence |
+|---|---|---|
+| hwcode | 0x766 (MT6765) | certain |
+| flash | eMMC, 62 528 684 032 bytes, mode XFLASH (DA), `patched: true` | certain |
+| SBC / SLA / DAA | false / false / false | certain (as reported by mtkclient's BROM query) |
+| EPP, cert, memread/memwrite, cmdC8 | all false | certain |
+
+Consequence: SBC disabled → the BROM does not verify the preloader signature, and the
+preloader very likely does not verify LK (strong evidence; not tested). That makes the
+"patch LK" fix option viable and keeps BROM access open for restore.
 
 ### Fix options
 | Option | Works if | Cost |

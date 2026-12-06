@@ -2,6 +2,8 @@
 
 1. **Keep the full partition dump offline and backed up twice.** It is the only
    restore path; Bigme does not publish firmware images.
+   **Gap (2026-12-06):** the dump has no eMMC `boot1`/`boot2` (preloader) and no
+   `userdata`. Dump `boot1`/`boot2` with mtkclient before the first flash.
 2. **Do not relock the bootloader** while any non-stock image is flashed, and not
    before the complete stock firmware (including both LK slots) is restored.
    Relocking with modified partitions can hard-brick (AVB failure in LK).

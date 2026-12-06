@@ -1,7 +1,6 @@
 # Status and next steps
 
-Last update: 2026-12-06 (handoff from claude.ai research session to a local
-Claude Code session with USB access to the device).
+Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dumps/`).
 
 ## Verified
 
@@ -11,6 +10,9 @@ Claude Code session with USB access to the device).
 - Tools tested offline: `bootimg_extract.py`, `lpextract.py` (also on the real super.bin),
   `repack_boot.py` (no-op repack == stock boot_a), `mkcpio.py`
 - `initramfs/build.sh` produces `work/b6-linux-test.img`
+- Dumps taken with mtkclient; target config SBC/SLA/DAA all off → `docs/bootloader.md`
+- Cold-boot loop characterised from the host: preloader-only enumeration, fixed ~30 s
+  cycle with two resets, never reaches fastboot/adb → `docs/bootloader.md`
 
 ## Not yet verified (needs the device)
 
@@ -20,7 +22,9 @@ Claude Code session with USB access to the device).
 
 ## Next steps, in order
 
-1. **Read-only device check:** `tools/device_check.sh` (fastboot getvar all, product,
+0. **Complete the backup:** dump eMMC `boot1`/`boot2` (preloader) with mtkclient,
+   then a test restore of a harmless partition (e.g. `boot_b` with its own dump) to confirm the restore path.
+1. **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,
    slots, unlock state) → record results in `docs/bootloader.md`.
 2. **Boot-loop log:** after a failed loop, boot via Vol-Down → `adb reboot bootloader`
    → `fastboot oem dump_pllk_log > work/pllk.log`. Analyse, update `docs/bootloader.md`.
@@ -37,8 +41,8 @@ Claude Code session with USB access to the device).
 ## Open questions for Niklas
 
 - UART test pads: has the device been opened / willing to look? (raises mainline odds)
-- Were dumps taken with mtkclient? If so: `mtk gettargetconfig` (SBC/SLA/DAA state).
 - Is restoring via mtkclient (BROM) confirmed working? Needed before any flash.
+  (Dumps were taken with mtkclient; SBC/SLA/DAA off — answered 2026-12-06.)
 
 ## Local file layout expected by tools and docs
 
