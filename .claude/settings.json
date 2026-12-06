@@ -54,10 +54,36 @@
       "Bash(adb reboot:*)",
       "Bash(dd:*)",
       "Bash(mtk w:*)",
-      "Bash(mtk:*)"
+      "Bash(mtk reset:*)",
+      "Bash(mtk meta:*)",
+      "Bash(mtk meta2:*)",
+      "Bash(mtk payload:*)",
+      "Bash(mtk crash:*)",
+      "Bash(mtk brute:*)",
+      "Bash(mtk stage:*)",
+      "Bash(mtk plstage:*)",
+      "Bash(mtk da:*)",
+      "Bash(mtk script:*)",
+      "Bash(mtk multi:*)",
+      "Bash(mtk fs:*)",
+      "Bash(mtk -*)"
     ],
     "allow": [
-      "Bash(mtk:r)"
+      "Bash(mtk r:*)",
+      "Bash(mtk rl:*)",
+      "Bash(mtk rf:*)",
+      "Bash(mtk rs:*)",
+      "Bash(mtk ro:*)",
+      "Bash(mtk printgpt:*)",
+      "Bash(mtk gpt:*)",
+      "Bash(mtk gettargetconfig:*)",
+      "Bash(mtk logs:*)",
+      "Bash(mtk footer:*)",
+      "Bash(mtk devices:*)",
+      "Bash(mtk dumpbrom:*)",
+      "Bash(mtk dumpsram:*)",
+      "Bash(mtk dumppreloader:*)",
+      "Bash(mtk peek:*)"
     ]
   }
 }
