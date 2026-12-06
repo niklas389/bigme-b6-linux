@@ -94,8 +94,8 @@ Panel 1448×1072 (fb mode; kernel e-ink buffer 0x5ec000 = 1448×1072×4).
 
 Valid modes (`check_valid_waveform_mode`, certain): 0x01–0x08, 0x10, 0x11, 0x20, 0x21, 0x40, 0x80, 0x84, 0x88,
 0x89, 0x90, 0xa0, 0xa1, 0xb4, 0xb5 (rate-limited to 250 ms, handwriting), 0xb7 (hyper, if supported), 0xff.
-Names by analogy with Allwinner's `upd_mode` (guess): 0x01 INIT, 0x02 DU, 0x04 GC16, 0x08 GC4, 0x10 A2,
-0x20 GL16, 0x40 GLR16, 0x84 GU16, 0x88 CLEAR. `remap_eink_mode` may change the mode (REGAL, A2 4-bit).
+Names: see "Waveform mode names" below (Bigme's own constants; replaces the earlier Allwinner-based guess).
+`remap_eink_mode` translates Bigme's preset codes 0xb0–0xb6 into these modes.
 
 Buffer: legacy ION (`/dev/ion`): `ION_IOC_ALLOC` 0xc0204900 {u64 len, u64 align, u32 heap_mask, u32 flags,
 u32 handle}, `ION_IOC_SHARE` 0xc0084904 {handle, fd}, `ION_IOC_FREE` 0xc0044901 (certain). libminiui uses
@@ -135,63 +135,92 @@ Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/d
 grey steps visible. Uniform black/white were clean before. → The panel works from our Linux with the stock driver:
 ION buffer, Y8, format 1, mode 0x04, one ioctl.
 
-## Bigme refresh presets (measured 2026-12-06)
+## Bigme refresh presets and modes (2026-12-06)
 
-Source: Android logcat while switching presets in the launcher and in Settings
-(`work/device/2026-12-06_android_logcat_modes.txt`, hwcomposer `[normal commit]` + `DisplayPolicyService`),
-system properties (`work/device/2026-12-06_android_props_xrz.txt`), and disassembly of the kernel's
-`remap_eink_mode` (jump table for 0xb0–0xb6 at Image offset 0x113cd4c).
+Sources (strong evidence unless marked):
+- Decompiled with jadx: `XrzSettings.apk` (`com.xrz.settings.eink.EinkCenterDialog`, `EinkHelper`),
+  `/system/framework/xrz.framework.server.jar` (`DisplayPolicyService`, `DisplayPolicyController`,
+  `DatabaseHelper.getPolicyByColorMode`), `framework.jar` classes5.dex (`xrz.framework.manager.EinkRefreshMode`,
+  `XrzEinkManagerInternal`). Pulled to `work/apk/`, output in `work/jadx/` (both gitignored).
+- Logcat while switching presets (`work/device/2026-12-06_android_logcat_modes.txt`); properties
+  (`work/device/2026-12-06_android_props_{xrz,presets}.txt`).
+- Kernel `remap_eink_mode` (disassembly; jump table for 0xb0–0xb6 at Image offset 0x113cd4c).
 
-| Preset (name from `sys.*_refresh_mode`) | Policy `refreshMode` | hwcomposer sends | Kernel maps to (`remap_eink_mode`, panel type 0) |
+### Waveform mode names (Bigme's own constants, `EinkRefreshMode`)
+
+| Value | Name | | Value | Name |
+|---|---|---|---|---|
+| 0x01 | INIT | | 0xb0 | CLEAN (kernel → 0x04) |
+| 0x02 | DU | | 0xb1 | HD |
+| 0x04 | GC16 | | 0xb2 | NORMAL ("Fast" in the UI) |
+| 0x08 | GC4 | | 0xb3 | FAST ("Extreme" in the UI) |
+| 0x10 | A2 | | 0xb4 | REGAL |
+| 0x20 | GL16 | | 0xb7 | "Hyper" (UI only; kernel accepts it only if hyper is supported) |
+| 0x40 | GLR16 (= Regal) | | 0x89 | INPUT |
+| 0x80 | GLD16 | | 0x405 / 0x406 | HANDWRITE / RUBBER |
+| 0x84 | GU16 | | 0x400 | RECT flag |
+| 0x88 | GU4 | | 0x8000 | AUTO flag |
+
+hwcomposer flags in the upper bits: 0x80000000 = DITHER_256_EFFECT (so "HD 256" = 0xb1 | 0x80000000),
+0x40000000 / 0x60000000 = dither picture 1/2, 0x20000000 = dither text, 0x00020000 = force refresh,
+0x00800000 = auto dither, plus flags for handwriting, home, input method, logo, overlay, cursor.
+This corrects the earlier Allwinner-based guesses (0x88 is GU4, not CLEAR).
+
+### Eink Center: two levels
+
+1. **Preset** (`DisplayPolicy` "colour mode", per app): Default / Comic / Magazine / Video / Custom.
+   `DatabaseHelper.getPolicyByColorMode` takes the values from system properties:
+
+| Preset | Refresh mode | Contrast | Colour enhance | Anti-flicker | Auto clean | Source |
+|---|---|---|---|---|---|---|
+| Default | per-app default; system default 178 = NORMAL ("Fast") | 0 | 70 | 1 | 1 | default policy list, `ro.vendor.xrz.default_*` |
+| Magazine | 0x800000b1 = HD 256 | 0 | 80 | 0 | 0 | `sys.maga_*` |
+| Comic | 180 = REGAL | 90 | 90 | 0 | 0 | `sys.comic_*` |
+| Video | 179 = FAST ("Extreme") | 0 | 80 | 1 | 1 | `sys.video_*` |
+| Custom | user choice (below) + all sliders | | | | | per-app database |
+
+2. **Refresh mode** (only selectable under Custom; `checkRefreshMode` allows exactly these five):
+
+| UI name | Value | UI description | Kernel mode (`remap_eink_mode`, panel type 0) |
 |---|---|---|---|
-| Default (`ro.vendor.xrz.default_refresh_mode`) | 178 = 0xb2 | mode 0xb2, dither 3 | **0x02** |
-| Magazine (`sys.maga_refresh_mode`) | 0x800000b1 | mode 0xb1, dither 4, + delayed clean | **0x21** (if `disp_get_eink_disable_glx16()` = 0), else 0x84 |
-| Comic (`sys.comic_refresh_mode`) | 180 = 0xb4 | mode 0xb4, dither 0 | **0x40** (panel type 0; else 0xb4) |
-| Video (`sys.video_refresh_mode`) | 179 = 0xb3 | mode 0xb3, dither 3 | **0x10**, or 0x11 if `is_support_4bit_mode()` |
-| Delayed clean ("handle delay clean") | – | mode **0x04**, dither of the active preset, full screen, a few s after the last update in Magazine/Default | 0x04 |
+| HD 256 | 0x800000b1 | Static Reading/Image Viewing (Sharp Display + Slight Flicker) | 0x21 (if `disable_glx16` = 0), else GU16 0x84; plus delayed GC16 clean |
+| Regal | 0xb4 | Tap-to-Turn/Static Magazines (Sharp Display + Partial Flicker) | GLR16 0x40 |
+| Fast | 0xb2 | Scrolling/Web/Comics (Minor Ghosting) | DU 0x02 |
+| Extreme | 0xb3 | High-Freq Scrolling/Videos (Light Ghosting + Fast Speed) | A2 0x10, or 0x11 if `is_support_4bit_mode` |
+| Hyper | 0xb7 | High-Speed Videos/Ultra-High-Freq Switching (Moderate Ghosting + Fastest Speed) | 0xb7 unchanged (guess: driver-internal fast mode) |
 
-Further `remap_eink_mode` cases: 0xb0 → 0x04; 0xb5 stays 0xb5 (rate-limited, see above); 0xb6 → 0x10 if
-auto-clean is enabled, else 0x02. Bits above 0xff are kept. The kernel logs the result as `mode=…(map=…)`.
+Measured hwcomposer commits (logcat, certain): Fast → `mode=b2,dither=3`; HD 256 → `mode=b1,dither=4` and
+after a few s "handle delay clean" → `mode=4` (GC16) full screen; Regal → `mode=b4,dither=0`;
+Extreme → `mode=b3,dither=3`. All commits were full screen (`update_area=(0,0,1447,1071)`), `format=0`; the
+kernel only drives changed pixels. The order Niklas remembered (Default, Comic, Magazine, Default, Custom)
+does not match the logged order (Default → Magazine → Comic → Video → Default, both rounds); the code mapping
+above is authoritative.
 
-Confidence:
-- hwcomposer values per preset: certain (logcat). Both recorded rounds show the same order:
-  Default → Magazine → Comic → Video → Default.
-- Preset names: strong evidence (they match the `sys.*_refresh_mode` values). Niklas remembered the order as
-  Default, Comic, Magazine, Default, Custom, so the UI labels may differ from the property names. "Custom"
-  produced no mode of its own.
-- Kernel mapping: strong evidence (static disassembly). The runtime flags `disable_glx16` and `4bit_mode` are
-  unknown; check with `eink-test -m 0xb1/0xb3` and the `map=` value in dmesg.
-- All commits were full-screen (`update_area=(0,0,1447,1071)`), `format=0` (SurfaceFlinger output, presumably
-  RGBA). So Bigme does not send partial rectangles here; the kernel only drives the pixels that changed.
-- Policy fields seen per app: `refreshMode`, `refreshFrequency`, `appContrast`, `appBleach*`, `appDarkLevel`,
-  `appColorEnhance=70`, `appAutoClean=1`, `appAntiFlicker=1`, `appAntiAlias=1`, `appTextEnhance`, `appScrollFlip`.
-  These are image processing in hwcomposer/kernel, not separate waveforms.
+**Regal needs the licence key** (strong evidence): the kernel's `is_regal_support` checks
+`/vendor/system/eink_key` ("eink verify key fail" on our Linux). Without the key in our rootfs, Regal/GLR16 may be
+unavailable or fall back. Key handling: `docs/safety.md` (never commit).
 
-### Eink Center app (2026-12-06, string/class tables only, no decompiler)
+### Where the other settings go (`DisplayPolicyController.applyDisplayPolicy`)
 
-Source: `/system/app/XrzSettings/XrzSettings.apk` (`com.xrz.settings.eink.EinkCenterDialog`, `EinkHelper`,
-`EinkConfigBean`), pulled to `work/apk/`; `vendor/lib64/hw/hwcomposer.mt6765.so` strings; kernel kallsyms.
-Chain: app → `displayPolicy` system service (per-app `DisplayPolicy`, in system_server) → `vendor.xrz.*`
-properties / hwcomposer → update ioctl + `eink_debug` debugfs.
+| Setting | Goes to | Notes |
+|---|---|---|
+| Refresh mode | `nativeSetLayerRefreshMode(pkg, mode)` → hwcomposer per layer | only if `is_refresh_setting` = 1 |
+| Full refresh frequency | `vendor.xrz.clean_frequency` | hwcomposer: GC16 clean every N updates (guess) |
+| Contrast | `vendor.xrz.global_contrast` | only if `is_contrast_setting` |
+| Colour enhance | `vendor.xrz.global_color_enhance` | forced 0 in Fast/Extreme |
+| Brightness level | `vendor.xrz.global_brightness_level` | |
+| Dark level | `persist.vendor.xrz.global_dark_level` | |
+| Text enhance | `vendor.xrz.global_text_enhance` | 0 in Extreme |
+| Anti-alias | eink manager (native) | only in Fast (0xb2) |
+| Auto clean | `vendor.xrz.auto_clean_enabled` + native | |
+| Anti-flicker ("Smart refresh") | `vendor.xrz.anti_flicker_enabled` → hwcomposer → `eink_debug/anti_flicker` | |
+| Scroll flip | `vendor.xrz.scroll_flip_type` | `vendor.xrz.is_scrolling` set from touch tracking |
+| Bleach (bg / icon / text) | settings provider → app rendering | Android-only UI feature |
 
-Options in the dialog (English UI strings; mapping to codes not yet decoded):
-- Refresh mode, five descriptions: "Static Reading/Image Viewing (Sharp Display + Slight Flicker)",
-  "Tap-to-Turn/Static Magazines (Sharp Display + Partial Flicker)", "Scrolling/Web/Comics (Minor Ghosting)",
-  "High-Freq Scrolling/Videos (Light Ghosting + Fast Speed)", "High-Speed Videos/Ultra-High-Freq Switching
-  (Moderate Ghosting + Fastest Speed)". Further strings name an "HD mode", "regal mode", "Fast Mode" and
-  "Extreme Mode". Only four modes were measured (above); the fifth is probably 0xb5 or 0xb6 (guess).
-- Smart refresh (= anti-flicker, "prevents flickering when sliding pages in HD and regal modes"), anti-alias,
-  auto clean, full refresh frequency, contrast, dark colour enhancement, text enhancement, vivid enhancement
-  ("invalid in Fast Mode, Extreme Mode"), bleach (background/icon/text), colour mode, DPI, scroll flip,
-  clock refresh interval. Per-app settings and shared "user configs" (download/upload) exist.
-- hwcomposer properties: `vendor.xrz.global_refresh_mode`, `force_global_refresh_mode`, `gray_256_dither`,
-  `anti_flicker_enabled` (→ `/sys/kernel/debug/eink_debug/anti_flicker`), `auto_clean_enabled`,
-  `clean_frequency`, `driver_color_enhance`, `color_restoration_enabled`, `is_scrolling` ("force normal mode for
-  scrolling"), `disable_eink_vsync(_for_fast)`, `fps_limit`, `update_waveform`.
-- Kernel debugfs handlers (`eink_debug/`): anti_alias, anti_flicker, brightness, clean_a2, contrast, dc_balance,
-  frame_data, global_dither, global_mode, manual_refresh, panel_type, print_level, saturation, save_level,
-  sys_update, temperature, vcom, version, waveform, wf_ota. All are stock-driver interfaces; `vcom` and `wf_ota`
-  must not be written (`docs/safety.md`).
+Contrast, colour enhance, brightness, dark level and text enhance are image processing before the update
+ioctl. They are not in hwcomposer's strings; the consumer is probably SurfaceFlinger/RenderEngine on the
+system partition (`vendor.xrz.enable_gpu_image_process` = 1) — not verified. For our Linux these are
+optional and can be done on the CPU in the display service.
 
 ## Open questions
 
