@@ -1,0 +1,89 @@
+/*
+ * b6keys: rescue key for our Linux on the B6. Holding the power button for -t ms (default 3000,
+ * well below the ~10 s PMIC hard reset) runs a command, by default /bin/reboot-bootloader
+ * (LK fastboot). Works without a USB host.
+ *
+ * Usage: b6keys [-t ms] [-d /dev/input/eventN] [-n name] [-x command]
+ *   -d  input device (default: the one whose name is -n, default "mtk-pmic-keys")
+ *   -x  command run via /bin/sh -c (default /bin/reboot-bootloader)
+ * Build: aarch64-linux-gnu-gcc -static -Os -o b6keys b6keys.c
+ */
+#include <fcntl.h>
+#include <glob.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+static int find_device(const char *name)
+{
+	glob_t g;
+	if (glob("/dev/input/event*", 0, NULL, &g) != 0) return -1;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		char n[64] = "";
+		int fd = open(g.gl_pathv[i], O_RDONLY | O_CLOEXEC);
+		if (fd < 0) continue;
+		if (ioctl(fd, EVIOCGNAME(sizeof n - 1), n) >= 0 && !strcmp(n, name)) {
+			globfree(&g);
+			return fd;
+		}
+		close(fd);
+	}
+	globfree(&g);
+	return -1;
+}
+
+int main(int argc, char **argv)
+{
+	int hold_ms = 3000, c, fd = -1;
+	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader";
+	while ((c = getopt(argc, argv, "t:d:n:x:")) != -1) {
+		switch (c) {
+		case 't': hold_ms = atoi(optarg); break;
+		case 'd': dev = optarg; break;
+		case 'n': name = optarg; break;
+		case 'x': cmd = optarg; break;
+		default: fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command]\n"); return 2;
+		}
+	}
+	fd = dev ? open(dev, O_RDONLY | O_CLOEXEC) : find_device(name);
+	if (fd < 0) { fprintf(stderr, "b6keys: no input device %s\n", dev ? dev : name); return 1; }
+	fprintf(stderr, "b6keys: hold power for %d ms to run: %s\n", hold_ms, cmd);
+	long long down = -1;
+	for (;;) {
+		int timeout = down < 0 ? -1 : (int)(down + hold_ms - now_ms());
+		if (down >= 0 && timeout <= 0) {
+			fprintf(stderr, "b6keys: power held %d ms, running %s\n", hold_ms, cmd);
+			fflush(stderr);
+			sync();
+			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+			perror("b6keys: exec");
+			return 1;
+		}
+		struct pollfd p = { fd, POLLIN, 0 };
+		if (poll(&p, 1, timeout) < 0) continue;
+		if (!(p.revents & POLLIN)) {
+			if (p.revents & (POLLHUP | POLLERR)) return 1;
+			continue;
+		}
+		struct input_event ev;
+		ssize_t n = read(fd, &ev, sizeof ev);
+		if (n == 0) return 0;
+		if (n != (ssize_t)sizeof ev) continue;
+		if (ev.type == EV_KEY && ev.code == KEY_POWER) {
+			if (ev.value == 1) down = now_ms();
+			else if (ev.value == 0) down = -1;
+		}
+	}
+}

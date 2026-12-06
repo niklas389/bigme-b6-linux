@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # Minimal test init for the Bigme B6 on the stock 4.19 kernel.
-# Goal: prove we can boot our own userspace and get a shell over USB.
-# Touches nothing on the eMMC and does not drive the e-ink panel.
+# Shell over USB (ACM + telnet) and an e-ink console (einkd + einkterm) on the panel.
+# Touches nothing on the eMMC. The panel is driven only through the stock driver (einkd/).
 
 /bin/busybox --install -s /bin
 export PATH=/bin:/sbin
@@ -27,10 +27,26 @@ mkdir -p /dev/graphics && ln -sf /dev/fb0 /dev/graphics/fb0
 exec >/dev/kmsg 2>&1
 echo "b6-init: started"
 
-# Fallback sign of life (started first, so a hang in the setup below cannot block it):
-# if no host configures the USB gadget within 90 s,
-# reboot into LK fastboot (visible on the host as 0e8d:201c).
-(
+# E-ink console: display service + terminal with the boot messages and a shell (docs/eink-driver.md)
+EINK=0
+if [ -x /bin/einkd ]; then
+  einkd > /tmp/einkd.log 2>&1 &
+  i=0
+  while [ ! -S /run/einkd.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  if [ -S /run/einkd.sock ]; then
+    EINK=1
+    einkterm -f /usr/share/einkd/font.psf -s 2 -r /etc/b6-console.sh > /tmp/einkterm.log 2>&1 &
+    echo "b6-init: e-ink console started"
+  else
+    echo "b6-init: einkd did not start (see /tmp/einkd.log)"
+  fi
+fi
+# Rescue key: holding power for 3 s reboots into LK fastboot (works without a USB host)
+[ -x /bin/b6keys ] && { b6keys > /tmp/b6keys.log 2>&1 & echo "b6-init: rescue key active (hold power 3 s)"; }
+
+# Fallback sign of life, only without a working e-ink console: if no host configures the
+# USB gadget within 90 s, reboot into LK fastboot (visible on the host as 0e8d:201c).
+[ $EINK = 1 ] || (
   i=0
   while [ $i -lt 90 ]; do
     [ "$(cat /sys/class/udc/$(ls /sys/class/udc 2>/dev/null | head -n1)/state 2>/dev/null)" = configured ] && exit 0
@@ -87,6 +103,7 @@ telnetd -l /bin/sh -b 172.16.42.1
 
 blink
 echo "b6-init: ready (ttyACM / telnet 172.16.42.1)"
+touch /run/b6-ready
 
 # Serial shell on the ACM function, respawned forever
 while true; do
