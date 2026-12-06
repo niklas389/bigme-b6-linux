@@ -46,6 +46,11 @@ Display service `einkd` (2026-12-06): shared canvas + socket, Bigme presets as p
 verified on the panel. All Bigme modes mapped and compared (`docs/eink-driver.md`); Regal works with the device's
 own `eink_key` copied to `/vendor/system/` in RAM. Hyper (0xb7) is rejected by this kernel.
 Text terminal `einkterm` on einkd: shell output readable on the panel (67×45 at 16×32 px); input via FIFO so far.
+**Boot image with e-ink console (2026-12-06, flashed to boot_b):** init starts einkd, einkterm (header, init
+messages, then a shell) and `b6keys`. Panel showed the expected boot screen (Niklas). Rescue key verified: holding
+power ~3 s → LK fastboot (`0e8d:201c`); the panel keeps the last image. The 90 s reboot-to-fastboot fallback now
+only runs if einkd does not start. Serial shell: init sets `stty cols 250 rows 50` (fixes garbled long/early
+command lines; verified by hand, in the next image build).
 
 ## Next steps, in order
 

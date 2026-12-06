@@ -100,3 +100,17 @@ Afterwards: `fastboot reboot` or long-press power → back to Android (slot A un
 dmesg > /tmp/dmesg.txt; ls /dev /sys/class/graphics /sys/kernel/debug/eink_debug
 cat /proc/fb; fbset 2>/dev/null; ls -l /sys/class/leds /sys/class/udc
 ```
+
+## E-ink console image (2026-12-06)
+
+`initramfs/build.sh` now adds einkd, einkctl, einkterm, eink-test, evdump, b6keys, a console font (host `kbd`
+package) and the device's own `eink_key` (from `work/super/`, never committed; the image must not be shared).
+Boot result on slot B: panel cleared, boot screen with init messages and a shell (Niklas); USB shell as before.
+
+| Check | Result |
+|---|---|
+| einkd, einkterm, b6keys running after boot, Regal on | certain (`work/device/2026-12-06_linux1/boot_console.txt`) |
+| Hold power 3 s → LK fastboot without a USB host action | certain (Niklas pressed, host saw `0e8d:201c`) |
+| `fastboot reboot` → our Linux again (slot B stays active), gadget after ~24 s | certain |
+| First/long serial command lines garbled (`[6n`, "Permission denied") | fixed by `stty -F /dev/ttyGS0 cols 250 rows 50` (tested by hand) |
+

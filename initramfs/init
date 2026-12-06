@@ -108,6 +108,9 @@ touch /run/b6-ready
 # Serial shell on the ACM function, respawned forever
 while true; do
   [ -c /dev/ttyGS0 ] || { mdev -s; sleep 1; continue; }
+  # Known width: otherwise ash's line editor queries the cursor position (ESC[6n), wraps at
+  # 80 columns and garbles long or early input lines (seen with tools/b6sh.py)
+  stty -F /dev/ttyGS0 cols 250 rows 50 2>/dev/null
   setsid sh -c 'exec /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'
   sleep 1
 done
