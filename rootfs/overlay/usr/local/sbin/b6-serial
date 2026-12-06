@@ -1,6 +1,15 @@
 #!/bin/sh
 # Root shell on the USB ACM port, started and respawned by init (/etc/inittab).
-# The tty size is set while the shell holds the port: the kernel drops it when the last opener
-# closes the tty, and without it ash garbles long lines (docs/first-boot.md).
+#
+# init starts us as a session and process-group leader. `setsid` run directly would then fork and
+# return at once, init would respawn us every second and the port would fill with shells that all
+# read from it (seen 2026-12-06). As a background job of this non-interactive script setsid is no
+# group leader: it execs the shell in a new session, `-c` makes ttyGS0 its controlling terminal.
+# We wait, which keeps the port open: the tty size set here survives only while someone holds it,
+# and without it ash garbles long lines (docs/first-boot.md).
 while [ ! -c /dev/ttyGS0 ]; do sleep 1; done
-exec setsid sh -c 'exec </dev/ttyGS0 >/dev/ttyGS0 2>&1; stty cols 250 rows 50; cd /root; exec /bin/sh -l'
+exec </dev/ttyGS0 >/dev/ttyGS0 2>&1
+stty cols 250 rows 50
+cd /root
+setsid -c /bin/sh -l </dev/ttyGS0 &
+wait
