@@ -112,5 +112,5 @@ Boot result on slot B: panel cleared, boot screen with init messages and a shell
 | einkd, einkterm, b6keys running after boot, Regal on | certain (`work/device/2026-12-06_linux1/boot_console.txt`) |
 | Hold power 3 s → LK fastboot without a USB host action | certain (Niklas pressed, host saw `0e8d:201c`) |
 | `fastboot reboot` → our Linux again (slot B stays active), gadget after ~24 s | certain |
-| First/long serial command lines garbled (`[6n`, "Permission denied") | fixed by `stty -F /dev/ttyGS0 cols 250 rows 50` (tested by hand) |
+| First/long serial command lines garbled (`[6n`, "Permission denied") | `stty cols 250 rows 50` in the shell fixes it (tested by hand). Setting it in init before the shell opens the port has no effect: the size is lost when the last opener closes the tty (seen 2026-12-06); init now sets it inside the shell's start command |
 
