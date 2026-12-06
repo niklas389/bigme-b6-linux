@@ -3,7 +3,7 @@
 Research into running a native Linux userland on the **Bigme B6** e-ink reader
 (MediaTek MT6765 / Helio P35, Android 14, 6" 1448×1072 E Ink panel).
 
-**Status:** reverse-engineering / feasibility. Nothing boots yet.
+**Status:** first test image (stock kernel + own initramfs) builds; untested on the device. See [docs/first-boot.md](docs/first-boot.md).
 
 ## Key findings so far
 

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Build the minimal test boot image: stock kernel + DTB + our initramfs.
+#
+# Usage: initramfs/build.sh /path/to/boot_a.bin [out.img]
+# Needs: python3, curl, tar, xz, ar (binutils). Downloads Debian's static arm64 busybox
+# (or set BUSYBOX=/path/to/static/aarch64/busybox).
+set -euo pipefail
+
+TEMPLATE=${1:?usage: $0 boot_a.bin [out.img]}
+OUT=${2:-work/b6-linux-test.img}
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/.." && pwd)
+WORK=$REPO/work/initramfs
+DEBIAN=${DEBIAN:-https://deb.debian.org/debian}
+
+rm -rf "$WORK" && mkdir -p "$WORK/root/bin" "$WORK/dl"
+
+if [ -z "${BUSYBOX:-}" ]; then
+  # Debian's busybox-static has the full applet set (mdev, telnetd, udhcpd);
+  # Alpine's lacks telnetd/udhcpd. Integrity: SHA256 from the Packages index.
+  curl -fsSL "$DEBIAN/dists/stable/main/binary-arm64/Packages.xz" | xz -dc > "$WORK/dl/Packages"
+  STANZA=$(awk '/^Package: busybox-static$/{f=1} f{print} f&&/^$/{exit}' "$WORK/dl/Packages")
+  FILE=$(echo "$STANZA" | awk '/^Filename:/{print $2}')
+  SUM=$(echo "$STANZA" | awk '/^SHA256:/{print $2}')
+  [ -n "$FILE" ] || { echo "busybox-static not found in Debian index"; exit 1; }
+  echo "busybox-static: $FILE"
+  curl -fsSL -o "$WORK/dl/bb.deb" "$DEBIAN/$FILE"
+  echo "$SUM  $WORK/dl/bb.deb" | sha256sum -c --quiet
+  (cd "$WORK/dl" && ar x bb.deb && tar -xJf data.tar.xz ./usr/bin/busybox)
+  BUSYBOX=$WORK/dl/usr/bin/busybox
+fi
+file "$BUSYBOX" 2>/dev/null | grep -q "aarch64.*static" || \
+  echo "warning: $BUSYBOX does not look like a static aarch64 binary"
+
+install -m 0755 "$BUSYBOX" "$WORK/root/bin/busybox"
+install -m 0755 "$HERE/init" "$WORK/root/init"
+mkdir -p "$WORK/root"/{proc,sys,dev,tmp,run,mnt,sbin,etc}
+
+python3 "$REPO/tools/mkcpio.py" "$WORK/root" -o "$WORK/initramfs.cpio.gz" \
+  --dev /dev/console:c:5:1:600 --dev /dev/null:c:1:3:666 --dev /dev/kmsg:c:1:11:644
+mkdir -p "$(dirname "$OUT")"
+python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --ramdisk "$WORK/initramfs.cpio.gz"
+echo
+echo "Test without flashing:  fastboot boot $OUT"

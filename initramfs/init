@@ -1,0 +1,82 @@
+#!/bin/busybox sh
+# Minimal test init for the Bigme B6 on the stock 4.19 kernel.
+# Goal: prove we can boot our own userspace and get a shell over USB.
+# Touches nothing on the eMMC and does not drive the e-ink panel.
+
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin
+
+mkdir -p /proc /sys /dev /tmp /run /mnt
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755 dev /dev          # no DEVTMPFS in this kernel
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+mount -t configfs configfs /sys/kernel/config
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+
+# CONFIG_STATIC_USERMODEHELPER forces every kernel helper call to
+# /system_ext/bin/aee_core_forwarder, so the hotplug helper cannot be used.
+# Run mdev as a netlink uevent daemon instead.
+mdev -s
+mdev -d
+mkdir -p /dev/graphics && ln -sf /dev/fb0 /dev/graphics/fb0
+
+exec >/dev/kmsg 2>&1
+echo "b6-init: started"
+
+# Visible sign of life without touching the panel: blink the frontlight
+blink() {
+  for led in /sys/class/leds/*backlight* /sys/class/leds/*light*; do
+    [ -w "$led/brightness" ] || continue
+    for i in 1 2 3; do echo 255 > "$led/brightness"; sleep 0.3; echo 0 > "$led/brightness"; sleep 0.3; done
+    return
+  done
+}
+blink
+
+# Save logs from the previous boot (if it crashed) and this boot
+cp -r /sys/fs/pstore /tmp/pstore-prev 2>/dev/null
+
+# USB gadget: ACM serial shell + RNDIS network
+G=/sys/kernel/config/usb_gadget/b6
+mkdir -p $G && cd $G
+echo 0x1d6b > idVendor        # Linux Foundation
+echo 0x0104 > idProduct       # Multifunction Composite Gadget
+mkdir -p strings/0x409
+echo "bigme-b6-linux" > strings/0x409/product
+echo "Bigme" > strings/0x409/manufacturer
+mkdir -p configs/c.1/strings/0x409 functions/acm.usb0 functions/rndis.usb0
+echo "acm+rndis" > configs/c.1/strings/0x409/configuration
+ln -s functions/acm.usb0 configs/c.1/
+ln -s functions/rndis.usb0 configs/c.1/
+cd /
+UDC=$(ls /sys/class/udc | head -n1)
+echo "b6-init: UDC=$UDC"
+echo "$UDC" > $G/UDC
+
+sleep 2
+ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up 2>/dev/null || ifconfig rndis0 172.16.42.1 netmask 255.255.255.0 up
+cat > /tmp/udhcpd.conf <<EOF
+start 172.16.42.2
+end 172.16.42.2
+interface usb0
+option subnet 255.255.255.0
+max_leases 1
+lease_file /tmp/udhcpd.leases
+EOF
+touch /tmp/udhcpd.leases
+udhcpd /tmp/udhcpd.conf
+telnetd -l /bin/sh -b 172.16.42.1
+
+blink
+echo "b6-init: ready (ttyACM / telnet 172.16.42.1)"
+
+# Serial shell on the ACM function, respawned forever
+while true; do
+  [ -c /dev/ttyGS0 ] || { mdev -s; sleep 1; continue; }
+  setsid sh -c 'exec /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+  sleep 1
+done

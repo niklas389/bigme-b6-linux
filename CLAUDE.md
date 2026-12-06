@@ -29,3 +29,9 @@ DTB with our own initramfs/rootfs. Read `docs/` before proposing work;
 - `tools/bootimg_extract.py` — unpack boot (header v0–v2) or dtbo images; writes Image, ramdisk, DTB/DTS, kernel config.
 - `tools/lpextract.py` — extract logical partitions from raw `super.bin` (test: `python3 tools/tests/test_lpextract.py`).
 - `tools/collect_vendor.sh super.bin [slot]` — extract vendor/odm/system_ext, unpack (erofs/ext4), list eink-related files, build a small archive in `work/`.
+- `tools/repack_boot.py` — repack a v0–v2 boot image from a template (new ramdisk/kernel/cmdline); no-op repack reproduces stock `boot_a` byte-for-byte.
+- `tools/mkcpio.py` — build a newc initramfs without root (device nodes via `--dev`).
+- `initramfs/build.sh boot_a.bin` — build the first-boot test image (see `docs/first-boot.md`).
+
+Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
+

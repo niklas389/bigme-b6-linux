@@ -1,0 +1,52 @@
+# First Linux boot (stock kernel + own initramfs)
+
+Status: image builds; **not yet tested on the device**.
+
+## Build
+
+```sh
+initramfs/build.sh /path/to/boot_a.bin          # -> work/b6-linux-test.img
+```
+
+Stock kernel and DTB, Bigme cmdline unchanged, ramdisk replaced by
+`initramfs/init` + Debian's static arm64 busybox (SHA256-checked against the Debian index).
+
+## Test (RAM boot, nothing is flashed)
+
+```sh
+adb reboot bootloader            # or Vol-Down boot path into fastboot
+fastboot boot work/b6-linux-test.img
+```
+
+Expected:
+1. Frontlight blinks 3× → our `init` runs.
+2. Host sees a USB composite device `1d6b:0104` "bigme-b6-linux":
+   - serial: `picocom /dev/ttyACM0` (or `screen /dev/ttyACM0`) → shell
+   - network: `usb0`/`enp…` interface, DHCP gives 172.16.42.2, `telnet 172.16.42.1`
+3. Frontlight blinks again → USB gadget configured.
+4. The panel keeps showing the last image (bistable) — we do not drive it yet.
+
+Afterwards: `fastboot reboot` or long-press power → back to Android (slot A untouched).
+
+## If it fails
+
+| Observation | Meaning / next step |
+|---|---|
+| `fastboot boot` rejected | RAM boot disabled in LK → flash to inactive slot `boot_b` and `fastboot --set-active=b` (see safety.md) |
+| No blink, reboots after a while | init did not start or kernel panicked: boot Android again; read `/sys/fs/pstore/console-ramoops*` (needs root) or boot our image again and read `/tmp/pstore-prev` |
+| Blinks, no USB device | UDC name / gadget issue: check `dmesg` via pstore on next boot |
+| Reboots after a few minutes | MTK hang detect / watchdog expecting Android userspace (`CONFIG_MTK_HANG_DETECT=y`) |
+
+## Kernel quirks handled in `init`
+
+- No `DEVTMPFS`: `/dev` is a tmpfs populated by `mdev`.
+- `CONFIG_STATIC_USERMODEHELPER_PATH=/system_ext/bin/aee_core_forwarder`: the kernel
+  hotplug helper cannot be used, so `mdev -d` (netlink daemon) is used instead.
+- `PSTORE_RAM` + `PSTORE_CONSOLE`: previous boot's console log is copied to `/tmp/pstore-prev`.
+
+## First commands once a shell is up
+
+```sh
+dmesg > /tmp/dmesg.txt; ls /dev /sys/class/graphics /sys/kernel/debug/eink_debug
+cat /proc/fb; fbset 2>/dev/null; ls -l /sys/class/leds /sys/class/udc
+```
