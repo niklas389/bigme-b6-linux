@@ -69,13 +69,20 @@ post() {
 }
 
 # Suspend until a wanted wake. The wakeup_count handshake makes the kernel refuse to suspend if a
-# wakeup event (key press) arrived after the count was read, so no press is lost.
+# wakeup event (key press) arrived after the count was read, so no press is lost. Reading the count
+# blocks while wakeup events are in progress, which with USB connected can last indefinitely
+# (seen 2026-12-06): hence the timeout, and the USB check on every round after a wake (plugging USB
+# in wakes with type_c_port0-IRQ before the charger reports online).
 sleep_loop() {
 	aborts=0
 	n=0
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
-		c=$(cat "$SYS/power/wakeup_count") || return 1   # blocks while wakeup events are in progress
-		if ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
+		if [ $n -gt 0 ] && [ "$USB_STAY_AWAKE" = yes ] && usb_online; then
+			log "USB power connected: staying awake after $n suspend(s)"
+			return 0
+		fi
+		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
+		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
 			aborts=$((aborts + 1))
 			log "suspend aborted by a wakeup event ($aborts)"
 			[ $aborts -ge $MAX_ABORTS ] && { log "giving up after $aborts aborts"; return 1; }

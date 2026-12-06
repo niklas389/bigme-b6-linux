@@ -118,6 +118,20 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         assert Fake(t).suspend("usb-online").returncode == 1
 
+    # 2b. USB plugged in during sleep: the wake comes before the charger reports online, then the
+    #     wakeup_count read blocks (USB wakeup events): the loop must still end once USB is online
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        usb_plug = "16 SPM\n163 type_c_port0-IRQ\n"
+        th = f.wakes([usb_plug], on_mem=lambda i: threading.Timer(
+            1.0, f.w, ("class/power_supply/chg/online", "1\n")).start())
+        r = f.suspend()
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
+        assert "sleeping again" in log and "staying awake after 1" in log, log
+        assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+
     # 3. cancel file created during the first sleep ends the loop after that wake
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)

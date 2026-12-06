@@ -52,7 +52,7 @@ power ~3 s → LK fastboot (`0e8d:201c`); the panel keeps the last image. The 90
 only runs if einkd does not start. Serial shell: init sets `stty cols 250 rows 50` (fixes garbled long/early
 command lines; verified by hand, in the next image build).
 `userdata` split 2026-12-06: p47 userdata 15 GiB, new p50 `linux` 31 GiB (`docs/partitions.md`); Android reset once and boots.
-Alpine edge boots from p50 `linux` (`docs/rootfs.md`): e-ink console, USB serial shell, slot marking verified after a reboot from Alpine. USB network via SLIP over a 2nd ACM port (`tools/b6net.py`): internet, `apk`, SSH (dropbear) on the device. Power: frontlight (`b6light`), battery percentage (MediaTek `fuelgauged` in a chroot), deep sleep verified (display blanked first; power key wakes; 26 MHz clock off; panel works after resume). Open: sleep/wake on a power-key press (service), sleep current.
+Alpine edge boots from p50 `linux` (`docs/rootfs.md`): e-ink console, USB serial shell, slot marking verified after a reboot from Alpine. USB network via SLIP over a 2nd ACM port (`tools/b6net.py`): internet, `apk`, SSH (dropbear) on the device. Power: frontlight (`b6light`), battery percentage (MediaTek `fuelgauged` in a chroot), deep sleep verified (display blanked first; power key wakes; 26 MHz clock off; panel works after resume). Sleep/wake on a short power-key press (`b6-suspend` + `b6-power-key`, `/etc/b6-power.conf`): sleep, wake, frontlight restore, stay awake on USB verified 2026-12-06; wake by plugging USB in fixed (wakeup_count read hung), retest pending. Open: cover (hall) wake, sleep current.
 Slot B fell back to A after its retry counter ran out → `b6slot mark` in init: flashed to boot_b and verified 2026-12-06 (B: successful, tries 1).
 On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by pushing to RAM; in the next image build).
 
@@ -74,7 +74,12 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
 4. ~~**E-ink userspace API:**~~ done 2026-12-06 (above). Was: disassemble `libminiui.so` (fb0 path) and `hwcomposer.mt6765.so`
    (frame config) from `work/super/vendor` → `eink_update_config` struct + ioctl numbers.
    Then a small static test program that draws a pattern and triggers a GC16 update.
-5. Rootfs (Alpine/postmarketOS with OpenRC; systemd impossible on this kernel).
+5. ~~Rootfs~~ done: Alpine edge with OpenRC on p50 (`docs/rootfs.md`).
+7. **User environment** (decided 2026-12-06): KOReader as the reader app, plus a launcher and basic apps
+   (settings, file manager, SSH access, …). Several apps take part in sleep → move the sleep policy to
+   **elogind** (HandlePowerKey/HandleLidSwitch, PrepareForSleep + delay inhibitors for sleep screens),
+   with `b6-suspend pre|post` as its system-sleep hook; needs **eudev instead of mdevd**. Keep
+   `b6-power-key` until then. Open: KOReader output path to einkd, hall sensor event type (SW_LID?).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
