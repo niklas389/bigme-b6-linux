@@ -102,3 +102,6 @@ contact by the change from −1 (certain, `input_touch.txt`).
 | `/sys/power/state` = `freeze mem`, `mem_sleep` = `s2idle [deep]`, kernel has `PM_WAKELOCKS` (`/sys/power/wake_lock`) | sysfs | certain |
 | Input: `mtk-pmic-keys` = event1 (power), `hall_key` = event0 (cover), `fts_ts_b6` = event2, `gpio_keys` = event3 | /proc/bus/input/devices | certain |
 | **`cmdq_wake_lock` (display command queue) is held from boot on** and blocks suspend ("active wakeup source: cmdq_wake_lock") | debugfs wakeup_sources, dmesg | certain |
+| `fb0/blank` = 4 (POWERDOWN) runs `mtkfb_early_suspend` → `primary_display_suspend` (icn6211 `lcm_suspend`, DSI ULPS) and releases `cmdq_wake_lock`; 1 (NORMAL) has no effect; 0 resumes | dmesg `work/device/2026-12-06_alpine1/blank4_test.txt` | certain |
+| Deep sleep (`mem`, SPM) enters and resumes: `suspend_stats success=1`; woken after 9 s by `mtk_charger_alarm_timer_func` (RTC alarm, USB charging) | `suspend1.dmesg` | certain |
+| `fuelgauged` runs under Alpine in a chroot with the Android 32-bit linker and libraries (no linker config, no properties needed): GM3 version check OK, battery profile 2946 mAh, `capacity` 81 | `fuelgauged_run1.txt` | certain |

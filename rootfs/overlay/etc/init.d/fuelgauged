@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# MediaTek battery gauge daemon (GM3.0) from the vendor partition, 32-bit bionic, in the chroot
+# /opt/android (rootfs/android-fg.sh). Without it /sys/class/power_supply/battery/capacity is -1.
+# Gauge history lives in /opt/android/mnt/vendor/nvcfg/fg (a plain directory, not the nvcfg partition).
+description="Battery gauge (MediaTek fuelgauged in /opt/android)"
+R=/opt/android
+command=/usr/sbin/chroot
+command_args="$R /vendor/bin/fuelgauged"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/dev/null
+error_log=/dev/null
+
+depend() {
+	after localmount
+}
+
+start_pre() {
+	[ -x $R/vendor/bin/fuelgauged ] || { eerror "$R missing (rootfs/android-fg.sh)"; return 1; }
+	mountpoint -q $R/dev || mount --bind /dev $R/dev
+	mountpoint -q $R/proc || mount -t proc proc $R/proc
+	mountpoint -q $R/sys || mount --bind /sys $R/sys
+}
+
+stop_post() {
+	umount $R/sys $R/proc $R/dev 2>/dev/null
+	return 0
+}

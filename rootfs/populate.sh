@@ -29,6 +29,7 @@ printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/r
 cp -a "$STAGE/." "$R/"
 chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/etc/conf.d" "$R/usr/share/einkd"
 [ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"
+[ -d "$R/opt/android" ] && chown -R 0:0 "$R/opt/android"
 mkdir -p "$R/root" && chmod 700 "$R/root"
 [ -e "$R/usr/share/zoneinfo/$TIMEZONE" ] || { echo "populate: unknown timezone $TIMEZONE" >&2; exit 1; }
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" "$R/etc/localtime"
@@ -50,7 +51,7 @@ add() {
 }
 add sysinit devfs dmesg sysfs mdevd mdevd-init
 add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
-add default b6-usb b6net b6-time dropbear einkd einkterm einkkbd b6slot
+add default b6-usb b6net b6-time dropbear einkd einkterm einkkbd fuelgauged b6slot
 add shutdown killprocs mount-ro savecache
 
 # ext4 without orphan_file (kernel >= 5.15); the stock kernel is 4.19

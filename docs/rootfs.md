@@ -26,7 +26,7 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **fuelgauged** (battery gauge, chroot `/opt/android`), **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
@@ -69,6 +69,19 @@ label `b6root`, grown on the device at first boot. Contains `eink_key` if presen
 reads it from the current root) → the image must not be shared.
 `work/` paths: `rootfs/root` (tree with namespace owners: delete with
 `unshare --map-root-user --map-auto rm -rf work/rootfs/root`), `alpine-rootfs.img(.gz)`.
+
+## Power (2026-12-06)
+
+- Frontlight: `b6light cold|warm N` (0..255), `b6light off`, `b6light status` (`/dev/lm3630a` ioctls, docs/hardware.md).
+- Battery percentage: MediaTek's `fuelgauged` (32-bit bionic, vendor partition) runs in the chroot `/opt/android`
+  built by `rootfs/android-fg.sh` from `work/super` (Android linker, 11 libraries, 3.6 MB). Service `fuelgauged`
+  (supervise-daemon, bind mounts of /dev, /proc, /sys). Gauge history in `/opt/android/mnt/vendor/nvcfg/fg`:
+  a directory on the rootfs, **not** the nvcfg partition (never written). Verified: `capacity` -1 → 81.
+  The image now holds vendor binaries in `/opt/android` too: do not share it (as with `eink_key`).
+- Deep sleep: `echo 4 > /sys/class/graphics/fb0/blank` (FB_BLANK_POWERDOWN; 1 does nothing) suspends the display
+  path and releases `cmdq_wake_lock`; then `echo mem > /sys/power/state` suspends (SPM deep) and resumes, unblank
+  with 0. While charging over USB the charger driver's RTC alarm wakes the device every ~10 s (as under Android).
+  Test script: `work/device/2026-12-06_alpine1/suspend-test.sh`, logs `suspend1.dmesg`.
 
 ## Open
 

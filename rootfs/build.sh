@@ -80,6 +80,12 @@ if [ -f "$EINK_KEY" ]; then
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
 fi
+# Battery gauge: MediaTek fuelgauged + 32-bit Android runtime from the super dump (rootfs/android-fg.sh)
+if [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then
+	bash "$HERE/android-fg.sh" "$STAGE/opt/android"
+else
+	echo "no work/super system+vendor: image without fuelgauged (battery capacity stays -1)"
+fi
 
 # 3. Install packages, configure, make the ext4 image (inside a user namespace)
 # binfmt may be registered without the F flag: then the interpreter must exist inside the chroot

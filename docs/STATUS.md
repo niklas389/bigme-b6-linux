@@ -52,7 +52,7 @@ power ~3 s → LK fastboot (`0e8d:201c`); the panel keeps the last image. The 90
 only runs if einkd does not start. Serial shell: init sets `stty cols 250 rows 50` (fixes garbled long/early
 command lines; verified by hand, in the next image build).
 `userdata` split 2026-12-06: p47 userdata 15 GiB, new p50 `linux` 31 GiB (`docs/partitions.md`); Android reset once and boots.
-Alpine edge boots from p50 `linux` (`docs/rootfs.md`): e-ink console, USB serial shell, slot marking verified after a reboot from Alpine. USB network via SLIP over a 2nd ACM port (`tools/b6net.py`): internet, `apk`, SSH (dropbear) on the device.
+Alpine edge boots from p50 `linux` (`docs/rootfs.md`): e-ink console, USB serial shell, slot marking verified after a reboot from Alpine. USB network via SLIP over a 2nd ACM port (`tools/b6net.py`): internet, `apk`, SSH (dropbear) on the device. Power: frontlight (`b6light`), battery percentage (MediaTek `fuelgauged` in a chroot), deep sleep enters and resumes (display blanked first). Open: wake by power key, display after resume, sleep current.
 Slot B fell back to A after its retry counter ran out → `b6slot mark` in init: flashed to boot_b and verified 2026-12-06 (B: successful, tries 1).
 On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by pushing to RAM; in the next image build).
 
