@@ -40,6 +40,13 @@ init-ping's 6 s + `reboot("bootloader")`) → LK fastboot `0e8d:201c` 18:58:07, 
 - **RNDIS does not work:** the interface is `rndis0` (up, 172.16.42.1), but the MTK RNDIS function rejects
   every host packet (`invalid rndis message: -1/-1/-1/-1, len:106/373`), so no DHCP / telnet. The kernel has no
   ECM/NCM. Open: cause (MTK RNDIS framing/aggregation vs. host `rndis_host`).
+- **RNDIS retested under Alpine (2026-12-06, `work/device/2026-12-06_alpine1/rndis*.txt`):** the interface must be
+  up on the device, else the host's TX queue times out. Device → host works (host `rx_packets` rises, no errors);
+  **host → device: every packet is counted in `rx_errors`** (e.g. 70/70). Tried without effect: RNDIS as first
+  function (as Android; the `invalid rndis message: 0/0/0/0, len:106/373` print stops, errors stay),
+  `usb_f_rndis.rndis_ul_max_pkt_per_xfer=1` (default 6), `/sys/devices/platform/mt_usb/saving=1` (as Android for
+  rndis+acm), instance name `rndis.gs4` (as Android). `rndis_debug`/`f_rndis_debug` print nothing (compiled out?).
+  The header reads as zeros → receive path (QMU DMA / buffer) suspected (guess). Not pursued further.
 - Frontlight blink invisible: `lcd-backlight` is not the frontlight (LM3630A = `/dev/lm3630a`).
 - `/tmp/pstore-prev` empty. Many `[DDP/DSI]error:dsi0:buffer underrun` lines at 0.65 s (also in stock boots? unknown).
 
