@@ -5,6 +5,7 @@ relay thread, so it never sees a terminal (no job control)."""
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +37,11 @@ def check(echo):
     try:
         out = b6sh.run(os.ttyname(s), "echo hello; echo err >&2; printf 'a\\nb\\n'", 10)
         assert out == "hello\nerr\na\nb\n", repr(out)
+        with tempfile.TemporaryDirectory() as t:
+            src, dst = os.path.join(t, "src.bin"), os.path.join(t, "dst.bin")
+            open(src, "wb").write(os.urandom(50000))
+            b6sh.push(os.ttyname(s), src, dst, 30)
+            assert open(dst, "rb").read() == open(src, "rb").read(), "push content differs"
     finally:
         sh.kill()
         sh.wait()
