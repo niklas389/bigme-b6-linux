@@ -81,7 +81,8 @@ reads it from the current root) → the image must not be shared.
 - Deep sleep: `echo 4 > /sys/class/graphics/fb0/blank` (FB_BLANK_POWERDOWN; 1 does nothing) suspends the display
   path and releases `cmdq_wake_lock`; then `echo mem > /sys/power/state` suspends (SPM deep) and resumes, unblank
   with 0. While charging over USB the charger driver's RTC alarm wakes the device every ~10 s (as under Android).
-  Test script: `work/device/2026-12-06_alpine1/suspend-test.sh`, logs `suspend1.dmesg`.
+  On battery a short power-key press wakes it (26 MHz clock off 99 % of the sleep); panel works after resume.
+  Test scripts: `work/device/2026-12-06_alpine1/suspend-test*.sh`, logs `suspend1.dmesg`, `suspend2.*`.
 
 ## Open
 
