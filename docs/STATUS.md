@@ -21,10 +21,12 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)
 
-## Boot loop: root cause found (2026-12-06)
+## Boot loop: fixed (2026-12-06)
 
-dm-verity corruption state in `seccfg` → invisible warning → `mt_power_off` → loop. Fix candidate: write
-a non-zero value to `para`+0x1000 ("first boot after OTA") → LK clears the state itself. See `docs/boot-flow.md`.
+Cause: dm-verity corruption state in `seccfg` → invisible warning → `mt_power_off` → loop (`docs/boot-flow.md`).
+Fix applied 18:51: `para`+0x1000 = `01 00 00 00` via `mtk w para` (original: `work/parafix/para.pre.bin`).
+Result: Android boots without key (`ro.boot.veritymode=enforcing`, was `eio`); a cold power-on by
+power button alone boots Android (Niklas, 2026-12-06). Not yet checked: LK reset `para`+0x1000 to 0.
 Test images also need an AVB hash footer (LK panics `hdr_loaded` without one).
 
 ## Next steps, in order
@@ -51,7 +53,7 @@ Test images also need an AVB hash footer (LK panics `hdr_loaded` without one).
 
 - UART test pads: has the device been opened / willing to look? (raises mainline odds)
 - Bootloader was relocked by Niklas after unrooting (answered); loop persists while locked. Unlocked again 2026-12-06 via `fastboot flashing unlock`.
-- Android was factory-reset 2026-12-06 (SystemUI crash loop); `veritymode=eio` — cause of the verity error unknown.
+- Android was factory-reset 2026-12-06 (SystemUI crash loop); `veritymode=eio` then — cleared by the loop fix (now `enforcing`).
 - Were the OTAs installed after the March dump and before unlocking, or after? (Relates the loop to a build.)
 - Is restoring via mtkclient (BROM) confirmed working? Needed before any flash.
   (Dumps were taken with mtkclient; SBC/SLA/DAA off — answered 2026-12-06.)

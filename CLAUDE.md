@@ -21,7 +21,9 @@ Then the doc for the step you work on.
 ## Working with the device
 
 - Device states: Android (`adb`, **not rooted**), fastboot (LK), BROM (mtkclient).
-- Cold-boot quirk: device may loop unless Vol-Down is held or USB is connected
+- Boot loop (fixed 2026-12-06): caused by LK's persistent dm-verity state in `seccfg`, re-armed by every
+  watchdog reset. If the device loops again (e.g. after a hanging test kernel): write `01 00 00 00` to
+  `para`+0x1000 (`docs/boot-flow.md`). Workaround until then: hold the right-most soft key at power-on.
   (`docs/bootloader.md`). For steps that need button presses, tell Niklas what to press
   and wait for confirmation before continuing.
 - Prefer **RAM boot** (`fastboot boot`) over flashing. Never flash slot A; experiments

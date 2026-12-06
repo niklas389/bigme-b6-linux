@@ -14,9 +14,9 @@
    Android. Switch with `fastboot --set-active=b` / back to `a`.
 4. **Never write** `preloader`, `lk`, `seccfg`, `nvram`, `nvdata`, `proinfo`, `otp`,
    `protect*`, `md1img`, `tee`, `gz`, `scp`, `sspm`, `spmfw` during porting.
-5. Known quirk: with an unlocked bootloader the device can hang on cold boot
-   (BROM USB handshake wait). Workaround: boot with USB connected or hold Vol-Down.
-   A new OS does not change this (it happens before the kernel).
+5. Boot loop = LK's persistent dm-verity state (`docs/boot-flow.md`), fixed 2026-12-06. **Any watchdog
+   reset re-arms it** (e.g. a test kernel that hangs). Recovery: `01 00 00 00` → `para`+0x1000 via mtkclient
+   (LK then clears the state itself), or hold the right-most soft key at power-on.
 6. **EPD PMIC voltages are dangerous for the panel**: never drive TPS65185 or the
    source drivers with guessed timing/voltages; keep VCOM at the stored −2840 mV.
    A panel left powered with DC bias can be permanently damaged.
