@@ -1,0 +1,13 @@
+# Raw dumps and extracted images stay local
+dumps/
+work/
+*.bin
+*.img
+*.raw
+*.tgz
+hwparam.json
+eink_key
+*.awf
+waveform*
+!docs/**
+__pycache__/

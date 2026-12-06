@@ -1,0 +1,554 @@
+%s %s %d LM3630A_SET_COLD_LIGHT=%d 
+%s %s %d LM3630A_SET_WARM_LIGHT=%d 
+%s: [ERROR]fail to alloc eink_config, eink update num = 0
+%s: [ERROR]fail to copy eink_config from user space, eink_update_num=%d
+%s: bad waveform, bit_num=%d
+%s: cannot find tps65185 pinctrl
+%s: cannot get machine waveform info
+%s: cannot get waveform info
+%s: color eink regal, mode=0x%x
+%s: copy to user waveform buffer fail, len=%d
+%s: copy waveform info to user fail
+%s: create auto clean a2 4bit waveform fail
+%s: create auto clean a2 4bit waveform ok
+%s: create auto clean a2 waveform fail
+%s: create auto clean a2 waveform ok
+%s: create auto clean du 4bit waveform fail
+%s: create auto clean du 4bit waveform ok
+%s: create auto clean du waveform fail
+%s: create auto clean du waveform ok
+%s: create eink debug file system
+%s: create eink ion client ok
+%s: create gc16 4bit waveform fail
+%s: create gc16 4bit waveform ok
+%s: create glx16 waveform fail
+%s: create glx16 waveform ok
+%s: create gu16 waveform fail
+%s: create gu16 waveform ok
+%s: create gu4 waveform fail
+%s: create gu4 waveform ok
+%s: create hyper mode waveform fail
+%s: create hyper mode waveform ok
+%s: decrypt waveform fail, %d
+%s: decrypt waveform ok
+%s: destory eink ion client
+%s: eink aie manager all complete, sat=%d
+%s: eink aie manager timeout
+%s: eink buffer not init
+%s: eink clean manager all complete, take %d ms, timeout=%d
+%s: eink clean thread0 done, mode=0x%x, take %d ms
+%s: eink clean thread0 start
+%s: eink clean thread1 done, mode=0x%x, take %d ms
+%s: eink clean thread1 start
+%s: eink clean thread2 done, mode=0x%x, take %d ms
+%s: eink clean thread2 start
+%s: eink clean thread3 done, mode=0x%x, take %d ms
+%s: eink clean thread3 start
+%s: eink clean thread4 done, mode=0x%x, take %d ms
+%s: eink clean thread4 start
+%s: eink debug sys has not init yet
+%s: eink flash driver probe enter
+%s: eink flash driver probe exit
+%s: eink flash no init yet!
+%s: eink is not initial yet!
+%s: eink manager init fail, ret=%d
+%s: eink manager init ok
+%s: eink manager not init
+%s: eink module no suspend
+%s: eink power down
+%s: eink pre process fail=%d, i=%d,mode=0x%x,area(%d,%d)~(%d,%d)
+%s: eink pre process ok, i=%d,mode=0x%x,area(%d,%d)~(%d,%d)
+%s: eink prepare to resume
+%s: eink prepare to suspend
+%s: eink spi flash driver
+%s: eink update is processing, please wait a minute
+%s: eink verify fail
+%s: eink verify key fail
+%s: fail to create eink anti_alias file
+%s: fail to create eink anti_flicker file
+%s: fail to create eink brightness file
+%s: fail to create eink clean_a2 file
+%s: fail to create eink contrast file
+%s: fail to create eink dc balance file
+%s: fail to create eink debug sys thread
+%s: fail to create eink frame_data file
+%s: fail to create eink global_dither file
+%s: fail to create eink global_mode file
+%s: fail to create eink ion client
+%s: fail to create eink manual refresh file
+%s: fail to create eink panel_type file
+%s: fail to create eink saturation file
+%s: fail to create eink sys_update file
+%s: fail to create eink version file
+%s: fail to create eink wavefile ota file
+%s: fail to create eink_debug directory
+%s: fail to create machine_waveform file
+%s: fail to create waveform file
+%s: fail to get eink bit_num=%d, ret=%d
+%s: fail to get eink param from dts, ret=%d
+%s: fail to get eink_anti_alias, ret=%d
+%s: fail to get eink_bit_num, ret=%d
+%s: fail to get eink_data_len, ret=%d
+%s: fail to get eink_dynamic_fps, ret=%d
+%s: fail to get eink_fb_height, ret=%d
+%s: fail to get eink_fb_width, ret=%d
+%s: fail to get eink_fbl, ret=%d
+%s: fail to get eink_fdl, ret=%d
+%s: fail to get eink_fel, ret=%d
+%s: fail to get eink_fresh_hz, ret=%d
+%s: fail to get eink_fsl, ret=%d
+%s: fail to get eink_gdck_sta, ret=%d
+%s: fail to get eink_glx16_disable, ret=%d
+%s: fail to get eink_height, ret=%d
+%s: fail to get eink_lbl, ret=%d
+%s: fail to get eink_ldl, ret=%d
+%s: fail to get eink_lel, ret=%d
+%s: fail to get eink_lgonl, ret=%d
+%s: fail to get eink_lsl, ret=%d
+%s: fail to get eink_manufacturer, set default eink panel, ret=%d
+%s: fail to get eink_max_fps, ret=%d
+%s: fail to get eink_mirror, ret=%d
+%s: fail to get eink_panel_type, ret=%d
+%s: fail to get eink_width, ret=%d
+%s: fail to get icn6211 pinctrl
+%s: fail to get waveform name=%s
+%s: fail to get waveform of mode=0x%x, temp=%d, ret=%d
+%s: fail to malloc buffer for waveform
+%s: fail to malloc buffer for waveform name
+%s: fail to malloc waveform buffer, ret=%d
+%s: frame%d check waveform: wave0=0x%x, wave1=0x%x
+%s: get eink param from dts ok
+%s: get waveform fail, file_len=%d, ret=%d
+%s: gray eink regal, mode=0x%x
+%s: gray oed regal, mode=0x%x
+%s: icn6211 compare id fail
+%s: icn6211 compare id ok
+%s: icn6211 enter suspend
+%s: icn6211 goto normal standby
+%s: icn6211 init fail, ret = %d
+%s: icn6211 init ok
+%s: icn6211 init success
+%s: icn6211 lcm init
+%s: icn6211 probe done
+%s: icn6211 resume enter
+%s: icn6211 resume ok
+%s: icn6211 start
+%s: init tps65185 hello
+%s: input waveform is null
+%s: malloc memory for eink flash fail, size=%d
+%s: no OTA waveform(%s) update, ret=%d
+%s: not 5bit waveform
+%s: not support this regal mode(0x%x), used GU16 instead
+%s: order=%d, call eink regal function, take %d ms
+%s: order=%d, get waveform data fail, display later, ret=%d
+%s: please init eink ion client first
+%s: pre-process regal take %dms, area(%d,%d)~(%d,%d)
+%s: read OTA waveform ok, bit=%d,len=%d
+%s: regal%=%d,load=%d,backup=%d,ret=%d
+%s: regal=%d, load=%d
+%s: reload waveform from %s
+%s: set eink print level = %d
+%s: set eink save level = %d
+%s: set eink temperature to %d
+%s: spi read waveform name=%s
+%s: spi read waveform ok, len=%d, offset=%d, take %d ms
+%s: start to wait epdc complete
+%s: this machine not support regal mode
+%s: tps65185 create power down delay work ok
+%s: tps65185 create power down thread fail
+%s: tps65185 is not init
+%s: tps65185 not init
+%s: tps65185 not init yet
+%s: tps65185 power down
+%s: tps65185 power on
+%s: triger tps65185 to power down
+%s: unkown waveform, data=%d, len=%d
+%s: verify eink regal fail
+%s: wait for eink aie manager wq0 fail, ret=%d
+%s: wait for eink aie manager wq1 fail, ret=%d
+%s: wait for eink aie manager wq2 fail, ret=%d
+%s: wait for eink clean wq0 fail, ret=%d
+%s: wait for eink clean wq1 fail, ret=%d
+%s: wait for eink clean wq2 fail, ret=%d
+%s: wait for eink clean wq3 fail, ret=%d
+%s: wait for eink clean wq4 fail, ret=%d
+%s: wait for eink module resume timeout
+%s: wait for eink power down complete
+%s: wakeup tps65185
+%s: waveform address not found
+%s: waveform hasn't auto clean du data
+%s: waveform hasn't gccu data
+%s: waveform hasn't gu16 data
+%s: waveform hasn't gu4 data
+%s: waveform without REGAL mode data
+%s: waveform_paddr=0x%lx, waveform_vaddr=0x%lx, size=0x%lx, vcom=%d
+%s:spec board, env temperature = %d, board temperature=%d, eink temp=%d
+&eink_aie_val.mlock
+&eink_clean_val.mlock
+&g_eink_flash->mlock
+&g_waveform_file.mlock
+/data/waveform.bin
+/vendor/system/eink_key
+== LM3630A_probe ok
+Cannot find pinctrl SYV776A_powerup_pins_oh!
+Cannot find pinctrl SYV776A_powerup_pins_ol!
+Cannot find pinctrl SYV776A_vcom_pins_oh!
+Cannot find pinctrl SYV776A_vcom_pins_ol!
+Filename decryption failed: %d
+LM3630A
+LM3630A_SET_COLD_LIGHT copy_to_user fail
+LM3630A_SET_WARM_LIGHT copy_to_user fail
+LM3630A_app_ioctl
+LM3630A_app_ioctl_exit
+LM3630A_app_open
+LM3630A_app_release
+LM3630A_probe
+LM3630A_remove...
+PMIC%d: get tps65185_twi_addr fail
+PMIC%d: get tps65185_twi_id fail
+PMIC%d: tps65185_twi_addr = 0x%x
+PMIC%d: tps65185_twi_id = %d
+SYV766A
+SYV766A_driver
+SYV776A
+SYV776A-i2c
+SYV776A_powerup_pins_oh
+SYV776A_powerup_pins_ol
+SYV776A_reg
+SYV776A_store_vcom
+SYV776A_temperature
+SYV776A_turnOnOff_power
+SYV776A_vcom_pins_oh
+SYV776A_vcom_pins_ol
+[DISP][%s #%d]ERROR:compat_get_disp_eink_update_config fail!
+[DISP][%s #%d]ERROR:eink handwrite pre-process fail, ret = %d
+[DISP][%s #%d]warn:fail to init eink manager, ret = %d
+[SYV776A] %s(%d): 
+[SYV776A] %s(%d): ####papyrus: papyrus_pm_sleep Operation_Mode_Control before reg_data=%d
+[SYV776A] %s(%d): ###get_syv776a_is_inited=%d
+[SYV776A] %s(%d): ###papyrus: papyrus_pm_sleep I2C error %d
+[SYV776A] %s(%d): ###papyrus: papyrus_pm_sleep I2C error: %d
+[SYV776A] %s(%d): ###papyrus: papyrus_pm_sleep Operation_Mode_Control after reg_data=%d
+[SYV776A] %s(%d): ###papyrus: papyrus_pm_sleep Operation_Mode_Control has poweroff reg_data %d
+[SYV776A] %s(%d): %s: Detected chip %s at adapter %d, address 0x%02x
+[SYV776A] %s(%d): -------------------------%s------------%d-----------------
+[SYV776A] %s(%d): ----------------------SYV776A---------exit
+[SYV776A] %s(%d): ----------------------SYV776A---------init
+[SYV776A] %s(%d): ------SYV776A probe 2------
+[SYV776A] %s(%d): ------SYV776A probe end------
+[SYV776A] %s(%d): ------SYV776A probe------
+[SYV776A] %s(%d): @@@%s
+[SYV776A] %s(%d): I2C addr:%x
+[SYV776A] %s(%d): I2C check functionality failed.
+[SYV776A] %s(%d): INIT_DELAYED_WORK
+[SYV776A] %s(%d): __pm_relax(sess->syv776a_poweroff_lock)
+[SYV776A] %s(%d): __pm_stay_awake(sess->syv776a_poweroff_lock)
+[SYV776A] %s(%d): current_temp=%d
+[SYV776A] %s(%d): hwst:pg=%02x
+[SYV776A] %s(%d): hwst:pg=%02x,retries_left=%d,last_temp=%d
+[SYV776A] %s(%d): papyrus: I2C error try again: %d
+[SYV776A] %s(%d): papyrus: I2C error two times : %d
+[SYV776A] %s(%d): papyrus: I2C error: %d
+[SYV776A] %s(%d): papyrus: I2C ok stat=%d 
+[SYV776A] %s(%d): papyrus: Operation_Mode_Control after reg_data=%d
+[SYV776A] %s(%d): papyrus: Operation_Mode_Control before reg_data=%d
+[SYV776A] %s(%d): papyrus: i2c pwr onoff: %d
+[SYV776A] %s(%d): pmic_driver_syv776a_i2c hw_init failed.
+[SYV776A] %s(%d): read_vcom_mv = %d
+[SYV776A] %s(%d): reg_data = 0x%x
+[SYV776A] %s(%d): rev_val = 0x%x
+[SYV776A] %s(%d): sess->vcom1 = 0x%x sess->vcom2 = 0x%x
+[SYV776A] %s(%d): syv775a_probe ok.
+[SYV776A] %s(%d): syv776a_vcom_set enter.
+[SYV776A] %s(%d): we need reset hwst:pg=%02x,retries_left=%d,Operation_Mode_Control reg_data=%d
+[SYV776A] %s(%d): yv766a pwr pmic_sess_data_syv766a.is_inited=%d
+[SYV776A] %s(%d): yv766a temp pmic_sess_data_syv766a.is_inited=%d
+[mx25u_err]:%5d: <%s>%s: init eink flash failed!
+[resume]tps65185 is not initial
+[resume]tps65185 is null
+[suspend]tps65185 is not initial
+[suspend]tps65185 is null
+__aes_arm64_decrypt
+__eink_get_sys_config
+__eink_get_sys_config_from_dts
+__eink_put_save_info
+__eink_save_file_async
+__force_reset_eink_engine
+_ioctl_is_regal_support
+_ioctl_reload_waveform
+add LM3630A_driver i2c driver
+add LM3630A_driver i2c driver failed
+blk_crypto_decrypt_work
+compat_get_disp_eink_update_config fail!
+convert_8bit_to_4bit_for_regal
+create eink pixel process thread fail!
+create getting temperature of eink thread fail!
+create_eink_debug_fs
+crypto_cypher_decrypt failed
+decrypt_waveform
+disable eink engine, suspend done
+disable regal
+disp_eink
+disp_eink_cache_sync
+disp_eink_get_buf_height
+disp_eink_get_buf_paddr
+disp_eink_get_buf_size
+disp_eink_get_buf_vaddr
+disp_eink_get_buf_width
+disp_eink_ion%d
+disp_eink_ion_cache_sync
+disp_eink_ion_free
+disp_eink_ion_malloc
+disp_eink_malloc
+disp_eink_manager_init
+disp_eink_mem_dev_deinit
+disp_eink_mem_dev_init
+disp_eink_sync_ion_cache
+disp_get_eink_anti_alias
+disp_get_eink_disable_glx16
+disp_get_eink_dynamic_fps
+disp_get_eink_max_fps
+disp_get_eink_mirror_flag
+disp_get_eink_panel_type
+disp_get_eink_resolution
+drivers/misc/mediatek/lcm/SYV766A_driver.c
+drivers/misc/mediatek/lcm/icn6211_dsi_vdo/icn6211_dsi_vdo.c
+drivers/misc/mediatek/lcm/tps65185.c
+drivers/misc/mediatek/lm3630a/lm3630a.c
+dump_waveform_addr
+eink debug sys thread
+eink debug system exit
+eink debug system init
+eink handwrite pre-process fail, ret = %d
+eink has already been suspend
+eink has already resume
+eink is already %s
+eink is already power on
+eink is power off already
+eink manager is not initial
+eink manager is null
+eink pixel proc
+eink power down
+eink power on
+eink ring buffer has not init yet
+eink type=0x%x
+eink_aie_manager_thread0
+eink_aie_manager_thread1
+eink_aie_manager_thread2
+eink_aie_process
+eink_aie_process_mp
+eink_anti_alias
+eink_anti_alias_read
+eink_bit_num
+eink_clean_a2_mp_init
+eink_clean_thread0
+eink_clean_thread1
+eink_clean_thread2
+eink_clean_thread3
+eink_clean_thread4
+eink_color_enhance_process
+eink_color_enhance_process_mp
+eink_color_enhance_process_single
+eink_color_mapping_cvt
+eink_copy_draw_path
+eink_data_len
+eink_debug
+eink_debug_sys_exit
+eink_debug_sys_init
+eink_dynamic_fps
+eink_expand_buffer
+eink_expand_buffer_and_remmap_for_a2
+eink_expand_update_area
+eink_fb_height
+eink_fb_width
+eink_fbl
+eink_fdl
+eink_fel
+eink_flash_get_file_len
+eink_flash_get_vcom
+eink_flash_get_vcom_value
+eink_flash_get_waveform
+eink_flash_get_wf_name
+eink_fresh_hz
+eink_fsl
+eink_gdck_sta
+eink_get_frame_offset
+eink_get_frame_rate
+eink_get_global_dither
+eink_get_global_mode
+eink_get_panel_type
+eink_get_system_update_on_off
+eink_get_temperature
+eink_get_temperature_thread
+eink_get_waveform_addr
+eink_glx16_disable
+eink_height
+eink_init_waveform_from_lk
+eink_lbl
+eink_ldl
+eink_lel
+eink_lgonl
+eink_lsl
+eink_manufacturer
+eink_max_fps
+eink_mirror
+eink_new_process
+eink_on_off_system_update
+eink_panel_type
+eink_pixel_process_thread
+eink_pre_process
+eink_refresh_wakelock
+eink_regal_process
+eink_regal_verify
+eink_reload_ota_waveform
+eink_resume
+eink_save_argb8888
+eink_save_bin_file
+eink_save_color_as_rgb24
+eink_save_file_thread
+eink_save_gray8
+eink_save_gray8_as_rgb24
+eink_set_contrast_argb8888_v2
+eink_set_contrast_rgb888_v2
+eink_set_frame_offset
+eink_set_global_dither
+eink_set_global_mode
+eink_set_panel_type
+eink_set_params
+eink_set_temperature
+eink_set_vcom_voltage
+eink_suspend
+eink_sw_mirror
+eink_sw_mirror_v
+eink_wait_for_complete
+eink_waveform_read
+eink_width
+fail to alloc memory for waveform file, len=%d
+fail to init eink ion device
+fail to init eink manager, ret = %d
+fail to init waveform
+fail to open waveform file(%s)
+fscrypt_decrypt_bio
+fscrypt_decrypt_block_inplace
+fscrypt_decrypt_pagecache_blocks
+fscrypt_enqueue_decrypt_work
+get eink manager fail
+get eink manager fail, disp=%d
+get waveform info fail
+get waveform name = %s
+get waveform ok
+get_battery_temperature_for_eink
+get_eink_drv_version
+get_eink_panel_name
+get_eink_print_level
+get_eink_save_level
+get_eink_waveform_info
+get_machine_waveform_info
+get_tps65185_is_inited
+get_tps65185_is_inited=%d,id=%d
+icn6211
+icn6211 init
+icn6211 write data fail !!
+icn6211 write data ok, reg=0x%x, val=0x%x
+icn6211_dsi_vdo
+icn6211_i2c_exit
+icn6211_i2c_init
+icn6211_mipi2rgb_lcm_drv
+icn6211_probe
+icn6211_read_bytes
+icn6211_remove
+icn6211_set_pin_state
+icn6211_write_bytes
+init tps65185 ok
+init waveform file ok
+init_eink_ctrl_data_ed58
+init_eink_ctrl_data_k3
+init_eink_ctrl_data_k3_ttl
+init_eink_ctrl_data_std
+init_eink_flash_buffer
+ioctl_is_regal_support = %d
+is_eink_update_processing
+is_regal_support
+is_support_eink_AIE
+lm3630a
+lm3630a_
+lm3630a_cold_light
+lm3630a_version
+lm3630a_warm_light
+load OTA waveform ok
+load waveform fail
+load_waveform_from_file
+machine_waveform
+machine_waveform_read
+malloc eink buffer manager memory fail!
+malloc eink manager memory fail!
+malloc eink pipeline manager memory fail!
+malloc eink pipeline memory fail!
+malloc eink wavedata memory fail, size=%d, id=%d
+malloc regal temp buffer(%d) fail, size=%d
+master tps65185 resume fail, ret=%d
+master tps65185 suspend fail, ret=%d
+maybe miss some data(read=%d byte, file=%d byte) when reading waveform file
+mediatek,eink
+mediatek,lm3630a
+mx25u_read_waveform
+mx25u_read_waveform_name
+not 5bit waveform, not support auto clean
+order=%d, temp=%d, mode=0x%x, total=%d, waveform_paddr=0x%08x, waveform_vaddr=0x%08x
+order=%d, temp=%d, mode=0x%x, total=%d, waveform_paddr=0x%p, waveform_vaddr=0x%p
+parse_eink_waveform
+primary_eink_frame_cfg
+remap_eink_mode
+remove LM3630A i2c driver.
+set_eink_print_level
+set_eink_save_level
+set_eink_update_processing
+set_lm3630a_disable error
+set_lm3630a_enable error
+skcipher_walk_aead_decrypt
+slave tps65185 resume fail, ret=%d
+slave tps65185 suspend fail, ret=%d
+tLM3630A
+tLM3630A_
+tps65185
+tps65185 is suspend
+tps65185-i2c
+tps65185_all_resume
+tps65185_all_suspend
+tps65185_get_config
+tps65185_init
+tps65185_manager_init
+tps65185_module_power_down
+tps65185_module_power_on
+tps65185_module_temperature_get
+tps65185_module_vcom_get
+tps65185_module_vcom_set
+tps65185_power_down
+tps65185_power_on
+tps65185_powerup_pins_oh
+tps65185_powerup_pins_ol
+tps65185_probe
+tps65185_set_pin_state
+tps65185_slave
+tps65185_slave_i2c_detect
+tps65185_temperature
+tps65185_temperature_get
+tps65185_vcom_get
+tps65185_vcom_pins_oh
+tps65185_vcom_pins_ol
+tps65185_vcom_set
+tps65185_vcom_vol
+tps65185_wakeup_pins_oh
+tps65185_wakeup_pins_ol
+unkown color eink type(%d)
+update_eink_position_info
+verify eink regal ok
+wait for eink power off ok
+wait for eink power off timeout, t=%d ms
+wait for epdc complete ok
+wait for epdc complete timeout
+wait_for_eink_power_off
+waveform
+waveform = %02x %02x %02x %02x
+waveform hasn't init yet, pls init first
+xrz_eink_regal_process

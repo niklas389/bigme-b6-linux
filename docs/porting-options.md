@@ -1,0 +1,54 @@
+# Porting options
+
+| # | Approach | Display | Suspend / battery | WiFi | Effort | Verdict |
+|---|---|---|---|---|---|---|
+| 1 | Chroot Linux userland inside Android | Android | Android | Android | evening | works, but not "Linux on the device" |
+| 2 | **Stock kernel + own rootfs** (pmOS downstream style) | stock built-in driver, needs ioctl RE | stock vendor PM | needs MTK WMT userspace daemons (libhybris / container) | medium–high | **current plan** |
+| 3 | Halium (Droidian / Ubuntu Touch) | Android HAL via libhybris; e-ink update logic may live in Bigme framework → may not refresh correctly | stock | via HAL | high | fallback if #2 stalls on WiFi |
+| 4 | Mainline kernel | needs new DRM e-ink driver + waveform engine | MT6765 mainline lacks suspend, fuel gauge, connsys | missing | years | not practical now |
+
+## Approach 2 — plan
+
+1. Extract vendor/odm/system_ext from `super.bin` (`tools/collect_vendor.sh`).
+2. Identify the e-ink userspace API: grep for `/dev/` paths and ioctl usage in
+   the files listed in `eink_files.txt`; disassemble the user (hwcomposer / service).
+3. Build a minimal initramfs (busybox, USB gadget networking via configfs /
+   `CONFIG_USB_CONFIGFS`) and repack `boot_b` with stock kernel + DTB.
+   Boot it from the **inactive slot** so slot A stays a working Android.
+4. From the shell: copy `eink_key`, trigger a test update via the ioctl interface.
+5. Then: rootfs (Alpine/pmOS), framebuffer/compositor glue, touch, frontlight, WiFi.
+
+Stock kernel features relevant for a Linux userland (certain, from `analysis/kernel-4.19.191.config`):
+
+| Available | Missing | Consequence |
+|---|---|---|
+| `USB_CONFIGFS`, `USB_CONFIGFS_RNDIS`, `USB_CONFIGFS_F_FS` | `USB_CONFIGFS_NCM` | USB networking via RNDIS |
+| `BLK_DEV_INITRD`, `EXT4_FS`, `FB`, `ION` | `DEVTMPFS`, `VT` | `/dev` via mdev/mdevd on tmpfs; no VT console |
+| `CGROUPS`, `NAMESPACES`, `PID_NS`, `SECCOMP` | `FHANDLE`, `USER_NS`, `AUTOFS4_FS` | **systemd not usable** → OpenRC/busybox init (Alpine / postmarketOS openrc) |
+| `ANDROID_BINDER_IPC`, `SUSPEND`, `PM_WAKELOCKS` | | libhybris / Android container possible; suspend via `/sys/power/state` |
+
+Changing these would require rebuilding the kernel, i.e. the GPL source.
+
+## Mainline status (December 2026)
+
+- Community MT6765 forks: adomerle (archived) → evilMyQueen, TheKnightSky,
+  EvilSoCute, fenolftalein-mamir; `haretic/android-kernel-mt6765-rabbitr1`
+  (Linux 7.1, rabbit R1, untested on device); `gitlab.com/Helio-P22/linux-mainline` (not assessed).
+- postmarketOS MT6765 table: display via SimpleFB only, no GPU, I²C partly
+  broken, regulators partial, fuel gauge missing, suspend/CCI/SVS/CPU idle missing,
+  connsys (WiFi/BT) missing.
+- Fragmented, nothing upstream.
+
+## GPL
+
+The e-ink driver is linked into the kernel image, so it is part of the GPL-2.0
+work and source can be requested from Bigme. Not covered: waveform data,
+`eink_key`, vendor userspace / Android framework. Enforcement is up to kernel
+copyright holders. Request it, but do not depend on it. (Not legal advice.)
+
+## Side effect for the Android battery project
+
+The e-ink panel is fed through MediaTek's DSI/CMDQ display path and frames are
+computed on the CPU. `cmdq_wake_lock` may therefore be required for refreshes,
+and CPU frequency spikes may come from the eink worker threads rather than the
+governor. Verify before suppressing these in the Magisk module. (Hypothesis.)

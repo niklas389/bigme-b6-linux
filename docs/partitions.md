@@ -1,0 +1,35 @@
+# Partition dump
+
+Full eMMC dump taken 2026-03-06 (local only, never committed).
+**Sensitive** = device-unique identifiers, calibration or keys: never upload or commit.
+
+| Partition | Size | Content / finding | Sensitive |
+|---|---|---|---|
+| `gpt`, `gpt_backup` | 16.5 KiB | Partition tables | no |
+| `boot_a/b` | 32 MiB | Boot image header v2, kernel 4.19.191, recovery-style ramdisk, DTB. See below | no |
+| `init_boot_a/b` | 8 MiB | **All zeros (unused)** | no |
+| `vendor_boot_a/b` | 64 MiB | **All zeros (unused)** — header v2 does not use it | no |
+| `dtbo_a/b` | 8 MiB | dt_table with 1 overlay (board config) → `analysis/dtbo_a.dts` | no |
+| `lk_a/b` | 1 MiB | Little Kernel bootloader. Contains its own e-ink driver (boot logo), TPS65185/SYV766A init, waveform decryption, unlock warning text | no |
+| `logo` | 11 MiB | Boot logo images | no |
+| `waveform` | 8 MiB | MTK header + `520_VSH146_HR7801_ED060KC6C1_VD1405-FOG_TC.awf` (2025-12-06), temp breakpoints 0–50 °C. Decrypted at runtime | proprietary |
+| `vcom` | 8 MiB | MTK header + ASCII `-2840` (VCOM mV); trailing `cert1` header | panel calibration |
+| `super` | 12 GiB | Dynamic partitions (system, vendor, product, …). Use `tools/collect_vendor.sh` | no (but large) |
+| `vbmeta*` | | AVB metadata | no |
+| `md1img_a/b`, `md_udc` | 100 MiB | Modem firmware (no SIM on this device) | no |
+| `scp`, `sspm`, `spmfw`, `gz`, `tee` | | Co-processor / power / TrustZone firmware. Needed unchanged for any port | no |
+| `seccfg` | 8 MiB | Bootloader lock state | **yes** |
+| `nvram`, `nvdata`, `nvcfg` | | Calibration, MAC addresses | **yes** |
+| `proinfo`, `otp`, `frp`, `protect1/2`, `sec1`, `expdb`, `metadata`, `para`, `boot_para`, `flashinfo` | | Device identity, keys, logs, misc | **yes** (treat all as private) |
+| `hwparam.json` | | `hwcode 0x766` + MEID / SoC ID / CID | **yes** (IDs) |
+
+## boot_a details
+
+- `bootopt=64S3,32N2,64N2 buildvariant=user`
+- `Linux version 4.19.191 … clang 11.0.1 … #6 SMP PREEMPT Wed Dec 10 17:49:38 CST 2025`
+- IKCONFIG embedded → `analysis/kernel-4.19.191.config` (5588 lines)
+- `CONFIG_MODULES=y`, module signing **off**, only 11 `=m` options
+- Ramdisk: recovery/first-stage (`first_stage_ramdisk/fstab.mt6765`), no `.ko`
+- DTB: dt_table with one entry, `model = "MT6765"` → `analysis/boot_a-dtb.dts`
+
+Reproduce: `tools/bootimg_extract.py boot_a.bin -o work/boot`.
