@@ -26,7 +26,8 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 0. **New full backup:** done 2026-12-06 (`dumps/2026-12-06/full/`, verified against GPT) — Niklas copies it to the NAS.
    `seccfg` now reads as *locked* (was unlocked in March) → clarify before step 1 (`docs/partitions.md`). Only then a test write of `boot_b` with its *own fresh* read to confirm the restore path.
    Disable automatic system updates on the device (an OTA rewrites the inactive slot).
-1. **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,
+1. ~~Read-only device check~~ done 2026-12-06 (`docs/bootloader.md`, slot A, locked, green, veritymode eio).
+   Was: **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,
    slots, unlock state) → record results in `docs/bootloader.md`.
 2. **Boot-loop log:** after a failed loop, boot via Vol-Down → `adb reboot bootloader`
    → `fastboot oem dump_pllk_log > work/pllk.log`. Analyse, update `docs/bootloader.md`.
@@ -43,7 +44,8 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 ## Open questions for Niklas
 
 - UART test pads: has the device been opened / willing to look? (raises mainline odds)
-- Was the bootloader relocked after March? Current `seccfg` says locked.
+- Bootloader was relocked by Niklas after unrooting (answered); loop persists while locked.
+- Android was factory-reset 2026-12-06 (SystemUI crash loop); `veritymode=eio` — cause of the verity error unknown.
 - Were the OTAs installed after the March dump and before unlocking, or after? (Relates the loop to a build.)
 - Is restoring via mtkclient (BROM) confirmed working? Needed before any flash.
   (Dumps were taken with mtkclient; SBC/SLA/DAA off — answered 2026-12-06.)

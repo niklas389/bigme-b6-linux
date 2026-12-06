@@ -10,8 +10,26 @@ Source: `lk_a.bin` strings and image headers, `boot_a.bin` tail.
 | Product string `k65v1_64_bsp` (MediaTek reference board name) | certain |
 | AVB states implemented: green, yellow, orange, red. Yellow = locked with a **user-provided key** ("Your device has loaded a different operating system", "Cannot get custom public key") | strong evidence |
 | Fastboot commands: `getvar`, `download:`, `flash:`, `erase:`, `continue`, `reboot-*`, `flashing lock/unlock/get_unlock_ability`, `oem key`, `oem lks`, `oem p2u`, **`oem dump_pllk_log`**, `oem off-mode-charge`, `oem get_socid`, `oem scp_status`, `oem printk-ratelimit` | certain (strings) |
-| `fastboot boot` (RAM boot) | likely: "boot" string present in table region; **to be tested** |
+| `fastboot boot` (RAM boot) | likely: "boot" string present in table region; **to be tested** (needs unlock) |
 | `boot_a` has an AVB hash footer (`AVBf` at the end, vbmeta after image data). Repacked images have none → only bootable while unlocked (orange state) | certain |
+
+## Device check 2026-12-06 (Android + fastboot, read-only)
+
+Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastboot oem dump_pllk_log`
+(logs in `work/device/`, local only). Android had been factory-reset by Niklas just before (SystemUI crash loop).
+
+| Finding | Confidence |
+|---|---|
+| Build `Bigme_V1.020260513` (2026-05-13), kernel `#9 … May 13 2026`; model string `HiBreak`, product `k65v1_64_bsp` | certain |
+| Active slot **A**, `slot-successful:a yes`, `slot-successful:b no`, `slot-retry-count a/b = 1/0`, neither unbootable | certain |
+| Locked: `unlocked: no`, `secure: yes`, `verifiedbootstate green`, `vbmeta.device_state locked` | certain |
+| `ro.boot.veritymode = eio` → dm-verity had detected corruption earlier and the device now runs in EIO mode; fits the SystemUI crashes. Cause unknown | strong evidence (meaning) |
+| `ro.boot.bootreason = PowerKey` for the Vol-Down boot | certain |
+| `adb reboot bootloader` reaches LK fastboot as USB `0e8d:201c` | certain |
+| `version-bootloader: k65v1_64_bsp-6a8a9742fa7-20260509192048` (LK built 2026-05-09) | certain |
+| GPT names the eMMC boot areas `preloader_a` / `preloader_b` (256 KiB each as seen by LK) | certain |
+| `fastboot oem dump_pllk_log` works but truncates every output chunk (characters lost mid-line) and returns the **current** boot's log, not the failed one → not useful for the loop | certain |
+| `max-download-size 0x8000000` (128 MiB) | certain |
 
 ## Boot loop after unlocking
 
