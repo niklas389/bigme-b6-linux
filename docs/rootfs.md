@@ -26,10 +26,27 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget ACM + RNDIS), **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
+
+## Network: IP over the second USB serial port (2026-12-06)
+
+RNDIS drops every host packet (`docs/first-boot.md`), the kernel has no ECM/NCM/PPP_ASYNC, but TUN.
+The gadget is 2 × ACM: `ttyGS0` = shell (host `/dev/serial/by-id/usb-Bigme_bigme-b6-linux-if00`),
+`ttyGS1` = tunnel (`…-if02`). `b6net` (device, OpenRC service, `provide net`) and `sudo tools/b6net.py`
+(host) carry IP packets in SLIP frames: device `usbnet0` 172.16.42.1 ↔ host `b6net0` 172.16.42.2.
+The host script adds NAT (firewalld runtime changes, else nftables), relays DNS from 172.16.42.2:53 to
+the host's first IPv4 nameserver and undoes everything on Ctrl-C.
+
+Verified 2026-12-06 (certain): ping both ways ~1.5 ms, internet ping ~8 ms, DNS, HTTPS download of the
+4 MB minirootfs in ~0.5 s (checksum ok), `apk update` + `apk add dropbear dropbear-openrc` on the device.
+dropbear listens on 172.16.42.1:22 only (`/etc/conf.d/dropbear`); password login (debug), root password
+set on the device with `passwd`.
+
+Clock: no time sync yet; the clock starts at the kernel build date (May 2026), which breaks TLS
+certificate checks → set it before `apk` (`date -s @<epoch>`, e.g. from the host via `tools/b6sh.py`).
 
 ## Build (`rootfs/build.sh`)
 
@@ -50,5 +67,5 @@ reads it from the current root) → the image must not be shared.
 
 ## Open
 
-- USB networking (RNDIS) after the switch; then `apk` on the device and dropbear.
+- Time sync (NTP through the tunnel, or set from the host by b6net.py).
 - No fsck of the root before mounting (no e2fsck in the initramfs).
