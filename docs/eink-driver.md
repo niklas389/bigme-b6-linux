@@ -211,7 +211,24 @@ above is authoritative.
 `/vendor/system/eink_key` ("eink verify key fail" on our Linux). Without the key in our rootfs, Regal/GLR16 may be
 unavailable or fall back. Key handling: `docs/safety.md` (never commit).
 
-### Where the other settings go (`DisplayPolicyController.applyDisplayPolicy`)
+#### Modes compared on the panel from our Linux (2026-12-06)
+
+`eink-test -m <mode> -d <dither> -p rbars`, then `-p bars` (every pixel changes), eink_key present.
+Logs: `work/device/2026-12-06_linux1/eink_mode_*.txt`, `eink_regal_key.txt`. Observations by Niklas.
+
+| Bigme mode | Sent | Kernel `map=` (certain) | Observed |
+|---|---|---|---|
+| Regal | 0xb4, dither 0 | 0x40 GLR16 | 16 grey bands correct |
+| HD 256 | 0xb1, dither 4 | 0x21 (so `disable_glx16` = 0) | ≤ 1 s; bands update individually, each flashes white then settles; 16 levels |
+| Fast | 0xb2, dither 3 | 0x02 DU | much faster, whole screen at once, no white flash; darkest two and lightest two bands look identical (DU = black/white + dither) |
+| Extreme | 0xb3, dither 3 | 0x10 A2 (so no 4-bit mode) | looks like Fast for a single still image; difference expected in latency and ghosting during scrolling/video (Niklas, from Android use) |
+| Hyper | 0xb7, dither 3 | 0xb7 → `[Eink]This mode(0xb7) is unsupport`, update rejected (`ret = -1`) | no change; Hyper is not supported by this kernel/panel (whether Android hides or rejects it: not checked) |
+
+With Fast/Extreme the log shows `auto_clean(0, 1, 0)`; no kernel-initiated clean was seen within 6 s, so the
+delayed GC16 clean seen on Android comes from hwcomposer ("handle delay clean"), not from the driver
+(strong evidence). Per-update frame statistics (`total=`) only appear at higher `print_level` (currently 0).
+
+## Where the other settings go (`DisplayPolicyController.applyDisplayPolicy`)
 
 | Setting | Goes to | Notes |
 |---|---|---|

@@ -6,13 +6,14 @@
  * waveform, sets VCOM and drives the panel itself; this program never touches the
  * PMIC or panel timing.
  *
- * Usage: eink-test [-m mode] [-p white|black|gray|halves|bars|frame] [-a x0,y0,x1,y1]
- *                  [-s WxH] [-b 1|3] [-f format] [-c] [-n]
+ * Usage: eink-test [-m mode] [-p white|black|gray|halves|bars|rbars|frame] [-a x0,y0,x1,y1]
+ *                  [-s WxH] [-b 1|3] [-f format] [-d dither] [-c] [-n]
  *   -m  waveform mode (default 0x04, GC16 by analogy with Allwinner)
  *   -a  update area, inclusive (default: whole layer)
  *   -s  layer size (default 1448x1072)
  *   -b  bytes per pixel: 1 = Y8 (default; what the driver reads for format 1), 3 = RGB888
  *   -f  format field (default 1)
+ *   -d  dither field (default 0; Bigme uses 3 for Fast/Extreme, 4 for HD)
  *   -c  write "1" to eink_debug/clean_a2 first, as libminiui does
  *   -n  dry run: allocate and fill, but do not send the update
  * Build: aarch64-linux-gnu-gcc -static -Os -o eink-test eink-test.c
@@ -74,6 +75,7 @@ static void fill(uint8_t *p, unsigned w, unsigned h, unsigned bpp, const char *p
 			else if (!strcmp(pat, "gray")) v = 0x80;
 			else if (!strcmp(pat, "halves")) v = x < w / 2 ? 0 : 0xff;       /* left black */
 			else if (!strcmp(pat, "bars")) v = (uint8_t)((x * 16 / w) * 17);  /* 16 gray steps */
+			else if (!strcmp(pat, "rbars")) v = (uint8_t)(255 - (x * 16 / w) * 17); /* reversed */
 			else if (!strcmp(pat, "frame"))                                   /* border + top-left mark */
 				v = (x < 20 || y < 20 || x >= w - 20 || y >= h - 20 ||
 				     (x < 200 && y < 100)) ? 0 : 0xff;
@@ -86,11 +88,11 @@ static void fill(uint8_t *p, unsigned w, unsigned h, unsigned bpp, const char *p
 
 int main(int argc, char **argv)
 {
-	unsigned mode = 0x04, w = 1448, h = 1072, bpp = 1, format = 1, a[4] = {0, 0, 0, 0};
+	unsigned mode = 0x04, w = 1448, h = 1072, bpp = 1, format = 1, dither = 0, a[4] = {0, 0, 0, 0};
 	int have_area = 0, clean_a2 = 0, dry = 0, c;
 	const char *pat = "white";
 
-	while ((c = getopt(argc, argv, "m:p:a:s:b:f:cn")) != -1) {
+	while ((c = getopt(argc, argv, "m:p:a:s:b:f:d:cn")) != -1) {
 		switch (c) {
 		case 'm': mode = strtoul(optarg, NULL, 0); break;
 		case 'p': pat = optarg; break;
@@ -98,6 +100,7 @@ int main(int argc, char **argv)
 		case 's': if (sscanf(optarg, "%ux%u", &w, &h) != 2) return 2; break;
 		case 'b': bpp = strtoul(optarg, NULL, 0); if (bpp != 1 && bpp != 3) return 2; break;
 		case 'f': format = strtoul(optarg, NULL, 0); break;
+		case 'd': dither = strtoul(optarg, NULL, 0); break;
 		case 'c': clean_a2 = 1; break;
 		case 'n': dry = 1; break;
 		default: fprintf(stderr, "see source header for usage\n"); return 2;
@@ -131,10 +134,10 @@ int main(int argc, char **argv)
 	}
 
 	struct eink_update_config cfg = {
-		.mode = mode & ~0x400u, .x0 = a[0], .y0 = a[1], .x1 = a[2], .y1 = a[3],
+		.mode = mode & ~0x400u, .x0 = a[0], .y0 = a[1], .x1 = a[2], .y1 = a[3], .dither = dither,
 		.fd = sh.fd, .format = format, .layer_w = w, .layer_h = h, .one = 1,
 	};
-	printf("update: mode=0x%x area=(%u,%u)~(%u,%u)%s\n", cfg.mode, a[0], a[1], a[2], a[3],
+	printf("update: mode=0x%x dither=%u area=(%u,%u)~(%u,%u)%s\n", cfg.mode, dither, a[0], a[1], a[2], a[3],
 	       dry ? " [dry run]" : "");
 	if (!dry) {
 		r = ioctl(disp, DISP_IOCTL_EINK_UPDATE, &cfg);
