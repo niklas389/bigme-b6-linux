@@ -52,3 +52,22 @@ The e-ink panel is fed through MediaTek's DSI/CMDQ display path and frames are
 computed on the CPU. `cmdq_wake_lock` may therefore be required for refreshes,
 and CPU frequency spikes may come from the eink worker threads rather than the
 governor. Verify before suppressing these in the Magisk module. (Hypothesis.)
+
+## Newer kernel vs. stock 4.19 (assessment 2026-12-06)
+
+Porting the binary driver is impossible (built-in, tied to 4.19 internals and to
+MediaTek's fbdev "videox" stack, which has no mainline equivalent). A newer
+kernel means **re-implementing** the Bigme parts:
+
+| Part | Work on mainline | Effort |
+|---|---|---|
+| LM3630A frontlight, ICN6211 bridge, FT5x46 touch | existing drivers + DT | small |
+| TPS65185 / SYV776A EPD PMIC | small new regulator driver | small |
+| Pen digitizer (`xrz_ws8100`, SPI) | protocol reverse engineering | medium |
+| Waveform `.awf` + "decryption" | reverse from kernel/LK disassembly | medium |
+| Software TCON (CPU waveform engine → DSI frames at 85 Hz, region tracking, temperature) as DRM driver | no upstream precedent for a CPU-driven EPD TCON | large (months) |
+| MT6765 SoC gaps: DSI on mainline, suspend, regulators, fuel gauge, connsys WiFi | shared with all MT6765 mainline work | large |
+
+Middle option: GPL source of the 4.19 tree would allow rebuilding the *same* kernel
+with `DEVTMPFS`/`FHANDLE`/`VT`, which removes the userland limits without any port.
+Note: 4.19 LTS reached end of life in December 2024 — no upstream security fixes.

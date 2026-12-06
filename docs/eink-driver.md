@@ -41,11 +41,32 @@ the DT and the LK binary. No disassembly done yet.
 - Allwinner B288/B300/A133 e-ink BSP sources circulate publicly and could serve
   as a readable reference for the algorithm and ioctl interface (not yet checked).
 
+## Userspace interface (from `b6_vendor_eink.tgz`, 2026-12-06)
+
+- The e-ink code is woven into MediaTek's legacy fbdev display driver
+  ("videox"): kernel strings reference `drivers/misc/mediatek/video/mt6765/videox/mtk_disp_mgr.c`,
+  `set_eink_update_processing`, `compat_get_disp_eink_update_config`, `eink_update_num`. **certain**
+- Android path: `hwcomposer.mt6765.so` opens `/dev/mtk_disp_mgr` and uses MTK's
+  `DISP_IOCTL_*` session ioctls (CREATE_SESSION, FRAME_CONFIG, TRIGGER_SESSION, …)
+  plus the Bigme addition **`DISP_IOCTL_RELOAD_WAVEFORM`**; e-ink update parameters
+  travel inside the frame config (`eink_update_config`). **strong evidence**
+- Simple path: `libminiui.so` (recovery/factory UI) draws to `/dev/graphics/fb0`
+  ("refresh background test in fbdev", "commit buffer to eink failed"). This is the
+  most promising entry point for a minimal Linux framebuffer test. **strong evidence**
+- `libminiui.so` also has a DRM backend with `DRM_IOCTL_EINK_UPDATE`, but the kernel
+  has `CONFIG_MTK_FB=y` and no MediaTek DRM driver, so that path is likely dormant
+  shared code from another Bigme platform. **guess**
+- Debug knobs: `/sys/kernel/debug/eink_debug/` (`anti_flicker`, `clean_a2`), SELinux type `xrz_debugfs`.
+- Key file: SELinux context lists `/system/eink_key` (`xrz_system_file`); kernel string says
+  `/vendor/system/eink_key` → `/system` here is relative to vendor. **strong evidence**
+- `libaal_mtk.so` has `enterPartialUpdateInkMode` / `PartialUpdateInkEn` (MTK AAL adapted for ink).
+
+Next step: disassemble `libminiui.so` fb0 path and `hwcomposer` frame-config
+building to recover the `eink_update_config` struct and ioctl numbers.
+
 ## Open questions
 
-1. Userspace interface: device node, ioctl numbers, update-mode/region structs.
-   Answer will be in vendor libs (hwcomposer / gralloc / a Bigme service) —
-   extract via `tools/collect_vendor.sh`.
+1. Exact `eink_update_config` layout and ioctl numbers (node and path known, see above).
 2. Does the driver refresh on its own from the framebuffer, or only on explicit
    update ioctls?
 3. What `eink_key` contains and how strictly it is enforced.
