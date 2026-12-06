@@ -33,6 +33,12 @@ Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastbo
 | A/B slot metadata = AOSP `bootloader_control` (`BCAB`) in **`para` at 0x800**: suffix `_a`, slot A `0x9f` (prio 15, tries 1, successful), slot B `0x0e` (prio 14, tries 0, not successful) — matches `fastboot getvar`. Fallback to slot A without fastboot: `mtk w para dumps/2026-12-06/full/para.bin` | certain (layout); fallback untested |
 | `fastboot flashing get_unlock_ability` = 16777216 (allowed); **`fastboot flashing unlock` done 2026-12-06** after on-device key confirmation → `unlocked: yes` | certain |
 
+## Buttons (confirmed by Niklas 2026-12-06)
+
+- "Vol-Down" in these docs = the **right-most key of the soft-button bar below the screen**. Holding it during
+  power-on avoids the loop and boots Android.
+- Recovery from a stuck state (e.g. mtkclient DA still running): hold Power until the device resets, then hold that key.
+
 ## Boot loop after unlocking
 
 Symptom: device loops unless Vol-Down is held (earlier also: hangs on cold boot unless USB is connected).
