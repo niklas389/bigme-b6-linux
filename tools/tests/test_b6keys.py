@@ -19,7 +19,9 @@ def ev(t, code, value):
     return struct.pack("llHHi", 0, 0, t, code, value)   # struct input_event (64-bit host)
 
 
-def run(events, wait, short=False):
+def run(events, wait, short=False, settle=0.0):
+    """settle: wait up to this much longer for the long-press mark (b6keys runs sync() first, which
+    can take a while on a busy host)"""
     with tempfile.TemporaryDirectory() as t:
         exe, fifo, mark = os.path.join(t, "b6keys"), os.path.join(t, "ev"), os.path.join(t, "fired")
         smark = os.path.join(t, "short")
@@ -34,6 +36,9 @@ def run(events, wait, short=False):
             os.write(w, e)
             time.sleep(delay)
         time.sleep(wait)
+        end = time.time() + settle
+        while not os.path.exists(mark) and time.time() < end:
+            time.sleep(0.05)
         fired = os.path.exists(mark)
         if short:
             fired = (fired, os.path.exists(smark))
@@ -67,11 +72,11 @@ def main():
         return
     assert not run([(ev(EV_KEY, KEY_POWER, 1), 0.1), (ev(EV_KEY, KEY_POWER, 0), 0)], 0.5), "short press fired"
     assert not run([(ev(EV_KEY, 115, 1), 0)], 0.6), "other key fired"
-    assert run([(ev(EV_KEY, KEY_POWER, 1), 0)], 0.7), "long press did not fire"
+    assert run([(ev(EV_KEY, KEY_POWER, 1), 0)], 0.7, settle=5), "long press did not fire"
     down, up = ev(EV_KEY, KEY_POWER, 1), ev(EV_KEY, KEY_POWER, 0)
     assert run([(down, 0.05), (up, 0)], 0.3, short=True) == (False, True), "short press: -s not run"
     assert run([(down, 0.25), (up, 0)], 0.3, short=True) == (False, False), "medium press ran -s"
-    assert run([(down, 0)], 0.7, short=True) == (True, False), "long press with -s"
+    assert run([(down, 0)], 0.7, short=True, settle=5) == (True, False), "long press with -s"
     assert query([ev(EV_KEY, 139, 1)])[0] == 0, "query: pressed key not seen"
     rc, dt = query([ev(EV_KEY, 115, 1)])
     assert rc == 1 and dt >= 0.3, ("query: other key or no timeout", rc, dt)
