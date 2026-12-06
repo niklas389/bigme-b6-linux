@@ -107,13 +107,12 @@ def main():
         assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
 
-    # 2. USB power connected: the charger alarm ends the sleep (USB_STAY_AWAKE=yes)
+    # 2. USB power connected and USB_STAY_AWAKE=yes: no suspend at all
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t, usb=True)
-        th = f.wakes([RTC])
         assert f.suspend().returncode == 0
-        th.join(5)
-        assert f.mems == ["mem"] and "awake after 1" in f.text(f.log)
+        assert f.mems == [] and "staying awake after 0" in f.text(f.log), f.text(f.log)
+        assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
         assert f.suspend("usb-online").returncode == 0
     with tempfile.TemporaryDirectory() as t:
         assert Fake(t).suspend("usb-online").returncode == 1
@@ -141,14 +140,29 @@ def main():
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.cancel"))
         th.join(0.1)
 
-    # 4. every attempt aborted (wakeup_count not writable): give up after 5, display restored
+    # 4. every attempt aborted (wakeup_count not writable): give up after ABORT_TIMEOUT, display
+    #    restored; active wakeup sources logged; USB plugged in during the aborts ends the loop
     if os.geteuid() != 0:
         with tempfile.TemporaryDirectory() as t:
             f = Fake(t)
             os.chmod(os.path.join(f.sys, "power/wakeup_count"), 0o444)
-            r = f.suspend()
-            assert r.returncode == 1 and "giving up after 5" in f.text(f.log), (r, f.text(f.log))
+            os.makedirs(os.path.join(f.sys, "kernel/debug"))
+            f.w("kernel/debug/wakeup_sources", "name\tactive_count\tevent_count\twakeup_count\texpire_count\t"
+                "active_since\ttotal_time\nchg_lock\t1\t1\t0\t0\t1500\t9\nidle\t1\t1\t0\t0\t0\t9\n")
+            open(f.conf, "a").write("ABORT_TIMEOUT=2\n")
+            r = subprocess.run(SH + [SUSPEND], env=f.env(B6_UPTIME="/proc/uptime"), capture_output=True,
+                               text=True, timeout=30)
+            log = f.text(f.log)
+            assert r.returncode == 1 and "giving up after" in log, (r, log)
+            assert "active: chg_lock \n" in log and "idle" not in log, log
             assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t)
+            os.chmod(os.path.join(f.sys, "power/wakeup_count"), 0o444)
+            threading.Timer(1.5, f.w, ("class/power_supply/chg/online", "1\n")).start()
+            r = subprocess.run(SH + [SUSPEND], env=f.env(B6_UPTIME="/proc/uptime"), capture_output=True,
+                               text=True, timeout=30)
+            assert r.returncode == 0 and "staying awake after 0" in f.text(f.log), f.text(f.log)
 
     # 5. pre / post alone (elogind hook form)
     with tempfile.TemporaryDirectory() as t:

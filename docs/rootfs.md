@@ -88,7 +88,7 @@ reads it from the current root) → the image must not be shared.
   - `b6-suspend` (mechanism): `pre` (frontlight saved and off, `fb0/blank` 4), `post` (display on,
     frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
     wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
-    USB power is connected and `USB_STAY_AWAKE=yes`; 5 aborted attempts in a row → stay awake.
+    USB power is connected and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.
     `pre`/`post` match elogind's system-sleep hook arguments.
   - `b6-power-key` (policy, temporary): run by `b6keys -s` on a short press (< 1 s). Cancels a sleep in
     progress; ignores the press that woke the device (3 s after resume); USB power + `USB_STAY_AWAKE=yes` →

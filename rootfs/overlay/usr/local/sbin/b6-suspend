@@ -7,8 +7,9 @@
 #               cmdq_wake_lock, which otherwise blocks suspend
 #   post        display path on, frontlight restored
 #   now         (default) pre; suspend; after a wake whose reason matches none of WAKE_ON (charger
-#               alarm, RTC) suspend again, unless USB power is connected and USB_STAY_AWAKE=yes;
-#               post. Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
+#               alarm, RTC) suspend again; stop when USB power is connected and USB_STAY_AWAKE=yes
+#               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
+#               Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
 #   usb-online  exit 0 if USB power is connected
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_LOG, B6_UPTIME.
@@ -19,7 +20,7 @@ LIGHT=${B6_LIGHT:-/usr/local/bin/b6light}
 UPTIME=${B6_UPTIME:-/proc/uptime}
 WAKE_ON="mtk-pmic-keys"
 USB_STAY_AWAKE=yes
-MAX_ABORTS=5
+ABORT_TIMEOUT=60
 [ -r "$CONF" ] && . "$CONF"
 
 log() {
@@ -31,6 +32,11 @@ usb_online() {
 		[ "$(cat "$p/type" 2>/dev/null)" = USB ] && [ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 0
 	done
 	return 1
+}
+
+# Names of the wakeup sources active now (what blocks the suspend)
+active_sources() {
+	awk 'NR > 1 && $6 > 0 { printf "%s ", $1 }' "$SYS/kernel/debug/wakeup_sources" 2>/dev/null
 }
 
 reason() {
@@ -72,25 +78,31 @@ post() {
 # wakeup event (key press) arrived after the count was read, so no press is lost. Reading the count
 # blocks while wakeup events are in progress, which with USB connected can last indefinitely
 # (seen 2026-12-06): hence the timeout, and the USB check on every round after a wake (plugging USB
-# in wakes with type_c_port0-IRQ before the charger reports online).
+# in wakes with type_c_port0-IRQ before the charger reports online). After unplugging USB the
+# charger drivers keep wakeup events active for 10-20+ s (seen 2026-12-06): retry for ABORT_TIMEOUT s.
 sleep_loop() {
 	aborts=0
 	n=0
+	start=$(cut -d. -f1 "$UPTIME")
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
-		if [ $n -gt 0 ] && [ "$USB_STAY_AWAKE" = yes ] && usb_online; then
+		if [ "$USB_STAY_AWAKE" = yes ] && usb_online; then
 			log "USB power connected: staying awake after $n suspend(s)"
 			return 0
 		fi
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
 		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
 			aborts=$((aborts + 1))
-			log "suspend aborted by a wakeup event ($aborts)"
-			[ $aborts -ge $MAX_ABORTS ] && { log "giving up after $aborts aborts"; return 1; }
+			log "suspend aborted by a wakeup event ($aborts), active: $(active_sources)"
+			if [ $(($(cut -d. -f1 "$UPTIME") - start)) -ge "$ABORT_TIMEOUT" ]; then
+				log "giving up after $aborts aborts in ${ABORT_TIMEOUT} s"
+				return 1
+			fi
 			sleep 1
 			continue
 		fi
 		aborts=0
 		n=$((n + 1))
+		start=$(cut -d. -f1 "$UPTIME")
 		if wanted; then
 			log "awake after $n suspend(s), slept $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
 			return 0
