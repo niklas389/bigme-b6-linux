@@ -1,6 +1,7 @@
 #!/sbin/openrc-run
-# USB gadget: ACM serial shell (ttyGS0, shell started from /etc/inittab) + RNDIS network function
-description="USB gadget (ACM serial + RNDIS)"
+# USB gadget: two ACM serial ports. ttyGS0 = root shell (/etc/inittab), ttyGS1 = IP tunnel (b6net).
+# RNDIS is not used: the kernel's RNDIS function drops every host packet (docs/first-boot.md).
+description="USB gadget (2 x ACM serial)"
 
 depend() {
 	need sysfs
@@ -20,12 +21,12 @@ start() {
 		mkdir -p "$G" && cd "$G" || exit 1
 		echo 0x1d6b > idVendor          # Linux Foundation
 		echo 0x0104 > idProduct         # Multifunction Composite Gadget
-		mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.usb0 functions/rndis.usb0
+		mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.usb0 functions/acm.usb1
 		echo "bigme-b6-linux" > strings/0x409/product
 		echo "Bigme" > strings/0x409/manufacturer
-		echo "acm+rndis" > configs/c.1/strings/0x409/configuration
+		echo "acm+acm" > configs/c.1/strings/0x409/configuration
 		[ -e configs/c.1/acm.usb0 ] || ln -s functions/acm.usb0 configs/c.1/
-		[ -e configs/c.1/rndis.usb0 ] || ln -s functions/rndis.usb0 configs/c.1/
+		[ -e configs/c.1/acm.usb1 ] || ln -s functions/acm.usb1 configs/c.1/
 	} >> "$log" 2>&1 || { eend 1 "gadget setup failed (see $log)"; return 1; }
 	# Bind; check the result (a failed write in a pipeline went unnoticed on the first boot)
 	i=0

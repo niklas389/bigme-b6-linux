@@ -27,7 +27,7 @@ rm -f "$R/dev/null" "$R/usr/bin/qemu-aarch64-static"
 
 printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/repositories"
 cp -a "$STAGE/." "$R/"
-chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/usr/share/einkd"
+chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/etc/conf.d" "$R/usr/share/einkd"
 [ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"
 mkdir -p "$R/root" && chmod 700 "$R/root"
 
@@ -47,7 +47,7 @@ add() {
 }
 add sysinit devfs dmesg sysfs mdevd mdevd-init
 add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
-add default b6-usb einkd einkterm einkkbd b6slot
+add default b6-usb b6net dropbear einkd einkterm einkkbd b6slot
 add shutdown killprocs mount-ro savecache
 
 # ext4 without orphan_file (kernel >= 5.15); the stock kernel is 4.19

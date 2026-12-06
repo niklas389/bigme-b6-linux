@@ -64,6 +64,7 @@ Then the doc for the step you work on.
 - `tools/logstore_extract.py expdb.bin outdir` — split the pl/LK log store in `expdb` into per-boot logs.
 - `tools/gpt_split.py` — shrink a GPT partition and add one behind it (used for the `userdata`/`linux` split).
 - `rootfs/build.sh` — Alpine root filesystem image for p50 `linux` (`docs/rootfs.md`).
+- `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 

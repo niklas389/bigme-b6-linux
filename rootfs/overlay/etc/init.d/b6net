@@ -1,0 +1,31 @@
+#!/sbin/openrc-run
+# IP over the second USB serial port (SLIP <-> TUN, /usr/local/bin/b6net). Host side:
+# `sudo tools/b6net.py` in the repo (NAT + DNS). Device 172.16.42.1, host 172.16.42.2.
+description="USB serial IP tunnel to the host"
+command=/usr/local/bin/b6net
+command_args="-s /dev/ttyGS1 -i usbnet0"
+command_background=yes
+pidfile=/run/b6net.pid
+output_log=/var/log/b6net.log
+error_log=/var/log/b6net.log
+
+depend() {
+	need b6-usb
+	provide net
+}
+
+start_pre() {
+	i=0
+	while [ ! -c /dev/ttyGS1 ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+	[ -c /dev/ttyGS1 ]
+}
+
+start_post() {
+	i=0
+	while [ ! -d /sys/class/net/usbnet0 ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	ip addr add 172.16.42.1 peer 172.16.42.2 dev usbnet0 2>/dev/null
+	ip link set usbnet0 up mtu 1500 &&
+	ip route add default via 172.16.42.2 dev usbnet0 metric 500 2>/dev/null
+	echo "nameserver 172.16.42.2" > /etc/resolv.conf
+	return 0
+}

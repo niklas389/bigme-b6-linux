@@ -15,7 +15,7 @@ import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
-OURS = {"b6-usb", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
+OURS = {"b6-usb", "b6net", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
 
 
