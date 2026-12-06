@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build einkd and einkctl as static aarch64 binaries into work/einkd/.
+# Cross-build einkd, einkctl and einkterm as static aarch64 binaries into work/einkd/.
 # Push to the device: tools/b6sh.py /dev/ttyACMx --push work/einkd/einkd /tmp/einkd
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -7,8 +7,8 @@ OUT=${OUT:-$HERE/../work/einkd}
 CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 mkdir -p "$OUT"
-for p in einkd einkctl; do
+for p in einkd einkctl einkterm; do
   "$CC" -static -O2 -Wall -Wextra -Werror -o "$OUT/$p" "$HERE/$p.c"
   "$STRIP" "$OUT/$p"
 done
-ls -l "$OUT"/einkd "$OUT"/einkctl
+ls -l "$OUT"/einkd "$OUT"/einkctl "$OUT"/einkterm

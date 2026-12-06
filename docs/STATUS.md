@@ -45,6 +45,7 @@ File transfer: `tools/b6sh.py --push` (raw, ~0.5 s for 660 KB).
 Display service `einkd` (2026-12-06): shared canvas + socket, Bigme presets as profiles, automatic GC16 clean;
 verified on the panel. All Bigme modes mapped and compared (`docs/eink-driver.md`); Regal works with the device's
 own `eink_key` copied to `/vendor/system/` in RAM. Hyper (0xb7) is rejected by this kernel.
+Text terminal `einkterm` on einkd: shell output readable on the panel (67×45 at 16×32 px); input via FIFO so far.
 
 ## Next steps, in order
 

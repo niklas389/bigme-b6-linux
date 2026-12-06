@@ -4,12 +4,14 @@
 1. Host build of einkd.c with -DEINKD_SELFTEST: rotation, coalescing, mode switch, REGAL fallback,
    delayed clean, profiles, double-buffer invariant.
 2. Host build of einkd (fake hardware, -F) and einkctl: real socket + canvas round trip.
-3. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
+3. einkterm: parser/font/render self-test, and a host run on einkd -F with a generated PSF2 font.
+4. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
 """
 import os
 import re
 import select
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -92,10 +94,47 @@ def main():
             err = p.communicate(timeout=5)[1]
         assert "profile comic" in err and "stopped" in err, err
 
+        ts = os.path.join(t, "einkterm-st")
+        cc(ts, "einkterm.c", "-DEINKTERM_SELFTEST")
+        assert "self-test OK" in subprocess.run([ts], check=True, capture_output=True, text=True).stdout
+        term = os.path.join(t, "einkterm")
+        cc(term, "einkterm.c")
+        # 8x16 PSF2, 128 glyphs, no Unicode table: printable non-space glyphs are solid blocks
+        font = os.path.join(t, "f.psf")
+        glyphs = b"".join((b"\xff" if 0x21 <= i < 0x7f else b"\x00") * 16 for i in range(128))
+        with open(font, "wb") as f:
+            f.write(struct.pack("<8I", 0x864AB572, 0, 32, 0, 128, 16, 16, 8) + glyphs)
+        p = subprocess.Popen([d, "-F", "-n"], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            for _ in range(50):
+                if os.path.exists(env["EINKD_SOCK"]):
+                    break
+                time.sleep(0.05)
+            r = subprocess.run([term, "-f", font, "-s", "1", "-i", os.path.join(t, "in"),
+                                "printf", "ab c"], env=env, capture_output=True, text=True, timeout=10)
+            assert r.returncode == 0 and "134 cols x 90 rows" in r.stderr, r.stderr
+            line = read_line(p)
+            assert line.startswith("update ") and "mode=0xb2" in line, line
+        finally:
+            p.terminate()
+            p.communicate(timeout=5)
+        with open(env["EINKD_CANVAS"], "rb") as f:
+            c = f.read()
+        oy = (H - 90 * 16) // 2
+
+        def px(col, row, dx=3, dy=5):
+            return c[(oy + row * 16 + dy) * W + col * 8 + dx]
+        # "ab c": a, b black; space white; c black; row 1 holds "[process exited]";
+        # the cursor block (inverted space) ends at row 2 col 0, its old place (4, 0) is white again
+        assert px(0, 0) == 0 and px(1, 0) == 0 and px(2, 0) == 0xff and px(3, 0) == 0
+        assert px(4, 0) == 0xff and px(5, 0) == 0xff and px(1, 1) == 0
+        assert px(0, 2) == 0 and px(1, 2) == 0xff
+
         if shutil.which("aarch64-linux-gnu-gcc"):
             subprocess.run(["bash", os.path.join(SRC, "build.sh")], check=True,
                            env=dict(os.environ, OUT=os.path.join(t, "arm")), capture_output=True)
-            for b in ("einkd", "einkctl"):
+            for b in ("einkd", "einkctl", "einkterm"):
                 data = open(os.path.join(t, "arm", b), "rb").read()
                 assert data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == 183
     print("einkd self-test OK")

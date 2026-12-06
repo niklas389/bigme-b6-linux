@@ -264,6 +264,16 @@ Verified on the panel 2026-12-06 (Niklas, `work/device/2026-12-06_linux1/einkd_f
 `einkctl fill 0 100 100 400 300` → black box at the top left in portrait, correct size; erase/redraw in fast, then
 the automatic clean ~2 s later (box briefly white, then back). Canvas orientation confirmed (certain).
 
+### einkterm (2026-12-06)
+
+`einkd/einkterm.c`: runs a command (default `/bin/sh`) on a pty, VT100 subset (cursor movement, erase,
+insert/delete, scroll region, inverse, DSR/DA replies, UTF-8), draws into the einkd canvas with a PSF1/PSF2
+console font scaled by an integer factor; one einkd update per batch over the changed rows (mode = profile).
+Input for now: FIFO `/run/einkterm.in` (`printf 'ls\n' > /run/einkterm.in`) or stdin if it is a tty.
+Font: not committed; e.g. `zcat /usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz` (8×16, ×2 = 16×32 →
+67 columns × 45 rows). Larger native fonts: `terminus-font` package (`ter-v32n`).
+Verified on the panel 2026-12-06 (Niklas): BusyBox banner, `uname -a` and `ls -l /` output readable at scale 2.
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
