@@ -27,7 +27,10 @@ def run(dev, cmd, timeout=20.0):
         termios.tcflush(fd, termios.TCIFLUSH)
         tag = "%d_%d" % (os.getpid(), int(time.time()))
         mark, split = "__B6_END_" + tag, '__B6_E""ND_' + tag
-        todo = ("{ %s; } 2>&1; echo %s\n" % (cmd, split)).encode()
+        c = cmd.rstrip()
+        if c.endswith("&") and not c.endswith("&&"):
+            c += " :"          # "{ cmd &; }" is a syntax error; "{ cmd & :; }" is not
+        todo = ("{ %s; } 2>&1; echo %s\n" % (c, split)).encode()
         os.set_blocking(fd, False)
         buf, t0 = b"", time.time()
         # Write and read interleaved: the device echoes input, and an unread echo

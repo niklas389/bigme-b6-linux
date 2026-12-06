@@ -8,6 +8,6 @@ while [ ! -e /run/b6-ready ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
 dmesg | grep -o 'b6-init: .*'
 echo
 echo "Rescue: hold power 3 s -> reboot to fastboot"
-echo "Input:  printf 'cmd\\n' > /run/einkterm.in   (USB shell)"
+echo "Keys:   Esc Tab Up Down Ctrl-C (soft keys, left to right)"
 echo
 exec /bin/sh

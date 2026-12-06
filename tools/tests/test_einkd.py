@@ -5,7 +5,8 @@
    delayed clean, profiles, double-buffer invariant.
 2. Host build of einkd (fake hardware, -F) and einkctl: real socket + canvas round trip.
 3. einkterm: parser/font/render self-test, and a host run on einkd -F with a generated PSF2 font.
-4. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
+4. einkkbd: layout/modifier self-test, and touch + soft-key events through a FIFO -> output bytes.
+5. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
 """
 import os
 import re
@@ -131,10 +132,72 @@ def main():
         assert px(4, 0) == 0xff and px(5, 0) == 0xff and px(1, 1) == 0
         assert px(0, 2) == 0 and px(1, 2) == 0xff
 
+        ks = os.path.join(t, "einkkbd-st")
+        cc(ks, "einkkbd.c", "-DEINKKBD_SELFTEST")
+        assert "self-test OK" in subprocess.run([ks], check=True, capture_output=True, text=True).stdout
+        kbd = os.path.join(t, "einkkbd")
+        cc(kbd, "einkkbd.c")
+        evf, outf = os.path.join(t, "touch"), os.path.join(t, "kbd-out")
+        os.mkfifo(evf)
+        os.mkfifo(outf)
+        rd = os.open(outf, os.O_RDONLY | os.O_NONBLOCK)
+        p = subprocess.Popen([d, "-F", "-n"], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            for _ in range(50):
+                if os.path.exists(env["EINKD_SOCK"]):
+                    break
+                time.sleep(0.05)
+            k = subprocess.Popen([kbd, "-f", font, "-d", evf, "-o", outf], env=env,
+                                 stderr=subprocess.PIPE, text=True)
+            wr = os.open(evf, os.O_WRONLY)
+
+            def ev(typ, code, val):
+                return struct.pack("llHHi", 0, 0, typ, code, val)
+            EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+
+            def tap(x=None, y=None):
+                # like fts_ts_b6: the tracking ID is repeated in every report while down;
+                # coordinates only when they changed
+                pos = b"" if x is None else ev(EV_ABS, 0x35, x) + ev(EV_ABS, 0x36, y)
+                os.write(wr, ev(EV_ABS, 0x39, 0) + pos + ev(EV_SYN, 0, 0))
+                for _ in range(6):
+                    os.write(wr, ev(EV_ABS, 0x39, 0) + ev(EV_SYN, 0, 0))
+                time.sleep(0.05)
+                os.write(wr, ev(EV_ABS, 0x39, -1) + ev(EV_SYN, 0, 0))
+                time.sleep(0.05)
+            tap(10, 1032 + 50)                         # q
+            tap()                                      # same place again: q
+            tap(10, 1032 + 2 * 104 + 50)               # Shift
+            tap(1071, 1032 + 50)                       # P
+            tap(1071, 1447)                            # Enter
+            tap(500, 500)                              # above the keyboard: nothing
+            os.write(wr, ev(EV_KEY, 139, 1) + ev(EV_KEY, 139, 0) + ev(EV_SYN, 0, 0))   # soft key Esc
+            os.write(wr, ev(EV_KEY, 115, 1) + ev(EV_KEY, 115, 0) + ev(EV_SYN, 0, 0))   # Ctrl-C
+            time.sleep(0.3)
+            got = b""
+            try:
+                while True:
+                    chunk = os.read(rd, 100)
+                    if not chunk:
+                        break
+                    got += chunk
+            except BlockingIOError:
+                pass
+            assert got == b"qqP\r\x1b\x03", got
+            os.close(wr)
+            k.wait(timeout=5)
+            line = read_line(p)                        # initial keyboard draw
+            assert "mode=0x4" in line, line
+        finally:
+            p.terminate()
+            p.communicate(timeout=5)
+            os.close(rd)
+
         if shutil.which("aarch64-linux-gnu-gcc"):
             subprocess.run(["bash", os.path.join(SRC, "build.sh")], check=True,
                            env=dict(os.environ, OUT=os.path.join(t, "arm")), capture_output=True)
-            for b in ("einkd", "einkctl", "einkterm"):
+            for b in ("einkd", "einkctl", "einkterm", "einkkbd"):
                 data = open(os.path.join(t, "arm", b), "rb").read()
                 assert data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == 183
     print("einkd self-test OK")

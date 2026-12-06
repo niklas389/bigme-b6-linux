@@ -274,6 +274,16 @@ Font: not committed; e.g. `zcat /usr/share/kbd/consolefonts/Lat2-Terminus16.psfu
 67 columns × 45 rows). Larger native fonts: `terminus-font` package (`ter-v32n`).
 Verified on the panel 2026-12-06 (Niklas): BusyBox banner, `uname -a` and `ls -l /` output readable at scale 2.
 
+### einkkbd: on-screen keyboard (2026-12-06)
+
+`einkd/einkkbd.c`: keyboard in the bottom 416 px (4 rows of 104 px, from y = 1032), layers abc / 123 / #+=,
+one-shot Shift and Ctrl, auto-repeat for Bksp and arrows; soft keys (left → right) Esc, Tab, Up, Down, Ctrl-C.
+Writes into einkterm's FIFO; einkterm runs with `-H 1024` (67 × 32). Key press shown inverted for 150 ms (fast).
+Touch: `fts_ts_b6` reports X 0..1072, Y 0..1448 (EVIOCGABS) = canvas pixels 1:1 (certain). It **repeats
+`ABS_MT_TRACKING_ID` in every report (~10 ms) while the finger is down**; a new touch is the change from −1 to
+≥ 0 (the first version counted each report: 7 characters per tap). Verified by Niklas 2026-12-06: typing works,
+one character per tap.
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).

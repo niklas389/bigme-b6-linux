@@ -6,8 +6,10 @@
  * scaled by an integer factor. Input: bytes written to the FIFO (default /run/einkterm.in) and,
  * if it is a terminal, einkterm's stdin.
  *
- * Usage: einkterm -f font.psf [-s scale] [-m mode] [-i fifo] [-r] [command args...]
+ * Usage: einkterm -f font.psf [-s scale] [-H height] [-m mode] [-i fifo] [-r] [command args...]
  *   -s  integer font scale (default 2)
+ *   -H  height of the terminal area in canvas pixels from the top (default: whole screen;
+ *       the rest stays to other clients, e.g. einkkbd)
  *   -m  einkd mode for updates (default auto = active profile)
  *   -r  restart the command when it exits
  *   command defaults to /bin/sh
@@ -25,85 +27,7 @@
 
 #include "einkd.h"
 
-/* ---------------- font ---------------- */
-
-struct font {
-	int w, h, n, bpr;
-	uint8_t *glyphs;
-	uint16_t map[65536];         /* code point -> glyph, 0xffff = none */
-};
-
-static uint32_t utf8_next(const uint8_t **p, const uint8_t *end)
-{
-	uint32_t c = *(*p)++;
-	int extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
-	if (extra) c &= 0x3f >> extra;
-	while (extra-- && *p < end) c = (c << 6) | (*(*p)++ & 0x3f);
-	return c;
-}
-
-/* Parse a PSF1/PSF2 font from memory; returns 0 on success. */
-static int font_parse(struct font *f, const uint8_t *d, size_t len)
-{
-	size_t off, gsz;
-	int has_table = 0, psf2 = 0;
-	memset(f->map, 0xff, sizeof f->map);
-	if (len >= 4 && d[0] == 0x36 && d[1] == 0x04) {
-		f->w = 8; f->h = d[3]; f->n = d[2] & 1 ? 512 : 256;
-		has_table = (d[2] & 6) != 0;
-		off = 4;
-	} else if (len >= 32 && d[0] == 0x72 && d[1] == 0xb5 && d[2] == 0x4a && d[3] == 0x86) {
-		uint32_t v[8];
-		memcpy(v, d, 32);
-		off = v[2]; has_table = v[3] & 1; f->n = (int)v[4]; f->h = (int)v[6]; f->w = (int)v[7];
-		psf2 = 1;
-	} else {
-		return -1;
-	}
-	f->bpr = (f->w + 7) / 8;
-	gsz = (size_t)f->bpr * f->h;
-	if (f->w <= 0 || f->h <= 0 || f->n <= 0 || off + gsz * f->n > len) return -1;
-	f->glyphs = malloc(gsz * f->n);
-	if (!f->glyphs) return -1;
-	memcpy(f->glyphs, d + off, gsz * f->n);
-	const uint8_t *p = d + off + gsz * f->n, *end = d + len;
-	if (!has_table) {
-		for (int i = 0; i < f->n && i < 65536; i++) f->map[i] = (uint16_t)i;
-		return 0;
-	}
-	for (int g = 0; g < f->n && p < end; g++) {
-		int seq = 0;
-		if (psf2) {
-			while (p < end && *p != 0xff) {
-				if (*p == 0xfe) { seq = 1; p++; continue; }
-				uint32_t c = utf8_next(&p, end);
-				if (!seq && c < 65536 && f->map[c] == 0xffff) f->map[c] = (uint16_t)g;
-			}
-			p++;
-		} else {
-			while (p + 1 < end) {
-				uint16_t c = (uint16_t)(p[0] | p[1] << 8);
-				p += 2;
-				if (c == 0xffff) break;
-				if (c == 0xfffe) { seq = 1; continue; }
-				if (!seq && f->map[c] == 0xffff) f->map[c] = (uint16_t)g;
-			}
-		}
-	}
-	return 0;
-}
-
-__attribute__((unused)) static int font_load(struct font *f, const char *path)
-{
-	FILE *fp = fopen(path, "rb");
-	if (!fp) return -1;
-	uint8_t *d = malloc(1 << 22);
-	size_t len = d ? fread(d, 1, 1 << 22, fp) : 0;
-	fclose(fp);
-	int r = d ? font_parse(f, d, len) : -1;
-	free(d);
-	return r;
-}
+#include "psf.h"
 
 /* ---------------- terminal state ---------------- */
 
@@ -321,20 +245,7 @@ struct view { struct font *f; int scale, ox, oy, cw, ch; uint8_t *canvas; };
 
 static void draw_cell(struct view *v, int col, int row, uint32_t c, int inv)
 {
-	struct font *f = v->f;
-	uint16_t g = c < 65536 ? f->map[c] : 0xffff;
-	if (g == 0xffff) g = f->map['?'] != 0xffff ? f->map['?'] : 0;
-	const uint8_t *gl = f->glyphs + (size_t)g * f->bpr * f->h;
-	int x0 = v->ox + col * v->cw, y0 = v->oy + row * v->ch;
-	for (int gy = 0; gy < f->h; gy++) {
-		for (int sy = 0; sy < v->scale; sy++) {
-			uint8_t *dst = v->canvas + (size_t)(y0 + gy * v->scale + sy) * EINKD_W + x0;
-			for (int gx = 0; gx < f->w; gx++) {
-				int on = (gl[gy * f->bpr + gx / 8] >> (7 - gx % 8)) & 1;
-				memset(dst + gx * v->scale, (on ^ inv) ? 0x00 : 0xff, (size_t)v->scale);
-			}
-		}
-	}
+	font_draw(v->canvas, v->f, v->ox + col * v->cw, v->oy + row * v->ch, v->scale, c, inv);
 }
 
 /* Draw dirty rows; returns the first and last drawn row (-1 if none). */
@@ -398,32 +309,34 @@ static void on_signal(int sig) { (void)sig; stop = 1; }
 int main(int argc, char **argv)
 {
 	const char *font_path = NULL, *fifo = "/run/einkterm.in";
-	int scale = 2, mode = EINKD_AUTO, respawn = 0, c;
+	int scale = 2, mode = EINKD_AUTO, respawn = 0, height = EINKD_H, c;
 	static char *def_cmd[] = { "/bin/sh", NULL };
-	while ((c = getopt(argc, argv, "+f:s:m:i:r")) != -1) {
+	while ((c = getopt(argc, argv, "+f:s:m:i:rH:")) != -1) {
 		switch (c) {
 		case 'f': font_path = optarg; break;
 		case 's': scale = atoi(optarg); break;
 		case 'm': mode = einkd_lookup(einkd_mode_names, EINKD_NMODES, optarg); break;
 		case 'i': fifo = optarg; break;
 		case 'r': respawn = 1; break;
+		case 'H': height = atoi(optarg); break;
 		default: goto usage;
 		}
 	}
-	if (!font_path || scale < 1 || scale > 8 || mode < 0) goto usage;
+	if (!font_path || scale < 1 || scale > 8 || mode < 0 || height < 1 || height > EINKD_H) goto usage;
 	char **cmd = optind < argc ? argv + optind : def_cmd;
 
 	static struct font font;
 	if (font_load(&font, font_path) < 0) { fprintf(stderr, "einkterm: cannot load PSF font %s\n", font_path); return 1; }
 	struct view v = { &font, scale, 0, 0, font.w * scale, font.h * scale, einkd_canvas_map(0) };
 	if (!v.canvas) { perror("einkterm: canvas (is einkd running?)"); return 1; }
-	int cols = EINKD_W / v.cw, rows = EINKD_H / v.ch;
+	int cols = EINKD_W / v.cw, rows = height / v.ch;
+	if (rows < 1) goto usage;
 	v.ox = (EINKD_W - cols * v.cw) / 2;
-	v.oy = (EINKD_H - rows * v.ch) / 2;
+	v.oy = (height - rows * v.ch) / 2;
 	struct term t;
 	if (term_init(&t, cols, rows) < 0) return 1;
 	t.reply = reply_pty;
-	memset(v.canvas, 0xff, (size_t)EINKD_W * EINKD_H);
+	memset(v.canvas, 0xff, (size_t)EINKD_W * height);
 	fprintf(stderr, "einkterm: %dx%d font, scale %d, %d cols x %d rows\n", font.w, font.h, scale, cols, rows);
 
 	unlink(fifo);
@@ -473,7 +386,7 @@ int main(int argc, char **argv)
 	unlink(fifo);
 	return 0;
 usage:
-	fprintf(stderr, "usage: einkterm -f font.psf [-s scale] [-m mode] [-i fifo] [-r] [command args...]\n");
+	fprintf(stderr, "usage: einkterm -f font.psf [-s scale] [-H height] [-m mode] [-i fifo] [-r] [command args...]\n");
 	return 2;
 }
 

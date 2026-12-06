@@ -37,6 +37,8 @@ def check(echo):
     try:
         out = b6sh.run(os.ttyname(s), "echo hello; echo err >&2; printf 'a\\nb\\n'", 10)
         assert out == "hello\nerr\na\nb\n", repr(out)
+        out = b6sh.run(os.ttyname(s), "sleep 0.1 &", 10)      # trailing & must not break the wrapper
+        assert "syntax error" not in out, repr(out)
         with tempfile.TemporaryDirectory() as t:
             src, dst = os.path.join(t, "src.bin"), os.path.join(t, "dst.bin")
             open(src, "wb").write(os.urandom(50000))

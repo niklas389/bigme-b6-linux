@@ -64,6 +64,9 @@ Touch: multi-touch protocol B (ABS_MT_SLOT 47, TOUCH_MAJOR 48, POSITION_X 53, PO
 BTN_TOUCH (330); two simultaneous contacts seen. Coordinates are **portrait and physically aligned**: top-left tap
 (63,85), bottom-right tap (1010,1432) → X 0..~1072 left→right, Y 0..~1448 top→bottom (strong evidence).
 Mapping to the e-ink image (see `docs/eink-driver.md`): image x = touch Y, image y = 1071 − touch X.
+Axis ranges (EVIOCGABS, 2026-12-06): X 0..1072, Y 0..1448 → touch = portrait canvas pixels 1:1 (certain).
+The driver repeats `ABS_MT_TRACKING_ID` (same value) in every report while touching (~10 ms); detect a new
+contact by the change from −1 (certain, `input_touch.txt`).
 
 ## Mainline driver availability (for a later mainline effort)
 
