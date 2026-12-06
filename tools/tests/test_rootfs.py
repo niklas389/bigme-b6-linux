@@ -54,7 +54,7 @@ def main():
 
         assert "init" in ls("/sbin")
         bins = ls("/usr/local/bin")
-        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6net", "reboot-bootloader"):
+        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6net", "b6light", "reboot-bootloader"):
             assert b in bins, b
         for lvl, svcs in (("default", ("b6-usb", "b6net", "b6-time", "dropbear", "einkd", "einkterm", "einkkbd",
                                        "b6slot")),

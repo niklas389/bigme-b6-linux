@@ -62,7 +62,7 @@ cp -a "$HERE/overlay/." "$STAGE/"
 CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/null
-for p in eink-test evdump b6keys b6slot b6net; do
+for p in eink-test evdump b6keys b6slot b6net b6light; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
 done

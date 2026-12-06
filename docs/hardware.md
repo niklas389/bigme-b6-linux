@@ -88,5 +88,17 @@ contact by the change from −1 (certain, `input_touch.txt`).
 | LK drives the panel via an **ICN6211** MIPI-DSI→RGB bridge (I²C writes `icn6211_write_bytes`), 2 DSI lanes | LK log in `expdb` | certain |
 | `/sys/class/leds` exists but is not readable from the adb shell (unrooted) | adb | certain |
 | Our Linux (2026-12-06): LM3630A probes OK; it is a **misc device `/dev/lm3630a`** (ioctl interface, not in `/sys/class/leds` or `/sys/class/backlight`). `/sys/class/leds`: `lcd-backlight` (0–255, not the frontlight: init's blink was invisible), `mt6370_pmu_led1–4`, `vibrator` | `work/device/2026-12-06_linux1/` | certain |
+| Frontlight ioctls (driver `drivers/misc/mediatek/lm3630a/lm3630a.c`): open `/dev/lm3630a` O_WRONLY, `ioctl(fd, cmd, &int)`: **0x7901** cold, **0x7902** warm (Bigme app values 0..~190, 0 = off), **0x7905** screen state; no read-back. `initramfs/b6light.c`; cold, warm and both lit, off again | `system/lib64/libXrzebook_jni.so` disassembly (`nativeSetColdLight`/`WarmLight`/`ScreenState`), dmesg, seen on the device 2026-12-06 | certain |
 | Framebuffer: `/dev/fb0` = `mtkfb`, mode `1448x1072`, virtual 1472x3264, 32 bpp; ICN6211 probes OK (`icn6211 init ok`); debugfs `/sys/kernel/debug/eink_debug/` (read-only: `global_mode`, `panel_type`, `machine_waveform`, `frame_data`, `sys_update`, …; rw: `print_level`, `save_level`) | same | certain |
 | USB device controller name `musb-hdrc` | adb `/sys/class/udc` | certain |
+
+## Battery and suspend, measured from Alpine (2026-12-06, `work/device/2026-12-06_alpine1/power_readonly.txt`)
+
+| Finding | Source | Confidence |
+|---|---|---|
+| `/sys/class/power_supply/battery`: status, voltage_now (µV), current_now, temp (0.1 °C), charge_full 2946000 µAh are valid; **capacity = -1** | sysfs | certain |
+| The percentage comes from MediaTek's GM3.0 gauge algorithm in the userspace daemon `fuelgauged` (`vendor/bin`, **32-bit** bionic, `/system/bin/linker`; `fuelgauged_nvram` is 64-bit); without it dmesg shows `soc:0 uisoc:0 … gm3:0`. Kernel has `CONFIG_COMPAT` | vendor init rc, readelf, dmesg | strong evidence |
+| Chargers: `mt6370_pmu_charger` (USB, online), `mtk-master-charger` (RT9465), `mtk-slave-charger` | sysfs | certain |
+| `/sys/power/state` = `freeze mem`, `mem_sleep` = `s2idle [deep]`, kernel has `PM_WAKELOCKS` (`/sys/power/wake_lock`) | sysfs | certain |
+| Input: `mtk-pmic-keys` = event1 (power), `hall_key` = event0 (cover), `fts_ts_b6` = event2, `gpio_keys` = event3 | /proc/bus/input/devices | certain |
+| **`cmdq_wake_lock` (display command queue) is held from boot on** and blocks suspend ("active wakeup source: cmdq_wake_lock") | debugfs wakeup_sources, dmesg | certain |

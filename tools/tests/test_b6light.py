@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Self-test for initramfs/b6light.c: argument parsing and ioctl numbers (dry run), error on a
+device that is not the LM3630A, cross build."""
+import os
+import shutil
+import subprocess
+import tempfile
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "initramfs", "b6light.c")
+
+
+def run(exe, *args):
+    return subprocess.run([exe, *args], capture_output=True, text=True)
+
+
+def main():
+    if not shutil.which("cc"):
+        print("b6light self-test SKIPPED (no host cc)")
+        return
+    with tempfile.TemporaryDirectory() as t:
+        exe = os.path.join(t, "b6light")
+        subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exe, SRC], check=True)
+        assert run(exe, "-n", "cold", "40").stdout == "ioctl 0x7901 40\n"
+        assert run(exe, "-n", "warm", "255").stdout == "ioctl 0x7902 255\n"
+        assert run(exe, "-n", "off").stdout == "ioctl 0x7901 0\nioctl 0x7902 0\n"
+        for bad in (["cold", "256"], ["warm", "-1"], ["cold", "x"], ["cold", ""]):
+            assert run(exe, "-n", *bad).returncode == 2, bad
+        for bad in ([], ["cold"], ["bogus"], ["off", "1"]):
+            assert run(exe, "-n", *bad).returncode == 2, bad
+        r = run(exe, "-d", os.path.join(t, "nonexistent"), "cold", "1")
+        assert r.returncode == 1 and "nonexistent" in r.stderr, r
+        f = os.path.join(t, "plain")
+        open(f, "w").close()
+        r = run(exe, "-d", f, "cold", "1")              # regular file: ioctl fails with ENOTTY
+        assert r.returncode == 1 and "ioctl 0x7901" in r.stderr, r
+        if shutil.which("aarch64-linux-gnu-gcc"):
+            subprocess.run(["aarch64-linux-gnu-gcc", "-static", "-Os", "-Wall", "-Wextra", "-Werror", "-o",
+                            os.path.join(t, "arm"), SRC], check=True)
+    print("b6light self-test OK")
+
+
+if __name__ == "__main__":
+    main()
