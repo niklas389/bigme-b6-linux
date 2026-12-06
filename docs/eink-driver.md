@@ -104,6 +104,26 @@ First update (`eink_pre_process`): loads the waveform (`/data/waveform.bin`, els
 (strong evidence) — likely only REGAL is affected. Sets VCOM through its own TPS65185 driver.
 Before each update libminiui writes `1` to `/sys/kernel/debug/eink_debug/clean_a2`.
 
+## First panel tests from our Linux (2026-12-06)
+
+Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/device/2026-12-06_linux1/eink_test*.txt`.
+
+| # | Update | Driver log | Panel (Niklas) |
+|---|---|---|---|
+| 1 | mode 0x04, white, full | VCOM programmed (−2840 mV), key fail (non-fatal), TPS65185 power good, 29 frames, but 30× "dsi is closed now" + "Fatal error … display path already busy" | **cleared to white** |
+| 2 | 0x04, `frame` pattern | 29 frames, no warnings | border top/bottom/right + box visible; top/bottom/box **grey**, right border black; left border missing |
+| 3 | same as 2 | 29 frames, clean | no change (expected if the driver only drives changed pixels) |
+| 4 | 0x01 white (75 frames, ~1 s), then 0x04 frame | both clean | **no change at all** |
+
+- Orientation (strong evidence): image (0,0) = physical top-right with buttons at the bottom; image x runs
+  downward (1448 px side), image y right→left (1072 px side). The 20 px at image y ≥ 1052 were not visible.
+- VCOM: `tps65185_module_vcom_set` writes VCOM1/2 (regs 3/4) and sets PROG (reg 4 bit 6) → stored in the PMIC's
+  non-volatile memory at the first update of each boot (stock behaviour). Power-down writes reg 1 = 0x6f.
+- debugfs after the tests: `version v4.76_20260303`, `vcom -2840`, `temperature 27`, `sys_update 1`,
+  `dc_count dc_threadhold=100,cnt1=54000,cnt2=108000,cnt3=0 3` (meaning unknown — possibly DC-balance tracking).
+- Open: why updates 3–4 did not reach the panel although the driver reports all frames sent, and why
+  update 2 was partly grey. Kernel log between tests 2 and 3 was lost (`dmesg -c`); don't clear it next time.
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered 2026-12-06 (above); not yet tested on the device.
