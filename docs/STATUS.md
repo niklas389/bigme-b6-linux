@@ -42,6 +42,9 @@ rejects host packets). Inventory in `work/device/2026-12-06_linux1/`, findings i
 geometry pattern (all 4 borders) and grey steps shown correctly (certain, Niklas). Interface: `docs/eink-driver.md`.
 Image (0,0) = physical top-right (buttons at the bottom); image x runs down, y right→left.
 File transfer: `tools/b6sh.py --push` (raw, ~0.5 s for 660 KB).
+Display service `einkd` (2026-12-06): shared canvas + socket, Bigme presets as profiles, automatic GC16 clean;
+verified on the panel. All Bigme modes mapped and compared (`docs/eink-driver.md`); Regal works with the device's
+own `eink_key` copied to `/vendor/system/` in RAM. Hyper (0xb7) is rejected by this kernel.
 
 ## Next steps, in order
 

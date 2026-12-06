@@ -250,6 +250,20 @@ ioctl. They are not in hwcomposer's strings; the consumer is probably SurfaceFli
 system partition (`vendor.xrz.enable_gpu_image_process` = 1) — not verified. For our Linux these are
 optional and can be done on the CPU in the display service.
 
+## Display service einkd (2026-12-06)
+
+`einkd/` (static C, no dependencies): shared portrait canvas `/dev/shm/einkd.canvas` (1072×1448, Y8, soft keys
+at the bottom), update requests over the datagram socket `/run/einkd.sock` (`einkd/einkd.h`), CLI `einkctl`.
+einkd merges requests (20 ms quiet / 100 ms max), rotates the region into one of two alternating ION buffers
+and sends one update ioctl with Bigme's codes (fast 0xb2/3, extreme 0xb3/3, hd 0xb1/4, regal 0xb4/0, gc16 0x04/0).
+Profiles after the presets: default = fast, magazine = hd, comic = regal, video = extreme; delayed GC16 clean of
+the area drawn since the last clean after 2 s (default, magazine) / 3 s (video) / off (comic). Regal falls back
+to hd without `/vendor/system/eink_key`. Self-test: `tools/tests/test_einkd.py`.
+
+Verified on the panel 2026-12-06 (Niklas, `work/device/2026-12-06_linux1/einkd_first.txt`): startup GC16 white;
+`einkctl fill 0 100 100 400 300` → black box at the top left in portrait, correct size; erase/redraw in fast, then
+the automatic clean ~2 s later (box briefly white, then back). Canvas orientation confirmed (certain).
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
