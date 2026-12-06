@@ -27,7 +27,12 @@ Cause: dm-verity corruption state in `seccfg` → invisible warning → `mt_powe
 Fix applied 18:51: `para`+0x1000 = `01 00 00 00` via `mtk w para` (original: `work/parafix/para.pre.bin`).
 Result: Android boots without key (`ro.boot.veritymode=enforcing`, was `eio`); a cold power-on by
 power button alone boots Android (Niklas, 2026-12-06). Not yet checked: LK reset `para`+0x1000 to 0.
-Test images also need an AVB hash footer (LK panics `hdr_loaded` without one).
+Test images need an AVB hash footer (LK panics `hdr_loaded` without one); `build.sh` adds it now.
+
+## First kernel run: ping test passed (2026-12-06)
+
+Signed ping image in `boot_b`, slot B active → stock kernel ran our `/init` and rebooted into LK fastboot
+(strong evidence, `docs/first-boot.md`). Next: full test image (USB ACM shell + RNDIS) in slot B.
 
 ## Next steps, in order
 
@@ -39,7 +44,8 @@ Test images also need an AVB hash footer (LK panics `hdr_loaded` without one).
    slots, unlock state) → record results in `docs/bootloader.md`.
 2. **Boot-loop log:** after a failed loop, boot via Vol-Down → `adb reboot bootloader`
    → `fastboot oem dump_pllk_log > work/pllk.log`. Analyse, update `docs/bootloader.md`.
-3. **First boot:** `initramfs/build.sh dumps/boot_a.bin` → `fastboot boot work/b6-linux-test.img`.
+3. **First boot:** `initramfs/build.sh dumps/2026-12-06/full/boot_a.bin` → flash to `boot_b`, slot B active
+   (`fastboot boot` is broken; ping test passed).
    Follow `docs/first-boot.md`. Collect `dmesg`, `/proc/fb`, `/sys/class/graphics`,
    `/sys/kernel/debug/eink_debug`, `/sys/class/leds`, `/sys/class/udc`, `/tmp/pstore-prev`
    into `work/device/` and summarise in docs.

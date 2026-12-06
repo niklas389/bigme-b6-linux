@@ -48,6 +48,26 @@ python3 "$REPO/tools/mkcpio.py" "$WORK/root" -o "$WORK/initramfs.cpio.gz" \
   --dev /dev/console:c:5:1:600 --dev /dev/null:c:1:3:666 --dev /dev/kmsg:c:1:11:644
 mkdir -p "$(dirname "$OUT")"
 python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --ramdisk "$WORK/initramfs.cpio.gz"
+
+# AVB hash footer, like the stock boot image. Without one LK never loads the header
+# (ASSERT g_boot_info.hdr_loaded). boot is a chained partition in vbmeta_x; we cannot sign
+# with Bigme's key, so we sign with a local test key: on an unlocked (orange) device libavb
+# reports the key mismatch as an allowed verification error and boots.
+AVBTOOL=${AVBTOOL:-avbtool}
+if command -v "$AVBTOOL" >/dev/null; then
+  INFO=$("$AVBTOOL" info_image --image "$TEMPLATE")
+  PART_SIZE=$(echo "$INFO" | awk '/^Image size:/{print $3; exit}')
+  KEY=$REPO/work/avb/test-rsa2048.pem
+  [ -f "$KEY" ] || { mkdir -p "$(dirname "$KEY")"; openssl genrsa -out "$KEY" 2048 2>/dev/null; }
+  PROPS=()
+  while IFS= read -r p; do PROPS+=(--prop "$p"); done < <(echo "$INFO" |
+    sed -nE "s/^ +Prop: (com\.android\.build\.boot\.[a-z_]+) -> '(.*)'$/\1:\2/p")
+  "$AVBTOOL" add_hash_footer --image "$OUT" --partition_name boot --partition_size "$PART_SIZE" \
+    --algorithm SHA256_RSA2048 --key "$KEY" "${PROPS[@]}"
+  echo "AVB footer added (partition size $PART_SIZE, test key $KEY)"
+else
+  echo "warning: avbtool not found; image has no AVB footer and LK will refuse it"
+fi
 echo
 echo "fastboot boot is broken on the May 2026 LK; test via slot B:"
 echo "  fastboot flash boot_b $OUT && fastboot --set-active=b && fastboot reboot   (docs/first-boot.md)"
