@@ -24,7 +24,7 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 ## Next steps, in order
 
 0. **New full backup:** done 2026-12-06 (`dumps/2026-12-06/full/`, verified against GPT) — Niklas copies it to the NAS.
-   `seccfg` now reads as *locked* (was unlocked in March) → clarify before step 1 (`docs/partitions.md`). Only then a test write of `boot_b` with its *own fresh* read to confirm the restore path.
+   `seccfg` now reads as *locked* (was unlocked in March) → clarify before step 1 (`docs/partitions.md`). Restore-path test done 2026-12-06: `mtk w boot_b` + read-back identical (`docs/safety.md`).
    Disable automatic system updates on the device (an OTA rewrites the inactive slot).
 1. ~~Read-only device check~~ done 2026-12-06 (`docs/bootloader.md`, slot A, locked, green, veritymode eio).
    Was: **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,

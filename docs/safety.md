@@ -3,8 +3,10 @@
 1. **Keep the full partition dump offline and backed up twice.** It is the only
    restore path; Bigme does not publish firmware images.
    `boot1`/`boot2` (preloader) were added 2026-12-06. Still missing: `userdata`
-   (only user data; Android re-creates it) and RPMB. The **write** side of the restore
-   path is untested.
+   (only user data; Android re-creates it) and RPMB. Restore-path write test 2026-12-06:
+   `mtk w boot_b` with its own fresh dump from preloader mode, read-back byte-identical (SHA-256 `c2bd017a…`).
+   The written data equalled the old content, so this proves the write command and read-back, not that
+   changed data lands — the first real write (test image → `boot_b`) will show that.
 2. **Do not relock the bootloader** while any non-stock image is flashed, and not
    before the complete stock firmware (including both LK slots) is restored.
    Relocking with modified partitions can hard-brick (AVB failure in LK).
