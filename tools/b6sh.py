@@ -23,6 +23,10 @@ def run(dev, cmd, timeout=20.0):
     fd = os.open(dev, os.O_RDWR | os.O_NOCTTY)
     try:
         tty.setraw(fd)
+        # ash asks for the cursor position (ESC[6n) at its first prompt after boot, when no terminal
+        # is attached; unanswered, it takes our command text as the reply and garbles it. Answer it
+        # like a terminal would; ash ignores an unrequested reply.
+        os.write(fd, b"\x1b[1;1R\n")
         time.sleep(0.3)
         termios.tcflush(fd, termios.TCIFLUSH)
         tag = "%d_%d" % (os.getpid(), int(time.time()))
