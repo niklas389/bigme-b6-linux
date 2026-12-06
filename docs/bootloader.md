@@ -31,6 +31,8 @@ Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastbo
 | `fastboot oem dump_pllk_log` works but truncates every output chunk (characters lost mid-line) and returns the **current** boot's log, not the failed one → not useful for the loop | certain |
 | `max-download-size 0x8000000` (128 MiB) | certain |
 | A/B slot metadata = AOSP `bootloader_control` (`BCAB`) in **`para` at 0x800**: suffix `_a`, slot A `0x9f` (prio 15, tries 1, successful), slot B `0x0e` (prio 14, tries 0, not successful) — matches `fastboot getvar`. Fallback to slot A without fastboot: `mtk w para dumps/2026-12-06/full/para.bin` | certain (layout); fallback untested |
+| Slot metadata now (2026-12-06, read from our Linux, `/dev/mmcblk0p2` = `para`, CRC ok): suffix `_b`; **A: prio 14, tries 1, successful**; **B: prio 15, tries 0, not successful**. LK boots B anyway on every boot (≥ 6 boots today), so this LK does not enforce tries/successful like AOSP libavb_ab. Fallback to A was only seen during the WDT boot loop | certain (values); strong evidence (LK behaviour) |
+| Risk once `userdata` holds Linux: a fallback to A starts Android, which cannot mount `/data` and goes to recovery with a "factory data reset" prompt (AOSP behaviour, needs confirmation — strong evidence). **Never confirm it**: it would wipe the Linux rootfs. Options if needed: mark B successful, or set A to prio 0 (both = 32-byte write to `para`+0x800 with CRC32; undo with `fastboot --set-active=a`) — not done | assessment |
 | `fastboot flashing get_unlock_ability` = 16777216 (allowed); **`fastboot flashing unlock` done 2026-12-06** after on-device key confirmation → `unlocked: yes` | certain |
 
 ## Buttons (confirmed by Niklas 2026-12-06)
