@@ -80,9 +80,9 @@ if [ -f "$EINK_KEY" ]; then
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
 fi
-# Battery gauge: MediaTek fuelgauged + 32-bit Android runtime from the super dump (rootfs/android-fg.sh)
+# Android chroot (fuelgauged, connsys/WiFi daemons, modules, firmware) from the super dump (rootfs/android-chroot.sh)
 if [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then
-	bash "$HERE/android-fg.sh" "$STAGE/opt/android"
+	bash "$HERE/android-chroot.sh" "$STAGE/opt/android"
 else
 	echo "no work/super system+vendor: image without fuelgauged (battery capacity stays -1)"
 fi

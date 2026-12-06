@@ -74,7 +74,7 @@ reads it from the current root) → the image must not be shared.
 
 - Frontlight: `b6light cold|warm N` (0..255), `b6light off`, `b6light status` (`/dev/lm3630a` ioctls, docs/hardware.md).
 - Battery percentage: MediaTek's `fuelgauged` (32-bit bionic, vendor partition) runs in the chroot `/opt/android`
-  built by `rootfs/android-fg.sh` from `work/super` (Android linker, 11 libraries, 3.6 MB). Service `fuelgauged`
+  built by `rootfs/android-chroot.sh` from `work/super` (Android linker, 11 libraries, 3.6 MB). Service `fuelgauged`
   (supervise-daemon, bind mounts of /dev, /proc, /sys). Gauge history in `/opt/android/mnt/vendor/nvcfg/fg`:
   a directory on the rootfs, **not** the nvcfg partition (never written). Verified: `capacity` -1 → 81.
   The image now holds vendor binaries in `/opt/android` too: do not share it (as with `eink_key`).

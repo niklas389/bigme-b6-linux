@@ -67,7 +67,7 @@ def main():
         tz = subprocess.run(["debugfs", "-R", "stat /etc/localtime", img], capture_output=True, text=True).stdout
         assert "zoneinfo/" in tz, tz
         sbin = ls("/usr/local/sbin")
-        assert "b6-suspend" in sbin and "b6-power-key" in sbin, sbin
+        assert "b6-suspend" in sbin and "b6-power-key" in sbin and "b6-wifi" in sbin, sbin
         assert "b6-power.conf" in ls("/etc")
         assert "einkd" in ls("/etc/conf.d") and "einkkbd" not in ls("/usr/local/bin")
         if os.path.exists(os.path.join(REPO, "work", "super", "vendor", "bin", "fuelgauged")):
