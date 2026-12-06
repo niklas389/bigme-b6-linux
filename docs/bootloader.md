@@ -49,7 +49,23 @@ lines from different boots interleave, so mapping a line to "the current loop" i
 | A/B metadata: `slot_info priority = 15, 14`, `retry = 1, 0` → slot A preferred | strong evidence |
 | Preloader build time `Nov 29 2023` | certain |
 
-Next: map pc/lr to an LK function (needs an ARM32/Thumb disassembler, e.g. `arm-none-eabi-binutils`, on
+**pc/lr mapping** (`lk_a` from the 2026-12-06 dump; LK code at file offset 0x200, load address 0x48000000 —
+verified: 395 absolute pointers hit string starts at that base vs ≤94 for other candidates; Thumb-2 code):
+
+| Address | Function | Confidence |
+|---|---|---|
+| `0x4804ce78` (pc `…ce82`) | glitch-free read of the 13 MHz system timer at `0x10017008` (reads 3×, returns the consistent value) | strong evidence |
+| `0x4804cfb0` (lr `…cfbb`) | `timeout_expired(start, ticks)` | strong evidence |
+| `0x4804cfd0` / `0x4804d024` | busy-wait `udelay(us)` (×13 ticks) / `mdelay(ms)` (wrapper `0x4804d040`) | strong evidence |
+
+So when the watchdog fired, LK was spinning in a busy-wait delay — i.e. inside some polling/retry loop that
+ran for ~15 s. pc/lr only identify the delay primitive, not the loop that calls it (the outer return address
+is on the stack, which is not logged; `mrdump … signature mismatched` → no RAM dump). The caller has to come
+from the LK log of a looping boot.
+
+Next: get the LK log of a looping boot — `fastboot oem dump_pllk_log` after a Vol-Down boot (LK keeps the
+previous boot's pl/lk log in DRAM), or isolate the newest record in `expdb`. Then map the last LK message to
+code. Earlier plan text: map pc/lr to an LK function (needs an ARM32/Thumb disassembler, e.g. `arm-none-eabi-binutils`, on
 `dumps/2026-12-06/full/lk_a.bin`, load address 0x48000000 after the 0x200-byte MTK header — to verify),
 and isolate the newest boot record in `expdb`.
 
