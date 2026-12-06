@@ -1,37 +1,75 @@
 # CLAUDE.md
 
-Context for coding sessions in this repo.
+Context for Claude Code sessions in this repo. The session runs on Niklas's
+Arch laptop with the Bigme B6 connected over USB.
 
 ## Project
 
 Run a native Linux userland on a Bigme B6 e-ink reader (MT6765, Android 14,
 stock kernel 4.19.191 with built-in e-ink driver). Current plan: stock kernel +
-DTB with our own initramfs/rootfs. Read `docs/` before proposing work;
-`docs/porting-options.md` has the plan and its step status.
+DTB with our own initramfs/rootfs; mainline only as a later, parallel effort.
+
+**Start here:** `docs/STATUS.md` (verified / unverified / next steps / open questions).
+Then the doc for the step you work on.
 
 ## Owner preferences
 
-- Ask clarifying questions before large changes; efficient answers, no filler.
+- Ask clarifying questions before large changes; efficient answers, no filler, no colloquial language.
 - State confidence (certain / strong evidence / guess) for hardware claims.
 - Point out gaps in assumptions.
 
+## Working with the device
+
+- Device states: Android (`adb`, **not rooted**), fastboot (LK), BROM (mtkclient).
+- Cold-boot quirk: device may loop unless Vol-Down is held or USB is connected
+  (`docs/bootloader.md`). For steps that need button presses, tell Niklas what to press
+  and wait for confirmation before continuing.
+- Prefer **RAM boot** (`fastboot boot`) over flashing. Never flash slot A; experiments
+  go to slot B only, and only after Niklas confirmed a working mtkclient restore path.
+- Every command that changes device state (flash, set-active, oem, reboot, mtk) needs
+  explicit approval; `.claude/settings.json` enforces ask/deny rules. Do not work around them.
+- Never write: preloader, lk, seccfg, nv*, proinfo, otp, protect*, super; never `flashing lock`
+  or `oem key` (see `docs/safety.md`).
+- Never drive the EPD PMIC (TPS65185, I²C 0x68) or panel timing directly from userspace;
+  use only the stock driver's interfaces. Wrong voltages can damage the panel.
+- Save every device log to `work/device/` (gitignored) and record findings in the
+  matching doc with source and confidence.
+
 ## Rules
 
-- Never commit raw dumps, extracted images, `hwparam.json`, NV/identity
-  partitions, `eink_key`, waveform data. Everything raw lives in `work/` or `dumps/` (gitignored).
+- Never commit raw dumps, extracted images, device logs with identifiers, `hwparam.json`,
+  NV/identity partitions, `eink_key`, waveform data. Raw data lives in `dumps/` and `work/` (gitignored).
 - `analysis/` holds only derived, non-sensitive text (config, DTS, strings).
-- Tools: Python stdlib only where possible; every tool gets a self-test in `tools/tests/`.
-- Follow `docs/safety.md`; never generate flash commands for preloader/lk/seccfg/NV partitions.
-- Record each new finding in the matching doc with its source file and confidence.
+- Tools: Python stdlib where possible; every tool gets a self-test in `tools/tests/`.
+- Update `docs/STATUS.md` when a step is verified or the plan changes.
+- Commits end with the Co-Authored-By trailer; push only when Niklas asks.
+
+## Host requirements (Arch)
+
+`android-tools` (adb, fastboot), `python`, `curl`, `xz`, `binutils` (ar), `picocom`,
+`erofs-utils`, `e2fsprogs`; optional `mtkclient`, `aarch64-linux-gnu-binutils` / `radare2` / Ghidra for disassembly.
 
 ## Tools
 
+- `tools/device_check.sh` — read-only inventory via adb or fastboot → `work/device/`.
 - `tools/bootimg_extract.py` — unpack boot (header v0–v2) or dtbo images; writes Image, ramdisk, DTB/DTS, kernel config.
-- `tools/lpextract.py` — extract logical partitions from raw `super.bin` (test: `python3 tools/tests/test_lpextract.py`).
-- `tools/collect_vendor.sh super.bin [slot]` — extract vendor/odm/system_ext, unpack (erofs/ext4), list eink-related files, build a small archive in `work/`.
-- `tools/repack_boot.py` — repack a v0–v2 boot image from a template (new ramdisk/kernel/cmdline); no-op repack reproduces stock `boot_a` byte-for-byte.
+- `tools/lpextract.py` — extract logical partitions from raw `super.bin`.
+- `tools/collect_vendor.sh super.bin [slot]` — extract vendor/system_ext (`EXTRA_PARTS="system product"` for more), unpack, list e-ink related files.
+- `tools/repack_boot.py` — repack a v0–v2 boot image from a template; no-op repack reproduces stock `boot_a` byte-for-byte.
 - `tools/mkcpio.py` — build a newc initramfs without root (device nodes via `--dev`).
-- `initramfs/build.sh boot_a.bin` — build the first-boot test image (see `docs/first-boot.md`).
+- `initramfs/build.sh dumps/boot_a.bin` — first-boot test image (`docs/first-boot.md`).
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 
+## Docs
+
+| File | Content |
+|---|---|
+| `docs/STATUS.md` | current state, next steps, open questions |
+| `docs/hardware.md` | SoC, display pipeline, PMICs, I²C addresses, input |
+| `docs/partitions.md` | every partition, sensitivity, super layout |
+| `docs/eink-driver.md` | stock driver internals, waveform, key, userspace interface |
+| `docs/bootloader.md` | LK, AVB states, fastboot commands, boot-loop plan |
+| `docs/first-boot.md` | test image procedure and failure table |
+| `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
+| `docs/safety.md` | rules that protect the device and the panel |
