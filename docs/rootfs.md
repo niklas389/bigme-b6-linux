@@ -5,12 +5,12 @@ Decision 2026-12-06 (`docs/porting-options.md`): Alpine **edge**, ext4, on p50 `
 
 Status 2026-12-06: **Alpine boots on the device** (initramfs handover, OpenRC, e-ink console with
 keyboard, first-boot resize). Image written to p50 (6.6 s, read-back identical), boot image on `boot_b`.
-First boot found two bugs, fixed on the device and in `rootfs/overlay` (image not rebuilt yet):
+First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in `work/` not rebuilt yet):
 
 | Bug | Cause | Fix |
 |---|---|---|
 | USB serial flooded with shells, input scattered across them | init starts `b6-serial` as group leader → busybox `setsid` forks and returns → respawn every second (`/var/log/messages`) | `setsid -c` as a background job + `wait` (certain: shell count stays 3) |
-| Gadget not bound after boot (`UDC` empty), service said ok | bind written via `ls … \| head > UDC`: a failed write is not seen. Why the bind failed at boot is unknown; a manual `echo musb-hdrc > UDC` later worked | bind with check + 10 retries, log in `/var/log/b6-usb.log` — untested at boot |
+| Gadget not bound after boot (`UDC` empty), service said ok | bind written via `ls … \| head > UDC`: a failed write is not seen. Why the bind failed at boot is unknown; a manual `echo musb-hdrc > UDC` later worked | bind with check + 10 retries, log in `/var/log/b6-usb.log`. Second boot: bound at the first attempt, gadget on the host 34 s after `reboot` (certain). The first-boot failure was not reproduced; cause unknown |
 
 ## Boot flow
 
