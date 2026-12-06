@@ -1,6 +1,8 @@
 # First Linux boot (stock kernel + own initramfs)
 
-Status: image builds; **not yet tested on the device**.
+Status: image builds (verified 2026-12-06 with the May 2026 `boot_a`; kernel config unchanged vs Dec 2025).
+**`fastboot boot` does not work on this LK** (see `docs/bootloader.md`): tested twice 2026-12-06, LK panics before the kernel starts.
+Next option: flash to `boot_b` (slot B) — see STATUS.md.
 
 ## Build
 

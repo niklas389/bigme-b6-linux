@@ -17,7 +17,7 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 
 ## Not yet verified (needs the device)
 
-- [ ] `fastboot boot` (RAM boot) supported by LK
+- [x] `fastboot boot` (RAM boot) supported by LK → **no**: LK panics `boot image decapsulate fail` (2026-12-06)
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)
 

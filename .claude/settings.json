@@ -42,7 +42,11 @@
       "Bash(mtk e:*)",
       "Bash(mtk es:*)",
       "Bash(mtk ess:*)",
-      "Bash(mtk da seccfg:*)"
+      "Bash(mtk da seccfg:*)",
+      "Bash(fastboot flashall:*)",
+      "Bash(fastboot update:*)",
+      "Bash(fastboot format:*)",
+      "Bash(fastboot wipe-super:*)"
     ],
     "ask": [
       "Bash(fastboot flash:*)",
@@ -66,7 +70,31 @@
       "Bash(mtk script:*)",
       "Bash(mtk multi:*)",
       "Bash(mtk fs:*)",
-      "Bash(mtk -*)"
+      "Bash(mtk -*)",
+      "Bash(fastboot flashing:*)",
+      "Bash(fastboot continue:*)",
+      "Bash(fastboot snapshot-update:*)",
+      "Bash(fastboot create-logical-partition:*)",
+      "Bash(fastboot delete-logical-partition:*)",
+      "Bash(fastboot resize-logical-partition:*)",
+      "Bash(adb root:*)",
+      "Bash(adb remount:*)",
+      "Bash(adb disable-verity:*)",
+      "Bash(adb enable-verity:*)",
+      "Bash(adb push:*)",
+      "Bash(adb install:*)",
+      "Bash(adb uninstall:*)",
+      "Bash(adb sideload:*)",
+      "Bash(adb shell reboot:*)",
+      "Bash(adb shell setprop:*)",
+      "Bash(adb shell rm:*)",
+      "Bash(adb shell dd:*)",
+      "Bash(adb shell su:*)",
+      "Bash(adb shell svc:*)",
+      "Bash(adb shell pm:*)",
+      "Bash(adb shell am:*)",
+      "Bash(adb shell cmd:*)",
+      "Bash(adb shell settings:*)"
     ],
     "allow": [
       "Bash(mtk r:*)",
@@ -83,7 +111,25 @@
       "Bash(mtk dumpbrom:*)",
       "Bash(mtk dumpsram:*)",
       "Bash(mtk dumppreloader:*)",
-      "Bash(mtk peek:*)"
+      "Bash(mtk peek:*)",
+      "Bash(adb devices:*)",
+      "Bash(adb get-state:*)",
+      "Bash(adb version:*)",
+      "Bash(adb start-server:*)",
+      "Bash(adb kill-server:*)",
+      "Bash(adb shell getprop:*)",
+      "Bash(adb shell cat:*)",
+      "Bash(adb shell ls:*)",
+      "Bash(adb shell uname:*)",
+      "Bash(adb shell id:*)",
+      "Bash(adb shell dumpsys:*)",
+      "Bash(adb shell df:*)",
+      "Bash(adb logcat -d:*)",
+      "Bash(adb pull:*)",
+      "Bash(fastboot devices:*)",
+      "Bash(fastboot getvar:*)",
+      "Bash(fastboot --version:*)",
+      "Bash(tools/device_check.sh:*)"
     ]
   }
 }
