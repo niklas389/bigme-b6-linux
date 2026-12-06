@@ -23,9 +23,8 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 
 ## Next steps, in order
 
-0. **New full backup (blocking).** The March dump is outdated: OTAs updated both slots since
-   (`docs/partitions.md`). Take a fresh `mtk rl` dump (skip `userdata`), check every size against the GPT,
-   copy to the NAS. Only then a test write of `boot_b` with its *own fresh* read to confirm the restore path.
+0. **New full backup:** done 2026-12-06 (`dumps/2026-12-06/full/`, verified against GPT) — Niklas copies it to the NAS.
+   `seccfg` now reads as *locked* (was unlocked in March) → clarify before step 1 (`docs/partitions.md`). Only then a test write of `boot_b` with its *own fresh* read to confirm the restore path.
    Disable automatic system updates on the device (an OTA rewrites the inactive slot).
 1. **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,
    slots, unlock state) → record results in `docs/bootloader.md`.
@@ -44,6 +43,7 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 ## Open questions for Niklas
 
 - UART test pads: has the device been opened / willing to look? (raises mainline odds)
+- Was the bootloader relocked after March? Current `seccfg` says locked.
 - Were the OTAs installed after the March dump and before unlocking, or after? (Relates the loop to a build.)
 - Is restoring via mtkclient (BROM) confirmed working? Needed before any flash.
   (Dumps were taken with mtkclient; SBC/SLA/DAA off — answered 2026-12-06.)

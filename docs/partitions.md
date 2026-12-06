@@ -20,6 +20,13 @@ Consequences:
 - The March dump (and the NAS copy made from it) **is not a restore image for the current state**.
   `super`, `boot_a`, `lk_a/b` and all `*_b` partitions differ. Writing `boot_b.bin` from March would have erased slot B.
 - `analysis/` (kernel config, DTS, e-ink strings) is from the Dec 2025 build; the running kernel is newer. Re-check before relying on it.
+- **New full dump 2026-12-06** (`dumps/2026-12-06/full/`, `mtk rl --skip userdata` + `boot1`/`boot2`, SHA-256 list
+  `dumps/2026-12-06/full.sha256`): every file matches its GPT size; `boot_a`/`boot_b` match the separate single reads.
+  GPT unchanged since March. Unchanged partitions: `flashinfo gpt* init_boot_* logo metadata nvram otp proinfo sec1 vcom vendor_boot_* waveform`.
+  Changed: all `*_a`/`*_b` firmware, `super`, `seccfg`, plus runtime data (`expdb frp md_udc nvcfg nvdata para boot_para protect1/2`).
+- **`seccfg` lock state changed:** March `lock_state 3, critical_lock 1` (= UNLOCKED); 2026-12-06 `lock_state 1, critical_lock 0`
+  (= DEFAULT, i.e. locked). Value meanings from mtkclient's seccfg v4 definitions (strong evidence, not verified on this device).
+  Cause unknown — relock, OTA, or LK rewriting seccfg. Must be resolved before any `fastboot boot`/flash plan.
 - mtkclient 2.1.4 multi-partition `mtk r a,b,c f1,f2,f3` returned truncated files (often exactly 1 MiB). Use one partition per call, or `rl`, and check sizes against the GPT.
 
 | Partition | Size | Content / finding | Sensitive |
