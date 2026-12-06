@@ -4,7 +4,7 @@
 #
 # Usage: rootfs/build.sh [out.img]          (default work/alpine-rootfs.img, plus .img.gz)
 # Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 512; grown on the device at first boot),
-#        EXTRA_PKGS, FONT, EINK_KEY (as initramfs/build.sh)
+#        EXTRA_PKGS, TIMEZONE (default Europe/Berlin), FONT, EINK_KEY (as initramfs/build.sh)
 # Needs: apk-tools, qemu-user-static + qemu-user-static-binfmt, util-linux unshare with
 #        /etc/subuid + /etc/subgid ranges, e2fsprogs, gpg, curl, aarch64-linux-gnu-gcc/-as/-ld.
 #
@@ -19,7 +19,8 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-512}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata ${EXTRA_PKGS:-}"
+TIMEZONE=${TIMEZONE:-Europe/Berlin}
 
 missing=0
 need() { command -v "$1" >/dev/null || { echo "missing: $1 (pacman -S $2)"; missing=1; }; }
@@ -83,7 +84,7 @@ fi
 # 3. Install packages, configure, make the ext4 image (inside a user namespace)
 # binfmt may be registered without the F flag: then the interpreter must exist inside the chroot
 QEMU=$(command -v qemu-aarch64-static) unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
-	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" $PKGS
+	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" "$TIMEZONE" $PKGS
 gzip -1 -c "$OUT" > "$OUT.gz"
 ls -l "$OUT" "$OUT.gz"
 sha256sum "$OUT"

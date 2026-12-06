@@ -3,8 +3,8 @@
 # files get proper root/system owners and apk can chroot to run the aarch64 package scripts
 # (through qemu-user binfmt). Do not run directly.
 set -eu
-R=$1 KEYS=$2 MIRROR=$3 BRANCH=$4 STAGE=$5 OUT=$6 SIZE_MIB=$7
-shift 7
+R=$1 KEYS=$2 MIRROR=$3 BRANCH=$4 STAGE=$5 OUT=$6 SIZE_MIB=$7 TIMEZONE=$8
+shift 8
 PKGS=$*
 
 rm -rf "$R"
@@ -30,6 +30,9 @@ cp -a "$STAGE/." "$R/"
 chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/etc/conf.d" "$R/usr/share/einkd"
 [ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"
 mkdir -p "$R/root" && chmod 700 "$R/root"
+[ -e "$R/usr/share/zoneinfo/$TIMEZONE" ] || { echo "populate: unknown timezone $TIMEZONE" >&2; exit 1; }
+ln -sf "/usr/share/zoneinfo/$TIMEZONE" "$R/etc/localtime"
+echo "$TIMEZONE" > "$R/etc/timezone"
 
 # No VTs on this device: no gettys on tty1..6; the shells are on ttyGS0 (USB) and the panel
 sed -i '/^tty[0-9]*::/d' "$R/etc/inittab"

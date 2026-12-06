@@ -51,6 +51,7 @@ hang_detect, …) sleep in state D and count towards the load. Harmless (strong 
 Clock: the device boots with the kernel build date (May 2026), which breaks TLS certificate checks
 (apk). `tools/b6net.py` serves RFC 868 time on 172.16.42.2:37; the `b6-time` service
 (`/usr/local/sbin/b6-timesync`) runs busybox `rdate -s` every 15 s until it succeeds, then hourly.
+Timezone Europe/Berlin (`tzdata`, `/etc/localtime`; build option `TIMEZONE`).
 
 ## Build (`rootfs/build.sh`)
 

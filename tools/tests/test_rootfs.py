@@ -64,6 +64,8 @@ def main():
                 assert s in out, (lvl, s)
         inittab = subprocess.run(["debugfs", "-R", "cat /etc/inittab", img], capture_output=True,
                                  text=True).stdout
+        tz = subprocess.run(["debugfs", "-R", "stat /etc/localtime", img], capture_output=True, text=True).stdout
+        assert "zoneinfo/" in tz, tz
         assert "b6-serial" in inittab and not re.search(r"^tty\d", inittab, re.M), inittab
         print("rootfs self-test OK (scripts + image)")
     else:
