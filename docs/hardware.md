@@ -45,6 +45,26 @@ Treat nodes without a matching driver string in the kernel as unverified.
 | Pen charging | `xrz,xrz-pen-charger`, hall sensor, `pen_det_eint` | certain |
 | Keys | MediaTek PMIC keypad + `gpio_keys` | certain |
 
+### Input, measured from our Linux (2026-12-06, `initramfs/evdump.c`, logs `work/device/2026-12-06_linux1/input_*.txt`)
+
+Physical controls: 5 soft keys below the screen + power button, nothing else (Niklas). Certain unless marked.
+
+| Device | Node | Events |
+|---|---|---|
+| `hall_key` | event0 | cover sensor (not tested) |
+| `mtk-pmic-keys` | event1 | power button: KEY_POWER (116) press/release |
+| `fts_ts_b6` | event2 | touch + the 5 soft keys |
+| `gpio_keys` | event3 | no physical key found; probably a platform leftover (guess) |
+
+Soft keys (left → right), reported by the touch controller as press+release in the same event:
+KEY_MENU (139), KEY_HOME (102), KEY_BACK (158), KEY_VOLUMEDOWN (114), KEY_VOLUMEUP (115).
+Note: LK treats the right-most key as "Vol-Down" at boot; Linux reports it as KEY_VOLUMEUP.
+
+Touch: multi-touch protocol B (ABS_MT_SLOT 47, TOUCH_MAJOR 48, POSITION_X 53, POSITION_Y 54, TRACKING_ID 57) +
+BTN_TOUCH (330); two simultaneous contacts seen. Coordinates are **portrait and physically aligned**: top-left tap
+(63,85), bottom-right tap (1010,1432) → X 0..~1072 left→right, Y 0..~1448 top→bottom (strong evidence).
+Mapping to the e-ink image (see `docs/eink-driver.md`): image x = touch Y, image y = 1071 − touch X.
+
 ## Mainline driver availability (for a later mainline effort)
 
 | Part | Mainline | Confidence |

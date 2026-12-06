@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for initramfs/eink-test.c: cross-compiles it (the _Static_asserts check the
+"""Self-test for the device-side C tools (initramfs/eink-test.c, evdump.c): cross-compiles it (the _Static_asserts check the
 68-byte eink_update_config and the ION struct layout) and checks for a static aarch64 ELF
 that contains the e-ink ioctl number. Skips (exit 0) without aarch64-linux-gnu-gcc."""
 import os
@@ -25,6 +25,10 @@ def main():
         assert int.from_bytes(data[18:20], "little") == 183, "e_machine is not AArch64"
         assert (0x40444fe4).to_bytes(4, "little") in data or b"\xe4\x4f" in data, "ioctl number missing"
         assert b"/dev/mtk_disp_mgr" in data and b"/dev/ion" in data
+        ev = os.path.join(t, "evdump")
+        subprocess.run([CC, "-static", "-Os", "-Wall", "-Werror", "-o", ev,
+                        os.path.join(HERE, "..", "..", "initramfs", "evdump.c")], check=True)
+        assert b"/dev/input/event*" in open(ev, "rb").read()
     print("eink-test self-test OK")
 
 
