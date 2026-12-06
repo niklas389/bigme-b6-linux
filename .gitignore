@@ -11,3 +11,4 @@ eink_key
 waveform*
 !docs/**
 __pycache__/
+.claude/settings.local.json

@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(fastboot flash preloader:*)",
+      "Bash(fastboot flash lk:*)",
+      "Bash(fastboot flash lk_a:*)",
+      "Bash(fastboot flash lk_b:*)",
+      "Bash(fastboot flash seccfg:*)",
+      "Bash(fastboot flash nvram:*)",
+      "Bash(fastboot flash nvdata:*)",
+      "Bash(fastboot flash nvcfg:*)",
+      "Bash(fastboot flash proinfo:*)",
+      "Bash(fastboot flash otp:*)",
+      "Bash(fastboot flash protect1:*)",
+      "Bash(fastboot flash protect2:*)",
+      "Bash(fastboot flash super:*)",
+      "Bash(fastboot erase:*)",
+      "Bash(fastboot flashing lock:*)",
+      "Bash(fastboot oem key:*)",
+      "Bash(fastboot oem lks:*)",
+      "Bash(fastboot -w:*)",
+      "Bash(mtk w:*)",
+      "Bash(mtk wl:*)",
+      "Bash(mtk wf:*)",
+      "Bash(mtk e:*)",
+      "Bash(mtk da seccfg:*)"
+    ],
+    "ask": [
+      "Bash(fastboot flash:*)",
+      "Bash(fastboot --set-active:*)",
+      "Bash(fastboot set_active:*)",
+      "Bash(fastboot reboot:*)",
+      "Bash(fastboot boot:*)",
+      "Bash(fastboot oem:*)",
+      "Bash(adb reboot:*)",
+      "Bash(mtk:*)",
+      "Bash(dd:*)"
+    ]
+  }
+}

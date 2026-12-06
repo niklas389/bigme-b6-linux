@@ -58,11 +58,12 @@ echo "b6-init: UDC=$UDC"
 echo "$UDC" > $G/UDC
 
 sleep 2
-ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up 2>/dev/null || ifconfig rndis0 172.16.42.1 netmask 255.255.255.0 up
+IF=usb0; [ -d /sys/class/net/usb0 ] || IF=rndis0
+ifconfig $IF 172.16.42.1 netmask 255.255.255.0 up
 cat > /tmp/udhcpd.conf <<EOF
 start 172.16.42.2
 end 172.16.42.2
-interface usb0
+interface $IF
 option subnet 255.255.255.0
 max_leases 1
 lease_file /tmp/udhcpd.leases

@@ -19,7 +19,7 @@ Research into running a native Linux userland on the **Bigme B6** e-ink reader
 - The waveform is **"decrypted"** by both LK and the kernel; a licence key file
   `/vendor/system/eink_key` is checked by the kernel driver.
 
-Details: [docs/](docs/).
+Details: [docs/](docs/). Current state and next steps: [docs/STATUS.md](docs/STATUS.md).
 
 ## Most promising approach
 

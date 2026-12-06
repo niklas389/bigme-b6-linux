@@ -1,0 +1,49 @@
+# Status and next steps
+
+Last update: 2026-12-06 (handoff from claude.ai research session to a local
+Claude Code session with USB access to the device).
+
+## Verified
+
+- Partition dump analysed (boot, dtbo, lk, vcom, waveform, super layout) → `docs/partitions.md`, `docs/hardware.md`
+- Stock kernel 4.19.191 with built-in e-ink driver; userspace interface identified
+  (`/dev/mtk_disp_mgr` DISP_IOCTL_*, `/dev/graphics/fb0`) → `docs/eink-driver.md`
+- Tools tested offline: `bootimg_extract.py`, `lpextract.py` (also on the real super.bin),
+  `repack_boot.py` (no-op repack == stock boot_a), `mkcpio.py`
+- `initramfs/build.sh` produces `work/b6-linux-test.img`
+
+## Not yet verified (needs the device)
+
+- [ ] `fastboot boot` (RAM boot) supported by LK
+- [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
+- [ ] Device runs stably without Android userspace (hang detect / watchdog)
+
+## Next steps, in order
+
+1. **Read-only device check:** `tools/device_check.sh` (fastboot getvar all, product,
+   slots, unlock state) → record results in `docs/bootloader.md`.
+2. **Boot-loop log:** after a failed loop, boot via Vol-Down → `adb reboot bootloader`
+   → `fastboot oem dump_pllk_log > work/pllk.log`. Analyse, update `docs/bootloader.md`.
+3. **First boot:** `initramfs/build.sh dumps/boot_a.bin` → `fastboot boot work/b6-linux-test.img`.
+   Follow `docs/first-boot.md`. Collect `dmesg`, `/proc/fb`, `/sys/class/graphics`,
+   `/sys/kernel/debug/eink_debug`, `/sys/class/leds`, `/sys/class/udc`, `/tmp/pstore-prev`
+   into `work/device/` and summarise in docs.
+4. **E-ink userspace API:** disassemble `libminiui.so` (fb0 path) and `hwcomposer.mt6765.so`
+   (frame config) from `work/super/vendor` → `eink_update_config` struct + ioctl numbers.
+   Then a small static test program that draws a pattern and triggers a GC16 update.
+5. Rootfs (Alpine/postmarketOS with OpenRC; systemd impossible on this kernel).
+6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
+
+## Open questions for Niklas
+
+- UART test pads: has the device been opened / willing to look? (raises mainline odds)
+- Were dumps taken with mtkclient? If so: `mtk gettargetconfig` (SBC/SLA/DAA state).
+- Is restoring via mtkclient (BROM) confirmed working? Needed before any flash.
+
+## Local file layout expected by tools and docs
+
+```
+dumps/          raw partition dump (boot_a.bin, lk_a.bin, super.bin, …)   gitignored
+work/super/     tools/collect_vendor.sh output (vendor, system_ext trees)   gitignored
+work/           build output, device logs                                  gitignored
+```
