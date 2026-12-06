@@ -66,6 +66,9 @@ def main():
                                  text=True).stdout
         tz = subprocess.run(["debugfs", "-R", "stat /etc/localtime", img], capture_output=True, text=True).stdout
         assert "zoneinfo/" in tz, tz
+        sbin = ls("/usr/local/sbin")
+        assert "b6-suspend" in sbin and "b6-power-key" in sbin, sbin
+        assert "b6-power.conf" in ls("/etc")
         if os.path.exists(os.path.join(REPO, "work", "super", "vendor", "bin", "fuelgauged")):
             assert "fuelgauged" in ls("/opt/android/vendor/bin") and "linker" in ls("/opt/android/system/bin")
         assert "b6-serial" in inittab and not re.search(r"^tty\d", inittab, re.M), inittab

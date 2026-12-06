@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Self-test for rootfs/overlay/usr/local/sbin/b6-suspend and b6-power-key on a fake sysfs.
+
+/sys/power/state and wakeup_count are FIFOs served by a thread, which sets the wake reason each
+suspend "returns" with. b6light is a stub that logs its calls. Checks: re-suspend after
+unwanted wakes, stop on the power key, USB keeps it awake, cancel file, abort limit, display and
+frontlight restored, policy script (debounce, USB, cancel while running)."""
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+
+SBIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rootfs", "overlay", "usr",
+                    "local", "sbin")
+SUSPEND, POWERKEY = os.path.join(SBIN, "b6-suspend"), os.path.join(SBIN, "b6-power-key")
+SH = os.environ.get("B6_TEST_SH", "sh").split()   # e.g. "work/busybox-static sh" (aarch64 via qemu)
+RTC, KEY = "16 SPM\n333 mt6397-rtc\n", "16 SPM\n325 mtk-pmic-keys\n327 mtk-pmic-keys\n"
+
+
+class Fake:
+    def __init__(self, t, usb=False):
+        self.t = t
+        self.sys, self.run = os.path.join(t, "sys"), os.path.join(t, "run")
+        for d in ("power", "kernel/wakeup_reasons", "class/graphics/fb0", "class/power_supply/chg",
+                  "class/power_supply/battery"):
+            os.makedirs(os.path.join(self.sys, d))
+        os.makedirs(self.run)
+        self.w("power/wakeup_count", "7\n")
+        self.w("kernel/wakeup_reasons/last_suspend_time", "60 0\n")
+        self.w("class/graphics/fb0/blank", "0\n")
+        self.w("class/power_supply/chg/type", "USB\n")
+        self.w("class/power_supply/chg/online", "1\n" if usb else "0\n")
+        self.w("class/power_supply/battery/type", "Battery\n")
+        os.mkfifo(os.path.join(self.sys, "power/state"))
+        self.log, self.calls = os.path.join(t, "log"), os.path.join(t, "light.calls")
+        self.light = os.path.join(t, "b6light")
+        with open(self.light, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> %s\n[ "$1" = status ] && echo "cold 40 warm 10"\nexit 0\n' % self.calls)
+        os.chmod(self.light, 0o755)
+        self.uptime = os.path.join(t, "uptime")
+        open(self.uptime, "w").write("1000.5 900.0\n")
+        self.conf = os.path.join(t, "conf")
+        open(self.conf, "w").write('WAKE_ON="mtk-pmic-keys hall"\nUSB_STAY_AWAKE=yes\n')
+        self.mems = []
+
+    def w(self, rel, text):
+        open(os.path.join(self.sys, rel), "w").write(text)
+
+    def env(self, **extra):
+        e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
+                 B6_LOG=self.log, B6_UPTIME=self.uptime)
+        e.update(extra)
+        return e
+
+    def wakes(self, reasons, on_mem=None):
+        """Serve one "mem" per reason; on_mem(i) runs after the i-th was read. wakeup_count becomes a
+        FIFO too: the script reads it only after it has evaluated the previous wake, so the next
+        reason is set in a fixed order."""
+        wc = os.path.join(self.sys, "power/wakeup_count")
+        os.remove(wc)
+        os.mkfifo(wc)
+
+        def serve():
+            for i, r in enumerate(reasons):
+                with open(wc, "w") as f:                 # script reads the count
+                    f.write("7\n")
+                with open(wc) as f:                      # script writes it back
+                    f.read()
+                self.w("kernel/wakeup_reasons/last_resume_reason", r)
+                with open(os.path.join(self.sys, "power/state")) as f:
+                    self.mems.append(f.read().strip())
+                if on_mem:
+                    on_mem(i)
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        return th
+
+    def suspend(self, *args):
+        return subprocess.run(SH + [SUSPEND, *args], env=self.env(), capture_output=True, text=True, timeout=20)
+
+    def text(self, path):
+        return open(path).read() if os.path.exists(path) else ""
+
+
+def main():
+    for tool in ("flock", "sh"):
+        if not shutil.which(tool):
+            print("b6-suspend self-test SKIPPED (no %s)" % tool)
+            return
+    for s in (SUSPEND, POWERKEY):
+        subprocess.run(["sh", "-n", s], check=True)
+        assert os.stat(s).st_mode & stat.S_IXUSR, s
+
+    # 1. charger alarm twice, then the power key: three suspends, display and light restored
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        th = f.wakes([RTC, RTC, KEY])
+        r = f.suspend()
+        th.join(5)
+        assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems)
+        log = f.text(f.log)
+        assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
+        assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+        assert f.text(f.calls).split("\n")[:4] == ["status", "off", "cold 40", "warm 10"], f.text(f.calls)
+        assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
+        assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
+
+    # 2. USB power connected: the charger alarm ends the sleep (USB_STAY_AWAKE=yes)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        th = f.wakes([RTC])
+        assert f.suspend().returncode == 0
+        th.join(5)
+        assert f.mems == ["mem"] and "awake after 1" in f.text(f.log)
+        assert f.suspend("usb-online").returncode == 0
+    with tempfile.TemporaryDirectory() as t:
+        assert Fake(t).suspend("usb-online").returncode == 1
+
+    # 3. cancel file created during the first sleep ends the loop after that wake
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        th = f.wakes([RTC, KEY], on_mem=lambda i: open(os.path.join(f.run, "b6-suspend.cancel"), "w").close())
+        assert f.suspend().returncode == 0
+        assert f.mems == ["mem"] and "cancelled" in f.text(f.log), (f.mems, f.text(f.log))
+        assert not os.path.exists(os.path.join(f.run, "b6-suspend.cancel"))
+        th.join(0.1)
+
+    # 4. every attempt aborted (wakeup_count not writable): give up after 5, display restored
+    if os.geteuid() != 0:
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t)
+            os.chmod(os.path.join(f.sys, "power/wakeup_count"), 0o444)
+            r = f.suspend()
+            assert r.returncode == 1 and "giving up after 5" in f.text(f.log), (r, f.text(f.log))
+            assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+
+    # 5. pre / post alone (elogind hook form)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        assert f.suspend("pre").returncode == 0
+        assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "4"
+        assert f.suspend("post").returncode == 0
+        assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+        assert f.suspend("bogus").returncode == 2
+
+    # 6. policy: b6-power-key with a stub b6-suspend that logs its arguments
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        stub = os.path.join(t, "stub")
+        open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-online ] && exec %s usb-online\necho "$*" >> %s/stub.log\n'
+                              % (SUSPEND, t))
+        os.chmod(stub, 0o755)
+        env = f.env(B6_SUSPEND=stub)
+        key = lambda: subprocess.run(SH + [POWERKEY], env=env, capture_output=True, text=True, timeout=10)
+        stublog = os.path.join(t, "stub.log")
+        assert key().returncode == 0 and f.text(stublog) == "now\n", f.text(stublog)
+        open(os.path.join(f.run, "b6-suspend.resumed"), "w").write("999\n")     # resumed 1 s ago
+        key()
+        assert f.text(stublog) == "now\n", "press that woke the device was not ignored"
+        os.remove(os.path.join(f.run, "b6-suspend.resumed"))
+        f.w("class/power_supply/chg/online", "1\n")
+        key()
+        assert f.text(stublog) == "now\n" and "staying awake" in f.text(f.log)
+        f.w("class/power_supply/chg/online", "0\n")
+        holder = subprocess.Popen(["flock", os.path.join(f.run, "b6-suspend.lock"), "sleep", "3"])
+        try:
+            import time
+            time.sleep(0.3)
+            key()
+            assert os.path.exists(os.path.join(f.run, "b6-suspend.cancel")), "no cancel while running"
+            assert f.text(stublog) == "now\n"
+        finally:
+            holder.kill()
+    print("b6-suspend self-test OK")
+
+
+if __name__ == "__main__":
+    main()

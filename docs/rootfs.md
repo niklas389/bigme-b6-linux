@@ -83,6 +83,17 @@ reads it from the current root) → the image must not be shared.
   with 0. While charging over USB the charger driver's RTC alarm wakes the device every ~10 s (as under Android).
   On battery a short power-key press wakes it (26 MHz clock off 99 % of the sleep); panel works after resume.
   Test scripts: `work/device/2026-12-06_alpine1/suspend-test*.sh`, logs `suspend1.dmesg`, `suspend2.*`.
+- Sleep on a key press, split into mechanism and policy (so the policy can move to elogind later,
+  once KOReader, a launcher and other apps need to take part in sleep):
+  - `b6-suspend` (mechanism): `pre` (frontlight saved and off, `fb0/blank` 4), `post` (display on,
+    frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
+    wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
+    USB power is connected and `USB_STAY_AWAKE=yes`; 5 aborted attempts in a row → stay awake.
+    `pre`/`post` match elogind's system-sleep hook arguments.
+  - `b6-power-key` (policy, temporary): run by `b6keys -s` on a short press (< 1 s). Cancels a sleep in
+    progress; ignores the press that woke the device (3 s after resume); USB power + `USB_STAY_AWAKE=yes` →
+    stay awake; else `b6-suspend now`. Holding power 3 s still reboots into fastboot.
+  - `/etc/b6-power.conf`: `WAKE_ON="mtk-pmic-keys hall"` (hall IRQ name unverified), `USB_STAY_AWAKE=yes`.
 
 ## Open
 

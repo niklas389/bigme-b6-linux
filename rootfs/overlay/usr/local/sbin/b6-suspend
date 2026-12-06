@@ -1,0 +1,113 @@
+#!/bin/sh
+# b6-suspend: deep sleep for the Bigme B6 (mechanism only; when to sleep is the caller's policy,
+# today b6-power-key, later elogind). docs/rootfs.md "Power".
+#
+# Usage: b6-suspend [now|pre|post|usb-online]
+#   pre         frontlight off (setting saved), display path off: fb0 blank 4 (POWERDOWN) releases
+#               cmdq_wake_lock, which otherwise blocks suspend
+#   post        display path on, frontlight restored
+#   now         (default) pre; suspend; after a wake whose reason matches none of WAKE_ON (charger
+#               alarm, RTC) suspend again, unless USB power is connected and USB_STAY_AWAKE=yes;
+#               post. Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
+#   usb-online  exit 0 if USB power is connected
+# pre/post have the meaning of elogind's system-sleep hook arguments.
+# Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_LOG, B6_UPTIME.
+SYS=${B6_SYS:-/sys}
+RUN=${B6_RUN:-/run}
+CONF=${B6_CONF:-/etc/b6-power.conf}
+LIGHT=${B6_LIGHT:-/usr/local/bin/b6light}
+UPTIME=${B6_UPTIME:-/proc/uptime}
+WAKE_ON="mtk-pmic-keys"
+USB_STAY_AWAKE=yes
+MAX_ABORTS=5
+[ -r "$CONF" ] && . "$CONF"
+
+log() {
+	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-suspend "$*"; fi
+}
+
+usb_online() {
+	for p in "$SYS"/class/power_supply/*; do
+		[ "$(cat "$p/type" 2>/dev/null)" = USB ] && [ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 0
+	done
+	return 1
+}
+
+reason() {
+	tr '\n' ' ' < "$SYS/kernel/wakeup_reasons/last_resume_reason" 2>/dev/null
+}
+
+# Should the last wake end the sleep?
+wanted() {
+	r=$(reason)
+	for w in $WAKE_ON; do
+		case $r in *"$w"*) return 0 ;; esac
+	done
+	[ "$USB_STAY_AWAKE" = yes ] && usb_online && return 0
+	return 1
+}
+
+pre() {
+	st=$("$LIGHT" status 2>/dev/null)
+	case $st in
+		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
+		*) rm -f "$RUN/b6-suspend.light" ;;
+	esac
+	"$LIGHT" off > /dev/null 2>&1
+	echo 4 > "$SYS/class/graphics/fb0/blank"
+}
+
+post() {
+	echo 0 > "$SYS/class/graphics/fb0/blank"
+	if [ -r "$RUN/b6-suspend.light" ]; then
+		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
+		"$LIGHT" cold "$cold" > /dev/null 2>&1
+		"$LIGHT" warm "$warm" > /dev/null 2>&1
+		rm -f "$RUN/b6-suspend.light"
+	fi
+	cut -d. -f1 "$UPTIME" > "$RUN/b6-suspend.resumed"
+}
+
+# Suspend until a wanted wake. The wakeup_count handshake makes the kernel refuse to suspend if a
+# wakeup event (key press) arrived after the count was read, so no press is lost.
+sleep_loop() {
+	aborts=0
+	n=0
+	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
+		c=$(cat "$SYS/power/wakeup_count") || return 1   # blocks while wakeup events are in progress
+		if ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
+			aborts=$((aborts + 1))
+			log "suspend aborted by a wakeup event ($aborts)"
+			[ $aborts -ge $MAX_ABORTS ] && { log "giving up after $aborts aborts"; return 1; }
+			sleep 1
+			continue
+		fi
+		aborts=0
+		n=$((n + 1))
+		if wanted; then
+			log "awake after $n suspend(s), slept $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
+			return 0
+		fi
+		log "woken by $(reason)- sleeping again"
+	done
+	log "cancelled"
+}
+
+case ${1:-now} in
+	pre) pre ;;
+	post) post ;;
+	usb-online) usb_online ;;
+	now)
+		exec 9> "$RUN/b6-suspend.lock"
+		flock -n 9 || { log "already running"; exit 0; }
+		rm -f "$RUN/b6-suspend.cancel"
+		log "suspending"
+		pre
+		sleep_loop
+		rc=$?
+		post
+		rm -f "$RUN/b6-suspend.cancel"
+		exit $rc
+		;;
+	*) echo "usage: b6-suspend [now|pre|post|usb-online]" >&2; exit 2 ;;
+esac

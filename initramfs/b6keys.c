@@ -3,10 +3,14 @@
  * well below the ~10 s PMIC hard reset) runs a command, by default /bin/reboot-bootloader
  * (LK fastboot). Works without a USB host.
  *
- * Usage: b6keys [-t ms] [-d /dev/input/eventN] [-n name] [-x command]
+ * Optionally a short press (released within -S ms, default 1000) runs another command in the
+ * background (-s; Alpine: b6-power-key, sleep).
+ *
+ * Usage: b6keys [-t ms] [-d /dev/input/eventN] [-n name] [-x command] [-s command [-S ms]]
  *        b6keys -q CODE [-t ms] [-d dev] [-n name]
  *   -d  input device (default: the one whose name is -n, default "mtk-pmic-keys")
  *   -x  command run via /bin/sh -c (default /bin/reboot-bootloader)
+ *   -s  command run via /bin/sh -c, detached, on a short press; b6keys keeps running
  *   -q  query: exit 0 if key CODE is held now or pressed within -t ms, else 1 (init uses it to
  *       stay in the RAM system when a soft key is held at boot)
  * Build: aarch64-linux-gnu-gcc -static -Os -o b6keys b6keys.c
@@ -15,6 +19,7 @@
 #include <glob.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,16 +56,20 @@ static int find_device(const char *name)
 
 int main(int argc, char **argv)
 {
-	int hold_ms = 3000, c, fd = -1, query = -1;
-	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader";
-	while ((c = getopt(argc, argv, "t:d:n:x:q:")) != -1) {
+	int hold_ms = 3000, short_ms = 1000, c, fd = -1, query = -1;
+	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader", *short_cmd = NULL;
+	while ((c = getopt(argc, argv, "t:d:n:x:q:s:S:")) != -1) {
 		switch (c) {
 		case 't': hold_ms = atoi(optarg); break;
 		case 'd': dev = optarg; break;
 		case 'n': name = optarg; break;
 		case 'x': cmd = optarg; break;
 		case 'q': query = atoi(optarg); break;
-		default: fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command | -q code]\n"); return 2;
+		case 's': short_cmd = optarg; break;
+		case 'S': short_ms = atoi(optarg); break;
+		default:
+			fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command] [-s command [-S ms]] | -q code\n");
+			return 2;
 		}
 	}
 	fd = dev ? open(dev, O_RDONLY | O_CLOEXEC) : find_device(name);
@@ -81,6 +90,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	fprintf(stderr, "b6keys: hold power for %d ms to run: %s\n", hold_ms, cmd);
+	if (short_cmd) {
+		fprintf(stderr, "b6keys: short press (< %d ms) runs: %s\n", short_ms, short_cmd);
+		struct sigaction sa = { .sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT };
+		sigaction(SIGCHLD, &sa, NULL);                     /* no zombies from short commands */
+	}
 	long long down = -1;
 	for (;;) {
 		int timeout = down < 0 ? -1 : (int)(down + hold_ms - now_ms());
@@ -103,8 +117,22 @@ int main(int argc, char **argv)
 		if (n == 0) return 0;
 		if (n != (ssize_t)sizeof ev) continue;
 		if (ev.type == EV_KEY && ev.code == KEY_POWER) {
-			if (ev.value == 1) down = now_ms();
-			else if (ev.value == 0) down = -1;
+			if (ev.value == 1) {
+				down = now_ms();
+			} else if (ev.value == 0) {
+				if (short_cmd && down >= 0 && now_ms() - down < short_ms) {
+					pid_t pid = fork();
+					if (pid == 0) {
+						close(fd);
+						signal(SIGCHLD, SIG_DFL);   /* SIG_IGN survives exec: sh would lose exit codes */
+						setsid();
+						execl("/bin/sh", "sh", "-c", short_cmd, (char *)NULL);
+						_exit(127);
+					}
+					if (pid < 0) perror("b6keys: fork");
+				}
+				down = -1;
+			}
 		}
 	}
 }
