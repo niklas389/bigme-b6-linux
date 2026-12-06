@@ -26,7 +26,7 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
@@ -48,8 +48,9 @@ set on the device with `passwd`.
 Load average ~14 on an idle system (CPU 98 % idle): ~14 MTK kernel threads (eink, battery, charger,
 hang_detect, …) sleep in state D and count towards the load. Harmless (strong evidence, `top`/`ps` 2026-12-06).
 
-Clock: no time sync yet; the clock starts at the kernel build date (May 2026), which breaks TLS
-certificate checks → set it before `apk` (`date -s @<epoch>`, e.g. from the host via `tools/b6sh.py`).
+Clock: the device boots with the kernel build date (May 2026), which breaks TLS certificate checks
+(apk). `tools/b6net.py` serves RFC 868 time on 172.16.42.2:37; the `b6-time` service
+(`/usr/local/sbin/b6-timesync`) runs busybox `rdate -s` every 15 s until it succeeds, then hourly.
 
 ## Build (`rootfs/build.sh`)
 
@@ -70,5 +71,4 @@ reads it from the current root) → the image must not be shared.
 
 ## Open
 
-- Time sync (NTP through the tunnel, or set from the host by b6net.py).
 - No fsck of the root before mounting (no e2fsck in the initramfs).

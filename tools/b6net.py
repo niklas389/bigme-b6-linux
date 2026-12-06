@@ -9,7 +9,8 @@ Addresses: device 172.16.42.1 (usbnet0), host 172.16.42.2 (b6net0), point to poi
 NAT: with firewalld running, runtime-only firewall-cmd changes (b6net0 into zone "trusted",
 masquerade in the uplink's zone); without firewalld an nftables table "b6net". ip_forward is
 set to 1 and restored on exit. DNS: UDP 172.16.42.2:53 is relayed to the first IPv4 nameserver
-of /etc/resolv.conf. Python stdlib only.
+of /etc/resolv.conf. Time: an RFC 868 server on 172.16.42.2:37 (TCP) for the device's busybox
+`rdate` (b6-time service): the device has no other time source. Python stdlib only.
 """
 import argparse
 import fcntl
@@ -22,6 +23,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import tty
 
 END, ESC, ESC_END, ESC_ESC = 0xC0, 0xDB, 0xDC, 0xDD
@@ -29,6 +31,7 @@ MAXPKT = 2048
 HOST_IP, DEV_IP, IFNAME = "172.16.42.2", "172.16.42.1", "b6net0"
 SERIAL = "/dev/serial/by-id/usb-Bigme_bigme-b6-linux-if02"
 TUNSETIFF, IFF_TUN, IFF_NO_PI = 0x400454CA, 0x0001, 0x1000
+RFC868_EPOCH = 2208988800                       # seconds from 1900-01-01 to 1970-01-01
 
 
 def slip_encode(pkt):
@@ -158,6 +161,29 @@ def dns_forwarder(upstream, stop):
     s.close()
 
 
+def rfc868_now(now=None):
+    """RFC 868 time: 32-bit big-endian seconds since 1900 (wraps in 2036, as the protocol)."""
+    return struct.pack(">I", (int(time.time() if now is None else now) + RFC868_EPOCH) & 0xFFFFFFFF)
+
+
+def time_server(sock, stop):
+    """Answer every TCP connection on the bound, listening sock with the current time."""
+    sock.settimeout(0.5)
+    while not stop.is_set():
+        try:
+            c, _ = sock.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        try:
+            c.sendall(rfc868_now())
+        except OSError:
+            pass
+        c.close()
+    sock.close()
+
+
 def bridge(tun, ser):
     dec = SlipDecoder()
     while True:
@@ -194,6 +220,12 @@ def main():
     nat, stop = Nat(), threading.Event()
     try:
         print("b6net: %s <-> %s, host %s, device %s" % (IFNAME, a.serial, HOST_IP, DEV_IP))
+        ts = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        ts.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ts.bind((HOST_IP, 37))
+        ts.listen(4)
+        threading.Thread(target=time_server, args=(ts, stop), daemon=True).start()
+        print("b6net: time (RFC 868) on %s:37" % HOST_IP)
         if not a.no_nat:
             print("b6net: NAT via " + nat.up())
             up = upstream_dns()

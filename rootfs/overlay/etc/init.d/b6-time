@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# Clock from the host over the USB tunnel: RFC 868 (busybox rdate) from tools/b6net.py on
+# 172.16.42.2:37. The device has no other time source and boots with the kernel build date,
+# which breaks TLS certificate checks (apk). Loop in /usr/local/sbin/b6-timesync.
+description="Set the clock from the host (rdate over the USB tunnel)"
+command=/usr/local/sbin/b6-timesync
+command_background=yes
+pidfile=/run/b6-time.pid
+
+depend() {
+	need b6net
+}

@@ -15,7 +15,7 @@ import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
-OURS = {"b6-usb", "b6net", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
+OURS = {"b6-usb", "b6net", "b6-time", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
 
 
@@ -54,9 +54,10 @@ def main():
 
         assert "init" in ls("/sbin")
         bins = ls("/usr/local/bin")
-        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "reboot-bootloader"):
+        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6net", "reboot-bootloader"):
             assert b in bins, b
-        for lvl, svcs in (("default", ("b6-usb", "einkd", "einkterm", "einkkbd", "b6slot")),
+        for lvl, svcs in (("default", ("b6-usb", "b6net", "b6-time", "dropbear", "einkd", "einkterm", "einkkbd",
+                                       "b6slot")),
                           ("sysinit", ("mdevd", "mdevd-init")), ("boot", ("b6keys", "b6-resize"))):
             out = ls("/etc/runlevels/" + lvl)
             for s in svcs:

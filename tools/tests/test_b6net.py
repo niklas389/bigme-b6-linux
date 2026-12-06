@@ -3,19 +3,22 @@
 
 1. Python SLIP codec: escapes, split feeding, empty and oversize frames.
 2. C self-test (-DB6NET_SELFTEST) and host build.
-3. Interop: b6net (C) on a pty (stands in for ttyGS1) with a SEQPACKET socket instead of TUN;
+3. RFC 868 time server answers with the current time.
+4. Interop: b6net (C) on a pty (stands in for ttyGS1) with a SEQPACKET socket instead of TUN;
    Python plays the host: frames written to the pty arrive as packets, packets sent to the
    socket come out of the pty as SLIP frames the Python decoder accepts.
-4. Cross build (skipped without aarch64-linux-gnu-gcc).
+5. Cross build (skipped without aarch64-linux-gnu-gcc).
 """
 import os
 import pty
 import select
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tty
 
@@ -38,6 +41,27 @@ def codec():
     assert d.feed(b"\xc0\xc0") == []             # empty frames
     assert d.feed(b"\x11" * (b6net.MAXPKT + 5) + b"\xc0") == []   # oversize dropped
     assert d.feed(b"\x22\xc0" + enc + enc) == [b"\x22", pkt, pkt]
+
+
+def timeserver():
+    assert b6net.rfc868_now(0) == struct.pack(">I", 2208988800)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    stop = threading.Event()
+    th = threading.Thread(target=b6net.time_server, args=(srv, stop), daemon=True)
+    th.start()
+    c = socket.create_connection(srv.getsockname(), timeout=3)
+    data = b""
+    while len(data) < 4:
+        chunk = c.recv(4)
+        if not chunk:
+            break
+        data += chunk
+    c.close()
+    stop.set()
+    th.join(timeout=3)
+    assert len(data) == 4 and abs(struct.unpack(">I", data)[0] - 2208988800 - time.time()) < 3, data
 
 
 def interop(exe):
@@ -74,6 +98,7 @@ def interop(exe):
 
 def main():
     codec()
+    timeserver()
     if not shutil.which("cc"):
         print("b6net self-test OK (codec only, no host cc)")
         return
