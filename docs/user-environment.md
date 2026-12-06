@@ -126,7 +126,7 @@ and `eink-test` speak the new protocol; the old datagram socket is dropped.
 4. Sleep coordination (`PREPARE_SLEEP`), sleep screen in KOReader.
 5. Settings (frontlight, power options, soft keys, refresh profile), file manager, SSH toggle.
 
-## einkd v2 (implemented 2026-12-07, host-tested; not yet on the panel)
+## einkd v2 (implemented and verified on the panel 2026-12-07)
 
 Code: `einkd/einkd.c` (server), `einkd/einkd_proto.h` (protocol), `einkd/einkd_client.h` (C client helpers),
 `einkd/einkctl.c`, `einkd/einkterm.c` + `einkd/kbd.h`. Test: `tools/tests/test_einkd.py` (fake panel, touch
@@ -148,6 +148,12 @@ from a FIFO, Python protocol client). Service options: `/etc/conf.d/einkd`.
 | Sleep | `CTL_SLEEP`: `PREPARE_SLEEP` to the focused app if it set `SLEEP`, wait ≤ 2 s for `SLEEP_READY`, flush, no delayed clean, wait 1.2 s after the last update, reply; then hold all panel updates until `CTL_RESUME` (→ `RESUMED` to `SLEEP` apps). `b6-suspend pre`/`post` call `einkctl sleep`/`resume` |
 | Control | `einkctl` with `profile P`, `clean`, `sleep`, `resume`, `list`, `home`, `focus ID`; `einkctl show [-F] VALUE` or `FILE.pgm` is a test app |
 | Terminal | `einkterm`: one app = terminal + on-screen keyboard (bottom 416 px of its surface); 67 × 30 at scale 2 below the bar, `-F` full screen; soft keys Esc, Tab (Home while no launcher runs), Up, Down, Ctrl-C |
+
+Verified on the panel 2026-12-07 (Niklas; log `work/device/2026-12-07_alpine/einkd2_deploy.txt`), certain:
+layout (blank 64 px bar area, terminal 67 × 30, keyboard at the bottom); typing on the on-screen keyboard and
+soft keys (Back = Up recalls history, right-most = Ctrl-C) via einkd's input routing; power key on USB switches
+screen and frontlight off and on with the terminal intact (sleep handshake + hold); a full-screen app
+(`einkctl show -F -t 5 0`) covers the whole screen and the terminal is recomposed cleanly after it exits.
 
 Open / not built yet:
 - Soft-key mapping file `/etc/einkd.conf` (mapping is fixed for now) and an `osk` role.

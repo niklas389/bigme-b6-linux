@@ -85,8 +85,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    its protocol may replace elogind: decide with the protocol design.
    **Decided 2026-12-07:** einkd display server with its own protocol (PREPARE_SLEEP replaces the elogind
    plan; mdevd stays), LVGL for system apps, browser later as one einkd client via a nested compositor.
-   **Step 1 done on the host (2026-12-07):** einkd v2 (protocol, surfaces, composition, input routing, sleep
-   handshake), einkctl, einkterm with built-in keyboard; host self-tests pass. On the panel: not yet verified.
+   **Step 1 done (2026-12-07):** einkd v2 (protocol, surfaces, composition, input routing, sleep
+   handshake), einkctl, einkterm with built-in keyboard; host self-tests pass; verified on the panel.
    Next: KOReader port (step 2 in `docs/user-environment.md`).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
