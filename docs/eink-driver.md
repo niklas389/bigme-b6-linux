@@ -167,6 +167,32 @@ Confidence:
   `appColorEnhance=70`, `appAutoClean=1`, `appAntiFlicker=1`, `appAntiAlias=1`, `appTextEnhance`, `appScrollFlip`.
   These are image processing in hwcomposer/kernel, not separate waveforms.
 
+### Eink Center app (2026-12-06, string/class tables only, no decompiler)
+
+Source: `/system/app/XrzSettings/XrzSettings.apk` (`com.xrz.settings.eink.EinkCenterDialog`, `EinkHelper`,
+`EinkConfigBean`), pulled to `work/apk/`; `vendor/lib64/hw/hwcomposer.mt6765.so` strings; kernel kallsyms.
+Chain: app → `displayPolicy` system service (per-app `DisplayPolicy`, in system_server) → `vendor.xrz.*`
+properties / hwcomposer → update ioctl + `eink_debug` debugfs.
+
+Options in the dialog (English UI strings; mapping to codes not yet decoded):
+- Refresh mode, five descriptions: "Static Reading/Image Viewing (Sharp Display + Slight Flicker)",
+  "Tap-to-Turn/Static Magazines (Sharp Display + Partial Flicker)", "Scrolling/Web/Comics (Minor Ghosting)",
+  "High-Freq Scrolling/Videos (Light Ghosting + Fast Speed)", "High-Speed Videos/Ultra-High-Freq Switching
+  (Moderate Ghosting + Fastest Speed)". Further strings name an "HD mode", "regal mode", "Fast Mode" and
+  "Extreme Mode". Only four modes were measured (above); the fifth is probably 0xb5 or 0xb6 (guess).
+- Smart refresh (= anti-flicker, "prevents flickering when sliding pages in HD and regal modes"), anti-alias,
+  auto clean, full refresh frequency, contrast, dark colour enhancement, text enhancement, vivid enhancement
+  ("invalid in Fast Mode, Extreme Mode"), bleach (background/icon/text), colour mode, DPI, scroll flip,
+  clock refresh interval. Per-app settings and shared "user configs" (download/upload) exist.
+- hwcomposer properties: `vendor.xrz.global_refresh_mode`, `force_global_refresh_mode`, `gray_256_dither`,
+  `anti_flicker_enabled` (→ `/sys/kernel/debug/eink_debug/anti_flicker`), `auto_clean_enabled`,
+  `clean_frequency`, `driver_color_enhance`, `color_restoration_enabled`, `is_scrolling` ("force normal mode for
+  scrolling"), `disable_eink_vsync(_for_fast)`, `fps_limit`, `update_waveform`.
+- Kernel debugfs handlers (`eink_debug/`): anti_alias, anti_flicker, brightness, clean_a2, contrast, dc_balance,
+  frame_data, global_dither, global_mode, manual_refresh, panel_type, print_level, saturation, save_level,
+  sys_update, temperature, vcom, version, waveform, wf_ota. All are stock-driver interfaces; `vcom` and `wf_ota`
+  must not be written (`docs/safety.md`).
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
