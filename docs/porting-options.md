@@ -81,7 +81,34 @@ on the device and logs back. No UART access known yet (makes early kernel bring-
 |---|---|---|
 | Mainline kernel boots to a USB shell (existing MT6765 fork + B6 DTS) | ~60 % | no early console without UART; LK/DTB handoff quirks |
 | Touch, frontlight, EPD PMIC, charging status | ~50 % | regulator/I²C gaps in the SoC fork |
-| E-ink image on the panel (DSI → ICN6211 → software TCON, basic GC16/DU) | ~25–35 % | mainline MT6765 DSI; exact timing/waveform engine; panel damage risk |
+| E-ink image on the panel (DSI → ICN6211 → software TCON, basic GC16/DU) | ~35–45 % (was 25–35 %, see update below) | mainline MT6765 DSI; `.awf` waveform format; panel damage risk |
 | Daily-usable (suspend with real standby, WiFi, battery gauge) | <15 % near-term | SoC-level work shared with the whole MT6765 community |
 
 Prerequisite that would raise all numbers: a UART console (test pads on the board).
+
+### Update 2026-12-06: what the stock-driver work changed
+
+From the first panel updates from our own Linux (`docs/eink-driver.md`):
+- The stock data path is now known (strong evidence): Y8 image → CPU computes the waveform frames
+  (29 for mode 0x04, 75 for 0x01; 3 threads, `calc_wavedata_5bit_8data`) → plain display frames every
+  ~12 ms over DSI → ICN6211 → panel. A classic software TCON, like the reMarkable 2; the open re-implementation
+  "waved" for that device shows it can be done without a vendor driver (from memory, not checked).
+- TPS65185 handling is visible: power-up sequence with power-good check, power-down = reg 1 ← 0x6f.
+  VCOM is stored in the PMIC's non-volatile memory, so a mainline driver need not program it.
+- The running stock driver is a **reference**: same image, mode and temperature can be compared frame by
+  frame with a re-implementation, with debug logs — this lowers the panel-damage risk.
+- Unchanged: `.awf` waveform format and "decryption" not understood; MT6765 SoC gaps (DSI, suspend, WiFi,
+  fuel gauge) unchanged.
+- Practical consequence: path 1 (stock kernel + own userland) now works for the display as well, so mainline
+  is a later, optional project rather than a prerequisite.
+
+## Replacing Android and the bootloader (assessment 2026-12-06)
+
+| Level | What | Feasibility | Risk |
+|---|---|---|---|
+| 1 | **Android userland gone**, MediaTek boot chain (preloader → ATF/TEE → LK) kept. Linux rootfs on eMMC (`userdata` or in place of `super`); slot A keeps Android as fallback until Linux is good enough | realistic; our initramfs already runs without Android. Open on the stock kernel: suspend, WiFi/BT (MediaTek firmware + helper daemons), battery, touch — mostly configuration (strong evidence for display/touch/frontlight, guess for WiFi) | low; full backup + mtkclient restore path |
+| 2 | **U-Boot as user-facing bootloader, chainloaded by LK**: LK loads U-Boot from `boot_x` as if it were a kernel; U-Boot boots mainline kernels from ext4 (extlinux, boot menu). Same idea as lk2nd on Qualcomm | feasible; needs MT6765 support in U-Boot (eMMC, clocks, USB) — not upstream as far as known (guess), derivable from MT8183-class code | low: no write to `lk`/`preloader`; failed slot falls back to the other one. LK quirks remain (orange pause, dm-verity state) |
+| 3 | **Replace LK** with U-Boot | preloader stays in any case: it does DRAM init, a closed MediaTek blob, no open DRAM init for MT6765 (strong evidence). ATF/TEE stay (mainline needs PSCI). U-Boot in `lk` possible in principle (SBC off) | high; protected partition (`docs/safety.md`), LK also hands the e-ink waveform to the stock kernel and handles charging. Only `lk_b`, only with a tested BROM/mtkclient rescue |
+
+Recommendation: level 1 now (Linux rootfs on the stock kernel, Android as fallback for a while);
+level 2 if the mainline port happens; level 3 only if LK permanently gets in the way.
