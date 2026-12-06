@@ -28,10 +28,21 @@ the DT and the LK binary. No disassembly done yet.
 
 ## Licence key
 
-- Kernel reads `/vendor/system/eink_key` and logs `eink verify key fail` /
-  `verify eink regal fail`. Unknown whether a failed check disables the display
-  or only REGAL. **Has to be tested / disassembled.**
-- Implication for a Linux rootfs: provide the same file at the same path.
+`/vendor/system/eink_key` (5,493,408 bytes, on the read-only vendor partition) is **not a cryptographic key** but a
+data file in waveform format (header: `470_VSF009_HM7F01_EC103KH2C1_SC1452-KCD_TC.awf 2023.05.11.13:51`,
+entropy 1.6 bit/byte) (certain for size/header).
+- `eink_regal_verify` (kernel) opens the file, reads it completely into vmalloc memory and passes it to
+  `EInk_Init`, which checks the header (length > 0x64, `.awf` name pattern, panel string `EC103KH2`, company
+  `SYNTECH`) and loads it (strong evidence, disassembly). `is_regal_support` then reports REGAL as available.
+- Missing file → "eink verify key fail" on every update; normal modes keep working, only REGAL is unavailable
+  (certain, tested 2026-12-06).
+- **With the file present (copied from the device's own vendor partition to `/vendor/system/eink_key` in our
+  RAM rootfs): `verify eink regal ok`, mode 0xb4 → `map=0x40` (GLR16)** (certain, 2026-12-06,
+  `work/device/2026-12-06_linux1/eink_regal_key.txt`).
+- Assessment: a licence gate for the Regal tables (supplier check), not protection against the device owner;
+  the file ships in the firmware image, presumably identical on every B6 with this firmware (guess; not
+  per-device like nvdata/proinfo). Proprietary data: never commit or bundle it; our rootfs copies it from the
+  device's own vendor partition at install/boot time.
 
 ## Origin: Allwinner (strong evidence)
 
