@@ -3,6 +3,10 @@
 Status: image builds (verified 2026-12-06 with the May 2026 `boot_a`; kernel config unchanged vs Dec 2025).
 **`fastboot boot` does not work on this LK** (see `docs/bootloader.md`): tested twice 2026-12-06, LK panics before the kernel starts.
 Next option: flash to `boot_b` (slot B). 2026-12-06: test image (padded to 32 MiB, no stale AVB footer) written to `boot_b` via `mtk w`, read-back identical; `boot_a` verified untouched.
+Slot-B test 2026-12-06 18:23 (`fastboot --set-active=b`, `fastboot reboot`): **no USB gadget, no frontlight blink.**
+expdb (`work/device/2026-12-06_expdb3_changed.strings`): LK selected `_b` (prio a/b 14/15, B tries 6→5), `lk_b` ran display
+init (icn6211 bridge), then the record ends; afterwards B has **priority 0 (unbootable)** and LK is back on `_a` → automatic
+fallback works (strong evidence). Whether our kernel started at all is not visible in expdb (no `b6-init` line found) — unknown.
 Restore: `mtk w boot_b dumps/2026-12-06/full/boot_b.bin`; slot back to A: `fastboot --set-active=a` or `mtk w para dumps/2026-12-06/full/para.bin`.
 
 ## Build

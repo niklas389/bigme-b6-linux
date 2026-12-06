@@ -27,6 +27,8 @@ Consequences:
 - **`seccfg` lock state changed:** March `lock_state 3, critical_lock 1` (= UNLOCKED); 2026-12-06 `lock_state 1, critical_lock 0`
   (= DEFAULT, i.e. locked). Value meanings from mtkclient's seccfg v4 definitions (strong evidence, not verified on this device).
   Cause unknown — relock, OTA, or LK rewriting seccfg. Must be resolved before any `fastboot boot`/flash plan.
+- mtkclient keeps a `.state` file in the working directory and tries to reuse the DA from it; after a device reset this
+  crashes (`unpack requires a buffer of 12 bytes`). Move `.state` away before a new session.
 - mtkclient 2.1.4 multi-partition `mtk r a,b,c f1,f2,f3` returned truncated files (often exactly 1 MiB). Use one partition per call, or `rl`, and check sizes against the GPT.
 
 | Partition | Size | Content / finding | Sensitive |
