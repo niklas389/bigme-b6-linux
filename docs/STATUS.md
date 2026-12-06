@@ -79,7 +79,10 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    (settings, file manager, SSH access, …). Several apps take part in sleep → move the sleep policy to
    **elogind** (HandlePowerKey/HandleLidSwitch, PrepareForSleep + delay inhibitors for sleep screens),
    with `b6-suspend pre|post` as its system-sleep hook; needs **eudev instead of mdevd**. Keep
-   `b6-power-key` until then. Open: KOReader output path to einkd, hall sensor event type (SW_LID?).
+   `b6-power-key` until then. Open: hall sensor event type (SW_LID?).
+   KOReader analysis 2026-12-07 (`docs/user-environment.md`): pure-Lua port on Alpine's package is feasible;
+   einkd should become a display server (surfaces, input routing, status bar). A prepare-for-sleep message in
+   its protocol may replace elogind: decide with the protocol design.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
