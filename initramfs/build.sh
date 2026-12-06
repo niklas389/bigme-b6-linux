@@ -48,7 +48,7 @@ mkdir -p "$WORK/root"/{proc,sys,dev,tmp,run,mnt,sbin,etc}
 CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 OUT=$WORK/root/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/null
-for p in eink-test evdump b6keys; do
+for p in eink-test evdump b6keys b6slot; do
   "$CC" -static -Os -Wall -Wextra -Werror -o "$WORK/root/bin/$p" "$HERE/$p.c"
   "$STRIP" "$WORK/root/bin/$p"
 done

@@ -106,6 +106,9 @@ telnetd -l /bin/sh -b 172.16.42.1
 
 blink
 echo "b6-init: ready (ttyACM / telnet 172.16.42.1)"
+# LK counts down tries_remaining on every boot of a slot not marked successful and falls back to
+# the other slot at 0 (docs/bootloader.md): mark ours, as Android's boot-control HAL does
+[ -x /bin/b6slot ] && b6slot mark > /tmp/b6slot.log 2>&1 && echo "b6-init: $(tail -1 /tmp/b6slot.log)"
 touch /run/b6-ready
 
 # Serial shell on the ACM function, respawned forever

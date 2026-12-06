@@ -51,6 +51,8 @@ messages, then a shell) and `b6keys`. Panel showed the expected boot screen (Nik
 power ~3 s → LK fastboot (`0e8d:201c`); the panel keeps the last image. The 90 s reboot-to-fastboot fallback now
 only runs if einkd does not start. Serial shell: init sets `stty cols 250 rows 50` (fixes garbled long/early
 command lines; verified by hand, in the next image build).
+`userdata` split 2026-12-06: p47 userdata 15 GiB, new p50 `linux` 31 GiB (`docs/partitions.md`); Android reset once and boots.
+Slot B fell back to A after its retry counter ran out → `b6slot mark` in init (next image).
 On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by pushing to RAM; in the next image build).
 
 ## Next steps, in order

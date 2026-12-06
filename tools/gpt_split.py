@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Shrink one GPT partition and add a new partition in the freed space behind it.
+
+Reads the primary GPT (LBA 0..33, protective MBR + header + entries) and the backup GPT (last 33
+sectors: entries + header) as raw sector images, changes only the last LBA of the shrunk partition
+and one free entry, and writes new primary and backup images with fresh CRCs. All other bytes stay
+as they are (disk GUID, partition GUIDs, attributes, entry order).
+
+  gpt_split.py list primary.bin
+  gpt_split.py split primary.bin backup.bin --part userdata --keep-mib 15360 --name linux --out DIR
+
+`split` writes DIR/primary.new.bin (34 sectors, write at LBA 0) and DIR/backup.new.bin
+(33 sectors, write at LBA disk_sectors - 33). The new partition starts on a 1 MiB boundary and ends
+where the old partition ended. Python stdlib only.
+"""
+import argparse
+import os
+import struct
+import sys
+import uuid
+import zlib
+
+SECTOR = 512
+LINUX_FS = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
+
+
+class GptError(Exception):
+    pass
+
+
+def _crc_header(h, size):
+    hh = bytearray(h[:size])
+    hh[16:20] = b"\0\0\0\0"
+    return zlib.crc32(bytes(hh))
+
+
+def parse_header(h):
+    sig, rev, size, crc, _, cur, alt, first, last = struct.unpack_from("<8sIIIIQQQQ", h)
+    ent_lba, n, esz, ecrc = struct.unpack_from("<QIII", h, 72)
+    if sig != b"EFI PART" or size < 92 or size > SECTOR or esz != 128:
+        raise GptError("not a GPT header")
+    if _crc_header(h, size) != crc:
+        raise GptError("header CRC mismatch")
+    return dict(size=size, cur=cur, alt=alt, first=first, last=last, ent_lba=ent_lba, n=n,
+                esz=esz, ecrc=ecrc)
+
+
+def parse_entries(ents, n):
+    out = []
+    for i in range(n):
+        e = ents[i * 128:(i + 1) * 128]
+        if e[:16] == b"\0" * 16:
+            continue
+        f, l, a = struct.unpack_from("<QQQ", e, 32)
+        out.append(dict(index=i, name=e[56:128].decode("utf-16-le").rstrip("\0"), first=f, last=l,
+                        attr=a, type=uuid.UUID(bytes_le=e[:16]), guid=uuid.UUID(bytes_le=e[16:32])))
+    return out
+
+
+def load(primary, backup=None):
+    """Return (header, entries bytes, parsed entries) after checking both copies agree."""
+    if len(primary) < 34 * SECTOR:
+        raise GptError("primary image must hold LBA 0..33")
+    h = parse_header(primary[SECTOR:2 * SECTOR])
+    if h["cur"] != 1 or h["ent_lba"] != 2:
+        raise GptError("unexpected primary header location")
+    ents = primary[2 * SECTOR:2 * SECTOR + h["n"] * 128]
+    if zlib.crc32(ents) != h["ecrc"]:
+        raise GptError("primary entries CRC mismatch")
+    if backup is not None:
+        if len(backup) != 33 * SECTOR:
+            raise GptError("backup image must be 33 sectors")
+        bh = parse_header(backup[32 * SECTOR:])
+        if bh["cur"] != h["alt"] or bh["alt"] != 1 or bh["ent_lba"] != h["alt"] - 32:
+            raise GptError("backup header does not match the primary")
+        if backup[:h["n"] * 128] != ents:
+            raise GptError("backup entries differ from the primary")
+    return h, ents, parse_entries(ents, h["n"])
+
+
+def check_layout(h, parts):
+    s = sorted(parts, key=lambda p: p["first"])
+    for p in s:
+        if not h["first"] <= p["first"] <= p["last"] <= h["last"]:
+            raise GptError("partition %s outside the usable range" % p["name"])
+    for a, b in zip(s, s[1:]):
+        if b["first"] <= a["last"]:
+            raise GptError("partitions %s and %s overlap" % (a["name"], b["name"]))
+    names = [p["name"] for p in parts]
+    if len(set(names)) != len(names):
+        raise GptError("duplicate partition names")
+
+
+def _header_bytes(old, cur, alt, ent_lba, ecrc):
+    h = bytearray(old[:SECTOR])
+    struct.pack_into("<QQ", h, 24, cur, alt)
+    struct.pack_into("<Q", h, 72, ent_lba)
+    struct.pack_into("<I", h, 88, ecrc)
+    size = struct.unpack_from("<I", h, 12)[0]
+    struct.pack_into("<I", h, 16, _crc_header(h, size))
+    return bytes(h)
+
+
+def split(primary, backup, part, keep_mib, name, guid=None, align_mib=1):
+    h, ents, parts = load(primary, backup)
+    check_layout(h, parts)
+    target = [p for p in parts if p["name"] == part]
+    if not target:
+        raise GptError("no partition named %s" % part)
+    if any(p["name"] == name for p in parts):
+        raise GptError("partition %s already exists" % name)
+    t = target[0]
+    align = align_mib * 2048
+    new_last = t["first"] + keep_mib * 2048 - 1
+    new_first = -(-(new_last + 1) // align) * align
+    if new_first > t["last"] or new_last < t["first"]:
+        raise GptError("--keep-mib leaves no room for the new partition")
+    free = [i for i in range(h["n"]) if ents[i * 128:i * 128 + 16] == b"\0" * 16]
+    if not free:
+        raise GptError("no free GPT entry")
+    e = bytearray(ents)
+    struct.pack_into("<Q", e, t["index"] * 128 + 40, new_last)
+    idx = free[0]
+    enc = name.encode("utf-16-le")
+    if len(enc) > 72:
+        raise GptError("name too long")
+    entry = (LINUX_FS.bytes_le + (guid or uuid.uuid4()).bytes_le +
+             struct.pack("<QQQ", new_first, t["last"], 0) + enc.ljust(72, b"\0"))
+    e[idx * 128:(idx + 1) * 128] = entry
+    e = bytes(e)
+    ecrc = zlib.crc32(e)
+    old_h = primary[SECTOR:2 * SECTOR]
+    new_primary = (primary[:SECTOR] + _header_bytes(old_h, 1, h["alt"], 2, ecrc) + e +
+                   primary[2 * SECTOR + len(e):34 * SECTOR])
+    new_backup = (e + backup[len(e):32 * SECTOR] +
+                  _header_bytes(backup[32 * SECTOR:], h["alt"], 1, h["alt"] - 32, ecrc))
+    nh, _, nparts = load(new_primary, new_backup)
+    check_layout(nh, nparts)
+    # everything except the shrunk end and the new entry must be unchanged
+    before = {p["index"]: p for p in parts}
+    for p in nparts:
+        if p["index"] == idx:
+            continue
+        q = dict(before[p["index"]])
+        if p["index"] == t["index"]:
+            q["last"] = new_last
+        if p != q:
+            raise GptError("unexpected change in entry %d" % p["index"])
+    if len(nparts) != len(parts) + 1:
+        raise GptError("entry count changed unexpectedly")
+    return new_primary, new_backup, dict(index=idx, number=idx + 1, first=new_first, last=t["last"],
+                                         shrunk_last=new_last)
+
+
+def fmt(parts):
+    return "\n".join("%3d %-18s %10d %10d %10.1f MiB" % (p["index"] + 1, p["name"], p["first"], p["last"],
+                                                         (p["last"] - p["first"] + 1) / 2048)
+                     for p in sorted(parts, key=lambda p: p["first"]))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("list")
+    a.add_argument("primary")
+    a = sub.add_parser("split")
+    a.add_argument("primary")
+    a.add_argument("backup")
+    a.add_argument("--part", required=True)
+    a.add_argument("--keep-mib", type=int, required=True)
+    a.add_argument("--name", required=True)
+    a.add_argument("--out", required=True)
+    args = ap.parse_args()
+    primary = open(args.primary, "rb").read()
+    if args.cmd == "list":
+        _, _, parts = load(primary)
+        print(fmt(parts))
+        return 0
+    backup = open(args.backup, "rb").read()
+    np_, nb, info = split(primary, backup, args.part, args.keep_mib, args.name)
+    os.makedirs(args.out, exist_ok=True)
+    for fn, data in (("primary.new.bin", np_), ("backup.new.bin", nb)):
+        with open(os.path.join(args.out, fn), "wb") as f:
+            f.write(data)
+    print("%s: %s now ends at LBA %d; new partition %s = entry %d (p%d), LBA %d..%d (%.1f MiB)" % (
+        args.out, args.part, info["shrunk_last"], args.name, info["index"], info["number"],
+        info["first"], info["last"], (info["last"] - info["first"] + 1) / 2048))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except GptError as e:
+        print("gpt_split: %s" % e, file=sys.stderr)
+        sys.exit(1)

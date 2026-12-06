@@ -138,6 +138,11 @@ eMMC 58.2 GiB; `super` 12 GiB (slot A uses ~4.4 GiB), `userdata` 45.4 GiB (GPT, 
 | Debian (glibc, apt) | sysvinit-core possible | runs (glibc supports 4.19); large package set; systemd-free setup needs care |
 | Arch Linux ARM (glibc, pacman) | systemd | **systemd does not start**: kernel lacks `DEVTMPFS` and `FHANDLE` (certain, kernel config); needs a rebuilt kernel (GPL source) or mainline. Status of the Arch Linux ARM project: to be checked |
 
+### Decision (Niklas, 2026-12-06)
+
+Split `userdata` (Android stays usable after its one-time reset; a factory reset there no longer touches Linux),
+`super` kept, distribution **Alpine edge**. Split done (`docs/partitions.md`).
+
 ### Recommendation
 
 Option 1 (split `userdata`) + postmarketOS/Alpine now; Arch once a kernel with devtmpfs/FHANDLE exists.

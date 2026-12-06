@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Self-test for initramfs/b6slot.c: status/mark on a file holding a misc image with the B6's
+real slot metadata (2026-12-06: suffix _b, A 0x9e, B 0x6f), CRC checked with zlib."""
+import os
+import shutil
+import subprocess
+import tempfile
+import zlib
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "initramfs", "b6slot.c")
+META = bytes.fromhex("5f620000" "42434142" "01020000" "9e006f00") + bytes(12)
+
+
+def image(meta):
+    meta = meta[:28] + zlib.crc32(meta[:28]).to_bytes(4, "little")
+    return bytes(range(256)) * 8 + meta + b"\xa5" * (0x1000 - 0x800 - 32)
+
+
+def main():
+    if not shutil.which("cc"):
+        print("b6slot self-test SKIPPED (no host cc)")
+        return
+    assert len(META) == 28
+    with tempfile.TemporaryDirectory() as t:
+        exe, f = os.path.join(t, "b6slot"), os.path.join(t, "para")
+        subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exe, SRC], check=True)
+        orig = image(META)
+        open(f, "wb").write(orig)
+        r = subprocess.run([exe, "-d", f, "status"], capture_output=True, text=True, check=True).stdout
+        assert "slot a: priority 14, tries 1, successful 1" in r and "slot b: priority 15, tries 6, successful 0" in r, r
+        r = subprocess.run([exe, "-d", f, "-s", "_b", "mark"], capture_output=True, text=True, check=True).stdout
+        assert "0x6f -> 0x9f" in r, r
+        new = open(f, "rb").read()
+        m = new[0x800:0x820]
+        assert m[14] == 0x9f and zlib.crc32(m[:28]) == int.from_bytes(m[28:], "little")
+        diff = [i for i in range(len(new)) if new[i] != orig[i]]
+        assert all(i == 0x80e or 0x81c <= i < 0x820 for i in diff), diff
+        r = subprocess.run([exe, "-d", f, "-s", "_b", "mark"], capture_output=True, text=True, check=True).stdout
+        assert "already" in r and open(f, "rb").read() == new
+        bad = bytearray(orig)
+        bad[0x81c] ^= 1                                  # broken CRC: refuse, change nothing
+        open(f, "wb").write(bad)
+        r = subprocess.run([exe, "-d", f, "-s", "_b", "mark"], capture_output=True, text=True)
+        assert r.returncode == 1 and open(f, "rb").read() == bytes(bad), r.stderr
+        r = subprocess.run([exe, "-d", f, "bogus"], capture_output=True, text=True)
+        assert r.returncode == 2
+        if shutil.which("aarch64-linux-gnu-gcc"):
+            subprocess.run(["aarch64-linux-gnu-gcc", "-static", "-Os", "-Wall", "-Wextra", "-Werror", "-o",
+                            os.path.join(t, "arm"), SRC], check=True)
+    print("b6slot self-test OK")
+
+
+if __name__ == "__main__":
+    main()

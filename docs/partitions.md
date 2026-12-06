@@ -64,6 +64,22 @@ Consequences:
 
 Reproduce: `tools/bootimg_extract.py boot_a.bin -o work/boot`.
 
+## userdata split (2026-12-06)
+
+GPT changed with `tools/gpt_split.py` (written from our Linux with `dd`: backup GPT first, then primary, each read
+back identical; old copies in `work/gpt/primary.dev.bin` / `backup.dev.bin`, sha256 `333e8d0a…` / `76651a11…`):
+
+| # | Name | First LBA | Last LBA | Size |
+|---|---|---|---|---|
+| p47 | userdata | 26853376 | 58310655 | 15 GiB (was 45.4 GiB, start unchanged) |
+| p50 | **linux** (type Linux filesystem, entry 49) | 58310656 | 122005439 | 31101 MiB |
+| p48 | otp | 122005440 | 122093503 | unchanged |
+| p49 | flashinfo | 122093504 | 122126271 | unchanged |
+
+LK boots both slots with the new table; Android sees `/dev/block/by-name/linux` and runs after one factory reset.
+The mtkclient file `gpt_backup.bin` is a copy of the **primary** GPT, not the backup at the end of the disk.
+Restore: write the old images back (`dd` from our Linux, or `mtk wo 0 0x4400 …` / at LBA 122126303 from BROM).
+
 ## super layout (certain, `lpextract.py --list` on the real dump)
 
 LP metadata v10.2, 3 metadata slots, groups `main_a` / `main_b`. Active slot: **a**.
