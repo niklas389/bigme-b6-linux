@@ -107,3 +107,21 @@ contact by the change from −1 (certain, `input_touch.txt`).
 | On battery (USB unplugged): slept 65 s until a short power-key press, `Resume caused by IRQ 325/327, mtk-pmic-keys`; SPM `26M_off_pct = 99` (26 MHz clock off: deepest SoC state; 0 in the 9 s USB test); panel and on-screen keyboard work after resume | `suspend2.log`, `suspend2.dmesg` | certain |
 | Wake sources seen on battery: `mt6397-rtc` (alarms), `mtk_gauge_zcv` (gauge measurement) within ~1 min of sleep; plugging USB in wakes with `type_c_port0-IRQ`, the charger reports online ~4 s later. Suspend blockers after unplugging: `tcpc_detach_wake_lock`, `alarmtimer` (~5 s, earlier >19 s); after plugging in: `tcpc_attach_wake_lock` | `work/device/2026-12-07_alpine/plugwake2.txt` (b6-suspend log) | certain |
 | `fuelgauged` runs under Alpine in a chroot with the Android 32-bit linker and libraries (no linker config, no properties needed): GM3 version check OK, battery profile 2946 mAh, `capacity` 81 | `fuelgauged_run1.txt` | certain |
+
+## Connectivity and other hardware, survey from Alpine (2026-12-07, `work/device/2026-12-07_alpine/hw_survey.txt`)
+
+Sources: device (`/dev`, `/proc/asound`, `/sys/bus/iio`), stock kernel config (`work/boot/kernel.config`),
+vendor partition (`work/super/vendor`: `lib/modules`, `firmware`, `etc/init/*.rc`).
+
+| Part | Finding | Confidence |
+|---|---|---|
+| WiFi/BT/GPS/FM (connsys, MT6765 "CONSYS_6765", `soc1_0`) | Drivers are **modules in `vendor/lib/modules`**: `wmt_drv`, `wmt_chrdev_wifi`, `wlan_drv_gen4m`, `bt_drv_connac1x`, `gps_drv`, `fmradio_drv_mt6631`; not loaded under our Linux (no `wlan0`, no `/dev/wmt*`). vermagic `4.19.191 SMP preempt mod_unload modversions aarch64` = our kernel; no `CONFIG_MODULE_SIG` → insmod should be accepted | certain (files, config); loading untested |
+| WiFi bring-up on Android | `init.wmt_drv.rc`: `insmod wmt_drv.ko` on boot; `wmt_loader` + `wmt_launcher` (bionic daemons, firmware `vendor/firmware/soc1_0_*`, `WIFI_RAM_CODE_soc1_0_1_1.bin`, `WMT_SOC.cfg`) set `vendor.connsys.driver.ready`; then `init.wlan_drv.rc` loads `wmt_chrdev_wifi.ko` + `wlan_drv_gen4m.ko` and starts `wlan_assistant`. gen4m registers with cfg80211/nl80211 (`CONFIG_CFG80211=y`) → Alpine's wpa_supplicant/iwd should work once `wlan0` exists | strong evidence (rc files, config) |
+| Bluetooth | `bt_drv_connac1x` exposes HCI as a char device (Android-style `/dev/stpbt`), not as a kernel HCI device; `CONFIG_BT=y` but no `CONFIG_BT_HCIVHCI` → BlueZ needs a userspace bridge | strong evidence (config); guess for the bridge effort |
+| Audio | ALSA card `mt-snd-card` (MT6357 codec, ~34 PCMs); playback needs the mixer routing of the Android audio HAL (`audio_device.xml`/mixer paths). Whether the B6 has a speaker/microphone: unknown | certain (card); open (hardware) |
+| Accelerometer | `/dev/gsensor`, `/dev/m_acc_misc`, MTK sensor framework (`CONFIG_MTK_SENSOR_SUPPORT`, hwmsen-style ioctls, not IIO). Auto-rotation possible later | certain (nodes); interface not analysed |
+| Hall sensor | input `hall_key` (event0) + misc `hall_det`; event type not yet tested | certain (nodes) |
+| IIO | `iio:device0` = SoC AUXADC, `iio:device1` = PMIC AUXADC (no sensors) | certain |
+| Modem | `md1img`, `ccci_*` nodes present; no SIM slot → unused | certain (nodes); strong evidence (no SIM) |
+| Cameras, NFC, fingerprint | only in the shared MTK config/DT (`kd_camera_hw`), no hardware expected | guess |
+| GPU | PowerVR GE8320, Android (bionic) drivers only → software rendering | certain |
