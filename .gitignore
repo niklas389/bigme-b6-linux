@@ -12,3 +12,5 @@ waveform*
 !docs/**
 __pycache__/
 .claude/settings.local.json
+# mtkclient session state (contains MEID / SoC ID)
+.state
