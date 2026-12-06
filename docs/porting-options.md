@@ -71,3 +71,17 @@ kernel means **re-implementing** the Bigme parts:
 Middle option: GPL source of the 4.19 tree would allow rebuilding the *same* kernel
 with `DEVTMPFS`/`FHANDLE`/`VT`, which removes the userland limits without any port.
 Note: 4.19 LTS reached end of life in December 2024 — no upstream security fixes.
+
+## Mainline: realistic odds (estimate 2026-12-06, guesses)
+
+Constraint: all code is written without the hardware; every iteration needs a test
+on the device and logs back. No UART access known yet (makes early kernel bring-up blind).
+
+| Milestone | Estimated chance | Main risk |
+|---|---|---|
+| Mainline kernel boots to a USB shell (existing MT6765 fork + B6 DTS) | ~60 % | no early console without UART; LK/DTB handoff quirks |
+| Touch, frontlight, EPD PMIC, charging status | ~50 % | regulator/I²C gaps in the SoC fork |
+| E-ink image on the panel (DSI → ICN6211 → software TCON, basic GC16/DU) | ~25–35 % | mainline MT6765 DSI; exact timing/waveform engine; panel damage risk |
+| Daily-usable (suspend with real standby, WiFi, battery gauge) | <15 % near-term | SoC-level work shared with the whole MT6765 community |
+
+Prerequisite that would raise all numbers: a UART console (test pads on the board).
