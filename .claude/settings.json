@@ -19,10 +19,29 @@
       "Bash(fastboot oem key:*)",
       "Bash(fastboot oem lks:*)",
       "Bash(fastboot -w:*)",
-      "Bash(mtk w:*)",
+      "Bash(mtk w preloader:*)",
+      "Bash(mtk w lk_a:*)",
+      "Bash(mtk w lk_b:*)",
+      "Bash(mtk w seccfg:*)",
+      "Bash(mtk w nvram:*)",
+      "Bash(mtk w nvdata:*)",
+      "Bash(mtk w nvcfg:*)",
+      "Bash(mtk w proinfo:*)",
+      "Bash(mtk w otp:*)",
+      "Bash(mtk w protect1:*)",
+      "Bash(mtk w protect2:*)",
+      "Bash(mtk w super:*)",
+      "Bash(mtk w boot_a:*)",
+      "Bash(mtk w dtbo_a:*)",
+      "Bash(mtk w vbmeta_a:*)",
+      "Bash(mtk w vbmeta_system_a:*)",
+      "Bash(mtk w vbmeta_vendor_a:*)",
       "Bash(mtk wl:*)",
       "Bash(mtk wf:*)",
+      "Bash(mtk wo:*)",
       "Bash(mtk e:*)",
+      "Bash(mtk es:*)",
+      "Bash(mtk ess:*)",
       "Bash(mtk da seccfg:*)"
     ],
     "ask": [
@@ -33,8 +52,12 @@
       "Bash(fastboot boot:*)",
       "Bash(fastboot oem:*)",
       "Bash(adb reboot:*)",
-      "Bash(mtk:*)",
-      "Bash(dd:*)"
+      "Bash(dd:*)",
+      "Bash(mtk w:*)",
+      "Bash(mtk:*)"
+    ],
+    "allow": [
+      "Bash(mtk:r)"
     ]
   }
 }

@@ -4,6 +4,24 @@ Full eMMC dump taken 2026-03-06 with mtkclient; `boot1`/`boot2` added 2026-12-06
 eMMC: USER 0xe8f000000 bytes, BOOT1/BOOT2 4 MiB each, RPMB 4 MiB, no GP partitions (mtkclient DA, certain).
 **Sensitive** = device-unique identifiers, calibration or keys: never upload or commit.
 
+## ⚠ The March dump is outdated (found 2026-12-06)
+
+Source: single-partition `mtk r` reads on 2026-12-06 (`dumps/2026-12-06/`), compared with the March dump.
+
+| Slot | March 2026 dump | Device on 2026-12-06 | Confidence |
+|---|---|---|---|
+| A | kernel `#6 … Wed Dec 10 17:49:38 CST 2025` | kernel `#9 … Wed May 13 21:48:28 CST 2026`; `lk_a` also changed | certain |
+| B | all zeros (empty) | kernel `#1 … Wed Jan 14 09:20:57 CST 2026`; `lk_b`, `tee_b`, `vbmeta*_b`, … populated | certain |
+
+Most likely history: OTA (Jan build) → slot B, then OTA (May build) → slot A. Active slot is probably **A**
+(newest build; an A/B OTA writes the inactive slot and switches to it) — strong evidence, confirm with
+`getprop ro.boot.slot_suffix` or `fastboot getvar current-slot`.
+Consequences:
+- The March dump (and the NAS copy made from it) **is not a restore image for the current state**.
+  `super`, `boot_a`, `lk_a/b` and all `*_b` partitions differ. Writing `boot_b.bin` from March would have erased slot B.
+- `analysis/` (kernel config, DTS, e-ink strings) is from the Dec 2025 build; the running kernel is newer. Re-check before relying on it.
+- mtkclient 2.1.4 multi-partition `mtk r a,b,c f1,f2,f3` returned truncated files (often exactly 1 MiB). Use one partition per call, or `rl`, and check sizes against the GPT.
+
 | Partition | Size | Content / finding | Sensitive |
 |---|---|---|---|
 | `boot1` (eMMC hw part) | 4 MiB | Preloader, `EMMC_BOOT`/`FILE_INFO` header, ~240 KiB used. Dumped 2026-12-06 (`mtk rf --parttype boot1`) | no (never write) |
