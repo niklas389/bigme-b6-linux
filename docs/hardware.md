@@ -64,4 +64,6 @@ Treat nodes without a matching driver string in the kernel as unverified.
 | Frontlight driver chip **LM3630A** at I²C 0x36, enable pins `fl_enable_output0/1`; kernel driver with warm/cold channels (`LM3630a_warm_light_set`, `LM3630a_cold_light_set`, `LM3630A_SET_COLD_LIGHT`) | `dtbo_a` DTS fragment@69, kernel strings | certain (presence); interface (ioctl vs. sysfs) unknown |
 | LK drives the panel via an **ICN6211** MIPI-DSI→RGB bridge (I²C writes `icn6211_write_bytes`), 2 DSI lanes | LK log in `expdb` | certain |
 | `/sys/class/leds` exists but is not readable from the adb shell (unrooted) | adb | certain |
+| Our Linux (2026-12-06): LM3630A probes OK; it is a **misc device `/dev/lm3630a`** (ioctl interface, not in `/sys/class/leds` or `/sys/class/backlight`). `/sys/class/leds`: `lcd-backlight` (0–255, not the frontlight: init's blink was invisible), `mt6370_pmu_led1–4`, `vibrator` | `work/device/2026-12-06_linux1/` | certain |
+| Framebuffer: `/dev/fb0` = `mtkfb`, mode `1448x1072`, virtual 1472x3264, 32 bpp; ICN6211 probes OK (`icn6211 init ok`); debugfs `/sys/kernel/debug/eink_debug/` (read-only: `global_mode`, `panel_type`, `machine_waveform`, `frame_data`, `sys_update`, …; rw: `print_level`, `save_level`) | same | certain |
 | USB device controller name `musb-hdrc` | adb `/sys/class/udc` | certain |

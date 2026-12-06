@@ -59,7 +59,9 @@ Then the doc for the step you work on.
 - `tools/collect_vendor.sh super.bin [slot]` — extract vendor/system_ext (`EXTRA_PARTS="system product"` for more), unpack, list e-ink related files.
 - `tools/repack_boot.py` — repack a v0–v2 boot image from a template; no-op repack reproduces stock `boot_a` byte-for-byte.
 - `tools/mkcpio.py` — build a newc initramfs without root (device nodes via `--dev`).
-- `initramfs/build.sh dumps/boot_a.bin` — first-boot test image (`docs/first-boot.md`).
+- `initramfs/build.sh dumps/2026-12-06/full/boot_a.bin` — test image with AVB footer (`INIT=init-ping` for the ping image); flash to `boot_b` (`docs/first-boot.md`).
+- `tools/b6sh.py /dev/ttyACMx 'cmd'` — run a command on our Linux over the USB serial shell.
+- `tools/logstore_extract.py expdb.bin outdir` — split the pl/LK log store in `expdb` into per-boot logs.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 

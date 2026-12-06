@@ -32,7 +32,9 @@ Test images need an AVB hash footer (LK panics `hdr_loaded` without one); `build
 ## First kernel run: ping test passed (2026-12-06)
 
 Signed ping image in `boot_b`, slot B active → stock kernel ran our `/init` and rebooted into LK fastboot
-(strong evidence, `docs/first-boot.md`). Next: full test image (USB ACM shell + RNDIS) in slot B.
+(strong evidence, `docs/first-boot.md`).
+**Full test image: root shell over USB serial works** (certain, 2026-12-06 19:24). RNDIS network fails (MTK RNDIS
+rejects host packets). Inventory in `work/device/2026-12-06_linux1/`, findings in `docs/hardware.md`.
 
 ## Next steps, in order
 
