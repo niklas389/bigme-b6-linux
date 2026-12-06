@@ -39,6 +39,12 @@ active_sources() {
 	awk 'NR > 1 && $6 > 0 { printf "%s ", $1 }' "$SYS/kernel/debug/wakeup_sources" 2>/dev/null
 }
 
+# Battery state for the log: "81% 4318mV"
+battery() {
+	b=$SYS/class/power_supply/battery
+	echo "$(cat "$b/capacity" 2>/dev/null)% $(($(cat "$b/voltage_now" 2>/dev/null || echo 0) / 1000))mV"
+}
+
 reason() {
 	tr '\n' ' ' < "$SYS/kernel/wakeup_reasons/last_resume_reason" 2>/dev/null
 }
@@ -86,7 +92,7 @@ sleep_loop() {
 	start=$(cut -d. -f1 "$UPTIME")
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
 		if [ "$USB_STAY_AWAKE" = yes ] && usb_online; then
-			log "USB power connected: staying awake after $n suspend(s)"
+			log "USB power connected: staying awake after $n suspend(s), battery $(battery)"
 			return 0
 		fi
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
@@ -104,7 +110,7 @@ sleep_loop() {
 		n=$((n + 1))
 		start=$(cut -d. -f1 "$UPTIME")
 		if wanted; then
-			log "awake after $n suspend(s), slept $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
+			log "awake after $n suspend(s), battery $(battery), last sleep $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
 			return 0
 		fi
 		log "woken by $(reason)- sleeping again"
@@ -120,7 +126,7 @@ case ${1:-now} in
 		exec 9> "$RUN/b6-suspend.lock"
 		flock -n 9 || { log "already running"; exit 0; }
 		rm -f "$RUN/b6-suspend.cancel"
-		log "suspending"
+		log "suspending, battery $(battery)"
 		pre
 		sleep_loop
 		rc=$?
