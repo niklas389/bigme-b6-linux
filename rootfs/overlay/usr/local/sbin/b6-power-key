@@ -3,7 +3,8 @@
 # by elogind (HandlePowerKey) once several apps need to take part in sleep (docs/STATUS.md).
 #   - while b6-suspend runs (going to sleep): cancel it
 #   - within 3 s after a resume: ignore (it is the press that woke the device)
-#   - USB power connected and USB_STAY_AWAKE=yes: stay awake
+#   - USB power connected and USB_STAY_AWAKE=yes: stay awake, toggle the screen instead (off: frontlight
+#     and display off, b6-suspend watch sends the device to sleep once USB is unplugged; on: restore)
 #   - otherwise: b6-suspend now
 # Test overrides as b6-suspend, plus B6_SUSPEND.
 RUN=${B6_RUN:-/run}
@@ -26,7 +27,12 @@ up=$(cut -d. -f1 "$UPTIME")
 last=$(cat "$RUN/b6-suspend.resumed" 2>/dev/null || echo -100)
 [ $((up - last)) -lt 3 ] && exit 0
 if [ "$USB_STAY_AWAKE" = yes ] && "$SUSPEND" usb-online; then
-	log "USB power connected: staying awake (USB_STAY_AWAKE=yes)"
-	exit 0
+	if [ -e "$RUN/b6-screen.off" ]; then
+		log "USB power connected: screen on"
+		exec "$SUSPEND" post
+	fi
+	log "USB power connected: screen off, staying awake until USB is unplugged"
+	"$SUSPEND" pre
+	exec "$SUSPEND" watch
 fi
 exec "$SUSPEND" now

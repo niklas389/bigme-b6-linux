@@ -92,7 +92,8 @@ reads it from the current root) → the image must not be shared.
     `pre`/`post` match elogind's system-sleep hook arguments.
   - `b6-power-key` (policy, temporary): run by `b6keys -s` on a short press (< 1 s). Cancels a sleep in
     progress; ignores the press that woke the device (3 s after resume); USB power + `USB_STAY_AWAKE=yes` →
-    stay awake; else `b6-suspend now`. Holding power 3 s still reboots into fastboot.
+    stay awake and toggle the screen (`pre`/`post`; `b6-suspend watch` suspends once USB is unplugged while
+    the screen is off; unplugging with the screen on keeps the device awake); else `b6-suspend now`. Holding power 3 s still reboots into fastboot.
   - `/etc/b6-power.conf`: `WAKE_ON="mtk-pmic-keys hall"` (hall IRQ name unverified), `USB_STAY_AWAKE=yes`.
 
 ## Open

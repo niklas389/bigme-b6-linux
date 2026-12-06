@@ -2,14 +2,17 @@
 # b6-suspend: deep sleep for the Bigme B6 (mechanism only; when to sleep is the caller's policy,
 # today b6-power-key, later elogind). docs/rootfs.md "Power".
 #
-# Usage: b6-suspend [now|pre|post|usb-online]
-#   pre         frontlight off (setting saved), display path off: fb0 blank 4 (POWERDOWN) releases
-#               cmdq_wake_lock, which otherwise blocks suspend
-#   post        display path on, frontlight restored
+# Usage: b6-suspend [now|pre|post|watch|usb-online]
+#   pre         "screen off": frontlight off (setting saved), display path off: fb0 blank 4 (POWERDOWN)
+#               releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
+#               off ($RUN/b6-screen.off), so the saved frontlight setting survives.
+#   post        "screen on": display path on, frontlight restored
 #   now         (default) pre; suspend; after a wake whose reason matches none of WAKE_ON (charger
 #               alarm, RTC) suspend again; stop when USB power is connected and USB_STAY_AWAKE=yes
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
 #               Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
+#   watch       while the screen is off: as soon as USB power is gone, run "now" (screen off on USB,
+#               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   usb-online  exit 0 if USB power is connected
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_LOG, B6_UPTIME.
@@ -60,6 +63,7 @@ wanted() {
 }
 
 pre() {
+	[ -e "$RUN/b6-screen.off" ] && return 0
 	st=$("$LIGHT" status 2>/dev/null)
 	case $st in
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
@@ -67,6 +71,7 @@ pre() {
 	esac
 	"$LIGHT" off > /dev/null 2>&1
 	echo 4 > "$SYS/class/graphics/fb0/blank"
+	: > "$RUN/b6-screen.off"
 }
 
 post() {
@@ -77,7 +82,21 @@ post() {
 		"$LIGHT" warm "$warm" > /dev/null 2>&1
 		rm -f "$RUN/b6-suspend.light"
 	fi
+	rm -f "$RUN/b6-screen.off"
 	cut -d. -f1 "$UPTIME" > "$RUN/b6-suspend.resumed"
+}
+
+watch() {
+	exec 8> "$RUN/b6-suspend.watch"
+	flock -n 8 || exit 0
+	while [ -e "$RUN/b6-screen.off" ]; do
+		if ! usb_online; then
+			log "USB power gone while the screen is off: suspending"
+			exec 8>&-
+			exec "$0" now
+		fi
+		sleep "${WATCH_INTERVAL:-2}"
+	done
 }
 
 # Suspend until a wanted wake. The wakeup_count handshake makes the kernel refuse to suspend if a
@@ -121,6 +140,7 @@ sleep_loop() {
 case ${1:-now} in
 	pre) pre ;;
 	post) post ;;
+	watch) watch ;;
 	usb-online) usb_online ;;
 	now)
 		exec 9> "$RUN/b6-suspend.lock"
@@ -134,5 +154,5 @@ case ${1:-now} in
 		rm -f "$RUN/b6-suspend.cancel"
 		exit $rc
 		;;
-	*) echo "usage: b6-suspend [now|pre|post|usb-online]" >&2; exit 2 ;;
+	*) echo "usage: b6-suspend [now|pre|post|watch|usb-online]" >&2; exit 2 ;;
 esac

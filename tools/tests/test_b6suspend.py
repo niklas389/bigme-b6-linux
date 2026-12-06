@@ -37,7 +37,10 @@ class Fake:
         self.log, self.calls = os.path.join(t, "log"), os.path.join(t, "light.calls")
         self.light = os.path.join(t, "b6light")
         with open(self.light, "w") as f:
-            f.write('#!/bin/sh\necho "$*" >> %s\n[ "$1" = status ] && echo "cold 40 warm 10"\nexit 0\n' % self.calls)
+            # remembers "off" like the real b6light (/run/b6light), so a second "pre" would save 0 0
+            st = os.path.join(t, "light.state")
+            f.write('#!/bin/sh\necho "$*" >> %s\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
+                    ' off) echo "cold 0 warm 0" > %s ;;\nesac\nexit 0\n' % (self.calls, st, st))
         os.chmod(self.light, 0o755)
         self.uptime = os.path.join(t, "uptime")
         open(self.uptime, "w").write("1000.5 900.0\n")
@@ -164,14 +167,40 @@ def main():
                                text=True, timeout=30)
             assert r.returncode == 0 and "staying awake after 0" in f.text(f.log), f.text(f.log)
 
-    # 5. pre / post alone (elogind hook form)
+    # 5. pre / post alone (screen off/on; elogind hook form); a second pre keeps the saved light
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
         assert f.suspend("pre").returncode == 0
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "4"
+        assert os.path.exists(os.path.join(f.run, "b6-screen.off"))
+        assert f.suspend("pre").returncode == 0
+        assert f.text(os.path.join(f.run, "b6-suspend.light")).strip() == "cold 40 warm 10"
         assert f.suspend("post").returncode == 0
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+        assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
+        assert f.text(f.calls).split("\n")[-3:-1] == ["cold 40", "warm 10"], f.text(f.calls)
         assert f.suspend("bogus").returncode == 2
+
+    # 5b. watch: screen off on USB, then unplugged -> suspend; wake by key restores screen and light
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        assert f.suspend("pre").returncode == 0
+        th = f.wakes([KEY])
+        threading.Timer(0.5, f.w, ("class/power_supply/chg/online", "0\n")).start()
+        r = subprocess.run(SH + [SUSPEND, "watch"], env=f.env(WATCH_INTERVAL="0.2"), capture_output=True,
+                           text=True, timeout=30)
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
+        assert "USB power gone" in log and "awake after 1" in log, log
+        assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
+        assert f.text(f.calls).split("\n")[-3:-1] == ["cold 40", "warm 10"], f.text(f.calls)
+    # watch ends when the screen is switched on (marker gone), without suspending
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        r = subprocess.run(SH + [SUSPEND, "watch"], env=f.env(WATCH_INTERVAL="0.2"), capture_output=True,
+                           text=True, timeout=10)
+        assert r.returncode == 0 and f.mems == []
 
     # 6. policy: b6-power-key with a stub b6-suspend that logs its arguments
     with tempfile.TemporaryDirectory() as t:
@@ -189,8 +218,12 @@ def main():
         assert f.text(stublog) == "now\n", "press that woke the device was not ignored"
         os.remove(os.path.join(f.run, "b6-suspend.resumed"))
         f.w("class/power_supply/chg/online", "1\n")
-        key()
-        assert f.text(stublog) == "now\n" and "staying awake" in f.text(f.log)
+        key()                                                   # USB: screen off + unplug watcher
+        assert f.text(stublog) == "now\npre\nwatch\n", f.text(stublog)
+        open(os.path.join(f.run, "b6-screen.off"), "w").close()  # (the stub does not create it)
+        key()                                                   # USB, screen off: screen on
+        assert f.text(stublog) == "now\npre\nwatch\npost\n", f.text(stublog)
+        os.remove(os.path.join(f.run, "b6-screen.off"))
         f.w("class/power_supply/chg/online", "0\n")
         holder = subprocess.Popen(["flock", os.path.join(f.run, "b6-suspend.lock"), "sleep", "3"])
         try:
@@ -198,7 +231,7 @@ def main():
             time.sleep(0.3)
             key()
             assert os.path.exists(os.path.join(f.run, "b6-suspend.cancel")), "no cancel while running"
-            assert f.text(stublog) == "now\n"
+            assert f.text(stublog) == "now\npre\nwatch\npost\n"
         finally:
             holder.kill()
     print("b6-suspend self-test OK")
