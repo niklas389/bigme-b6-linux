@@ -6,6 +6,7 @@
 # on the filesystem. Arch: pacman -S erofs-utils e2fsprogs
 #
 # Usage: tools/collect_vendor.sh /path/to/super.bin [slot]   (slot defaults to a)
+#        EXTRA_PARTS="system product" tools/collect_vendor.sh super.bin   (also scan system/product)
 # Output: work/super/ (extracted images + trees, gitignored)
 #         work/b6_vendor_eink.tgz (small archive to share for analysis)
 set -euo pipefail
@@ -19,7 +20,7 @@ mkdir -p "$WORK"
 python3 "$HERE/lpextract.py" "$SUPER" --list | tee "$WORK/partitions.txt"
 
 PARTS=()
-for p in vendor odm system_ext vendor_dlkm odm_dlkm; do
+for p in vendor odm system_ext vendor_dlkm odm_dlkm ${EXTRA_PARTS:-}; do
   grep -qE "^\s+${p}_${SLOT}\s" "$WORK/partitions.txt" && PARTS+=("${p}_${SLOT}")
 done
 python3 "$HERE/lpextract.py" "$SUPER" -o "$WORK" "${PARTS[@]}"

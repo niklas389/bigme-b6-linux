@@ -33,3 +33,18 @@ Full eMMC dump taken 2026-03-06 (local only, never committed).
 - DTB: dt_table with one entry, `model = "MT6765"` → `analysis/boot_a-dtb.dts`
 
 Reproduce: `tools/bootimg_extract.py boot_a.bin -o work/boot`.
+
+## super layout (certain, `lpextract.py --list` on the real dump)
+
+LP metadata v10.2, 3 metadata slots, groups `main_a` / `main_b`. Active slot: **a**.
+
+| Partition | Size |
+|---|---|
+| system_a | 2696.8 MiB |
+| product_a | 838.2 MiB |
+| system_ext_a | 662.8 MiB |
+| vendor_a | 339.1 MiB |
+| system_b | 58.8 MiB (likely AOSP `system_other`: preopt/odex files, guess) |
+| product_b, system_ext_b, vendor_b | empty |
+
+No separate `odm` or `*_dlkm` partitions; odm content (if any) lives inside vendor.
