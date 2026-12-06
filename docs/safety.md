@@ -20,4 +20,6 @@
 6. **EPD PMIC voltages are dangerous for the panel**: never drive TPS65185 or the
    source drivers with guessed timing/voltages; keep VCOM at the stored −2840 mV.
    A panel left powered with DC bias can be permanently damaged.
+   Driver debugfs (`/sys/kernel/debug/eink_debug/`): never write `vcom`, `wf_ota`, `waveform`, `dc_balance`,
+   `frame_data`; image settings (contrast, anti_flicker, …) only after reading the handler (`docs/eink-driver.md`).
 7. Privacy: never commit dumps, `hwparam.json`, NV partitions, `eink_key` or the waveform.
