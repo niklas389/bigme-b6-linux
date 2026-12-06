@@ -21,6 +21,12 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)
 
+## Boot loop: root cause found (2026-12-06)
+
+dm-verity corruption state in `seccfg` → invisible warning → `mt_power_off` → loop. Fix candidate: write
+a non-zero value to `para`+0x1000 ("first boot after OTA") → LK clears the state itself. See `docs/boot-flow.md`.
+Test images also need an AVB hash footer (LK panics `hdr_loaded` without one).
+
 ## Next steps, in order
 
 0. **New full backup:** done 2026-12-06 (`dumps/2026-12-06/full/`, verified against GPT) — Niklas copies it to the NAS.
