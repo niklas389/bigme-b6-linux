@@ -87,7 +87,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    plan; mdevd stays), LVGL for system apps, browser later as one einkd client via a nested compositor.
    **Step 1 done (2026-12-07):** einkd v2 (protocol, surfaces, composition, input routing, sleep
    handshake), einkctl, einkterm with built-in keyboard; host self-tests pass; verified on the panel.
-   Next: KOReader port (step 2 in `docs/user-environment.md`).
+   **WiFi works (2026-12-07):** `b6-wifi up` → `wlan0`, scan OK (`docs/hardware.md`). Next: connect
+   (wpa_supplicant + DHCP), start at boot, behaviour around suspend; then the KOReader port.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
