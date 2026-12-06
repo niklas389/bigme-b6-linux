@@ -112,3 +112,34 @@ From the first panel updates from our own Linux (`docs/eink-driver.md`):
 
 Recommendation: level 1 now (Linux rootfs on the stock kernel, Android as fallback for a while);
 level 2 if the mainline port happens; level 3 only if LK permanently gets in the way.
+
+## Root filesystem: proposal (2026-12-06, decision open)
+
+Today everything runs from the initramfs in `boot_b` (RAM). A persistent root filesystem needs a place on the
+eMMC and a distribution. The initramfs would then mount it and `switch_root` into it; einkd/einkterm/einkkbd
+move into the rootfs.
+
+### Where
+
+eMMC 58.2 GiB; `super` 12 GiB (slot A uses ~4.4 GiB), `userdata` 45.4 GiB (GPT, `dumps/2026-12-06/full/gpt.bin`).
+
+| Option | Android afterwards | Risk / effort |
+|---|---|---|
+| **1. Split `userdata` in the GPT** (e.g. 15 GiB Android + 30 GiB `linux`) | usable after one factory reset (Android formats its smaller `userdata`; current Android data is lost once) | GPT edit; recovery = write back the saved `gpt.bin` via mtkclient. Android finds `userdata` by name (strong evidence), size from the GPT |
+| 2. Whole `userdata` for Linux | **must not be booted any more**: Android cannot mount/decrypt `/data` and offers a factory reset, which would wipe the Linux rootfs (strong evidence) | simplest; slot A becomes useless as a fallback |
+| 3. New logical partition in `super` (~7 GiB free) | unchanged, keeps its data | writing `super` is on the never-write list (`docs/safety.md`); needs dm-linear in our initramfs; an Android OTA may rewrite `super` |
+| — Image file inside Android's `/data` | — | not possible: `/data/media` is file-based encrypted (Android 14) and the device is not rooted (strong evidence) |
+
+### Which distribution
+
+| Distribution | Init | On the stock 4.19 kernel |
+|---|---|---|
+| **postmarketOS / Alpine** (musl, apk) | OpenRC, mdev/eudev | made for downstream Android kernels; small; works without devtmpfs (as our init does) (strong evidence) |
+| Debian (glibc, apt) | sysvinit-core possible | runs (glibc supports 4.19); large package set; systemd-free setup needs care |
+| Arch Linux ARM (glibc, pacman) | systemd | **systemd does not start**: kernel lacks `DEVTMPFS` and `FHANDLE` (certain, kernel config); needs a rebuilt kernel (GPL source) or mainline. Status of the Arch Linux ARM project: to be checked |
+
+### Recommendation
+
+Option 1 (split `userdata`) + postmarketOS/Alpine now; Arch once a kernel with devtmpfs/FHANDLE exists.
+Open questions for Niklas: keep Android usable as a fallback (→ 1) or not (→ 2)? Is the current Android data
+worth backing up first (`adb pull /sdcard` works without root)? Distribution?
