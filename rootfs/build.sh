@@ -49,7 +49,9 @@ gpg -q --homedir "$GH" --import "$DL/release-key.asc" 2>/dev/null
 gpg -q --homedir "$GH" --status-fd 1 --verify "$DL/$MINI.asc" "$DL/$MINI" 2>/dev/null |
 	grep -q "^\[GNUPG:\] VALIDSIG $RELEASE_KEY_FPR " || { echo "minirootfs signature check failed"; exit 1; }
 rm -rf "$WORK/keys" && mkdir -p "$WORK/keys"
-tar -xzf "$DL/$MINI" -C "$WORK/keys" --strip-components=4 --wildcards './usr/share/apk/keys/*.rsa.pub'
+tar -xzf "$DL/$MINI" -C "$WORK/keys" --strip-components=5 --wildcards --no-wildcards-match-slash \
+	'./usr/share/apk/keys/*.rsa.pub'
+[ "$(ls "$WORK/keys"/*.rsa.pub | wc -l)" -ge 5 ] || { echo "apk keys not found in $MINI"; exit 1; }
 echo "trust: $MINI signed by $RELEASE_KEY_FPR, $(ls "$WORK/keys" | wc -l) apk keys"
 
 # 2. Our files
@@ -79,7 +81,8 @@ if [ -f "$EINK_KEY" ]; then
 fi
 
 # 3. Install packages, configure, make the ext4 image (inside a user namespace)
-unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
+# binfmt may be registered without the F flag: then the interpreter must exist inside the chroot
+QEMU=$(command -v qemu-aarch64-static) unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
 	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" $PKGS
 gzip -1 -c "$OUT" > "$OUT.gz"
 ls -l "$OUT" "$OUT.gz"

@@ -8,7 +8,8 @@ shift 7
 PKGS=$*
 
 rm -rf "$R"
-mkdir -p "$R/dev" "$R/proc"
+mkdir -p "$R/dev" "$R/proc" "$R/usr/bin"
+cp "$QEMU" "$R/usr/bin/qemu-aarch64-static"     # removed below
 touch "$R/dev/null"
 mount --bind /dev/null "$R/dev/null"
 mount --rbind /proc "$R/proc"
@@ -22,7 +23,7 @@ apk --root "$R" --arch aarch64 --initdb --keys-dir "$KEYS" --no-interactive \
 	-X "$MIRROR/$BRANCH/main" -X "$MIRROR/$BRANCH/community" add $PKGS
 cleanup
 trap - EXIT
-rm -f "$R/dev/null"
+rm -f "$R/dev/null" "$R/usr/bin/qemu-aarch64-static"
 
 printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/repositories"
 cp -a "$STAGE/." "$R/"
