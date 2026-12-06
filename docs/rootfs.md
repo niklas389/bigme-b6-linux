@@ -45,6 +45,9 @@ Verified 2026-12-06 (certain): ping both ways ~1.5 ms, internet ping ~8 ms, DNS,
 dropbear listens on 172.16.42.1:22 only (`/etc/conf.d/dropbear`); password login (debug), root password
 set on the device with `passwd`.
 
+Load average ~14 on an idle system (CPU 98 % idle): ~14 MTK kernel threads (eink, battery, charger,
+hang_detect, …) sleep in state D and count towards the load. Harmless (strong evidence, `top`/`ps` 2026-12-06).
+
 Clock: no time sync yet; the clock starts at the kernel build date (May 2026), which breaks TLS
 certificate checks → set it before `apk` (`date -s @<epoch>`, e.g. from the host via `tools/b6sh.py`).
 
