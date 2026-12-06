@@ -69,6 +69,7 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/hardware.md` | SoC, display pipeline, PMICs, I²C addresses, input |
 | `docs/partitions.md` | every partition, sensitivity, super layout |
 | `docs/eink-driver.md` | stock driver internals, waveform, key, userspace interface |
+| `docs/boot-flow.md` | boot chain BROM → preloader → LK → kernel, where the loop happens |
 | `docs/bootloader.md` | LK, AVB states, fastboot commands, boot-loop plan |
 | `docs/first-boot.md` | test image procedure and failure table |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
