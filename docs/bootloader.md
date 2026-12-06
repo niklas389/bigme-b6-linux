@@ -30,6 +30,7 @@ Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastbo
 | GPT names the eMMC boot areas `preloader_a` / `preloader_b` (256 KiB each as seen by LK) | certain |
 | `fastboot oem dump_pllk_log` works but truncates every output chunk (characters lost mid-line) and returns the **current** boot's log, not the failed one → not useful for the loop | certain |
 | `max-download-size 0x8000000` (128 MiB) | certain |
+| A/B slot metadata = AOSP `bootloader_control` (`BCAB`) in **`para` at 0x800**: suffix `_a`, slot A `0x9f` (prio 15, tries 1, successful), slot B `0x0e` (prio 14, tries 0, not successful) — matches `fastboot getvar`. Fallback to slot A without fastboot: `mtk w para dumps/2026-12-06/full/para.bin` | certain (layout); fallback untested |
 | `fastboot flashing get_unlock_ability` = 16777216 (allowed); **`fastboot flashing unlock` done 2026-12-06** after on-device key confirmation → `unlocked: yes` | certain |
 
 ## Boot loop after unlocking
