@@ -36,6 +36,13 @@ Signed ping image in `boot_b`, slot B active → stock kernel ran our `/init` an
 **Full test image: root shell over USB serial works** (certain, 2026-12-06 19:24). RNDIS network fails (MTK RNDIS
 rejects host packets). Inventory in `work/device/2026-12-06_linux1/`, findings in `docs/hardware.md`.
 
+## E-ink output from our Linux: works (2026-12-06)
+
+`initramfs/eink-test.c`: legacy ION buffer, **Y8**, `ioctl(/dev/mtk_disp_mgr, 0x40444fe4)`, mode 0x04 → white, black,
+geometry pattern (all 4 borders) and grey steps shown correctly (certain, Niklas). Interface: `docs/eink-driver.md`.
+Image (0,0) = physical top-right (buttons at the bottom); image x runs down, y right→left.
+File transfer: `tools/b6sh.py --push` (raw, ~0.5 s for 660 KB).
+
 ## Next steps, in order
 
 0. **New full backup:** done 2026-12-06 (`dumps/2026-12-06/full/`, verified against GPT) — Niklas copies it to the NAS.
@@ -51,7 +58,7 @@ rejects host packets). Inventory in `work/device/2026-12-06_linux1/`, findings i
    Follow `docs/first-boot.md`. Collect `dmesg`, `/proc/fb`, `/sys/class/graphics`,
    `/sys/kernel/debug/eink_debug`, `/sys/class/leds`, `/sys/class/udc`, `/tmp/pstore-prev`
    into `work/device/` and summarise in docs.
-4. **E-ink userspace API:** disassemble `libminiui.so` (fb0 path) and `hwcomposer.mt6765.so`
+4. ~~**E-ink userspace API:**~~ done 2026-12-06 (above). Was: disassemble `libminiui.so` (fb0 path) and `hwcomposer.mt6765.so`
    (frame config) from `work/super/vendor` → `eink_update_config` struct + ioctl numbers.
    Then a small static test program that draws a pattern and triggers a GC16 update.
 5. Rootfs (Alpine/postmarketOS with OpenRC; systemd impossible on this kernel).

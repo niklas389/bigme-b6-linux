@@ -87,7 +87,9 @@ The ioctl handler always returns 0; errors only appear in dmesg.
 | 56,60 | layer width,height | |
 | 64 | 1 | |
 
-Pixel data: **RGB888, 3 bytes/pixel** (`eink_convert_rgb888_gray_neon`, Y = (76R+150G+29B)/256) (certain).
+Pixel data: **with format = 1 the driver reads 8-bit gray (Y8), 1 byte/pixel, row pitch = width** (certain: tested
+2026-12-06, see below). The RGB888 converter (`eink_convert_rgb888_gray_neon`, Y = (76R+150G+29B)/256) exists, but
+is not the path used for format 1; which format value selects it is unknown.
 Panel 1448×1072 (fb mode; kernel e-ink buffer 0x5ec000 = 1448×1072×4).
 
 Valid modes (`check_valid_waveform_mode`, certain): 0x01–0x08, 0x10, 0x11, 0x20, 0x21, 0x40, 0x80, 0x84, 0x88,
@@ -121,13 +123,22 @@ Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/d
   non-volatile memory at the first update of each boot (stock behaviour). Power-down writes reg 1 = 0x6f.
 - debugfs after the tests: `version v4.76_20260303`, `vcom -2840`, `temperature 27`, `sys_update 1`,
   `dc_count dc_threadhold=100,cnt1=54000,cnt2=108000,cnt3=0 3` (meaning unknown — possibly DC-balance tracking).
-- Open: why updates 3–4 did not reach the panel although the driver reports all frames sent, and why
-  update 2 was partly grey. Kernel log between tests 2 and 3 was lost (`dmesg -c`); don't clear it next time.
+- **Explained (photo `work/photos/2026-12-06_eink_frame_test.jpg`):** the driver read our RGB888 buffer as **Y8**.
+  Each 1448×3-byte image row became three 1448-px panel lines → 3× stretched, striped shapes ("grey" = 1 of 3 lines
+  black), only image rows 0–357 on the panel (left border missing), fully black rows 0–19 → solid black bar.
+  `halves`: 2/3 vs 1/3 black lines = dark/light grey. Matches every observation.
+- Tests 3–4 showing no change: not reproduced after a reboot (all three timed updates arrived); most likely the
+  driver only drives changed pixels and its view matched the (wrongly converted) target. Not investigated further.
+- The first update after boot logs "Fatal error … already busy" + "dsi is closed" per frame, but is shown.
+
+**Y8 result 2026-12-06 (certain, Niklas):** `frame` → black border on all four sides, box at top right; `bars` →
+grey steps visible. Uniform black/white were clean before. → The panel works from our Linux with the stock driver:
+ION buffer, Y8, format 1, mode 0x04, one ioctl.
 
 ## Open questions
 
-1. ~~`eink_update_config` layout and ioctl numbers~~ recovered 2026-12-06 (above); not yet tested on the device.
+1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
 2. Does the driver refresh on its own from the framebuffer, or only on explicit
-   update ioctls?
+   update ioctls? (Explicit ioctl works; fb0 path untested.) Number of distinct grey levels per mode: not measured.
 3. What `eink_key` contains; enforcement: verify failure is non-fatal in `eink_pre_process` (strong evidence).
 4. Waveform "decryption" scheme (only needed for a non-stock kernel).
