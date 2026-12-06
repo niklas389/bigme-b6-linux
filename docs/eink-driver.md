@@ -61,13 +61,53 @@ the DT and the LK binary. No disassembly done yet.
   `/vendor/system/eink_key` → `/system` here is relative to vendor. **strong evidence**
 - `libaal_mtk.so` has `enterPartialUpdateInkMode` / `PartialUpdateInkEn` (MTK AAL adapted for ink).
 
-Next step: disassemble `libminiui.so` fb0 path and `hwcomposer` frame-config
-building to recover the `eink_update_config` struct and ioctl numbers.
+## Update interface (recovered 2026-12-06)
+
+Sources: `libminiui.so` `mtk_commit`, `hwcomposer.mt6765.so` `mtk_commit(eink_update_config)` /
+`DispDevice::triggerEinkCommit` (May 2026 vendor), stock kernel `Image` disassembled with `/proc/kallsyms`
+from our running Linux (`work/device/2026-12-06_linux1/kallsyms.txt`; Image file offset = VA − `_stext` + 0x800).
+
+Call chain (certain): `ioctl(/dev/mtk_disp_mgr, 0x40444fe4 = _IOW('O',0xe4,68), &cfg)` → `_handwrite_frame_config`
+→ `primary_display_handwrite_frame_cfg` (`dma_buf_get(cfg.fd)`, `dma_buf_kmap`) → `eink_pre_process`
+→ `ring_buffer_manager` op `__queue_image` → `convert_rgb2gray_for_gray_panel` → e-ink worker threads.
+The ioctl handler always returns 0; errors only appear in dmesg.
+
+`eink_update_config`, 68 bytes (strong evidence: both userspace users agree, kernel reads match):
+
+| Off | Field | Notes |
+|---|---|---|
+| 0 | mode | waveform mode; userspace clears bit 0x400 |
+| 4,8,12,16 | update area x0,y0,x1,y1 | inclusive (right−1, bottom−1); clipped to the layer |
+| 20 | dither | `eink_dither_type`; hwc sets it only for modes 4, 0x84, 0xb1 |
+| 24 | 0 | |
+| 28,32,36 | 0 | kernel overwrites with system saturation/contrast/brightness |
+| 40 | buffer fd | **dma-buf** (ION) |
+| 44 | format | from gralloc (hwc) / caller (miniui); not read by the gray-panel conversion |
+| 48,52 | layer start x,y | |
+| 56,60 | layer width,height | |
+| 64 | 1 | |
+
+Pixel data: **RGB888, 3 bytes/pixel** (`eink_convert_rgb888_gray_neon`, Y = (76R+150G+29B)/256) (certain).
+Panel 1448×1072 (fb mode; kernel e-ink buffer 0x5ec000 = 1448×1072×4).
+
+Valid modes (`check_valid_waveform_mode`, certain): 0x01–0x08, 0x10, 0x11, 0x20, 0x21, 0x40, 0x80, 0x84, 0x88,
+0x89, 0x90, 0xa0, 0xa1, 0xb4, 0xb5 (rate-limited to 250 ms, handwriting), 0xb7 (hyper, if supported), 0xff.
+Names by analogy with Allwinner's `upd_mode` (guess): 0x01 INIT, 0x02 DU, 0x04 GC16, 0x08 GC4, 0x10 A2,
+0x20 GL16, 0x40 GLR16, 0x84 GU16, 0x88 CLEAR. `remap_eink_mode` may change the mode (REGAL, A2 4-bit).
+
+Buffer: legacy ION (`/dev/ion`): `ION_IOC_ALLOC` 0xc0204900 {u64 len, u64 align, u32 heap_mask, u32 flags,
+u32 handle}, `ION_IOC_SHARE` 0xc0084904 {handle, fd}, `ION_IOC_FREE` 0xc0044901 (certain). libminiui uses
+heap mask 0x400, flags 3 (cached), align 0x1000, then `mmap` of the shared fd.
+
+First update (`eink_pre_process`): loads the waveform (`/data/waveform.bin`, else flash), reads
+`/vendor/system/eink_key` → `eink_regal_verify`; **on failure it logs "eink verify fail" and continues**
+(strong evidence) — likely only REGAL is affected. Sets VCOM through its own TPS65185 driver.
+Before each update libminiui writes `1` to `/sys/kernel/debug/eink_debug/clean_a2`.
 
 ## Open questions
 
-1. Exact `eink_update_config` layout and ioctl numbers (node and path known, see above).
+1. ~~`eink_update_config` layout and ioctl numbers~~ recovered 2026-12-06 (above); not yet tested on the device.
 2. Does the driver refresh on its own from the framebuffer, or only on explicit
    update ioctls?
-3. What `eink_key` contains and how strictly it is enforced.
+3. What `eink_key` contains; enforcement: verify failure is non-fatal in `eink_pre_process` (strong evidence).
 4. Waveform "decryption" scheme (only needed for a non-stock kernel).
