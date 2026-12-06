@@ -56,8 +56,13 @@ already supports, gives the target:
 2. LVGL for launcher, status bar, settings, file manager (not packaged in Alpine: pinned source, built by us).
 3. Soft keys: Home → launcher, Back/Menu → app, Vol± → page turn in KOReader; configurable later.
 4. Power key on USB toggles the screen; unplugging with the screen off suspends (implemented, `docs/rootfs.md`).
+5. Own protocol (option A); a browser later runs as one einkd client behind a nested compositor (Wayland) or
+   Xvfb ("guest bridge"); Firefox/Gecko preferred, Chromium acceptable. For that the protocol gets a refresh
+   class `auto` (einkd picks the waveform from the update rate), frame merging/limiting in einkd and full
+   keyboard input to the focused app.
+6. Status bar about 64 px (height to be tried on the panel); only one app visible at a time.
 
-## Design draft: einkd display server (for review)
+## Design draft: einkd display server (approved 2026-12-07; as built: "einkd v2" below)
 
 ### Roles and screen layout
 
@@ -120,3 +125,33 @@ and `eink-test` speak the new protocol; the old datagram socket is dropped.
 3. LVGL: client library + LVGL display/input driver; status bar; launcher.
 4. Sleep coordination (`PREPARE_SLEEP`), sleep screen in KOReader.
 5. Settings (frontlight, power options, soft keys, refresh profile), file manager, SSH toggle.
+
+## einkd v2 (implemented 2026-12-07, host-tested; not yet on the panel)
+
+Code: `einkd/einkd.c` (server), `einkd/einkd_proto.h` (protocol), `einkd/einkd_client.h` (C client helpers),
+`einkd/einkctl.c`, `einkd/einkterm.c` + `einkd/kbd.h`. Test: `tools/tests/test_einkd.py` (fake panel, touch
+from a FIFO, Python protocol client). Service options: `/etc/conf.d/einkd`.
+
+| Topic | As built |
+|---|---|
+| Socket | `SOCK_SEQPACKET` `/run/einkd/display.sock` (env `EINKD_SOCK`), messages = fixed LE structs with header `{magic "EIK2", type, len}`, protocol version 2 |
+| Roles | `app`, `launcher` (one), `statusbar` (one), `control` (no surface: einkctl, b6-suspend) |
+| Flags | `FULLSCREEN` (app covers the bar), `SLEEP` (app wants `PREPARE_SLEEP`) |
+| Layout | bar 1072×64 at y 0 (`einkd -b`), app 1072×1384 at y 64, full screen 1072×1448 |
+| Surfaces | `/dev/shm/einkd-<pid>-<id>`, Y8, stride = width, mode 0600, owned by the client's uid (SO_PEERCRED); kept while hidden, removed on disconnect |
+| Focus | stack of apps + launcher, top = focused and visible; new apps take focus; on a focus change `HIDDEN`/`VISIBLE`, full recomposition from the kept surfaces, one GC16. The bar gets `HIDDEN`/`VISIBLE` when a full-screen app covers it |
+| Damage | surface rect + refresh class; hidden surfaces only update their memory |
+| Refresh classes | `full` → GC16; `partial`, `ui` → profile mode (default fast, magazine hd, comic regal, video extreme); `fast` → fast (DU); `a2` → extreme (A2); `auto` → profile mode, extreme when the app sent 4 other `auto` damages within the last second |
+| Merging | as v1: one pending rect, sent 20 ms after the last request or 100 ms after the first; a different mode flushes first; delayed GC16 clean per profile |
+| Touch | `EVIOCGRAB` on `fts_ts_b6`; the driver's stream (tracking ID repeated every ~10 ms) is reduced to changes; the surface under the first finger gets the whole gesture (all fingers) in surface coordinates, MT protocol B, `BTN_TOUCH` synthesised |
+| Keys | Home → launcher to the front (press and release swallowed) if a launcher runs, else to the app; all other keys → focused app. Power key stays with b6keys |
+| Sleep | `CTL_SLEEP`: `PREPARE_SLEEP` to the focused app if it set `SLEEP`, wait ≤ 2 s for `SLEEP_READY`, flush, no delayed clean, wait 1.2 s after the last update, reply; then hold all panel updates until `CTL_RESUME` (→ `RESUMED` to `SLEEP` apps). `b6-suspend pre`/`post` call `einkctl sleep`/`resume` |
+| Control | `einkctl` with `profile P`, `clean`, `sleep`, `resume`, `list`, `home`, `focus ID`; `einkctl show [-F] VALUE` or `FILE.pgm` is a test app |
+| Terminal | `einkterm`: one app = terminal + on-screen keyboard (bottom 416 px of its surface); 67 × 30 at scale 2 below the bar, `-F` full screen; soft keys Esc, Tab (Home while no launcher runs), Up, Down, Ctrl-C |
+
+Open / not built yet:
+- Soft-key mapping file `/etc/einkd.conf` (mapping is fixed for now) and an `osk` role.
+- The 1.2 s wait before sleep is a guess at the panel's update time; the driver's completion signal is unknown
+  (guess). Check on the panel that the sleep screen is complete before `fb0/blank` 4.
+- `CONFIGURE` is only sent once; changing the bar height at runtime is not supported.
+- Touch coordinates are taken 1:1 as screen pixels (certain from EVIOCGABS, `docs/hardware.md`).

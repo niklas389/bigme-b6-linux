@@ -1,0 +1,3 @@
+# einkd options (einkd/einkd.c): -b status bar height in px (default 64), -p start profile
+# (default, magazine, comic, video), -v log every panel update
+EINKD_OPTS="-b 64"

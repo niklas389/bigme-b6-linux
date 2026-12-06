@@ -1,8 +1,8 @@
 #!/sbin/openrc-run
-# Terminal on the panel (top 1024 px, 67 x 32) running /usr/local/sbin/b6-console
+# Terminal app on einkd (with on-screen keyboard) running /usr/local/sbin/b6-console
 description="E-ink terminal"
 command=/usr/local/bin/einkterm
-command_args="-f /usr/share/einkd/font.psf -s 2 -H 1024 -r /usr/local/sbin/b6-console"
+command_args="-f /usr/share/einkd/font.psf -s 2 -r /usr/local/sbin/b6-console"
 command_background=yes
 pidfile=/run/einkterm.pid
 output_log=/var/log/einkterm.log

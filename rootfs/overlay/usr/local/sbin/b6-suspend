@@ -3,10 +3,11 @@
 # today b6-power-key, later elogind). docs/rootfs.md "Power".
 #
 # Usage: b6-suspend [now|pre|post|watch|usb-online]
-#   pre         "screen off": frontlight off (setting saved), display path off: fb0 blank 4 (POWERDOWN)
-#               releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
+#   pre         "screen off": einkd lets the focused app draw its sleep screen and waits for the panel
+#               (einkctl sleep), frontlight off (setting saved), display path off: fb0 blank 4
+#               (POWERDOWN) releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
 #               off ($RUN/b6-screen.off), so the saved frontlight setting survives.
-#   post        "screen on": display path on, frontlight restored
+#   post        "screen on": display path on, einkd may update again (einkctl resume), frontlight restored
 #   now         (default) pre; suspend; after a wake whose reason matches none of WAKE_ON (charger
 #               alarm, RTC) suspend again; stop when USB power is connected and USB_STAY_AWAKE=yes
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
@@ -15,11 +16,13 @@
 #               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   usb-online  exit 0 if USB power is connected
 # pre/post have the meaning of elogind's system-sleep hook arguments.
-# Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_LOG, B6_UPTIME.
+# Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,
+# B6_UPTIME.
 SYS=${B6_SYS:-/sys}
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
 LIGHT=${B6_LIGHT:-/usr/local/bin/b6light}
+EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
 UPTIME=${B6_UPTIME:-/proc/uptime}
 WAKE_ON="mtk-pmic-keys"
 USB_STAY_AWAKE=yes
@@ -64,6 +67,7 @@ wanted() {
 
 pre() {
 	[ -e "$RUN/b6-screen.off" ] && return 0
+	"$EINKCTL" sleep > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
 	st=$("$LIGHT" status 2>/dev/null)
 	case $st in
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
@@ -76,6 +80,7 @@ pre() {
 
 post() {
 	echo 0 > "$SYS/class/graphics/fb0/blank"
+	"$EINKCTL" resume > /dev/null 2>&1
 	if [ -r "$RUN/b6-suspend.light" ]; then
 		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
 		"$LIGHT" cold "$cold" > /dev/null 2>&1

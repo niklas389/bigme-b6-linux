@@ -1,6 +1,6 @@
 /*
  * PSF1/PSF2 console fonts (uncompressed, optional Unicode table) for einkd clients: load a font
- * and draw glyphs into the 8-bit einkd canvas at an integer scale.
+ * and draw glyphs into an 8-bit einkd surface at an integer scale.
  */
 #ifndef EINKD_PSF_H
 #define EINKD_PSF_H
@@ -10,6 +10,9 @@
 #include <string.h>
 
 #include "einkd.h"
+
+/* Drawing target: 8-bit gray, stride = w (an einkd surface). */
+struct canvas { uint8_t *p; int w, h; };
 
 struct font {
 	int w, h, n, bpr;
@@ -97,21 +100,21 @@ __attribute__((unused)) static uint16_t font_glyph(const struct font *f, uint32_
 	return g;
 }
 
-/* Draw code point c at canvas (x0, y0), scale s; inv = 1 draws white on black. */
-__attribute__((unused)) static void font_draw(uint8_t *canvas, const struct font *f, int x0, int y0, int s,
-					      uint32_t c, int inv)
+/* Draw code point c at canvas (x0, y0), scale s, clipped; inv = 1 draws white on black. */
+__attribute__((unused)) static void font_draw(const struct canvas *cv, const struct font *f, int x0, int y0,
+					      int s, uint32_t c, int inv)
 {
 	const uint8_t *gl = f->glyphs + (size_t)font_glyph(f, c) * f->bpr * f->h;
 	for (int gy = 0; gy < f->h; gy++)
 		for (int sy = 0; sy < s; sy++) {
 			int y = y0 + gy * s + sy;
-			if (y < 0 || y >= EINKD_H) continue;
+			if (y < 0 || y >= cv->h) continue;
 			for (int gx = 0; gx < f->w; gx++) {
 				int on = (gl[gy * f->bpr + gx / 8] >> (7 - gx % 8)) & 1;
 				for (int sx = 0; sx < s; sx++) {
 					int x = x0 + gx * s + sx;
-					if (x >= 0 && x < EINKD_W)
-						canvas[(size_t)y * EINKD_W + x] = (on ^ inv) ? 0x00 : 0xff;
+					if (x >= 0 && x < cv->w)
+						cv->p[(size_t)y * cv->w + x] = (on ^ inv) ? 0x00 : 0xff;
 				}
 			}
 		}

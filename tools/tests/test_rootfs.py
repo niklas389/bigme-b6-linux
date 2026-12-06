@@ -15,7 +15,7 @@ import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
-OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
+OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "einkd", "einkterm", "b6keys", "b6slot", "b6-resize"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
 
 
@@ -54,9 +54,9 @@ def main():
 
         assert "init" in ls("/sbin")
         bins = ls("/usr/local/bin")
-        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6net", "b6light", "reboot-bootloader"):
+        for b in ("einkd", "einkctl", "einkterm", "b6keys", "b6slot", "b6net", "b6light", "reboot-bootloader"):
             assert b in bins, b
-        for lvl, svcs in (("default", ("b6-usb", "b6net", "b6-time", "dropbear", "einkd", "einkterm", "einkkbd",
+        for lvl, svcs in (("default", ("b6-usb", "b6net", "b6-time", "dropbear", "einkd", "einkterm",
                                        "fuelgauged", "b6slot")),
                           ("sysinit", ("mdevd", "mdevd-init")), ("boot", ("b6keys", "b6-resize"))):
             out = ls("/etc/runlevels/" + lvl)
@@ -69,6 +69,7 @@ def main():
         sbin = ls("/usr/local/sbin")
         assert "b6-suspend" in sbin and "b6-power-key" in sbin, sbin
         assert "b6-power.conf" in ls("/etc")
+        assert "einkd" in ls("/etc/conf.d") and "einkkbd" not in ls("/usr/local/bin")
         if os.path.exists(os.path.join(REPO, "work", "super", "vendor", "bin", "fuelgauged")):
             assert "fuelgauged" in ls("/opt/android/vendor/bin") and "linker" in ls("/opt/android/system/bin")
         assert "b6-serial" in inittab and not re.search(r"^tty\d", inittab, re.M), inittab

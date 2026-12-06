@@ -252,6 +252,10 @@ optional and can be done on the CPU in the display service.
 
 ## Display service einkd (2026-12-06)
 
+**Superseded 2026-12-07 by einkd v2, a display server with surfaces, composition and input routing
+(`docs/user-environment.md`, "einkd v2").** The panel path below (merging, modes, profiles, delayed clean,
+double buffering) is unchanged in v2. Kept for the record:
+
 `einkd/` (static C, no dependencies): shared portrait canvas `/dev/shm/einkd.canvas` (1072×1448, Y8, soft keys
 at the bottom), update requests over the datagram socket `/run/einkd.sock` (`einkd/einkd.h`), CLI `einkctl`.
 einkd merges requests (20 ms quiet / 100 ms max), rotates the region into one of two alternating ION buffers
@@ -276,7 +280,7 @@ Verified on the panel 2026-12-06 (Niklas): BusyBox banner, `uname -a` and `ls -l
 
 ### einkkbd: on-screen keyboard (2026-12-06)
 
-`einkd/einkkbd.c`: keyboard in the bottom 416 px (4 rows of 104 px, from y = 1032), layers abc / 123 / #+=,
+(Since v2 part of einkterm: `einkd/kbd.h`; einkd delivers the touches.) `einkd/einkkbd.c`: keyboard in the bottom 416 px (4 rows of 104 px, from y = 1032), layers abc / 123 / #+=,
 one-shot Shift and Ctrl, auto-repeat for Bksp and arrows; soft keys (left → right) Esc, Tab, Up, Down, Ctrl-C.
 Writes into einkterm's FIFO; einkterm runs with `-H 1024` (67 × 32). Key press shown inverted for 150 ms (fast).
 Touch: `fts_ts_b6` reports X 0..1072, Y 0..1448 (EVIOCGABS) = canvas pixels 1:1 (certain). It **repeats

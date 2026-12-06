@@ -42,6 +42,10 @@ class Fake:
             f.write('#!/bin/sh\necho "$*" >> %s\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
                     ' off) echo "cold 0 warm 0" > %s ;;\nesac\nexit 0\n' % (self.calls, st, st))
         os.chmod(self.light, 0o755)
+        self.einkctl = os.path.join(t, "einkctl")
+        with open(self.einkctl, "w") as f:
+            f.write('#!/bin/sh\necho "einkctl $*" >> %s\nexit 0\n' % self.calls)
+        os.chmod(self.einkctl, 0o755)
         self.uptime = os.path.join(t, "uptime")
         open(self.uptime, "w").write("1000.5 900.0\n")
         self.conf = os.path.join(t, "conf")
@@ -53,7 +57,7 @@ class Fake:
 
     def env(self, **extra):
         e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
-                 B6_LOG=self.log, B6_UPTIME=self.uptime)
+                 B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime)
         e.update(extra)
         return e
 
@@ -106,7 +110,8 @@ def main():
         log = f.text(f.log)
         assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
-        assert f.text(f.calls).split("\n")[:4] == ["status", "off", "cold 40", "warm 10"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[:6] == ["einkctl sleep", "status", "off", "einkctl resume", "cold 40",
+                                                  "warm 10"], f.text(f.calls)
         assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
 

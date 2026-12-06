@@ -1,0 +1,140 @@
+/*
+ * einkd display protocol, version 2 (docs/user-environment.md "Design").
+ *
+ * One connection = one client = one surface. UNIX SOCK_SEQPACKET socket (default
+ * /run/einkd/display.sock, env EINKD_SOCK). Every message starts with struct einkd_hdr; all fields
+ * little endian (native on the B6), fixed layout, no pointers, so LuaJIT FFI can declare the same
+ * structs.
+ *
+ *   client                               einkd
+ *   HELLO(version, role, flags, name) ->
+ *                                     <- CONFIGURE(surface id, x, y, w, h, stride, shm name)
+ *   map /dev/shm/<shm name> (Y8, 0 = black, 255 = white), draw, then
+ *   DAMAGE(x, y, w, h, refresh)       ->      (surface coordinates)
+ *                                     <- VISIBLE / HIDDEN (focus changes; to the status bar when a
+ *                                        full-screen app hides it)
+ *                                     <- INPUT (evdev events, touch in surface coordinates, MT type B)
+ *                                     <- PREPARE_SLEEP(serial, deadline)   (flag EINKD_FL_SLEEP)
+ *   SLEEP_READY(serial)               ->      (after drawing a sleep screen)
+ *                                     <- RESUMED
+ * Control clients (role CONTROL, no surface) send CTL and get CTL_REPLY.
+ */
+#ifndef EINKD_PROTO_H
+#define EINKD_PROTO_H
+#include <stdint.h>
+
+#define EINKD_PROTO_VERSION 2
+#define EINKD_MAGIC2 0x324b4945u          /* "EIK2" */
+#define EINKD_SOCK_PATH "/run/einkd/display.sock"
+#define EINKD_SCREEN_W 1072               /* portrait, soft keys at the bottom */
+#define EINKD_SCREEN_H 1448
+
+enum einkd_role {
+	EINKD_ROLE_APP = 1,          /* normal app, below the status bar unless FULLSCREEN */
+	EINKD_ROLE_LAUNCHER = 2,     /* like an app; the Home key brings it to the front */
+	EINKD_ROLE_STATUSBAR = 3,    /* top strip, shown while the focused app is not full screen */
+	EINKD_ROLE_CONTROL = 4,      /* no surface: CTL requests (einkctl, b6-suspend) */
+};
+
+enum einkd_flags {
+	EINKD_FL_FULLSCREEN = 1,     /* app covers the whole screen, status bar hidden */
+	EINKD_FL_SLEEP = 2,          /* wants PREPARE_SLEEP before the device sleeps */
+};
+
+/* Refresh class of a DAMAGE: einkd maps it to a waveform via the active profile. */
+enum einkd_refresh {
+	EINKD_RF_AUTO = 0,           /* einkd decides: profile mode, fast mode while updates are frequent */
+	EINKD_RF_FULL = 1,           /* flashing full-quality update (GC16) */
+	EINKD_RF_PARTIAL = 2,        /* content: profile mode (default fast, magazine hd, comic regal) */
+	EINKD_RF_UI = 3,             /* UI elements: profile mode */
+	EINKD_RF_FAST = 4,           /* fast, little gray (DU with dithering) */
+	EINKD_RF_A2 = 5,             /* fastest, black and white (A2): scrolling, animation */
+	EINKD_RF_N
+};
+
+enum einkd_msg_type {
+	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4,
+	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
+	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87,
+};
+
+enum einkd_ctl_op {
+	EINKD_CTL_PROFILE = 1,       /* arg = profile (einkd.h: default, magazine, comic, video) */
+	EINKD_CTL_CLEAN = 2,         /* full GC16 update of the screen */
+	EINKD_CTL_SLEEP = 3,         /* PREPARE_SLEEP to the focused app, wait, flush; reply when done */
+	EINKD_CTL_RESUME = 4,        /* allow updates again, RESUMED to clients */
+	EINKD_CTL_LIST = 5,          /* reply text: one line per client */
+	EINKD_CTL_HOME = 6,          /* as the Home key: launcher to the front */
+	EINKD_CTL_FOCUS = 7,         /* arg = surface id of an app: bring it to the front */
+};
+
+struct einkd_hdr { uint32_t magic; uint16_t type, len; };
+
+struct einkd_hello {
+	struct einkd_hdr h;
+	uint16_t version, role;
+	uint32_t flags;
+	char name[32];
+};
+
+struct einkd_configure {
+	struct einkd_hdr h;
+	uint32_t surface;
+	uint16_t x, y, w, h_, stride, pad;   /* screen position and size of the surface */
+	char shm[48];                        /* file name in /dev/shm */
+};
+
+struct einkd_damage {
+	struct einkd_hdr h;
+	uint16_t x, y, w, h_;                /* surface coordinates; w = h = 0: whole surface */
+	uint16_t refresh, pad;
+};
+
+struct einkd_event {                     /* struct input_event without the 64-bit timeval */
+	uint32_t sec, usec;
+	uint16_t type, code;
+	int32_t value;
+};
+
+#define EINKD_INPUT_MAX 32
+struct einkd_input {
+	struct einkd_hdr h;
+	uint16_t count, pad;
+	struct einkd_event ev[EINKD_INPUT_MAX];
+};
+
+struct einkd_sleep {                     /* PREPARE_SLEEP, SLEEP_READY, RESUMED */
+	struct einkd_hdr h;
+	uint32_t serial, deadline_ms;
+};
+
+struct einkd_ctl {
+	struct einkd_hdr h;
+	uint16_t op, arg;
+};
+
+struct einkd_ctl_reply {
+	struct einkd_hdr h;
+	int32_t status;                      /* 0 = ok, else errno */
+	char text[1024];
+};
+
+union einkd_msg {
+	struct einkd_hdr h;
+	struct einkd_hello hello;
+	struct einkd_configure configure;
+	struct einkd_damage damage;
+	struct einkd_input input;
+	struct einkd_sleep sleep;
+	struct einkd_ctl ctl;
+	struct einkd_ctl_reply reply;
+};
+
+_Static_assert(sizeof(struct einkd_hello) == 48, "hello");
+_Static_assert(sizeof(struct einkd_configure) == 72, "configure");
+_Static_assert(sizeof(struct einkd_damage) == 20, "damage");
+_Static_assert(sizeof(struct einkd_event) == 16, "event");
+_Static_assert(sizeof(struct einkd_input) == 12 + 16 * EINKD_INPUT_MAX, "input");
+_Static_assert(sizeof(struct einkd_sleep) == 16, "sleep");
+
+#endif

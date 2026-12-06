@@ -1,7 +1,9 @@
 #!/sbin/openrc-run
-# E-ink display service: owns the panel, serves /run/einkd.sock (docs/eink-driver.md)
-description="E-ink display service"
+# E-ink display server: owns the panel and the touch controller, serves /run/einkd/display.sock
+# (docs/user-environment.md). Options in /etc/conf.d/einkd.
+description="E-ink display server"
 command=/usr/local/bin/einkd
+command_args="${EINKD_OPTS}"
 command_background=yes
 pidfile=/run/einkd.pid
 output_log=/var/log/einkd.log
@@ -13,6 +15,6 @@ depend() {
 
 start_post() {
 	i=0
-	while [ ! -S /run/einkd.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-	[ -S /run/einkd.sock ]
+	while [ ! -S /run/einkd/display.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -S /run/einkd/display.sock ]
 }

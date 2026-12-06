@@ -1,54 +1,42 @@
 /*
- * einkctl: command-line client for einkd.
+ * einkctl: command-line client for einkd (protocol: einkd_proto.h).
  *
- *   einkctl update [x y w h] [mode]          request an update of a canvas region (default: all)
- *   einkctl fill VALUE [x y w h] [mode]      fill a region with a gray value (0 black .. 255 white)
- *   einkctl pgm FILE [x y] [mode]            draw a binary PGM (P5, maxval 255) at x,y
  *   einkctl profile default|magazine|comic|video
- *   einkctl clean                            full GC16 update now
- * mode: auto (profile, default), fast, extreme, hd, regal, gc16.
- * Coordinates: portrait canvas 1072x1448, origin top-left, soft keys at the bottom.
+ *   einkctl clean                full GC16 update of the screen
+ *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
+ *                                done; einkd then sends nothing to the panel until "resume"
+ *   einkctl resume
+ *   einkctl list                 clients and their surfaces
+ *   einkctl home                 launcher to the front (as the Home key)
+ *   einkctl focus ID             app with this surface id (see list) to the front
+ *   einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]
+ *                                test app: fill its surface with a gray value (0 black .. 255 white)
+ *                                or draw a binary PGM (P5, maxval 255) at x,y; stays until killed or
+ *                                for secs seconds. -F full screen. refresh: auto full partial ui fast a2
+ * Exit status: 0 ok, 1 einkd refused or failed, 2 usage.
  */
+#include <signal.h>
 #include <stdio.h>
 
 #include "einkd.h"
+#include "einkd_client.h"
 
-static int parse_mode(int *argc, char **argv)
+static int ctl(int op, int arg, int print, int timeout_ms)
 {
-	if (*argc > 0) {
-		int m = einkd_lookup(einkd_mode_names, EINKD_NMODES, argv[*argc - 1]);
-		if (m >= 0) { (*argc)--; return m; }
-	}
-	return EINKD_AUTO;
-}
-
-static int parse_ints(int argc, char **argv, int *v, int n)
-{
-	if (argc != n) return -1;
-	for (int i = 0; i < n; i++) {
-		char *e;
-		long x = strtol(argv[i], &e, 0);
-		if (*e || x < 0 || x > 65535) return -1;
-		v[i] = (int)x;
-	}
-	return 0;
-}
-
-static int send_or_fail(int op, int arg, int x, int y, int w, int h)
-{
-	if (einkd_send(op, arg, x, y, w, h) < 0) {
-		perror("einkctl: send to einkd (is it running?)");
+	struct einkd_conn c;
+	if (einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "einkctl") < 0) {
+		perror("einkctl: connect to einkd (is it running?)");
 		return 1;
 	}
+	struct einkd_ctl_reply r;
+	memset(&r, 0, sizeof r);
+	int st = einkd_ctl(&c, op, arg, &r, timeout_ms);
+	einkd_close(&c);
+	if (st < 0) { perror("einkctl: einkd"); return 1; }
+	r.text[sizeof r.text - 1] = 0;
+	if (st) { fprintf(stderr, "einkctl: %s (%s)\n", r.text[0] ? r.text : "failed", strerror(st)); return 1; }
+	if (print && r.text[0]) fputs(r.text, stdout);
 	return 0;
-}
-
-static void fill(uint8_t *c, int v, int x, int y, int w, int h)
-{
-	if (w == 0 && h == 0) { x = 0; y = 0; w = EINKD_W; h = EINKD_H; }
-	for (int yy = y; yy < y + h && yy < EINKD_H; yy++)
-		for (int xx = x; xx < x + w && xx < EINKD_W; xx++)
-			c[(size_t)yy * EINKD_W + xx] = (uint8_t)v;
 }
 
 /* Read one PGM header token, skipping whitespace and comments. */
@@ -67,7 +55,7 @@ static long pgm_num(FILE *f)
 	return v;          /* the single whitespace after maxval is consumed here */
 }
 
-static int pgm(uint8_t *c, const char *path, int x, int y, int *w, int *h)
+static int pgm(struct einkd_conn *c, const char *path, int x, int y)
 {
 	FILE *f = fopen(path, "rb");
 	if (!f) { perror(path); return -1; }
@@ -83,15 +71,65 @@ static int pgm(uint8_t *c, const char *path, int x, int y, int *w, int *h)
 	if (!row) { fclose(f); return -1; }
 	for (long r = 0; r < ph; r++) {
 		if (fread(row, 1, (size_t)pw, f) != (size_t)pw) { fprintf(stderr, "%s: short read\n", path); break; }
-		if (y + r >= EINKD_H) continue;
+		if (y + r >= c->h) continue;
 		long n = pw;
-		if (x + n > EINKD_W) n = EINKD_W - x;
-		if (n > 0) memcpy(c + (size_t)(y + r) * EINKD_W + x, row, (size_t)n);
+		if (x + n > c->w) n = c->w - x;
+		if (n > 0) memcpy(c->mem + (size_t)(y + r) * c->stride + x, row, (size_t)n);
 	}
 	free(row);
 	fclose(f);
-	*w = x + pw > EINKD_W ? EINKD_W - x : (int)pw;
-	*h = y + ph > EINKD_H ? EINKD_H - y : (int)ph;
+	return 0;
+}
+
+static volatile sig_atomic_t stop;
+static void on_signal(int sig) { (void)sig; stop = 1; }
+
+static int show(int argc, char **argv)
+{
+	int fullscreen = 0, refresh = EINKD_RF_FULL, secs = -1, o;
+	optind = 1;
+	while ((o = getopt(argc, argv, "Fm:t:")) != -1) {
+		switch (o) {
+		case 'F': fullscreen = 1; break;
+		case 'm': refresh = einkd_lookup(einkd_refresh_names, EINKD_RF_N, optarg); break;
+		case 't': secs = atoi(optarg); break;
+		default: return 2;
+		}
+	}
+	int n = argc - optind;
+	char **a = argv + optind;
+	if (refresh < 0 || (n != 1 && n != 3)) return 2;
+	int x = n == 3 ? atoi(a[1]) : 0, y = n == 3 ? atoi(a[2]) : 0;
+	char *e;
+	long value = strtol(a[0], &e, 0);
+	int is_fill = !*e;
+	if ((is_fill && (value < 0 || value > 255)) || x < 0 || y < 0) return 2;
+
+	struct einkd_conn c;
+	if (einkd_connect(&c, EINKD_ROLE_APP, fullscreen ? EINKD_FL_FULLSCREEN : 0, "einkctl show") < 0) {
+		perror("einkctl: connect to einkd (is it running?)");
+		return 1;
+	}
+	memset(c.mem, is_fill ? (int)value : 0xff, c.len);
+	if (!is_fill && pgm(&c, a[0], x, y) < 0) { einkd_close(&c); return 1; }
+	einkd_damage(&c, 0, 0, 0, 0, refresh);
+	printf("surface %u %dx%d+%d+%d\n", c.surface, c.w, c.h, c.x, c.y);
+	fflush(stdout);
+	signal(SIGTERM, on_signal);
+	signal(SIGINT, on_signal);
+	for (int waited = 0; !stop && (secs < 0 || waited < secs * 10); waited++) {
+		struct pollfd p = { c.fd, POLLIN, 0 };
+		if (poll(&p, 1, 100) > 0) {
+			union einkd_msg m;
+			int t = einkd_recv(&c, &m);
+			if (t <= 0) { fprintf(stderr, "einkctl: einkd closed the connection\n"); break; }
+			if (t == EINKD_VISIBLE || t == EINKD_HIDDEN) {
+				printf("%s\n", t == EINKD_VISIBLE ? "visible" : "hidden");
+				fflush(stdout);
+			}
+		}
+	}
+	einkd_close(&c);
 	return 0;
 }
 
@@ -99,44 +137,34 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) goto usage;
 	const char *cmd = argv[1];
-	int n = argc - 2;
-	char **a = argv + 2;
-	int v[5] = { 0 };
-
-	if (!strcmp(cmd, "profile") && n == 1) {
-		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, a[0]);
+	if (!strcmp(cmd, "profile") && argc == 3) {
+		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, argv[2]);
 		if (p < 0) goto usage;
-		return send_or_fail(EINKD_OP_PROFILE, p, 0, 0, 0, 0);
+		return ctl(EINKD_CTL_PROFILE, p, 0, 2000);
 	}
-	if (!strcmp(cmd, "clean") && n == 0)
-		return send_or_fail(EINKD_OP_CLEAN, 0, 0, 0, 0, 0);
-
-	int mode = parse_mode(&n, a);
-	if (!strcmp(cmd, "update")) {
-		if (n != 0 && parse_ints(n, a, v, 4) < 0) goto usage;
-		return send_or_fail(EINKD_OP_UPDATE, mode, v[0], v[1], v[2], v[3]);
+	if (!strcmp(cmd, "focus") && argc == 3) {
+		char *e;
+		long id = strtol(argv[2], &e, 10);
+		if (*e || id <= 0 || id > 65535) goto usage;
+		return ctl(EINKD_CTL_FOCUS, (int)id, 0, 2000);
 	}
-	uint8_t *c = einkd_canvas_map(0);
-	if (!c) { perror("einkctl: canvas (is einkd running?)"); return 1; }
-	if (!strcmp(cmd, "fill")) {
-		if (parse_ints(n, a, v, n == 1 ? 1 : 5) < 0 || v[0] > 255) goto usage;
-		fill(c, v[0], v[1], v[2], v[3], v[4]);
-		return send_or_fail(EINKD_OP_UPDATE, mode, v[1], v[2], v[3], v[4]);
+	if (argc == 2) {
+		if (!strcmp(cmd, "clean")) return ctl(EINKD_CTL_CLEAN, 0, 0, 2000);
+		if (!strcmp(cmd, "sleep")) return ctl(EINKD_CTL_SLEEP, 0, 0, 6000);
+		if (!strcmp(cmd, "resume")) return ctl(EINKD_CTL_RESUME, 0, 0, 2000);
+		if (!strcmp(cmd, "list")) return ctl(EINKD_CTL_LIST, 0, 1, 2000);
+		if (!strcmp(cmd, "home")) return ctl(EINKD_CTL_HOME, 0, 0, 2000);
 	}
-	if (!strcmp(cmd, "pgm") && (n == 1 || n == 3)) {
-		int w, h;
-		if (n == 3 && parse_ints(2, a + 1, v, 2) < 0) goto usage;
-		if (v[0] >= EINKD_W || v[1] >= EINKD_H) goto usage;
-		if (pgm(c, a[0], v[0], v[1], &w, &h) < 0) return 1;
-		return send_or_fail(EINKD_OP_UPDATE, mode, v[0], v[1], w, h);
+	if (!strcmp(cmd, "show")) {
+		int r = show(argc - 1, argv + 1);
+		if (r != 2) return r;
 	}
 usage:
 	fprintf(stderr,
-		"usage: einkctl update [x y w h] [mode]\n"
-		"       einkctl fill VALUE [x y w h] [mode]\n"
-		"       einkctl pgm FILE [x y] [mode]\n"
-		"       einkctl profile default|magazine|comic|video\n"
-		"       einkctl clean\n"
-		"mode: auto fast extreme hd regal gc16\n");
+		"usage: einkctl profile default|magazine|comic|video\n"
+		"       einkctl clean | sleep | resume | list | home\n"
+		"       einkctl focus ID\n"
+		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"
+		"refresh: auto full partial ui fast a2\n");
 	return 2;
 }

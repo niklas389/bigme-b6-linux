@@ -26,7 +26,7 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (`-H 1024`, runs `/usr/local/sbin/b6-console`), **einkkbd**, **fuelgauged** (battery gauge, chroot `/opt/android`), **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (einkd app with on-screen keyboard, runs `/usr/local/sbin/b6-console`), **fuelgauged** (battery gauge, chroot `/opt/android`), **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
@@ -85,8 +85,9 @@ reads it from the current root) → the image must not be shared.
   Test scripts: `work/device/2026-12-06_alpine1/suspend-test*.sh`, logs `suspend1.dmesg`, `suspend2.*`.
 - Sleep on a key press, split into mechanism and policy (so the policy can move to elogind later,
   once KOReader, a launcher and other apps need to take part in sleep):
-  - `b6-suspend` (mechanism): `pre` (frontlight saved and off, `fb0/blank` 4), `post` (display on,
-    frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
+  - `b6-suspend` (mechanism): `pre` (`einkctl sleep`: the focused einkd app draws its sleep screen, einkd
+    waits for the panel and then holds updates; frontlight saved and off, `fb0/blank` 4), `post` (display on,
+    `einkctl resume`, frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
     wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
     USB power is connected and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.
     `pre`/`post` match elogind's system-sleep hook arguments.

@@ -1,26 +1,40 @@
 #!/usr/bin/env python3
-"""Self-test for einkd/ (display service).
+"""Self-test for einkd/ (display server, protocol v2).
 
 1. Host build of einkd.c with -DEINKD_SELFTEST: rotation, coalescing, mode switch, REGAL fallback,
-   delayed clean, profiles, double-buffer invariant.
-2. Host build of einkd (fake hardware, -F) and einkctl: real socket + canvas round trip.
-3. einkterm: parser/font/render self-test, and a host run on einkd -F with a generated PSF2 font.
-4. einkkbd: layout/modifier self-test, and touch + soft-key events through a FIFO -> output bytes.
-5. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
+   delayed clean, hold/noclean (sleep), profiles, double-buffer invariant.
+2. Host einkd (fake panel -F, touch from a FIFO, screen dump) with a Python protocol client:
+   surfaces and layout, composition, damage -> waveform, focus and visibility, status bar hidden by
+   a full-screen app, touch and key routing, Home/launcher, sleep handshake, einkctl commands.
+3. einkterm: parser/font/keyboard self-test; host run on einkd: text on the screen, keyboard taps
+   and soft keys -> bytes on the pty.
+4. Cross build with einkd/build.sh (skipped without aarch64-linux-gnu-gcc).
 """
+import mmap
 import os
-import re
 import select
 import shutil
+import socket
+import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "..", "einkd")
-W, H, PH = 1072, 1448, 1072
+W, H, PH, BAR = 1072, 1448, 1072, 64
+MAGIC = 0x324B4945
+HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
+CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY = range(0x81, 0x88)
+APP, LAUNCHER, STATUSBAR, CONTROL = 1, 2, 3, 4
+FL_FULLSCREEN, FL_SLEEP = 1, 2
+RF_AUTO, RF_FULL, RF_PARTIAL, RF_UI, RF_FAST, RF_A2 = range(6)
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SLOT, TRACK, PX, PY, BTN_TOUCH = 0x2F, 0x39, 0x35, 0x36, 330
+KEY_HOME, KEY_BACK, KEY_MENU, KEY_VOLUP = 102, 158, 139, 115
 
 
 def cc(out, src, *extra):
@@ -28,16 +42,380 @@ def cc(out, src, *extra):
                     os.path.join(SRC, src)], check=True)
 
 
-def read_line(p, timeout=3.0):
-    r, _, _ = select.select([p.stdout], [], [], timeout)
-    if not r:
-        raise AssertionError("einkd printed no update within %.0f s" % timeout)
-    return p.stdout.readline().strip()
-
-
 def panel(x, y, w, h):
+    """screen rect -> the area einkd -F prints (landscape driver layer)"""
     x1, y1 = x + w - 1, y + h - 1
     return "(%d,%d)~(%d,%d)" % (y, PH - 1 - x1, y1, PH - 1 - x)
+
+
+FULL = "area=" + panel(0, 0, W, H)
+
+
+class Server:
+    def __init__(self, exe, tmp, *args):
+        self.sock = os.path.join(tmp, "display.sock")
+        self.dump = os.path.join(tmp, "screen")
+        self.touch = os.path.join(tmp, "touch")
+        if not os.path.exists(self.touch):
+            os.mkfifo(self.touch)
+        if os.path.exists(self.dump):
+            os.unlink(self.dump)
+        self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump)
+        self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(100):
+            if os.path.exists(self.sock):
+                break
+            time.sleep(0.02)
+        self.tw = os.open(self.touch, os.O_WRONLY)
+
+    def update(self, timeout=3.0):
+        r, _, _ = select.select([self.p.stdout], [], [], timeout)
+        if not r:
+            raise AssertionError("einkd printed no update within %.1f s" % timeout)
+        return self.p.stdout.readline().strip()
+
+    def drain(self, quiet=0.3):
+        """read updates until none comes for `quiet` s; returns them"""
+        lines = []
+        while select.select([self.p.stdout], [], [], quiet)[0]:
+            lines.append(self.p.stdout.readline().strip())
+        return lines
+
+    def no_update(self, wait=0.3):
+        r, _, _ = select.select([self.p.stdout], [], [], wait)
+        assert not r, "unexpected update: " + self.p.stdout.readline()
+
+    def screen(self):
+        with open(self.dump, "rb") as f:
+            return f.read()
+
+    def events(self, *evs):
+        os.write(self.tw, b"".join(struct.pack("llHHi", 0, 0, t, c, v) for t, c, v in evs))
+
+    def tap(self, x, y, hold=0.05):
+        # like fts_ts_b6: tracking ID repeated in every report while down (docs/hardware.md)
+        self.events((EV_ABS, TRACK, 7), (EV_ABS, PX, x), (EV_ABS, PY, y), (EV_KEY, BTN_TOUCH, 1),
+                    (EV_SYN, 0, 0))
+        for _ in range(3):
+            self.events((EV_ABS, TRACK, 7), (EV_SYN, 0, 0))
+        time.sleep(hold)
+        self.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
+        time.sleep(0.05)
+
+    def key(self, code):
+        self.events((EV_KEY, code, 1), (EV_KEY, code, 0), (EV_SYN, 0, 0))
+        time.sleep(0.05)
+
+    def stop(self):
+        os.close(self.tw)
+        self.p.terminate()
+        return self.p.communicate(timeout=5)[1]
+
+
+class Client:
+    def __init__(self, path, role, flags=0, name="test", version=2, refused=False):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.s.connect(path)
+        self.s.send(struct.pack("<IHHHHI32s", MAGIC, HELLO, 48, version, role, flags, name.encode()))
+        self.mem = None
+        if refused:
+            assert self.recv()[0] == 0, "connection not closed"
+        elif role != CONTROL:
+            t, body = self.recv()
+            assert t == CONFIGURE, t
+            self.id, self.x, self.y, self.w, self.h, self.stride, _, shm = struct.unpack("<I6H48s", body)
+            self.shm = shm.rstrip(b"\0").decode()
+            fd = os.open(self.shm, os.O_RDWR)
+            self.mem = mmap.mmap(fd, self.stride * self.h)
+            os.close(fd)
+
+    def recv(self, timeout=2.0):
+        self.s.settimeout(timeout)
+        d = self.s.recv(2048)
+        if not d:
+            return 0, b""
+        magic, t, _ = struct.unpack("<IHH", d[:8])
+        assert magic == MAGIC
+        return t, d[8:]
+
+    def expect(self, want, timeout=2.0):
+        t, body = self.recv(timeout)
+        assert t == want, "got message 0x%x, want 0x%x" % (t, want)
+        return body
+
+    def quiet(self, wait=0.2):
+        try:
+            t, _ = self.recv(wait)
+        except socket.timeout:
+            return
+        raise AssertionError("unexpected message 0x%x" % t)
+
+    def input(self, timeout=2.0):
+        """all INPUT events until a pause, as (type, code, value)"""
+        out = []
+        while True:
+            try:
+                t, body = self.recv(timeout if not out else 0.15)
+            except socket.timeout:
+                break
+            assert t == INPUT, "got 0x%x" % t
+            n = struct.unpack("<H", body[:2])[0]
+            for i in range(n):
+                _, _, typ, code, val = struct.unpack("<IIHHi", body[4 + 16 * i:20 + 16 * i])
+                out.append((typ, code, val))
+        return out
+
+    def fill(self, x, y, w, h, v):
+        for yy in range(y, y + h):
+            self.mem[yy * self.stride + x:yy * self.stride + x + w] = bytes([v]) * w
+
+    def damage(self, x=0, y=0, w=0, h=0, refresh=RF_AUTO):
+        self.s.send(struct.pack("<IHH6H", MAGIC, DAMAGE, 20, x, y, w, h, refresh, 0))
+
+    def sleep_ready(self, serial):
+        self.s.send(struct.pack("<IHHII", MAGIC, SLEEP_READY, 16, serial, 0))
+
+    def close(self):
+        if self.mem is not None:
+            self.mem.close()
+        self.s.close()
+
+
+def test_server(exe, ctl, tmp):
+    srv = Server(exe, tmp)
+    ctl_env = srv.env
+
+    def einkctl(*args, check=True):
+        r = subprocess.run([ctl, *args], env=ctl_env, capture_output=True, text=True, timeout=10)
+        if check:
+            assert r.returncode == 0, (args, r.stderr)
+        return r
+    try:
+        assert einkctl("list").stdout == "profile default\n"
+
+        # app: below the status bar, mapped surface (mode 0600), focus -> VISIBLE + full GC16
+        a = Client(srv.sock, APP, FL_SLEEP, "app-a")
+        assert (a.x, a.y, a.w, a.h, a.stride) == (0, BAR, W, H - BAR, W)
+        assert stat.S_IMODE(os.stat(a.shm).st_mode) == 0o600
+        a.expect(VISIBLE)
+        assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
+
+        # damage -> rotated layer rect in the requested waveform, surface offset applied
+        a.fill(10, 20, 30, 40, 0)
+        a.damage(10, 20, 30, 40, RF_FAST)
+        line = srv.update()
+        assert line.endswith("mode=0xb2 dither=3 area=" + panel(10, 20 + BAR, 30, 40)), line
+        scr = srv.screen()
+        assert scr[(20 + BAR) * W + 10] == 0 and scr[(20 + BAR) * W + 9] == 0xFF
+        a.damage(0, 0, 8, 8, RF_A2)
+        assert "mode=0xb3 dither=3" in srv.update()
+        a.damage(0, 0, 8, 8, RF_FULL)
+        assert "mode=0x4 dither=0" in srv.update()
+        a.damage(0, 0, 4000, 4000, RF_UI)                      # clipped to the surface
+        assert srv.update().endswith("mode=0xb2 dither=3 area=" + panel(0, BAR, W, H - BAR))
+
+        # refresh "auto": profile mode, A2 when the app updates often (5th damage within 1 s)
+        modes = []
+        for i in range(6):
+            a.damage(0, 0, 8, 8, RF_AUTO)
+            modes.append(srv.update().split()[2])
+            time.sleep(0.03)
+        assert modes == ["mode=0xb2"] * 4 + ["mode=0xb3"] * 2, modes
+        einkctl("profile", "magazine")
+        time.sleep(1.1)
+        a.damage(0, 0, 8, 8, RF_PARTIAL)
+        assert "mode=0xb1 dither=4" in srv.update()
+        einkctl("profile", "default")
+        assert "mode=0x4" in srv.update(4.0)                  # delayed GC16 clean of the dirty area
+        einkctl("profile", "comic")                           # no delayed clean from here on: exact updates
+
+        # status bar: top strip, visible next to a normal app
+        b = Client(srv.sock, STATUSBAR, FL_FULLSCREEN, "bar")
+        assert (b.x, b.y, b.w, b.h) == (0, 0, W, BAR)
+        b.expect(VISIBLE)
+        b.fill(0, 0, W, BAR, 0x80)
+        b.damage(refresh=RF_UI)
+        assert srv.update().endswith("area=" + panel(0, 0, W, BAR))
+        Client(srv.sock, STATUSBAR, refused=True)             # a second status bar is refused
+
+        # full-screen app (einkctl show): hides app and bar, black screen
+        show = subprocess.Popen([ctl, "show", "-F", "0"], env=ctl_env, stdout=subprocess.PIPE, text=True)
+        sid, geo = show.stdout.readline().split()[1:3]
+        assert geo == "1072x1448+0+0", geo
+        a.expect(HIDDEN)
+        b.expect(HIDDEN)
+        assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
+        srv.drain()                                           # the app's own damage may come separately
+        assert set(srv.screen()) == {0}
+        a.damage(refresh=RF_FAST)                             # hidden: nothing is sent
+        b.damage(refresh=RF_FAST)
+        srv.no_update()
+        lst = einkctl("list").stdout
+        assert sid + " app einkctl show 1072x1448+0+0 fullscreen focused visible" in lst, lst
+        show.terminate()
+        show.wait(5)
+        a.expect(VISIBLE)
+        b.expect(VISIBLE)
+        assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
+        scr = srv.screen()                                    # recomposed from the kept surfaces
+        assert scr[10 * W] == 0x80 and scr[(20 + BAR) * W + 10] == 0 and scr[(10 + BAR) * W + 500] == 0xFF
+
+        # touch: to the surface under the first finger, surface coordinates, clean MT stream
+        srv.tap(500, 30)
+        evs = b.input()
+        assert (EV_ABS, TRACK, 7) in evs and (EV_ABS, PY, 30) in evs and (EV_KEY, BTN_TOUCH, 1) in evs, evs
+        assert evs.count((EV_ABS, TRACK, 7)) == 1 and evs[-3:] == [(EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0),
+                                                                    (EV_SYN, 0, 0)], evs
+        a.quiet()
+        srv.tap(500, 500)
+        evs = a.input()
+        assert evs[:5] == [(EV_ABS, SLOT, 0), (EV_ABS, TRACK, 7), (EV_ABS, PX, 500), (EV_ABS, PY, 500 - BAR),
+                           (EV_KEY, BTN_TOUCH, 1)], evs
+        b.quiet()
+        # two fingers; the second (in the bar area) stays with the app that got the first
+        srv.events((EV_ABS, SLOT, 0), (EV_ABS, TRACK, 8), (EV_ABS, PX, 100), (EV_ABS, PY, 900), (EV_SYN, 0, 0))
+        srv.events((EV_ABS, SLOT, 1), (EV_ABS, TRACK, 9), (EV_ABS, PX, 200), (EV_ABS, PY, 10), (EV_SYN, 0, 0))
+        srv.events((EV_ABS, SLOT, 0), (EV_ABS, TRACK, -1), (EV_ABS, SLOT, 1), (EV_ABS, TRACK, -1), (EV_SYN, 0, 0))
+        evs = a.input()
+        assert (EV_ABS, TRACK, 9) in evs and (EV_ABS, PY, 10 - BAR) in evs and evs.count((EV_KEY, BTN_TOUCH, 1)) == 1
+        assert evs[-1] == (EV_SYN, 0, 0) and (EV_KEY, BTN_TOUCH, 0) in evs
+        b.quiet()
+
+        # keys go to the focused app; Home too while there is no launcher
+        srv.key(KEY_BACK)
+        assert a.input() == [(EV_KEY, KEY_BACK, 1), (EV_SYN, 0, 0), (EV_KEY, KEY_BACK, 0), (EV_SYN, 0, 0)]
+        srv.key(KEY_HOME)
+        assert (EV_KEY, KEY_HOME, 1) in a.input()
+
+        # launcher: takes focus when it starts; Home brings it back, focus ID switches to an app
+        ln = Client(srv.sock, LAUNCHER, 0, "launcher")
+        ln.expect(VISIBLE)
+        a.expect(HIDDEN)
+        assert "mode=0x4" in srv.update()
+        Client(srv.sock, LAUNCHER, refused=True)              # only one launcher
+        einkctl("focus", str(a.id))
+        a.expect(VISIBLE)
+        ln.expect(HIDDEN)
+        assert "mode=0x4" in srv.update()
+        srv.key(KEY_HOME)
+        ln.expect(VISIBLE)
+        a.expect(HIDDEN)
+        assert "mode=0x4" in srv.update()
+        ln.quiet()                                            # Home itself is not delivered
+        assert einkctl("focus", "99", check=False).returncode == 1
+        einkctl("focus", str(a.id))
+        a.expect(VISIBLE)
+        ln.expect(HIDDEN)
+        srv.update()
+
+        # sleep: PREPARE_SLEEP to the focused app (FL_SLEEP), its sleep screen is flushed, then hold
+        res = {}
+
+        def sleep_cmd():
+            t0 = time.time()
+            res["r"] = einkctl("sleep", check=False)
+            res["t"] = time.time() - t0
+        th = threading.Thread(target=sleep_cmd)
+        th.start()
+        serial, deadline = struct.unpack("<II", a.expect(PREPARE_SLEEP))
+        assert deadline == 2000
+        a.fill(0, 0, W, 100, 0)
+        a.damage(0, 0, W, 100, RF_FULL)
+        a.sleep_ready(serial)
+        assert srv.update().endswith("area=" + panel(0, BAR, W, 100))
+        th.join(10)
+        assert res["r"].returncode == 0 and 1.0 < res["t"] < 3.0, res
+        a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held
+        srv.no_update(0.4)
+        assert "asleep" in einkctl("list").stdout
+        einkctl("resume")
+        a.expect(RESUMED)
+        assert "mode=0xb2" in srv.update()
+        # an app that does not answer: einkd goes on after 2 s
+        t0 = time.time()
+        th = threading.Thread(target=sleep_cmd)
+        th.start()
+        a.expect(PREPARE_SLEEP)
+        th.join(10)
+        assert res["r"].returncode == 0 and 2.0 < time.time() - t0 < 5.0, res
+        einkctl("resume")
+        a.expect(RESUMED)
+
+        # disconnect: focus falls back to the launcher, surface file removed
+        shm = a.shm
+        a.close()
+        ln.expect(VISIBLE)
+        for _ in range(50):                                   # unlinked right after VISIBLE
+            if not os.path.exists(shm):
+                break
+            time.sleep(0.02)
+        assert not os.path.exists(shm)
+        lst = einkctl("list").stdout
+        assert "launcher launcher" in lst and "focused" in lst and "app-a" not in lst, lst
+
+        # protocol errors: wrong version and messages before HELLO close the connection
+        Client(srv.sock, APP, version=1, refused=True)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        s.connect(srv.sock)
+        s.send(struct.pack("<IHH6H", MAGIC, DAMAGE, 20, 0, 0, 0, 0, 0, 0))
+        s.settimeout(2)
+        assert s.recv(100) == b""
+        assert einkctl("profile", "nope", check=False).returncode == 2
+        assert einkctl("bogus", check=False).returncode == 2
+        b.close()
+        ln.close()
+    finally:
+        err = srv.stop()
+    assert "profile magazine" in err and "stopped" in err, err
+
+
+def test_term(exe, term, tmp):
+    # 8x16 PSF2, 128 glyphs, no Unicode table: printable non-space glyphs are solid blocks
+    font = os.path.join(tmp, "f.psf")
+    glyphs = b"".join((b"\xff" if 0x21 <= i < 0x7F else b"\x00") * 16 for i in range(128))
+    with open(font, "wb") as f:
+        f.write(struct.pack("<8I", 0x864AB572, 0, 32, 0, 128, 16, 16, 8) + glyphs)
+    srv = Server(exe, tmp)
+    out = os.path.join(tmp, "typed")
+    try:
+        # the shell prints, then records 6 typed bytes raw (no echo) into a file
+        cmd = "printf 'ab c'; stty raw -echo; dd bs=1 count=6 of=%s 2>/dev/null; sleep 5" % out
+        p = subprocess.Popen([term, "-f", font, "-s", "1", "-i", os.path.join(tmp, "in"), "sh", "-c", cmd],
+                             env=srv.env, stderr=subprocess.PIPE, text=True)
+        oy = BAR                                    # text area 1384 - 416 - 8 = 960 = 60 rows of 16
+
+        def px(col, row, dx=3, dy=5):
+            return srv.screen()[(oy + row * 16 + dy) * W + col * 8 + dx]
+        t0 = time.time()
+        while time.time() - t0 < 5:
+            srv.update()
+            if px(0, 0) == 0 and px(3, 0) == 0:
+                break
+        assert px(0, 0) == 0 and px(1, 0) == 0 and px(2, 0) == 0xFF and px(3, 0) == 0
+        assert px(5, 0) == 0xFF
+        top = H - 4 * 104                           # keyboard: screen y 1032..1447
+        assert srv.screen()[top * W + 500] == 0     # separator line
+        time.sleep(0.3)
+        srv.tap(10, top + 50)                       # q
+        srv.tap(10, top + 50)                       # q
+        srv.tap(10, top + 2 * 104 + 50)             # Shift
+        srv.tap(1071, top + 50)                     # P
+        srv.tap(500, 500)                           # text area: nothing
+        srv.tap(1071, H - 1)                        # Enter
+        srv.key(KEY_MENU)                           # Esc
+        srv.key(KEY_VOLUP)                          # Ctrl-C (raw mode: a plain byte)
+        t0 = time.time()
+        while time.time() - t0 < 3 and not (os.path.exists(out) and os.path.getsize(out) >= 6):
+            time.sleep(0.05)
+        with open(out, "rb") as f:
+            got = f.read()
+        assert got == b"qqP\r\x1b\x03", got
+    finally:
+        p.terminate()
+        err = p.communicate(timeout=5)[1]
+        srv.stop()
+    assert "134 cols x 60 rows" in err and "1072x1384+0+64" in err, err
 
 
 def main():
@@ -49,155 +427,21 @@ def main():
         cc(st, "einkd.c", "-DEINKD_SELFTEST")
         out = subprocess.run([st], check=True, capture_output=True, text=True).stdout
         assert "self-test OK" in out, out
-
-        d, ctl = os.path.join(t, "einkd"), os.path.join(t, "einkctl")
-        cc(d, "einkd.c")
+        exe, ctl, term = (os.path.join(t, n) for n in ("einkd", "einkctl", "einkterm"))
+        cc(exe, "einkd.c")
         cc(ctl, "einkctl.c")
-        env = dict(os.environ, EINKD_SOCK=os.path.join(t, "s"), EINKD_CANVAS=os.path.join(t, "c"))
-        p = subprocess.Popen([d, "-F", "-n"], env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True)
-        try:
-            for _ in range(50):
-                if os.path.exists(env["EINKD_SOCK"]):
-                    break
-                time.sleep(0.05)
-
-            def ctl_run(*args):
-                subprocess.run([ctl, *args], env=env, check=True)
-
-            ctl_run("fill", "0", "10", "20", "30", "40", "fast")
-            line = read_line(p)
-            assert line == "update buf=1 mode=0xb2 dither=3 area=%s" % panel(10, 20, 30, 40), line
-            with open(env["EINKD_CANVAS"], "rb") as f:
-                c = f.read()
-            assert len(c) == W * H and c[20 * W + 10] == 0 and c[20 * W + 9] == 0xff
-            ctl_run("profile", "comic")
-            ctl_run("update", "0", "0", "8", "8")          # auto -> regal -> hd (no key on host)
-            line = read_line(p)
-            assert re.fullmatch(r"update buf=0 mode=0xb1 dither=4 area=.*", line), line
-            ctl_run("clean")
-            line = read_line(p)
-            assert line == "update buf=1 mode=0x4 dither=0 area=(0,0)~(1447,1071)", line
-            pgm = os.path.join(t, "img.pgm")
-            with open(pgm, "wb") as f:
-                f.write(b"P5\n# test\n4 2\n255\n" + bytes(range(8)))
-            ctl_run("pgm", pgm, "100", "200", "gc16")
-            line = read_line(p)
-            assert line.endswith("area=%s" % panel(100, 200, 4, 2)), line
-            with open(env["EINKD_CANVAS"], "rb") as f:
-                c = f.read()
-            assert c[200 * W + 100:200 * W + 104] == bytes(range(4))
-            assert c[201 * W + 100:201 * W + 104] == bytes(range(4, 8))
-            bad = subprocess.run([ctl, "fill", "300"], env=env, capture_output=True)
-            assert bad.returncode == 2
-        finally:
-            p.terminate()
-            err = p.communicate(timeout=5)[1]
-        assert "profile comic" in err and "stopped" in err, err
-
+        cc(term, "einkterm.c")
         ts = os.path.join(t, "einkterm-st")
         cc(ts, "einkterm.c", "-DEINKTERM_SELFTEST")
         assert "self-test OK" in subprocess.run([ts], check=True, capture_output=True, text=True).stdout
-        term = os.path.join(t, "einkterm")
-        cc(term, "einkterm.c")
-        # 8x16 PSF2, 128 glyphs, no Unicode table: printable non-space glyphs are solid blocks
-        font = os.path.join(t, "f.psf")
-        glyphs = b"".join((b"\xff" if 0x21 <= i < 0x7f else b"\x00") * 16 for i in range(128))
-        with open(font, "wb") as f:
-            f.write(struct.pack("<8I", 0x864AB572, 0, 32, 0, 128, 16, 16, 8) + glyphs)
-        p = subprocess.Popen([d, "-F", "-n"], env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True)
-        try:
-            for _ in range(50):
-                if os.path.exists(env["EINKD_SOCK"]):
-                    break
-                time.sleep(0.05)
-            r = subprocess.run([term, "-f", font, "-s", "1", "-i", os.path.join(t, "in"),
-                                "printf", "ab c"], env=env, capture_output=True, text=True, timeout=10)
-            assert r.returncode == 0 and "134 cols x 90 rows" in r.stderr, r.stderr
-            line = read_line(p)
-            assert line.startswith("update ") and "mode=0xb2" in line, line
-        finally:
-            p.terminate()
-            p.communicate(timeout=5)
-        with open(env["EINKD_CANVAS"], "rb") as f:
-            c = f.read()
-        oy = (H - 90 * 16) // 2
 
-        def px(col, row, dx=3, dy=5):
-            return c[(oy + row * 16 + dy) * W + col * 8 + dx]
-        # "ab c": a, b black; space white; c black; row 1 holds "[process exited]";
-        # the cursor block (inverted space) ends at row 2 col 0, its old place (4, 0) is white again
-        assert px(0, 0) == 0 and px(1, 0) == 0 and px(2, 0) == 0xff and px(3, 0) == 0
-        assert px(4, 0) == 0xff and px(5, 0) == 0xff and px(1, 1) == 0
-        assert px(0, 2) == 0 and px(1, 2) == 0xff
-
-        ks = os.path.join(t, "einkkbd-st")
-        cc(ks, "einkkbd.c", "-DEINKKBD_SELFTEST")
-        assert "self-test OK" in subprocess.run([ks], check=True, capture_output=True, text=True).stdout
-        kbd = os.path.join(t, "einkkbd")
-        cc(kbd, "einkkbd.c")
-        evf, outf = os.path.join(t, "touch"), os.path.join(t, "kbd-out")
-        os.mkfifo(evf)
-        os.mkfifo(outf)
-        rd = os.open(outf, os.O_RDONLY | os.O_NONBLOCK)
-        p = subprocess.Popen([d, "-F", "-n"], env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True)
-        try:
-            for _ in range(50):
-                if os.path.exists(env["EINKD_SOCK"]):
-                    break
-                time.sleep(0.05)
-            k = subprocess.Popen([kbd, "-f", font, "-d", evf, "-o", outf], env=env,
-                                 stderr=subprocess.PIPE, text=True)
-            wr = os.open(evf, os.O_WRONLY)
-
-            def ev(typ, code, val):
-                return struct.pack("llHHi", 0, 0, typ, code, val)
-            EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
-
-            def tap(x=None, y=None):
-                # like fts_ts_b6: the tracking ID is repeated in every report while down;
-                # coordinates only when they changed
-                pos = b"" if x is None else ev(EV_ABS, 0x35, x) + ev(EV_ABS, 0x36, y)
-                os.write(wr, ev(EV_ABS, 0x39, 0) + pos + ev(EV_SYN, 0, 0))
-                for _ in range(6):
-                    os.write(wr, ev(EV_ABS, 0x39, 0) + ev(EV_SYN, 0, 0))
-                time.sleep(0.05)
-                os.write(wr, ev(EV_ABS, 0x39, -1) + ev(EV_SYN, 0, 0))
-                time.sleep(0.05)
-            tap(10, 1032 + 50)                         # q
-            tap()                                      # same place again: q
-            tap(10, 1032 + 2 * 104 + 50)               # Shift
-            tap(1071, 1032 + 50)                       # P
-            tap(1071, 1447)                            # Enter
-            tap(500, 500)                              # above the keyboard: nothing
-            os.write(wr, ev(EV_KEY, 139, 1) + ev(EV_KEY, 139, 0) + ev(EV_SYN, 0, 0))   # soft key Esc
-            os.write(wr, ev(EV_KEY, 115, 1) + ev(EV_KEY, 115, 0) + ev(EV_SYN, 0, 0))   # Ctrl-C
-            time.sleep(0.3)
-            got = b""
-            try:
-                while True:
-                    chunk = os.read(rd, 100)
-                    if not chunk:
-                        break
-                    got += chunk
-            except BlockingIOError:
-                pass
-            assert got == b"qqP\r\x1b\x03", got
-            os.close(wr)
-            k.wait(timeout=5)
-            line = read_line(p)                        # initial keyboard draw
-            assert "mode=0x4" in line, line
-        finally:
-            p.terminate()
-            p.communicate(timeout=5)
-            os.close(rd)
+        test_server(exe, ctl, t)
+        test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):
             subprocess.run(["bash", os.path.join(SRC, "build.sh")], check=True,
                            env=dict(os.environ, OUT=os.path.join(t, "arm")), capture_output=True)
-            for b in ("einkd", "einkctl", "einkterm", "einkkbd"):
+            for b in ("einkd", "einkctl", "einkterm"):
                 data = open(os.path.join(t, "arm", b), "rb").read()
                 assert data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == 183
     print("einkd self-test OK")

@@ -1,6 +1,6 @@
 # Status and next steps
 
-Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dumps/`).
+Last update: 2026-12-07 (local Claude Code session; device on USB, dumps in `dumps/`).
 
 ## Verified
 
@@ -83,6 +83,11 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    KOReader analysis 2026-12-07 (`docs/user-environment.md`): pure-Lua port on Alpine's package is feasible;
    einkd should become a display server (surfaces, input routing, status bar). A prepare-for-sleep message in
    its protocol may replace elogind: decide with the protocol design.
+   **Decided 2026-12-07:** einkd display server with its own protocol (PREPARE_SLEEP replaces the elogind
+   plan; mdevd stays), LVGL for system apps, browser later as one einkd client via a nested compositor.
+   **Step 1 done on the host (2026-12-07):** einkd v2 (protocol, surfaces, composition, input routing, sleep
+   handshake), einkctl, einkterm with built-in keyboard; host self-tests pass. On the panel: not yet verified.
+   Next: KOReader port (step 2 in `docs/user-environment.md`).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
