@@ -135,6 +135,38 @@ Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/d
 grey steps visible. Uniform black/white were clean before. → The panel works from our Linux with the stock driver:
 ION buffer, Y8, format 1, mode 0x04, one ioctl.
 
+## Bigme refresh presets (measured 2026-12-06)
+
+Source: Android logcat while switching presets in the launcher and in Settings
+(`work/device/2026-12-06_android_logcat_modes.txt`, hwcomposer `[normal commit]` + `DisplayPolicyService`),
+system properties (`work/device/2026-12-06_android_props_xrz.txt`), and disassembly of the kernel's
+`remap_eink_mode` (jump table for 0xb0–0xb6 at Image offset 0x113cd4c).
+
+| Preset (name from `sys.*_refresh_mode`) | Policy `refreshMode` | hwcomposer sends | Kernel maps to (`remap_eink_mode`, panel type 0) |
+|---|---|---|---|
+| Default (`ro.vendor.xrz.default_refresh_mode`) | 178 = 0xb2 | mode 0xb2, dither 3 | **0x02** |
+| Magazine (`sys.maga_refresh_mode`) | 0x800000b1 | mode 0xb1, dither 4, + delayed clean | **0x21** (if `disp_get_eink_disable_glx16()` = 0), else 0x84 |
+| Comic (`sys.comic_refresh_mode`) | 180 = 0xb4 | mode 0xb4, dither 0 | **0x40** (panel type 0; else 0xb4) |
+| Video (`sys.video_refresh_mode`) | 179 = 0xb3 | mode 0xb3, dither 3 | **0x10**, or 0x11 if `is_support_4bit_mode()` |
+| Delayed clean ("handle delay clean") | – | mode **0x04**, dither of the active preset, full screen, a few s after the last update in Magazine/Default | 0x04 |
+
+Further `remap_eink_mode` cases: 0xb0 → 0x04; 0xb5 stays 0xb5 (rate-limited, see above); 0xb6 → 0x10 if
+auto-clean is enabled, else 0x02. Bits above 0xff are kept. The kernel logs the result as `mode=…(map=…)`.
+
+Confidence:
+- hwcomposer values per preset: certain (logcat). Both recorded rounds show the same order:
+  Default → Magazine → Comic → Video → Default.
+- Preset names: strong evidence (they match the `sys.*_refresh_mode` values). Niklas remembered the order as
+  Default, Comic, Magazine, Default, Custom, so the UI labels may differ from the property names. "Custom"
+  produced no mode of its own.
+- Kernel mapping: strong evidence (static disassembly). The runtime flags `disable_glx16` and `4bit_mode` are
+  unknown; check with `eink-test -m 0xb1/0xb3` and the `map=` value in dmesg.
+- All commits were full-screen (`update_area=(0,0,1447,1071)`), `format=0` (SurfaceFlinger output, presumably
+  RGBA). So Bigme does not send partial rectangles here; the kernel only drives the pixels that changed.
+- Policy fields seen per app: `refreshMode`, `refreshFrequency`, `appContrast`, `appBleach*`, `appDarkLevel`,
+  `appColorEnhance=70`, `appAutoClean=1`, `appAntiFlicker=1`, `appAntiAlias=1`, `appTextEnhance`, `appScrollFlip`.
+  These are image processing in hwcomposer/kernel, not separate waveforms.
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
