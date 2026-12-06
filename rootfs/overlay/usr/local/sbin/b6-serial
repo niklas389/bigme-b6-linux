@@ -1,0 +1,6 @@
+#!/bin/sh
+# Root shell on the USB ACM port, started and respawned by init (/etc/inittab).
+# The tty size is set while the shell holds the port: the kernel drops it when the last opener
+# closes the tty, and without it ash garbles long lines (docs/first-boot.md).
+while [ ! -c /dev/ttyGS0 ]; do sleep 1; done
+exec setsid sh -c 'exec </dev/ttyGS0 >/dev/ttyGS0 2>&1; stty cols 250 rows 50; cd /root; exec /bin/sh -l'

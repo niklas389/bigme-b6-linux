@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Build the Alpine root filesystem image for the eMMC partition "linux" (p50), on the host,
+# without root (docs/rootfs.md).
+#
+# Usage: rootfs/build.sh [out.img]          (default work/alpine-rootfs.img, plus .img.gz)
+# Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 512; grown on the device at first boot),
+#        EXTRA_PKGS, FONT, EINK_KEY (as initramfs/build.sh)
+# Needs: apk-tools, qemu-user-static + qemu-user-static-binfmt, util-linux unshare with
+#        /etc/subuid + /etc/subgid ranges, e2fsprogs, gpg, curl, aarch64-linux-gnu-gcc/-as/-ld.
+#
+# Trust: the Alpine release key (fingerprint below) signs the latest-stable minirootfs; its
+# /usr/share/apk/keys are the package signing keys apk then checks every index and package against.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/.." && pwd)
+WORK=$REPO/work/rootfs
+OUT=${1:-$REPO/work/alpine-rootfs.img}
+MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+BRANCH=${BRANCH:-edge}
+SIZE_MIB=${SIZE_MIB:-512}
+RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra ${EXTRA_PKGS:-}"
+
+missing=0
+need() { command -v "$1" >/dev/null || { echo "missing: $1 (pacman -S $2)"; missing=1; }; }
+need apk apk-tools
+need qemu-aarch64-static qemu-user-static
+need mke2fs e2fsprogs
+need gpg gnupg
+need unshare util-linux
+[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] || { echo "missing: binfmt for aarch64 (pacman -S qemu-user-static-binfmt)"; missing=1; }
+[ $missing = 0 ] || exit 1
+
+mkdir -p "$WORK/dl"
+# 1. Trust anchor -> apk keys
+DL=$WORK/dl
+REL=$MIRROR/latest-stable/releases/aarch64
+curl -fsSL -o "$DL/latest-releases.yaml" "$REL/latest-releases.yaml"
+MINI=$(awk '/flavor: alpine-minirootfs/{f=1} f&&/file:/{print $2; exit}' "$DL/latest-releases.yaml")
+SUM=$(awk '/flavor: alpine-minirootfs/{f=1} f&&/sha256:/{print $2; exit}' "$DL/latest-releases.yaml")
+[ -n "$MINI" ] && [ -n "$SUM" ] || { echo "minirootfs not found in latest-releases.yaml"; exit 1; }
+[ -s "$DL/$MINI" ] || curl -fsSL -o "$DL/$MINI" "$REL/$MINI"
+curl -fsSL -o "$DL/$MINI.asc" "$REL/$MINI.asc"
+curl -fsSL -o "$DL/release-key.asc" https://alpinelinux.org/keys/ncopa.asc
+echo "$SUM  $DL/$MINI" | sha256sum -c --quiet
+GH=$(mktemp -d)
+trap 'rm -rf "$GH"' EXIT
+gpg -q --homedir "$GH" --import "$DL/release-key.asc" 2>/dev/null
+gpg -q --homedir "$GH" --status-fd 1 --verify "$DL/$MINI.asc" "$DL/$MINI" 2>/dev/null |
+	grep -q "^\[GNUPG:\] VALIDSIG $RELEASE_KEY_FPR " || { echo "minirootfs signature check failed"; exit 1; }
+rm -rf "$WORK/keys" && mkdir -p "$WORK/keys"
+tar -xzf "$DL/$MINI" -C "$WORK/keys" --strip-components=4 --wildcards './usr/share/apk/keys/*.rsa.pub'
+echo "trust: $MINI signed by $RELEASE_KEY_FPR, $(ls "$WORK/keys" | wc -l) apk keys"
+
+# 2. Our files
+STAGE=$WORK/stage
+rm -rf "$STAGE" && mkdir -p "$STAGE/usr/local/bin" "$STAGE/usr/share/einkd"
+cp -a "$HERE/overlay/." "$STAGE/"
+CC=${CC:-aarch64-linux-gnu-gcc}
+STRIP=${STRIP:-aarch64-linux-gnu-strip}
+OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/null
+for p in eink-test evdump b6keys b6slot; do
+	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
+	"$STRIP" "$STAGE/usr/local/bin/$p"
+done
+${AS:-aarch64-linux-gnu-as} -o "$WORK/rb.o" "$REPO/initramfs/reboot-bootloader.S"
+${LD:-aarch64-linux-gnu-ld} -static -o "$STAGE/usr/local/bin/reboot-bootloader" "$WORK/rb.o"
+FONT=${FONT:-/usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz}
+case $FONT in
+	*.gz) gzip -dc "$FONT" > "$STAGE/usr/share/einkd/font.psf" ;;
+	*) install -m 0644 "$FONT" "$STAGE/usr/share/einkd/font.psf" ;;
+esac
+# The kernel reads the Regal licence file from the current root (docs/eink-driver.md)
+EINK_KEY=${EINK_KEY:-$REPO/work/super/vendor/system/eink_key}
+if [ -f "$EINK_KEY" ]; then
+	mkdir -p "$STAGE/vendor/system"
+	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
+	echo "eink_key included: this image contains vendor data; do not share it."
+fi
+
+# 3. Install packages, configure, make the ext4 image (inside a user namespace)
+unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
+	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" $PKGS
+gzip -1 -c "$OUT" > "$OUT.gz"
+ls -l "$OUT" "$OUT.gz"
+sha256sum "$OUT"

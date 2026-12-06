@@ -1,0 +1,2 @@
+# root is mounted read-write by the initramfs (initramfs/init); OpenRC's "root" service follows this line
+/dev/mmcblk0p50	/	ext4	rw,noatime	0 1

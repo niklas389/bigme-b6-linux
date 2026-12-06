@@ -1,0 +1,54 @@
+#!/bin/sh
+# Second stage of rootfs/build.sh. Runs inside `unshare --map-root-user --map-auto --mount`:
+# files get proper root/system owners and apk can chroot to run the aarch64 package scripts
+# (through qemu-user binfmt). Do not run directly.
+set -eu
+R=$1 KEYS=$2 MIRROR=$3 BRANCH=$4 STAGE=$5 OUT=$6 SIZE_MIB=$7
+shift 7
+PKGS=$*
+
+rm -rf "$R"
+mkdir -p "$R/dev" "$R/proc"
+touch "$R/dev/null"
+mount --bind /dev/null "$R/dev/null"
+mount --rbind /proc "$R/proc"
+cleanup() {
+	umount -l "$R/proc" 2>/dev/null || true
+	umount "$R/dev/null" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+apk --root "$R" --arch aarch64 --initdb --keys-dir "$KEYS" --no-interactive \
+	-X "$MIRROR/$BRANCH/main" -X "$MIRROR/$BRANCH/community" add $PKGS
+cleanup
+trap - EXIT
+rm -f "$R/dev/null"
+
+printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/repositories"
+cp -a "$STAGE/." "$R/"
+chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/usr/share/einkd"
+[ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"
+mkdir -p "$R/root" && chmod 700 "$R/root"
+
+# No VTs on this device: no gettys on tty1..6; the shells are on ttyGS0 (USB) and the panel
+sed -i '/^tty[0-9]*::/d' "$R/etc/inittab"
+echo '::respawn:/usr/local/sbin/b6-serial' >> "$R/etc/inittab"
+
+# Runlevels (what setup-alpine would do, plus our services)
+add() {
+	lvl=$1
+	shift
+	mkdir -p "$R/etc/runlevels/$lvl"
+	for s in "$@"; do
+		[ -e "$R/etc/init.d/$s" ] || { echo "populate: no service $s" >&2; exit 1; }
+		ln -sf "/etc/init.d/$s" "$R/etc/runlevels/$lvl/$s"
+	done
+}
+add sysinit devfs dmesg sysfs mdevd mdevd-init
+add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
+add default b6-usb einkd einkterm einkkbd b6slot
+add shutdown killprocs mount-ro savecache
+
+# ext4 without orphan_file (kernel >= 5.15); the stock kernel is 4.19
+rm -f "$OUT"
+mke2fs -q -t ext4 -O ^orphan_file -L b6root -d "$R" "$OUT" "${SIZE_MIB}M"

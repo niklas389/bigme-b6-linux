@@ -49,7 +49,7 @@ Then the doc for the step you work on.
 ## Host requirements (Arch)
 
 `android-tools` (adb, fastboot), `python`, `curl`, `xz`, `binutils` (ar), `picocom`,
-`erofs-utils`, `e2fsprogs`; optional `mtkclient`, `aarch64-linux-gnu-binutils` / `radare2` / Ghidra for disassembly.
+`erofs-utils`, `e2fsprogs`, `apk-tools`, `qemu-user-static`, `qemu-user-static-binfmt` (rootfs build); optional `mtkclient`, `aarch64-linux-gnu-binutils` / `radare2` / Ghidra for disassembly.
 
 ## Tools
 
@@ -62,6 +62,8 @@ Then the doc for the step you work on.
 - `initramfs/build.sh dumps/2026-12-06/full/boot_a.bin` — test image with AVB footer (`INIT=init-ping` for the ping image); flash to `boot_b` (`docs/first-boot.md`).
 - `tools/b6sh.py /dev/ttyACMx 'cmd'` — run a command on our Linux over the USB serial shell.
 - `tools/logstore_extract.py expdb.bin outdir` — split the pl/LK log store in `expdb` into per-boot logs.
+- `tools/gpt_split.py` — shrink a GPT partition and add one behind it (used for the `userdata`/`linux` split).
+- `rootfs/build.sh` — Alpine root filesystem image for p50 `linux` (`docs/rootfs.md`).
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 
@@ -76,5 +78,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/boot-flow.md` | boot chain BROM → preloader → LK → kernel, where the loop happens |
 | `docs/bootloader.md` | LK, AVB states, fastboot commands, boot-loop plan |
 | `docs/first-boot.md` | test image procedure and failure table |
+| `docs/rootfs.md` | Alpine root filesystem: boot handover, services, build |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |

@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# First boot: grow the root filesystem (built small on the host) to the whole partition
+description="Grow the root filesystem once"
+
+depend() {
+	need localmount
+}
+
+start() {
+	[ -e /var/lib/b6/resized ] && return 0
+	dev=$(awk '$2 == "/" { print $1 }' /proc/mounts | tail -n1)
+	ebegin "Growing $dev to the partition size"
+	resize2fs "$dev" >> /var/log/b6-resize.log 2>&1 && mkdir -p /var/lib/b6 && touch /var/lib/b6/resized
+	eend $?
+}

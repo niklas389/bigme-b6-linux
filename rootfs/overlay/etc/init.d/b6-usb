@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# USB gadget: ACM serial shell (ttyGS0, shell started from /etc/inittab) + RNDIS network function
+description="USB gadget (ACM serial + RNDIS)"
+
+depend() {
+	need sysfs
+	after mdevd-init
+}
+
+start() {
+	ebegin "Configuring the USB gadget"
+	mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+	G=/sys/kernel/config/usb_gadget/b6
+	if [ -s "$G/UDC" ] && [ -n "$(cat "$G/UDC")" ]; then
+		eend 0
+		return
+	fi
+	mkdir -p "$G" && cd "$G" || { eend 1; return 1; }
+	echo 0x1d6b > idVendor          # Linux Foundation
+	echo 0x0104 > idProduct         # Multifunction Composite Gadget
+	mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.usb0 functions/rndis.usb0
+	echo "bigme-b6-linux" > strings/0x409/product
+	echo "Bigme" > strings/0x409/manufacturer
+	echo "acm+rndis" > configs/c.1/strings/0x409/configuration
+	[ -e configs/c.1/acm.usb0 ] || ln -s functions/acm.usb0 configs/c.1/
+	[ -e configs/c.1/rndis.usb0 ] || ln -s functions/rndis.usb0 configs/c.1/
+	ls /sys/class/udc | head -n1 > UDC
+	eend $?
+}

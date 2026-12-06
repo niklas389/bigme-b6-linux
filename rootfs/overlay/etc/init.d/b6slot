@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Mark the booted A/B slot successful once the default runlevel is up, as Android's boot-control
+# HAL does; otherwise LK counts the slot down and falls back to Android (docs/bootloader.md)
+description="Mark the boot slot successful"
+
+depend() {
+	after *
+}
+
+start() {
+	ebegin "Marking the boot slot successful"
+	/usr/local/bin/b6slot mark >> /var/log/b6slot.log 2>&1
+	eend $?
+}

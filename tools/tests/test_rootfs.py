@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Self-test for rootfs/ (Alpine root filesystem build).
+
+1. Shell syntax of build.sh, populate.sh, the overlay scripts and initramfs/init.
+2. Every OpenRC script is an openrc-run script; every service of ours that populate.sh enables
+   exists in the overlay; inittab entry script exists.
+3. If an image was built (work/alpine-rootfs.img): ext4 without features the 4.19 kernel lacks,
+   /sbin/init, our binaries, services and runlevel links present (debugfs, read-only).
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+RF = os.path.join(REPO, "rootfs")
+OURS = {"b6-usb", "einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "b6-resize"}
+UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
+
+
+def main():
+    subprocess.run(["bash", "-n", os.path.join(RF, "build.sh")], check=True)
+    for f in [os.path.join(RF, "populate.sh"), os.path.join(REPO, "initramfs", "init")]:
+        subprocess.run(["sh", "-n", f], check=True)
+    initd = os.path.join(RF, "overlay", "etc", "init.d")
+    for s in os.listdir(initd):
+        path = os.path.join(initd, s)
+        text = open(path).read()
+        assert text.startswith("#!/sbin/openrc-run\n"), s
+        assert os.access(path, os.X_OK), s
+        subprocess.run(["sh", "-n", path], check=True)
+    for s in os.listdir(os.path.join(RF, "overlay", "usr", "local", "sbin")):
+        p = os.path.join(RF, "overlay", "usr", "local", "sbin", s)
+        assert os.access(p, os.X_OK), s
+        subprocess.run(["sh", "-n", p], check=True)
+    pop = open(os.path.join(RF, "populate.sh")).read()
+    enabled = set()
+    for line in re.findall(r"^add (\w+) (.+)$", pop, re.M):
+        enabled |= set(line[1].split())
+    assert OURS <= enabled, OURS - enabled
+    assert OURS == set(os.listdir(initd)), set(os.listdir(initd)) ^ OURS
+    assert "/usr/local/sbin/b6-serial" in pop
+
+    img = os.path.join(REPO, "work", "alpine-rootfs.img")
+    if os.path.exists(img) and shutil.which("dumpe2fs") and shutil.which("debugfs"):
+        h = subprocess.run(["dumpe2fs", "-h", img], capture_output=True, text=True, check=True).stdout
+        feats = set(re.search(r"Filesystem features:\s+(.*)", h).group(1).split())
+        assert not feats & UNSUPPORTED_419, feats & UNSUPPORTED_419
+
+        def ls(path):
+            r = subprocess.run(["debugfs", "-R", "ls -l " + path, img], capture_output=True, text=True)
+            return r.stdout
+
+        assert "init" in ls("/sbin")
+        bins = ls("/usr/local/bin")
+        for b in ("einkd", "einkterm", "einkkbd", "b6keys", "b6slot", "reboot-bootloader"):
+            assert b in bins, b
+        for lvl, svcs in (("default", ("b6-usb", "einkd", "einkterm", "einkkbd", "b6slot")),
+                          ("sysinit", ("mdevd", "mdevd-init")), ("boot", ("b6keys", "b6-resize"))):
+            out = ls("/etc/runlevels/" + lvl)
+            for s in svcs:
+                assert s in out, (lvl, s)
+        inittab = subprocess.run(["debugfs", "-R", "cat /etc/inittab", img], capture_output=True,
+                                 text=True).stdout
+        assert "b6-serial" in inittab and not re.search(r"^tty\d", inittab, re.M), inittab
+        print("rootfs self-test OK (scripts + image)")
+    else:
+        print("rootfs self-test OK (scripts; no image built)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

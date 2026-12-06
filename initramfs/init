@@ -1,7 +1,9 @@
 #!/bin/busybox sh
-# Minimal test init for the Bigme B6 on the stock 4.19 kernel.
-# Shell over USB (ACM + telnet) and an e-ink console (einkd + einkterm) on the panel.
-# Touches nothing on the eMMC. The panel is driven only through the stock driver (einkd/).
+# Init for the Bigme B6 on the stock 4.19 kernel.
+# Hands over to the Alpine root filesystem on partition "linux" (docs/rootfs.md). Without one, or
+# with the left-most soft key (Menu) held at power-on, it stays here: a RAM system with a shell over
+# USB (ACM + telnet) and an e-ink console (einkd + einkterm) on the panel.
+# Writes to the eMMC only via b6slot (A/B metadata). The panel is driven only through einkd/.
 
 /bin/busybox --install -s /bin
 export PATH=/bin:/sbin
@@ -21,11 +23,38 @@ mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 # /system_ext/bin/aee_core_forwarder, so the hotplug helper cannot be used.
 # Run mdev as a netlink uevent daemon instead.
 mdev -s
-mdev -d
-mkdir -p /dev/graphics && ln -sf /dev/fb0 /dev/graphics/fb0
 
 exec >/dev/kmsg 2>&1
 echo "b6-init: started"
+
+# Hand over to Alpine, unless Menu (KEY_MENU 139, left-most soft key on the touch controller) is
+# held or pressed within 1.5 s. Every failure falls through to the RAM system below.
+try_root() {
+  ROOTDEV=
+  for u in /sys/class/block/*/uevent; do
+    grep -qx PARTNAME=linux "$u" && ROOTDEV=/dev/$(sed -n 's/^DEVNAME=//p' "$u")
+  done
+  [ -n "$ROOTDEV" ] || { echo "b6-init: no partition named linux"; return; }
+  if b6keys -q 139 -t 1500 -n fts_ts_b6 2>/dev/null; then
+    echo "b6-init: Menu key held, staying in the RAM system"
+    return
+  fi
+  mkdir -p /newroot
+  mount -t ext4 -o rw,noatime "$ROOTDEV" /newroot || { echo "b6-init: cannot mount $ROOTDEV"; return; }
+  if [ ! -x /newroot/sbin/init ] || [ ! -d /newroot/dev ]; then
+    echo "b6-init: no /sbin/init on $ROOTDEV"
+    umount /newroot
+    return
+  fi
+  echo "b6-init: switching to $ROOTDEV"
+  umount /tmp
+  for m in /dev /proc /sys; do mount --move $m /newroot$m; done
+  exec switch_root /newroot /sbin/init
+}
+try_root
+
+mdev -d
+mkdir -p /dev/graphics && ln -sf /dev/fb0 /dev/graphics/fb0
 
 # E-ink console: display service + terminal with the boot messages and a shell (docs/eink-driver.md)
 EINK=0

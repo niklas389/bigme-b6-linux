@@ -40,6 +40,22 @@ def run(events, wait):
         return fired
 
 
+def query(events):
+    """b6keys -q 139 -t 400 on a FIFO (EVIOCGKEY fails there, so only events count): exit code."""
+    with tempfile.TemporaryDirectory() as t:
+        exe, fifo = os.path.join(t, "b6keys"), os.path.join(t, "ev")
+        subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exe, SRC], check=True)
+        os.mkfifo(fifo)
+        p = subprocess.Popen([exe, "-q", "139", "-t", "400", "-d", fifo], stderr=subprocess.DEVNULL)
+        w = os.open(fifo, os.O_WRONLY)
+        for e in events:
+            os.write(w, e)
+        t0 = time.time()
+        rc = p.wait(timeout=3)
+        os.close(w)
+        return rc, time.time() - t0
+
+
 def main():
     if not shutil.which("cc"):
         print("b6keys self-test SKIPPED (no host cc)")
@@ -47,6 +63,9 @@ def main():
     assert not run([(ev(EV_KEY, KEY_POWER, 1), 0.1), (ev(EV_KEY, KEY_POWER, 0), 0)], 0.5), "short press fired"
     assert not run([(ev(EV_KEY, 115, 1), 0)], 0.6), "other key fired"
     assert run([(ev(EV_KEY, KEY_POWER, 1), 0)], 0.7), "long press did not fire"
+    assert query([ev(EV_KEY, 139, 1)])[0] == 0, "query: pressed key not seen"
+    rc, dt = query([ev(EV_KEY, 115, 1)])
+    assert rc == 1 and dt >= 0.3, ("query: other key or no timeout", rc, dt)
     if shutil.which("aarch64-linux-gnu-gcc"):
         with tempfile.TemporaryDirectory() as t:
             subprocess.run(["aarch64-linux-gnu-gcc", "-static", "-Os", "-Wall", "-Wextra", "-Werror",

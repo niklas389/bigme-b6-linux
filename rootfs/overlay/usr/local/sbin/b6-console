@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs inside einkterm on the panel; einkterm restarts it when the shell exits.
+echo "Bigme B6 - Alpine $(cat /etc/alpine-release) - kernel $(uname -r)"
+echo
+echo "Rescue: hold power 3 s -> fastboot"
+echo "        hold the left soft key at power-on -> RAM system"
+echo "Keys:   Esc Tab Up Down Ctrl-C (soft keys, left to right)"
+echo
+cd /root
+exec /bin/sh -l

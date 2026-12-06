@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# E-ink display service: owns the panel, serves /run/einkd.sock (docs/eink-driver.md)
+description="E-ink display service"
+command=/usr/local/bin/einkd
+command_background=yes
+pidfile=/run/einkd.pid
+output_log=/var/log/einkd.log
+error_log=/var/log/einkd.log
+
+depend() {
+	after mdevd-init
+}
+
+start_post() {
+	i=0
+	while [ ! -S /run/einkd.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -S /run/einkd.sock ]
+}

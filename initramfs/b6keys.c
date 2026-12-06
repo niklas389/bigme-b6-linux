@@ -4,8 +4,11 @@
  * (LK fastboot). Works without a USB host.
  *
  * Usage: b6keys [-t ms] [-d /dev/input/eventN] [-n name] [-x command]
+ *        b6keys -q CODE [-t ms] [-d dev] [-n name]
  *   -d  input device (default: the one whose name is -n, default "mtk-pmic-keys")
  *   -x  command run via /bin/sh -c (default /bin/reboot-bootloader)
+ *   -q  query: exit 0 if key CODE is held now or pressed within -t ms, else 1 (init uses it to
+ *       stay in the RAM system when a soft key is held at boot)
  * Build: aarch64-linux-gnu-gcc -static -Os -o b6keys b6keys.c
  */
 #include <fcntl.h>
@@ -18,6 +21,8 @@
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
+
+#define NBITS(x) (((x) + 8 * sizeof(long) - 1) / (8 * sizeof(long)))
 
 static long long now_ms(void)
 {
@@ -46,19 +51,35 @@ static int find_device(const char *name)
 
 int main(int argc, char **argv)
 {
-	int hold_ms = 3000, c, fd = -1;
+	int hold_ms = 3000, c, fd = -1, query = -1;
 	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader";
-	while ((c = getopt(argc, argv, "t:d:n:x:")) != -1) {
+	while ((c = getopt(argc, argv, "t:d:n:x:q:")) != -1) {
 		switch (c) {
 		case 't': hold_ms = atoi(optarg); break;
 		case 'd': dev = optarg; break;
 		case 'n': name = optarg; break;
 		case 'x': cmd = optarg; break;
-		default: fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command]\n"); return 2;
+		case 'q': query = atoi(optarg); break;
+		default: fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command | -q code]\n"); return 2;
 		}
 	}
 	fd = dev ? open(dev, O_RDONLY | O_CLOEXEC) : find_device(name);
 	if (fd < 0) { fprintf(stderr, "b6keys: no input device %s\n", dev ? dev : name); return 1; }
+	if (query >= 0) {
+		unsigned long bits[NBITS(KEY_MAX + 1)] = { 0 };
+		if (query <= KEY_MAX && ioctl(fd, EVIOCGKEY(sizeof bits), bits) >= 0 &&
+		    (bits[query / (8 * sizeof(long))] >> (query % (8 * sizeof(long)))) & 1)
+			return 0;
+		long long end = now_ms() + hold_ms;
+		for (long long left; (left = end - now_ms()) > 0;) {
+			struct pollfd p = { fd, POLLIN, 0 };
+			if (poll(&p, 1, (int)left) <= 0) continue;
+			struct input_event ev;
+			if (read(fd, &ev, sizeof ev) != (ssize_t)sizeof ev) return 1;
+			if (ev.type == EV_KEY && ev.code == query && ev.value == 1) return 0;
+		}
+		return 1;
+	}
 	fprintf(stderr, "b6keys: hold power for %d ms to run: %s\n", hold_ms, cmd);
 	long long down = -1;
 	for (;;) {

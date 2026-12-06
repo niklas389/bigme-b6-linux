@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# Rescue key: holding power for 3 s reboots into LK fastboot
+description="Power-key rescue (hold 3 s -> fastboot)"
+command=/usr/local/bin/b6keys
+command_args="-x /usr/local/bin/reboot-bootloader"
+command_background=yes
+pidfile=/run/b6keys.pid
+output_log=/var/log/b6keys.log
+error_log=/var/log/b6keys.log
+
+depend() {
+	after mdevd-init
+}
