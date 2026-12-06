@@ -33,6 +33,26 @@ Earlier diagnosis (Android project): preloader waiting in a BROM/USB handshake.
 The observation above contradicts a *hang* in the handshake: the preloader times out and the device resets later.
 The preloader lives in the eMMC boot partition and is signed; not patchable.
 
+### expdb log analysis (2026-12-06, first pass)
+
+Source: `expdb` from the full dump of 2026-12-06, taken after ~30 min of looping (strings in
+`work/device/2026-12-06_expdb.strings`, local only). `expdb` is a ring buffer with ~28 boot records;
+lines from different boots interleave, so mapping a line to "the current loop" is not certain.
+
+| Finding | Confidence |
+|---|---|
+| Bootloader was **relocked** by Niklas after unrooting; loop persists while locked → unlocked state is not the cause | certain (Niklas) / strong evidence |
+| Reset cause recorded by ATF: **hardware watchdog** (`RGU-ATF … HW_WDT`, "wait for system reset") at 22.1 s; next preloader: `BOOT_REASON: 4`, `RAM_CONSOLE detect abnormal boot wdt_status:0x6`, PMIC `[pmic_check_rst] AP Watchdog` | certain (for that record) |
+| At the watchdog the CPU was in **32-bit SVC mode, pc 0x4804ce82, lr 0x4804cfbb** → inside LK (loaded at `0x48000000`, `[BLDR] jump to 0x48000000`) → LK image offset ≈ 0x4ce82 | strong evidence |
+| Last ATF line before the hang: `unknown 32b LK SMC(0x82000400)` at 7.0 s | certain (that it is logged); causal link = guess |
+| One LK record: AVB verify of boot OK (`avb_ret = 0`, `lock_state = 0x1`, 5.9 s verify time), then `[LK] check_ota_result = 0`, `[LK] ota-fail`, log ends | certain (record); whether it is a looping boot = unknown |
+| A/B metadata: `slot_info priority = 15, 14`, `retry = 1, 0` → slot A preferred | strong evidence |
+| Preloader build time `Nov 29 2023` | certain |
+
+Next: map pc/lr to an LK function (needs an ARM32/Thumb disassembler, e.g. `arm-none-eabi-binutils`, on
+`dumps/2026-12-06/full/lk_a.bin`, load address 0x48000000 after the 0x200-byte MTK header — to verify),
+and isolate the newest boot record in `expdb`.
+
 ### Diagnosis steps
 1. Reproduce one failed loop, then boot with Vol-Down, `adb reboot bootloader`,
    and run `fastboot oem dump_pllk_log > pllk.log` (preloader + LK log).
