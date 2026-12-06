@@ -11,6 +11,7 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
   `repack_boot.py` (no-op repack == stock boot_a), `mkcpio.py`
 - `initramfs/build.sh` produces `work/b6-linux-test.img`
 - Dumps taken with mtkclient; target config SBC/SLA/DAA all off → `docs/bootloader.md`
+- mtkclient reads work from the looping state (preloader mode, no buttons); `boot1`/`boot2` dumped
 - Cold-boot loop characterised from the host: preloader-only enumeration, fixed ~30 s
   cycle with two resets, never reaches fastboot/adb → `docs/bootloader.md`
 
@@ -22,8 +23,9 @@ Last update: 2026-12-06 (local Claude Code session; device on USB, dumps in `dum
 
 ## Next steps, in order
 
-0. **Complete the backup:** dump eMMC `boot1`/`boot2` (preloader) with mtkclient,
-   then a test restore of a harmless partition (e.g. `boot_b` with its own dump) to confirm the restore path.
+0. **Confirm the restore path:** `boot1`/`boot2` dumped 2026-12-06 (done). Remaining: a test
+   write of a harmless partition (`boot_b` with its own dump). `mtk w` is denied for Claude
+   in `.claude/settings.json`, so Niklas runs this himself.
 1. **Read-only device check:** boot with Vol-Down held, then `tools/device_check.sh` (fastboot getvar all, product,
    slots, unlock state) → record results in `docs/bootloader.md`.
 2. **Boot-loop log:** after a failed loop, boot via Vol-Down → `adb reboot bootloader`

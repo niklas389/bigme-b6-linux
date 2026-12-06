@@ -1,10 +1,13 @@
 # Partition dump
 
-Full eMMC dump taken 2026-03-06 (local only, never committed).
+Full eMMC dump taken 2026-03-06 with mtkclient; `boot1`/`boot2` added 2026-12-06. Not dumped: `userdata`, RPMB (4 MiB). Local only, never committed.
+eMMC: USER 0xe8f000000 bytes, BOOT1/BOOT2 4 MiB each, RPMB 4 MiB, no GP partitions (mtkclient DA, certain).
 **Sensitive** = device-unique identifiers, calibration or keys: never upload or commit.
 
 | Partition | Size | Content / finding | Sensitive |
 |---|---|---|---|
+| `boot1` (eMMC hw part) | 4 MiB | Preloader, `EMMC_BOOT`/`FILE_INFO` header, ~240 KiB used. Dumped 2026-12-06 (`mtk rf --parttype boot1`) | no (never write) |
+| `boot2` (eMMC hw part) | 4 MiB | Second preloader, **differs from boot1**: ~3 KiB smaller, lacks 9 DRAM part-number entries in the EMI table (older build, strong evidence). Which one the SoC boots from depends on EXT_CSD BOOT_PARTITION_ENABLE (unknown; boot1 is the usual default) | no (never write) |
 | `gpt`, `gpt_backup` | 16.5 KiB | Partition tables | no |
 | `boot_a/b` | 32 MiB | Boot image header v2, kernel 4.19.191, recovery-style ramdisk, DTB. See below | no |
 | `init_boot_a/b` | 8 MiB | **All zeros (unused)** | no |
