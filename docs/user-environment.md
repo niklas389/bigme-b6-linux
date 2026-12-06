@@ -49,3 +49,74 @@ already supports, gives the target:
    KOReader's Lua UI (apps as KOReader plugins: one process, no system status bar), or own minimal widgets.
 3. Soft-key assignment (proposal: Home → launcher, Back/Menu → app, Vol± → page turn in KOReader).
 4. Power-key ownership with KOReader (system policy + prepare-for-sleep message, as above).
+
+## Decisions (Niklas, 2026-12-07)
+
+1. einkd becomes a display server (surfaces, composition, input routing, status bar).
+2. LVGL for launcher, status bar, settings, file manager (not packaged in Alpine: pinned source, built by us).
+3. Soft keys: Home → launcher, Back/Menu → app, Vol± → page turn in KOReader; configurable later.
+4. Power key on USB toggles the screen; unplugging with the screen off suspends (implemented, `docs/rootfs.md`).
+
+## Design draft: einkd display server (for review)
+
+### Roles and screen layout
+
+| Role | Surface | Notes |
+|---|---|---|
+| `statusbar` | top strip, full width, ~64 px (5.4 mm at 300 dpi) | LVGL client: clock, battery %, charging, USB, later Wi-Fi |
+| `app` | below the status bar, or full screen if the app asks (KOReader) | one focused app visible at a time |
+| `launcher` | like `app`; Home focuses it | LVGL client, starts apps |
+| `osk` (later) | bottom overlay, on demand | system on-screen keyboard; sends key events to the focused app |
+
+einkd keeps every surface's last content, so switching apps needs no redraw by the app.
+
+### Transport and messages
+
+- UNIX `SOCK_SEQPACKET` `/run/einkd/display.sock`; fixed-size little-endian structs with a version field.
+  One connection = one surface. Readable from LuaJIT FFI (as qtfb) and C.
+- Surface memory: einkd creates `/dev/shm/einkd-<id>` (Y8, stride = width) and sends the name; the client maps it
+  (named shm instead of fd passing: simpler from Lua).
+
+| Direction | Message | Content |
+|---|---|---|
+| C→S | `HELLO` | version, role, flags (fullscreen, wants soft keys), app name |
+| S→C | `CONFIGURE` | surface id, w, h, screen x, y, shm name; again on change |
+| C→S | `DAMAGE` | x, y, w, h, refresh class (full, partial, ui, fast, a2, flash) |
+| S→C | `VISIBLE` / `HIDDEN` | focus change; hidden apps should not draw |
+| S→C | `INPUT` | batch of input_event (type, code, value, time), touch in surface coordinates, MT type B |
+| S→C | `PREPARE_SLEEP` | serial, deadline (ms): draw the sleep screen now |
+| C→S | `SLEEP_READY` | serial |
+| S→C | `RESUMED` | |
+
+### Display path
+
+einkd composes damaged rectangles of visible surfaces into the screen buffer, maps the refresh class to Bigme
+modes via the active profile (as today: fast 0xb2, hd 0xb1, regal 0xb4, extreme 0xb3, gc16 0x04) and keeps the
+existing merge window and delayed GC16 clean.
+
+### Input
+
+einkd grabs `fts_ts_b6` (`EVIOCGRAB`; touch + soft keys). Touch goes to the surface under the first finger
+(status bar or app), coordinates made surface-local. Soft keys: Home → system (focus launcher), the others to
+the focused app; mapping in `/etc/einkd.conf`. The power key stays with `b6keys` / `b6-power-key`.
+
+### Sleep
+
+`b6-suspend pre` asks einkd first (`einkctl sleep`): einkd sends `PREPARE_SLEEP` to the focused app, waits for
+`SLEEP_READY` (≤ 2 s) and for the panel update to finish, then `pre` switches frontlight and display off.
+`post` sends `RESUMED`. This replaces the elogind plan (no eudev, no D-Bus).
+
+### Migration of today's tools
+
+einkterm + einkkbd become one terminal app (keyboard inside the app at first, system `osk` later); `einkctl`
+and `eink-test` speak the new protocol; the old datagram socket is dropped.
+
+### Implementation order
+
+1. einkd v2: protocol, surfaces, composition, input grab/routing, `einkctl`; terminal app ported. Self-tests
+   with a fake panel and fake evdev.
+2. KOReader port (Lua): `framebuffer_einkd.lua`, `input_einkd.lua`, `device/b6/device.lua` + `powerd.lua`,
+   overlay directory and launcher entry.
+3. LVGL: client library + LVGL display/input driver; status bar; launcher.
+4. Sleep coordination (`PREPARE_SLEEP`), sleep screen in KOReader.
+5. Settings (frontlight, power options, soft keys, refresh profile), file manager, SSH toggle.
