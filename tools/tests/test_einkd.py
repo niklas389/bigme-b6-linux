@@ -692,7 +692,10 @@ def test_policies(exe, ctl, tmp):
         time.sleep(0.1)
         a.damage(0, 0, 50, 50, RF_PARTIAL)
         assert "mode=0xb3 " in srv.update()
-        a.damage(0, 100, 50, 50, RF_FULL)                           # explicit classes are kept
+        time.sleep(0.05)
+        a.damage(0, 0, 50, 50, RF_FAST)                             # KOReader pans with "fast"
+        assert "mode=0xb3 " in srv.update()
+        a.damage(0, 100, 50, 50, RF_FULL)                           # explicit full is kept
         assert "mode=0x4 " in srv.update() and "mode=0xb1 " in srv.update()
         srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
         t0 = time.time()

@@ -238,6 +238,14 @@ struct state {
 	void *ctx;
 };
 
+/* monotonic time in µs (verbose log) */
+static long long mono_us(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
+
 static void flush(struct state *st, int mode, struct rect c)
 {
 	if (mode == EINKD_REGAL && !st->regal_ok)
@@ -246,11 +254,14 @@ static void flush(struct state *st, int mode, struct rect c)
 	copy_panel(st->buf[t], st->buf[st->cur], st->last_sent);   /* bring t up to date */
 	copy_rotated(st->buf[t], st->screen, c);
 	struct rect p = to_panel(c);
-	if (st->verbose)
-		fprintf(stderr, "einkd: %s buf=%d screen=(%d,%d)-(%d,%d)\n", einkd_mode_names[mode], t,
-			c.x0, c.y0, c.x1, c.y1);
+	long long t0 = st->verbose ? mono_us() : 0;
 	if (st->send(st->ctx, t, MODES[mode].code, MODES[mode].dither, p) < 0)
 		fprintf(stderr, "einkd: update failed: %s\n", strerror(errno));
+	if (st->verbose) {
+		long long t1 = mono_us();
+		fprintf(stderr, "einkd: %lld.%03lld %s buf=%d screen=(%d,%d)-(%d,%d) ioctl=%lldms\n", t0 / 1000000,
+			t0 / 1000 % 1000, einkd_mode_names[mode], t, c.x0, c.y0, c.x1, c.y1, (t1 - t0) / 1000);
+	}
 	st->cur = t;
 	st->last_sent = p;
 }
@@ -954,12 +965,19 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 	int refresh = d->refresh < EINKD_RF_N ? d->refresh : EINKD_RF_AUTO;
 	int mode = resolve_mode(s, c, refresh, now), base = mode;
 	if (!is_visible(s, i)) return;          /* content stays in the surface for later */
-	if (i == focused(s) && (refresh == EINKD_RF_PARTIAL || refresh == EINKD_RF_UI || refresh == EINKD_RF_AUTO))
+	/* scroll mode: content and "fast" (KOReader pans with fast) go out in A2; explicit FULL/A2 kept */
+	if (i == focused(s) && (refresh == EINKD_RF_PARTIAL || refresh == EINKD_RF_UI || refresh == EINKD_RF_AUTO ||
+				refresh == EINKD_RF_FAST))
 		mode = scroll_mode(&s->p, mode, now);
 	struct rect r = d->w == 0 && d->h_ == 0 ? (struct rect){ 0, 0, c->w - 1, c->h - 1 }
 		: (struct rect){ d->x, d->y, d->x + d->w - 1, d->y + d->h_ - 1 };
 	struct rect sr = blit(s, c, r);
 	if (rect_empty(sr)) return;
+	if (s->p.verbose) {
+		long long us = mono_us();
+		fprintf(stderr, "einkd: %lld.%03lld damage %s %s -> %s (%d,%d)-(%d,%d)\n", us / 1000000, us / 1000 % 1000,
+			c->name, einkd_refresh_names[refresh], einkd_mode_names[mode], sr.x0, sr.y0, sr.x1, sr.y1);
+	}
 	if (mode != base) s->p.scrolled = rect_union(s->p.scrolled, sr);
 	panel_request(&s->p, mode, sr, now);
 }
