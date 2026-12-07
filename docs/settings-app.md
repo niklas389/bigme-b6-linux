@@ -173,8 +173,8 @@ Each step: host tests, deploy, check on the panel, docs.
 
 A better visual design of the system apps is planned for later. References:
 [CrossPoint reader](https://github.com/crosspoint-reader/crosspoint-reader),
-[PocketBook's repositories](https://github.com/pocketbook?tab=repositories), and Niklas's PocketBook dump
-(location to be named).
+[PocketBook's repositories](https://github.com/pocketbook?tab=repositories), and Niklas's PocketBook PB1030 dump
+(`dumps/pb1030_stock_partitions/`, gitignored; never commit from it).
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
    **Verified on the panel 2026-12-07** (page, controls, laptop/wall charger detection, margins; the
