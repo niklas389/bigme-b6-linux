@@ -329,9 +329,21 @@ def test_server(exe, ctl, tmp):
         a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held
         srv.no_update(0.4)
         assert "asleep" in einkctl("list").stdout
+        srv.tap(500, 500)                                     # asleep: input is dropped
+        srv.key(KEY_BACK)
+        srv.key(KEY_HOME)
+        a.quiet(0.3)
+        ln.quiet(0.1)
+        # a finger put down while asleep and lifted after resume reaches nobody
+        srv.events((EV_ABS, SLOT, 0), (EV_ABS, TRACK, 11), (EV_ABS, PX, 300), (EV_ABS, PY, 300), (EV_SYN, 0, 0))
+        time.sleep(0.05)
         einkctl("resume")
         a.expect(RESUMED)
         assert "mode=0xb2" in srv.update()
+        srv.events((EV_ABS, TRACK, -1), (EV_SYN, 0, 0))
+        a.quiet(0.3)
+        srv.tap(500, 500)                                     # awake again: delivered
+        assert (EV_ABS, PY, 500 - BAR) in a.input()
         # an app that does not answer: einkd goes on after 2 s
         t0 = time.time()
         th = threading.Thread(target=sleep_cmd)

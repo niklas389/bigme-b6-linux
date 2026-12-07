@@ -14,7 +14,8 @@
  *
  * Sleep: a control client sends CTL_SLEEP; einkd sends PREPARE_SLEEP to the focused app (if it
  * asked for it), waits for SLEEP_READY (<= 2 s), sends the last update, waits for the panel and
- * replies; from then on it sends nothing to the panel until CTL_RESUME.
+ * replies; from then on it sends nothing to the panel and drops all touch and key input until
+ * CTL_RESUME (screen off on USB: no typing into the dark).
  *
  * The kernel does waveform, VCOM and panel power; einkd never touches the PMIC or panel timing.
  *
@@ -728,6 +729,14 @@ static void process_frame(struct srv *s, long long now)
 		else if (e->code == ABS_MT_POSITION_Y) s->cur[s->slot].y = e->value;
 	}
 	int after = count_fingers(s->cur);
+	/* screen off (asleep or going to sleep): input goes nowhere. A finger still down at resume stays
+	 * without owner until it is lifted (before > 0 below, so no new owner). */
+	if (s->asleep || s->sleep_phase != SLEEP_NONE) {
+		memcpy(s->sent, s->cur, sizeof s->sent);
+		s->owner = -1;
+		s->frame_n = 0;
+		return;
+	}
 	/* 2. touch: new owner when the first finger goes down; clean stream to the owner */
 	if (before == 0 && after > 0) {
 		s->owner = -1;
