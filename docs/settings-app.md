@@ -177,7 +177,8 @@ A better visual design of the system apps is planned for later. References:
 (location to be named).
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
-   **Built 2026-12-07** (host tests; deployed, panel check open):
+   **Verified on the panel 2026-12-07** (page, controls, laptop/wall charger detection, margins; the
+   10-min auto sleep itself not yet observed on the device):
    - `b6-battlog` (service `b6-battlog`, every 5 min; `b6-suspend` writes "asleep" before and "awake" after
      a sleep): `/var/lib/b6/battery.log`, lines `EPOCH CAPACITY STATUS STATE`, last 4000 kept.
    - Page "Sleep and power": battery and charging state, use per hour awake and asleep over the last 24 h
