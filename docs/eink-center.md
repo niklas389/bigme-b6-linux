@@ -182,6 +182,10 @@ Changed (Niklas: Bigme's behaviour; KOReader's menu and explicit requests stay h
 Deployed (driver reads back `clean_a2=1`, `work/device/2026-12-07-clean-a2-deploy.log`).
 **Panel 2026-12-07** (Niklas): redraws after taps without a change are gone; ghosting about the same as before.
 Open: whether a Comic contrast default (Bigme: 90 on an unknown scale) explains Android's cleaner look.
+Panel photo 2026-12-07 (Niklas, overlay Advanced page opened over a manga page in HD, Custom contrast +40): the
+page and the main page's labels showed through the overlay's black buttons. Cause: the overlay opened in the
+app's mode and its page switches went out in DU. Fixed: open = GC16 of the overlay area, page switch = full
+refresh (overlay renders at once with `RF_FULL`); button taps stay DU.
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
 
 Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides

@@ -89,6 +89,11 @@ static void show_page(int adv)
 	lv_obj_set_hidden(page_adv, !adv);
 	show_title();
 	lv_obj_invalidate(lv_screen_active());
+	/* the new page as a full refresh (GC16): DU over the old page left its labels visible (panel
+	 * 2026-12-07); button taps stay fast */
+	ui.refresh = EINKD_RF_FULL;
+	lv_refr_now(NULL);
+	ui.refresh = EINKD_RF_FAST;
 }
 
 static void close_overlay(void) { b6lv_ctl(EINKD_CTL_OVERLAY, 0, NULL); }

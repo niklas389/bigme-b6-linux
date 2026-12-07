@@ -580,8 +580,9 @@ def test_profiles_overlay(exe, ctl, tmp):
         assert ov.focus()[2] == "ko"
         ov.expect(VISIBLE)
         k.quiet()                                             # the swipe did not reach the app
-        ups = [srv.update()] + srv.drain(0.5)                 # a due delayed clean may come first
-        assert any(u.endswith("area=" + panel(0, 0, W, ov.h)) for u in ups), ups
+        ups = [srv.update()] + srv.drain(0.5)
+        # opened with GC16 (the app's mode left the page visible in the overlay's black areas)
+        assert any("mode=0x4 " in u and u.endswith("area=" + panel(0, 0, W, ov.h)) for u in ups), ups
         assert srv.screen()[10 * W + 10] == 0x40
         assert " overlay " in einkctl("list").stdout and "overlay 1072x%d+0+0 visible" % ov.h in einkctl("list").stdout
         # touch inside: to the overlay in its coordinates; outside: closes it, the app gets nothing

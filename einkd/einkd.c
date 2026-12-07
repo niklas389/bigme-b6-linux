@@ -842,7 +842,9 @@ static void ovl_open(struct srv *s, long long now)
 	focus_info(s, TO_OVL);
 	s->ovl_open = 1;
 	send_simple(o, EINKD_VISIBLE);
-	compose_rect(s, ovl_rect(s), s->p.pol.mode, now);
+	/* GC16: the app's mode (HD/REGAL/DU) over the page below left the page visible in the overlay's
+	 * black areas (panel 2026-12-07) */
+	compose_rect(s, ovl_rect(s), EINKD_GC16, now);
 }
 
 static void focus_changed(struct srv *s, int old, long long now)
