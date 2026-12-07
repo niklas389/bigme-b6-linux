@@ -170,14 +170,18 @@ reads it from the current root) → the image must not be shared.
     waits for the panel and then holds updates; frontlight saved and off, `fb0/blank` 4), `post` (display on,
     `einkctl resume`, frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
     wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
-    USB power is connected and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.
+    USB is connected to a computer (`usb-host`: charger type SDP/CDP, not a DCP wall charger; since
+    2026-12-07) and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.
     `pre`/`post` match elogind's system-sleep hook arguments.
   - `b6-power-key` (policy, temporary): run by `b6keys -s` on a short press (< 1 s). Cancels a sleep in
-    progress; ignores the press that woke the device (3 s after resume); USB power + `USB_STAY_AWAKE=yes` →
+    progress; ignores the press that woke the device (3 s after resume); USB to a computer + `USB_STAY_AWAKE=yes` →
     stay awake and toggle the screen (`pre`/`post`; `b6-suspend watch` suspends once USB is unplugged while
     the screen is off; unplugging with the screen on keeps the device awake); else `b6-suspend now`. Holding power 3 s still reboots into fastboot.
   - `/etc/b6-power.conf`: `WAKE_ON="mtk-pmic-keys hall"` (hall IRQ name unverified), `USB_STAY_AWAKE=yes`,
-    `WIFI_SLEEP=off` (WiFi off during sleep, see "WiFi").
+    `WIFI_SLEEP=off` (WiFi off during sleep, see "WiFi"), `AUTO_SLEEP=10` (einkd idle timer → `b6-suspend
+    auto`; Settings → Sleep and power, `docs/settings-app.md` step 5).
+  - `b6-battlog`: battery history `/var/lib/b6/battery.log` (service every 5 min, plus `asleep`/`awake` from
+    `b6-suspend now`).
 
 ## Open
 
