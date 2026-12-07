@@ -54,6 +54,8 @@
 #define TI_PLUS 0xeb0b
 #define TI_POWER 0xeb0d
 #define TI_REFRESH 0xeb13
+#define TI_SNOWFLAKE 0xec0b
+#define TI_FLAME 0xec2c
 #define TI_SETTINGS 0xeb20
 #define TI_SUN 0xeb30
 #define TI_SUN_HIGH 0xf236

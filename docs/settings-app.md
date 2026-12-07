@@ -141,7 +141,8 @@ Each step: host tests, deploy, check on the panel, docs.
      `b6light preset day|evening|night|custom|reset`, `b6light presets`; file `/var/lib/b6light/presets`
      (channel pairs + `active NAME`); defaults Day 198/0, Evening 162/102 (Bigme "Night"), Night 132/102
      (Bigme "Bedding"), Custom 198/0. A change of the light (set/cold/warm/toggle, not `-t`, not `off`) is
-     stored into the active preset. Quick panel: preset pills under the light slider; Settings -> Display
+     stored into the active preset. Quick panel: a warmth row under the brightness row (snowflake/flame = -/+10 %, slider;
+     a change turns the light on at its kept level), preset pills below; Settings -> Display
      and light: pills under the Frontlight switch, "Reset light presets". Switching the light on restores
      the exact kept level (b6light toggle), so presets do not drift through the percent round trip.
      Percent <-> level on Bigme's curve, interpolated (`ui/light.h`, `powerd.lua`): 93 of 101 percentages
