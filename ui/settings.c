@@ -1128,7 +1128,7 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 	 * text field: one small update. */
 	style_matrix_ex(kb, 0);
 	lv_obj_set_style_pad_row(kb, 10, 0);
-	lv_obj_set_pos(kb, MARGIN / 2, h - 5 * 96 - MARGIN);
+	lv_obj_set_pos(kb, MARGIN / 2, h - 5 * 96 - MARGIN - 12);   /* room to the bottom edge */
 	lv_obj_set_size(kb, w - MARGIN, 5 * 96);
 	kb_set(kb_lower);
 	lv_obj_add_event_cb(kb, kb_clicked, LV_EVENT_VALUE_CHANGED, NULL);

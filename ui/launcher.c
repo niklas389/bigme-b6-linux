@@ -160,7 +160,7 @@ int main(void)
 	status_l = lv_label_create(scr);
 	if (small_f) lv_obj_set_style_text_font(status_l, small_f, 0);
 	lv_obj_set_style_text_color(status_l, lv_color_black(), 0);
-	lv_obj_align(status_l, LV_ALIGN_BOTTOM_MID, 0, -MARGIN);
+	lv_obj_align(status_l, LV_ALIGN_BOTTOM_MID, 0, -MARGIN - 12);   /* room to the bottom edge */
 	lv_label_set_text(status_l, "");
 	if (!napps) {
 		char b[300];

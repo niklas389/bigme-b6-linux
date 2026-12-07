@@ -140,13 +140,14 @@ int main(void)
 	lv_obj_set_scrollable(scr, false);
 
 	clock_l = label(scr, bold);
-	lv_obj_align(clock_l, LV_ALIGN_LEFT_MID, 24, -1);
+	/* content 4 px below the middle: more room to the top screen edge (Niklas 2026-12-07) */
+	lv_obj_align(clock_l, LV_ALIGN_LEFT_MID, 24, 3);
 
 	title_l = label(scr, text);
 	lv_obj_set_width(title_l, 520);
 	lv_label_set_long_mode(title_l, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_style_text_align(title_l, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_align(title_l, LV_ALIGN_CENTER, 0, -1);
+	lv_obj_align(title_l, LV_ALIGN_CENTER, 0, 3);
 
 	lv_obj_t *row = lv_obj_create(scr);       /* right side, laid out right to left */
 	lv_obj_remove_style_all(row);
@@ -154,7 +155,7 @@ int main(void)
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 18, 0);
-	lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -24, 0);
+	lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -24, 4);
 	wifi_l = label(row, icons);
 	usb_l = label(row, brands ? brands : icons);
 	usb_icon = brands ? ICON_USB : ICON_PLUG;

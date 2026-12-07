@@ -485,7 +485,7 @@ def test_term(exe, term, tmp):
         cmd = "printf 'ab c'; stty raw -echo; dd bs=1 count=9 of=%s 2>/dev/null; sleep 5" % out
         p = subprocess.Popen([term, "-f", font, "-s", "1", "-i", os.path.join(tmp, "in"), "sh", "-c", cmd],
                              env=srv.env, stderr=subprocess.PIPE, text=True)
-        oy = BAR                                    # text area 1384 - 416 - 8 = 960 = 60 rows of 16
+        oy = BAR + 2                                # text area 1384 - 416 - 12 - 8 = 948: 59 rows of 16, 4 px left -> 2 px down
 
         def px(col, row, dx=3, dy=5):
             return srv.screen()[(oy + row * 16 + dy) * W + col * 8 + dx]
@@ -496,7 +496,7 @@ def test_term(exe, term, tmp):
                 break
         assert px(0, 0) == 0 and px(1, 0) == 0 and px(2, 0) == 0xFF and px(3, 0) == 0
         assert px(5, 0) == 0xFF
-        top = H - 4 * 104                           # keyboard: screen y 1032..1447
+        top = H - 4 * 104 - 12                      # keyboard: screen y 1020..1435, 12 px above the edge
         assert srv.screen()[top * W + 500] == 0     # separator line
         time.sleep(0.3)
         srv.tap(10, top + 50)                       # q
@@ -504,7 +504,7 @@ def test_term(exe, term, tmp):
         srv.tap(10, top + 2 * 104 + 50)             # Shift
         srv.tap(1071, top + 50)                     # P
         srv.tap(500, 500)                           # text area: nothing
-        srv.tap(1071, H - 1)                        # Enter
+        srv.tap(1071, H - 13)                       # Enter
         srv.key(KEY_MENU)                           # Esc
         srv.key(KEY_VOLUP)                          # key 5 = next: page down
         t0 = time.time()
@@ -517,7 +517,7 @@ def test_term(exe, term, tmp):
         p.terminate()
         err = p.communicate(timeout=5)[1]
         srv.stop()
-    assert "134 cols x 60 rows" in err and "1072x1384+0+64" in err, err
+    assert "134 cols x 59 rows" in err and "1072x1384+0+64" in err, err
 
 
 def test_profiles_overlay(exe, ctl, tmp):

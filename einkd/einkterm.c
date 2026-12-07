@@ -420,9 +420,9 @@ int main(int argc, char **argv)
 	}
 	fcntl(ec.fd, F_SETFL, O_NONBLOCK);
 	struct canvas cv = { ec.mem, ec.stride, ec.h };
-	int kh = KBD_ROWS * rowh;
-	struct kbd k = { cv.h - kh, rowh, 0, 0, 0, &font, &cv };
-	int height = cv.h - kh - (rowh ? 8 : 0);           /* 8 px gap above the keyboard */
+	int kh = KBD_ROWS * rowh, bottom = rowh ? 12 : 0;   /* keyboard 12 px above the screen edge */
+	struct kbd k = { cv.h - kh - bottom, rowh, 0, 0, 0, &font, &cv };
+	int height = cv.h - kh - bottom - (rowh ? 8 : 0);  /* 8 px gap above the keyboard */
 	struct view v = { &font, scale, 0, 0, font.w * scale, font.h * scale, &cv };
 	int cols = cv.w / v.cw, rows = height / v.ch;
 	if (rows < 1 || cols < 1) goto usage;

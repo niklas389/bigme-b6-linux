@@ -193,8 +193,12 @@ A better visual design of the system apps is planned for later. References:
      only to a computer now (power key, auto sleep, wake handling). Seen: `mtk_charger_type/usb_type`
      `[SDP]` after the laptop (strong evidence); plugged into the laptop 2026-12-07: `mt6370_pmu_charger` and
      `mtk_charger_type` both `[SDP]`, `usb-host` = computer (certain, `work/device/2026-12-07-usb-laptop.log`).
-     A wall charger showing `[DCP]`: not checked yet.
+     Wall charger 2026-12-07: both `[DCP]` (type `USB_DCP`), `usb-host` = not a computer, the gadget
+     state still "configured" (certain, `work/device/2026-12-07-usb-wallcharger.log`).
    - Panel check: page works; the use line wrapped over "Last charged" → one line each for awake and asleep.
+   - Margins (Niklas): status bar content 4 px lower; our apps' bottom content 12 px further from the
+     edge (Settings keyboard, launcher status line, einkterm keyboard: 59 instead of 60 text rows).
+     KOReader keeps its full screen.
    - WiFi during sleep: no setting; it stays off during sleep (no wake-on-WLAN; WiFi left on aborts
      every suspend, 2026-12-07). Shown as a note on the page.
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).

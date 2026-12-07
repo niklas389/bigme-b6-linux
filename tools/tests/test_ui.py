@@ -304,7 +304,7 @@ def run(t):
         wait_for(lambda: os.path.exists(wifi_mark) and "SCAN" in wpa.log, what="wifi on and scan")
         time.sleep(2.5)                                    # list: Home (current), Q"uote, Cafe, Open Net
         kx = lambda c: 12 + int(c * 105.8) + 48            # keyboard key centres (ui/settings.c layout)
-        ky = lambda r: BAR + 880 + r * 98 + 44
+        ky = lambda r: BAR + 868 + r * 98 + 44
         srv.tap(500, BAR + 452 + 2 * 102 + 45)             # row 3: Cafe
         time.sleep(1.0)
         assert any("mode=0x4 " in u for u in srv.drain(0.5)), "keyboard page not opened with a full refresh"
