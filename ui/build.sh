@@ -45,7 +45,7 @@ rm -f "$OUT/liblvgl.a"
 "$AR" rcs "$OUT/liblvgl.a" "$OUT"/lvgl/*.o
 
 # 3. Apps
-for p in b6-statusbar b6-launcher b6-overlay; do
+for p in b6-statusbar b6-launcher b6-overlay b6-settings; do
 	src=$HERE/${p#b6-}.c
 	[ -f "$src" ] || continue
 	"$CC" $CFLAGS $LDSTATIC -Wall -Wextra -Werror -I"$REPO/einkd" -o "$OUT/$p" "$src" "$HERE/b6lv.c" \

@@ -92,6 +92,13 @@ Each step: host tests, deploy, check on the panel, docs.
 
 1. **Skeleton + Info**: `b6-settings` (launcher tile), page stack with Back; Info page: battery, storage,
    IP/MAC, versions (kernel, Alpine, our build); "Update system" runs `apk upgrade` with its output shown.
+   **Built 2026-12-07** (`ui/settings.c`, launcher tile `30-settings.app`; host test; deployed, panel check
+   open): top page with "Info"; Info rows Battery, Storage, Network (per interface: state, IPv4, MAC),
+   Kernel, Alpine, System build (`/etc/b6-release`, written by `rootfs/build.sh`: date + git commit; "unknown"
+   on the device until the next image), Uptime; refreshed every 5 s while shown. "Check for updates" =
+   `apk update` + `apk upgrade --simulate` (count of `(n/m) …` lines), then "Install N updates" =
+   `apk upgrade`; output in a box below. Page changes as full refresh; Back key and button go up one page;
+   no wake-ups while idle. On the device `apk upgrade --simulate` with the cached index: nothing to do.
 2. **Keys + Display**: the keys page moves from the overlay; default preset for new apps (`CTL_PROFILE`).
 3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
    (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).

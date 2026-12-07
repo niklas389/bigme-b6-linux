@@ -10,7 +10,11 @@
 - overlay: a tap on the status bar opens it on the main page (einkd shows 262 px); "Advanced..."
   shows the settings page (1036 px); "A2" (waveform row) switches the app to Custom with mode extreme
   and keeps the overlay open; "Back" returns to the main page; "Magazine" (preset row) selects the
-  preset and closes it; it reopens on the main page.
+  preset and closes it; it reopens on the main page. Keys page: a key's action chosen and stored;
+  a soft key set to app:NAME starts or focuses that app through the launcher.
+- settings: starts on its top page; "Info" opens the Info page (Back key returns); "Check for updates"
+  runs `apk update` and `apk upgrade --simulate` (fake apk), shows "Install 2 updates", which runs
+  `apk upgrade`; no wake-ups while idle.
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
@@ -178,6 +182,40 @@ def run(t):
         assert open(mark).read() == "x\n", "running app started again"
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher")
+
+        # Settings app (fake apk: logs its arguments, two upgrades available)
+        apklog = os.path.join(t, "apk.log")
+        fake = os.path.join(t, "fake-apk")
+        write(fake, "#!/bin/sh\necho \"$*\" >> %s\n"
+              "case \"$*\" in *simulate*) echo '(1/2) Upgrading a (1-r0 -> 1-r1)'; "
+              "echo '(2/2) Upgrading b (2-r0 -> 2-r1)';; *) echo ok;; esac\n" % apklog)
+        os.chmod(fake, 0o755)
+        senv = dict(env, B6_APK=fake, B6_ROOT_FS=t)
+        procs.append(subprocess.Popen([os.path.join(BIN, "b6-settings")], env=senv))
+        wait_for(lambda: " settings " in einkctl("list") and "settings" in focused(), what="settings app")
+        time.sleep(1.0)
+        srv.drain()
+        top_px = srv.screen()[(BAR + 160) * T.W + 500]
+        srv.tap(500, BAR + 160)                            # Info
+        time.sleep(1.0)
+        ups = srv.drain(0.5)
+        assert any("mode=0x4 " in u for u in ups), ups     # new page: full refresh
+        srv.tap(250, BAR + 745)                            # Check for updates
+        wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")
+        time.sleep(1.0)
+        assert open(apklog).read() == "update\nupgrade --simulate\n", open(apklog).read()
+        srv.tap(800, BAR + 745)                            # Install 2 updates
+        wait_for(lambda: open(apklog).read().endswith("upgrade\n") and open(apklog).read().count("\n") == 3,
+                 what="apk upgrade")
+        time.sleep(0.5)
+        spid = procs[-1].pid
+        c0 = ctxsw(spid)
+        time.sleep(3)
+        assert ctxsw(spid) - c0 <= 4, "settings wakes up while idle: %d" % (ctxsw(spid) - c0)
+        srv.key(T.KEY_BACK)                                # back to the top page
+        wait_for(lambda: srv.screen()[(BAR + 160) * T.W + 500] == top_px, what="top page after Back")
+        srv.key(T.KEY_HOME)
+        wait_for(lambda: "launcher" in focused(), what="launcher after settings")
 
         # launcher idle: no wake-ups (statusbar has its 1 s clock timer)
         lpid = procs[1].pid
