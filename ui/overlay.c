@@ -59,6 +59,7 @@
 #define LABEL_W 260              /* label column of the setting rows */
 #define ADV_ROW_H 76             /* advanced page: 10 rows fit einkd's overlay surface (1100 px, einkd -o) */
 #define ADV_GAP 18
+#define LPRESET_H 76             /* main page: light presets row */
 #define TOGGLE_ROW (ST_TOGGLE + 60)
 
 /* A row: buttons with their values and the policy key ("preset" = the preset row). */
@@ -182,7 +183,8 @@ static void close_clicked(lv_event_t *e)
 
 /* ---------------- quick panel: light, WiFi, Settings ---------------- */
 
-static lv_obj_t *light_t, *light_l, *light_s, *light_pct, *wifi_t_obj, *wifi_l;
+static lv_obj_t *light_t, *light_l, *light_s, *light_pct_l, *light_pm, *wifi_t_obj, *wifi_l;
+static const char *light_pmap[LIGHT_NPRESETS + 1];
 static lv_timer_t *wifi_t;
 static int wifi_want = -1;                   /* switching: the state asked for, -1 = none */
 
@@ -194,8 +196,20 @@ static void light_show(void)
 	lv_obj_set_state(light_t, LV_STATE_CHECKED, on);
 	st_set_text(light_l, on ? "Light" : "Light off");
 	if (on) snprintf(t, sizeof t, "%d %%", in); else snprintf(t, sizeof t, "off");
-	st_set_text(light_pct, t);
+	st_set_text(light_pct_l, t);
 	if (lv_slider_get_value(light_s) != (on ? in : 0)) lv_slider_set_value(light_s, on ? in : 0, LV_ANIM_OFF);
+	int k = light_active_preset();
+	lv_buttonmatrix_clear_button_ctrl_all(light_pm, LV_BUTTONMATRIX_CTRL_CHECKED);
+	if (k >= 0) lv_buttonmatrix_set_button_ctrl(light_pm, k, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+/* light preset (b6light: day, evening, night, custom): applied, on if it was off */
+static void light_preset_clicked(lv_event_t *e)
+{
+	(void)e;
+	uint32_t k = lv_buttonmatrix_get_selected_button(light_pm);
+	if (k < LIGHT_NPRESETS) light_preset((int)k);
+	light_show();
 }
 
 static void light_step(int d)
@@ -227,7 +241,7 @@ static void light_toggle(lv_event_t *e)
 	(void)e;
 	int on, in, wa;
 	light_read(&on, &in, &wa);
-	if (on) light_off(); else light_set(in, wa);
+	if (on) light_off(); else light_on();
 	light_show();
 }
 
@@ -388,7 +402,7 @@ int main(void)
 	int w = ui.c.w;
 
 	/* main page: toggles, light level, presets, Advanced */
-	int ly = TOP + TOGGLE_ROW + 30, my = ly + 96 + 40, ay = my + 44 + ROW_H + 30;
+	int ly = TOP + TOGGLE_ROW + 30, py = ly + 96 + 16, my = py + LPRESET_H + 40, ay = my + 44 + ROW_H + 30;
 	int h = page_h[P_MAIN] = ay + ST_ROW_H;     /* the row's line and the page edge coincide */
 	lv_obj_t *pm = pages[P_MAIN] = page(scr, w, h, P_MAIN, NULL);
 	light_t = st_toggle(pm, toggle_x(w, 0, 4), TOP, TI_BULB, "Light", light_toggle, NULL, &light_l);
@@ -405,10 +419,20 @@ int main(void)
 	lv_obj_add_event_cb(light_s, light_slid, LV_EVENT_RELEASED, NULL);
 	lv_obj_t *lp = st_button_icon(pm, NULL, TI_SUN_HIGH, w - MARGIN - 96 - 130, ly, 96, 96, light_plus, NULL);
 	lv_obj_set_style_border_width(lp, 0, 0);
-	light_pct = st_label(pm, ST_TEXT, ST_SMALL_PX, "");
-	lv_obj_set_width(light_pct, 110);
-	lv_obj_set_style_text_align(light_pct, LV_TEXT_ALIGN_RIGHT, 0);
-	lv_obj_set_pos(light_pct, w - MARGIN - 110, ly + 26);
+	light_pct_l = st_label(pm, ST_TEXT, ST_SMALL_PX, "");
+	lv_obj_set_width(light_pct_l, 110);
+	lv_obj_set_style_text_align(light_pct_l, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_obj_set_pos(light_pct_l, w - MARGIN - 110, ly + 26);
+	for (int i = 0; i < LIGHT_NPRESETS; i++) light_pmap[i] = LIGHT_PRESET_LABELS[i];
+	light_pmap[LIGHT_NPRESETS] = "";
+	light_pm = lv_buttonmatrix_create(pm);
+	st_choice(light_pm);
+	lv_obj_set_pos(light_pm, MARGIN, py);
+	lv_obj_set_size(light_pm, w - 2 * MARGIN, LPRESET_H);
+	lv_buttonmatrix_set_map(light_pm, light_pmap);
+	lv_buttonmatrix_set_button_ctrl_all(light_pm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+	lv_buttonmatrix_set_one_checked(light_pm, true);
+	lv_obj_add_event_cb(light_pm, light_preset_clicked, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_t *ml = st_label(pm, ST_TEXT, ST_NOTE_PX, "Refresh mode for this app");
 	lv_obj_set_style_text_color(ml, ST_GRAY, 0);
 	lv_obj_set_pos(ml, MARGIN, my);

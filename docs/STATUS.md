@@ -140,6 +140,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    power (the UDC state stays "configured" after unplugging). System app redesign (PocketBook Line style, `docs/ui-design.md`): mockups approved 2026-12-07,
    verified on the panel 2026-12-07 (Niklas: "everything else looks good"; Info page network row now
    lists only interfaces with an IPv4 address); last-book card and "Continue reading" verified.
+   Light presets (Day, Evening, Night, Custom; Bigme's curve up to 210): built and deployed 2026-12-08, panel
+   check open.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

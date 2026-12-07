@@ -186,8 +186,10 @@ def setup(t):
           "echo '(2/2) Upgrading b (2-r0 -> 2-r1)';; *) echo ok;; esac\n" % apklog)
     light = os.path.join(t, "light")
     fake_light = os.path.join(t, "fake-b6light")
-    write(fake_light, "#!/bin/sh\nst=%s\ncase \"$1\" in set) echo \"$2 $3\" > $st; "
-          "[ $(($2 + $3)) -gt 0 ] && echo \"$2 $3\" > $st.on;; off) echo '0 0' > $st;; esac\n" % light)
+    # the real b6light as a dry run (no ioctls; state, "on", "last" and presets files under B6LIGHT_STATE)
+    real_light = os.path.join(t, "b6light")
+    subprocess.run(["cc", "-O1", "-o", real_light, os.path.join(REPO, "initramfs", "b6light.c")], check=True)
+    write(fake_light, "#!/bin/sh\nexec %s -n \"$@\" >/dev/null\n" % real_light)
     wifi_mark = sysd + "/run/openrc/started/b6-wifi"
     fake_wifi = os.path.join(t, "fake-wifi")
     write(fake_wifi, "#!/bin/sh\ncase \"$1\" in start) mkdir -p %s; touch %s;; stop) rm -f %s;; esac\n"
@@ -296,11 +298,12 @@ def run(t):
                  next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
         ovl = lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l)
         # layout of ui/overlay.c (overlay coordinates): header 0..119 (X at the right); main page: toggles
-        # y 150..277, light row 368..463 (- 48..143, + 798..893), presets y 548..631, Advanced row 662..781;
+        # y 150..277, light row 368..463 (- 48..143, + 798..893), light presets 480..555, refresh presets
+        # y 640..723, Advanced row 754..873;
         # advanced page rows from y 150 (94 px apart), segments after x 308; power page toggles y 150..277
-        wait_for(lambda: " overlay 1072x782+" in ovl(), what="main page height")
+        wait_for(lambda: " overlay 1072x874+" in ovl(), what="main page height")
         srv.drain()
-        srv.tap(300, BAR + 722)                            # Advanced
+        srv.tap(300, BAR + 814)                            # Advanced
         wait_for(lambda: " overlay 1072x1100+" in ovl(), what="advanced page height")
         time.sleep(0.5)
         ups = srv.drain(0.5)                               # the new page as GC16 (DU left the old one)
@@ -310,18 +313,18 @@ def run(t):
         assert "mode=extreme" in einkctl("app-policy")
         assert ovl().endswith(" visible"), "overlay closed"
         srv.tap(*OVL_BACK)                                 # Back
-        wait_for(lambda: " overlay 1072x782+" in ovl(), what="back to the main page")
+        wait_for(lambda: " overlay 1072x874+" in ovl(), what="back to the main page")
         time.sleep(0.5)
-        srv.tap(338, BAR + 590)                            # preset Magazine
+        srv.tap(338, BAR + 682)                            # preset Magazine
         wait_for(lambda: focused().endswith("profile=magazine"), what="profile set from the overlay")
         wait_for(lambda: ovl().endswith("+0+64"), what="overlay closed")
         srv.tap(500, 30)                                   # reopen: advanced, close, reopen = main
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open again")
-        srv.tap(300, BAR + 722)
+        srv.tap(300, BAR + 814)
         wait_for(lambda: " overlay 1072x1100+" in ovl(), what="advanced page again")
         time.sleep(0.5)
         srv.tap(*OVL_X)                                    # Close on the advanced page
-        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x782+" in ovl(), what="closed on main")
+        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x874+" in ovl(), what="closed on main")
 
         # power menu (b6keys at 1.5 s: einkctl overlay power): its own page; Reboot to Android and Fastboot
         # need a second tap (another button in between resets it); Close; reopened plain: main page
@@ -348,7 +351,7 @@ def run(t):
         srv.key(T.KEY_BACK)
         wait_for(lambda: ovl().endswith("+0+64"), what="power page closed by Back")
         assert einkctl("overlay", "open") == ""
-        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x782+" in ovl(), what="main page after power")
+        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x874+" in ovl(), what="main page after power")
         srv.key(T.KEY_BACK)
         wait_for(lambda: ovl().endswith("+0+64"), what="closed")
 
@@ -400,9 +403,13 @@ def run(t):
         time.sleep(0.8)
         assert rd(light) == "", rd(light)
         srv.tap(846, BAR + 416)                            # +
-        wait_for(lambda: rd(light) == "19 19\n", what="light on at 10 %")
+        wait_for(lambda: rd(light) == "36 36\n", what="light on at 10 %")
         srv.tap(*OVL_TOGGLE(0))                            # Light: off
-        wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "19 19\n", what="light off, level kept")
+        wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "36 36\n", what="light off, level kept")
+        srv.tap(659, BAR + 518)                            # light preset Night: on at its level
+        wait_for(lambda: rd(light) == "132 102\n" and "active night" in rd(light + ".presets"), what="preset night")
+        srv.tap(*OVL_TOGGLE(0))                            # Light: off again (as before)
+        wait_for(lambda: rd(light) == "0 0\n", what="light off after the preset")
         srv.tap(*OVL_TOGGLE(1))                            # WiFi on
         wait_for(lambda: os.path.exists(wifi_mark), what="wifi started")
         time.sleep(1.5)                                    # the label follows the service state (1 s poll)
@@ -465,15 +472,16 @@ def run(t):
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
 
-        srv.tap(500, BAR + 300)                            # Display and light (off, kept level 10 %)
+        srv.tap(500, BAR + 300)                            # Display and light (off, kept level: Night)
         time.sleep(1.0)
         srv.tap(*SW(136 + 26 + 34))                        # Frontlight switch: on
-        wait_for(lambda: rd(light) == "19 19\n", what="light on from settings")
-        srv.tap(536, BAR + 406)                            # brightness slider, middle: ~50 % (95 95)
-        wait_for(lambda: 160 <= sum(map(int, rd(light).split() or [0])) <= 220, what="brightness ~50 %")
+        wait_for(lambda: rd(light) == "132 102\n", what="light on from settings (the kept Night level)")
+        srv.tap(536, BAR + 516)                            # brightness slider, middle: ~50 % (150 + warm)
+        wait_for(lambda: 130 <= int((rd(light).split() or [0])[0]) <= 170, what="brightness ~50 %")
+        assert "night " + rd(light).strip() + "\n" in rd(light + ".presets"), "change not kept in the preset"
         srv.tap(*SW(136 + 26 + 34))                        # switch: off
         wait_for(lambda: rd(light) == "0 0\n", what="light off from settings")
-        srv.tap(660, BAR + 741)                            # display mode: Comic
+        srv.tap(660, BAR + 961)                            # display mode: Comic
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)

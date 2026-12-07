@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for initramfs/b6light.c: argument parsing and ioctl numbers (dry run), the kept "on" and
 "last" values (-t leaves "last" alone), restore at boot (only if not set since boot, nothing without a
-kept value), error on a device that is not the LM3630A, cross build."""
+kept value), presets (apply, remember changes, reset), error on a device that is not the LM3630A, cross build."""
 import os
 import shutil
 import subprocess
@@ -62,6 +62,27 @@ def main():
         os.unlink(st + ".last")
         r = rest()
         assert r.returncode == 0 and r.stdout == "" and not os.path.exists(st), r
+        # presets: defaults (Bigme's steps), none active; "preset" applies and activates; changes are
+        # stored into the active one (not -t, not off); reset restores the defaults, light unchanged
+        lt = lambda *a: subprocess.run([exe, "-n", *a], capture_output=True, text=True, env=env)
+        assert lt("presets").stdout == "day 198 0\nevening 162 102\nnight 132 102\ncustom 198 0\n"
+        lt("set", "50", "50")
+        assert not os.path.exists(st + ".presets"), "stored without an active preset"
+        assert lt("preset", "night").stdout == "ioctl 0x7901 132\nioctl 0x7902 102\n"
+        assert rd(st) == "132 102\n" and "active night" in rd(st + ".presets")
+        lt("set", "100", "20")
+        lt("-t", "set", "5", "5")
+        assert "night 100 20 active\n" in lt("presets").stdout, "-t stored into the preset"
+        lt("set", "100", "20")
+        lt("off")
+        assert "night 100 20 active\n" in lt("presets").stdout, lt("presets").stdout
+        lt("toggle")                                                          # on again: the night level
+        assert rd(st) == "100 20\n", rd(st)
+        assert lt("preset", "day").stdout == "ioctl 0x7901 198\nioctl 0x7902 0\n"
+        assert lt("preset", "night").stdout == "ioctl 0x7901 100\nioctl 0x7902 20\n"   # remembered
+        assert lt("preset", "reset").stdout == "" and rd(st) == "100 20\n"
+        assert lt("presets").stdout == "day 198 0\nevening 162 102\nnight 132 102 active\ncustom 198 0\n"
+        assert lt("preset", "bogus").returncode == 2 and lt("preset").returncode == 2
         for bad in (["set", "1"], ["set", "1", "256"], ["set", "x", "1"]):
             assert subprocess.run([exe, "-n", *bad], capture_output=True, env=env).returncode == 2, bad
         # a real (non-dry) change on a fake device keeps the "on" level: regular file -> ioctl fails,

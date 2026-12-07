@@ -427,7 +427,8 @@ static void open_info(lv_event_t *e) { (void)e; push(P_INFO); }
 
 /* ---------------- Frontlight ---------------- */
 
-static lv_obj_t *light_m, *bright_s, *warm_s, *bright_l, *warm_l;
+static lv_obj_t *light_m, *bright_s, *warm_s, *bright_l, *warm_l, *lpreset_m, *lreset_l;
+static const char *lpreset_map[LIGHT_NPRESETS + 1];
 
 static void light_page_read(void)
 {
@@ -441,13 +442,34 @@ static void light_page_read(void)
 	set_text(bright_l, t);
 	snprintf(t, sizeof t, "Warmth: %d %%", (int)lv_slider_get_value(warm_s));
 	set_text(warm_l, t);
+	int k = light_active_preset();
+	lv_buttonmatrix_clear_button_ctrl_all(lpreset_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	if (k >= 0) lv_buttonmatrix_set_button_ctrl(lpreset_m, k, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+/* light presets (b6light): a tap applies one (light on); changes are stored into the active one */
+static void lpreset_changed(lv_event_t *e)
+{
+	(void)e;
+	uint32_t k = lv_buttonmatrix_get_selected_button(lpreset_m);
+	if (k < LIGHT_NPRESETS) light_preset((int)k);
+	set_text(lreset_l, "");
+	light_page_read();
+}
+
+static void lreset_clicked(lv_event_t *e)
+{
+	(void)e;
+	light_presets_reset();
+	set_text(lreset_l, "Presets back to Day, Evening, Night, Custom defaults");
+	light_page_read();
 }
 
 static void light_onoff(lv_event_t *e)
 {
 	(void)e;
 	if (!lv_obj_has_state(light_m, LV_STATE_CHECKED)) light_off();
-	else light_set((int)lv_slider_get_value(bright_s), (int)lv_slider_get_value(warm_s));
+	else light_on();
 	light_page_read();
 }
 
@@ -1746,7 +1768,9 @@ int main(void)
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
 		top_b[i] = st_row(pt, 0, HEADER_H + i * ST_ROW_H, w, top[i].icon, top[i].t, top[i].cb, NULL, &top_v[i]);
 
-	/* Display and light page: frontlight (on/off, brightness, warmth), then the default display mode */
+	/* Display and light page: frontlight (on/off, presets, brightness, warmth, reset), then the default
+	 * display mode */
+	enum { LY = 110 };                        /* below the presets row */
 	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);
 	lv_obj_move_background(pd);
 	lv_obj_t *fl = lv_label_create(pd);
@@ -1756,22 +1780,39 @@ int main(void)
 	light_m = st_switch(pd, w - MARGIN - 128, TOP + 26);
 	lv_obj_add_event_cb(light_m, light_onoff, LV_EVENT_VALUE_CHANGED, NULL);
 	st_hline(pd, MARGIN, TOP + 130, w - 2 * MARGIN, 1);
+	for (int i = 0; i < LIGHT_NPRESETS; i++) lpreset_map[i] = LIGHT_PRESET_LABELS[i];
+	lpreset_map[LIGHT_NPRESETS] = "";
+	lpreset_m = lv_buttonmatrix_create(pd);
+	style_matrix(lpreset_m);
+	lv_obj_set_pos(lpreset_m, MARGIN, TOP + 160);
+	lv_obj_set_size(lpreset_m, w - 2 * MARGIN, BUTTON_H);
+	lv_buttonmatrix_set_map(lpreset_m, lpreset_map);
+	lv_buttonmatrix_set_button_ctrl_all(lpreset_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+	lv_buttonmatrix_set_one_checked(lpreset_m, true);
+	lv_obj_add_event_cb(lpreset_m, lpreset_changed, LV_EVENT_VALUE_CHANGED, NULL);
 	bright_l = lv_label_create(pd);
 	warm_l = lv_label_create(pd);
 	if (text_f) { lv_obj_set_style_text_font(bright_l, text_f, 0); lv_obj_set_style_text_font(warm_l, text_f, 0); }
 	lv_label_set_text(bright_l, "");
 	lv_label_set_text(warm_l, "");
-	lv_obj_set_pos(bright_l, MARGIN, TOP + 190);
-	bright_s = slider(pd, MARGIN + 30, TOP + 250, w - 2 * MARGIN - 60, 1, 100);
-	lv_obj_set_pos(warm_l, MARGIN, TOP + 330);
-	warm_s = slider(pd, MARGIN + 30, TOP + 390, w - 2 * MARGIN - 60, 0, 100);
+	lv_obj_set_pos(bright_l, MARGIN, TOP + LY + 190);
+	bright_s = slider(pd, MARGIN + 30, TOP + LY + 250, w - 2 * MARGIN - 60, 1, 100);
+	lv_obj_set_pos(warm_l, MARGIN, TOP + LY + 330);
+	warm_s = slider(pd, MARGIN + 30, TOP + LY + 390, w - 2 * MARGIN - 60, 0, 100);
+	button(pd, "Reset light presets", MARGIN, TOP + LY + 460, 440, BUTTON_H, lreset_clicked, NULL, NULL);
+	lreset_l = lv_label_create(pd);
+	if (small_f) lv_obj_set_style_text_font(lreset_l, small_f, 0);
+	lv_obj_set_width(lreset_l, w - 2 * MARGIN - 440 - 24);
+	lv_label_set_long_mode(lreset_l, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(lreset_l, "");
+	lv_obj_set_pos(lreset_l, MARGIN + 440 + 24, TOP + LY + 470);
 	lv_obj_t *dl = lv_label_create(pd);
 	if (text_f) lv_obj_set_style_text_font(dl, text_f, 0);
 	lv_label_set_text(dl, "Display mode for apps without their own");
-	lv_obj_set_pos(dl, MARGIN, TOP + 500);
+	lv_obj_set_pos(dl, MARGIN, TOP + LY + 610);
 	preset_m = lv_buttonmatrix_create(pd);
 	style_matrix(preset_m);
-	lv_obj_set_pos(preset_m, MARGIN, TOP + 560);
+	lv_obj_set_pos(preset_m, MARGIN, TOP + LY + 670);
 	lv_obj_set_size(preset_m, w - 2 * MARGIN, BUTTON_H);
 	lv_buttonmatrix_set_map(preset_m, preset_map);
 	lv_buttonmatrix_set_button_ctrl_all(preset_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
@@ -1783,7 +1824,7 @@ int main(void)
 	lv_label_set_long_mode(dn, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_text(dn, "Per app (and per book in KOReader): the Eink Center, opened with a tap on the "
 			      "status bar or the soft key set to it.");
-	lv_obj_set_pos(dn, MARGIN, TOP + 560 + BUTTON_H + 24);
+	lv_obj_set_pos(dn, MARGIN, TOP + LY + 670 + BUTTON_H + 24);
 
 	wifi_pages(scr, w, h);
 	power_page(scr, w, h);

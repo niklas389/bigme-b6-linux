@@ -137,6 +137,15 @@ Each step: host tests, deploy, check on the panel, docs.
      (brightness step / warmth step), stored as `Light{Off,Day,Night,Bed,User}_{Brightness,ColorTemp}`;
      choosing a preset applies its values, a change of the light is stored into the active preset,
      `resetDefaultLight` writes the defaults back to all five. Niklas wants this on our side (2026-12-08).
+     **Built 2026-12-08** (Niklas: names by sense, no Off preset since the toggle exists, keep 0..100 %):
+     `b6light preset day|evening|night|custom|reset`, `b6light presets`; file `/var/lib/b6light/presets`
+     (channel pairs + `active NAME`); defaults Day 198/0, Evening 162/102 (Bigme "Night"), Night 132/102
+     (Bigme "Bedding"), Custom 198/0. A change of the light (set/cold/warm/toggle, not `-t`, not `off`) is
+     stored into the active preset. Quick panel: preset pills under the light slider; Settings -> Display
+     and light: pills under the Frontlight switch, "Reset light presets". Switching the light on restores
+     the exact kept level (b6light toggle), so presets do not drift through the percent round trip.
+     Percent <-> level on Bigme's curve, interpolated (`ui/light.h`, `powerd.lua`): 93 of 101 percentages
+     give distinct levels; above 70 % a slider value can read back 1 % higher.
    - KOReader's powerd re-reads `/run/b6light` before it reports or switches the light (`sync`), so its
      dialog shows a level set elsewhere; it sets both channels with `b6light set`.
    - Overlay main page: `[-] [Light N %] [+] [WiFi on/off] [Settings...]` above Advanced / Full refresh /
