@@ -159,7 +159,8 @@ Each step: host tests, deploy, check on the panel, docs.
      > 200 000 px and > 2x the parts); the keyboard shows a black box over the pressed key only (key area
      from LVGL's button matrix). Host test: ≤ 3 small updates per key. Niklas: "Keyboard works good", but
      strong ghosting when the password page opens (the page itself was drawn in A2) → opening the
-     keyboard page is now a full refresh as well (deployed, check open).
+     keyboard page is now a full refresh as well. Verified on the panel 2026-12-07 (Niklas: "works,
+     ghosting is gone"). Step 4 done.
 
 ## References for the UI design (Niklas, 2026-12-07)
 
