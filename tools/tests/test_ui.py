@@ -308,10 +308,10 @@ def run(t):
         time.sleep(0.5)
         ups = srv.drain(0.5)
         assert ups and all("mode=0xb3 " in u for u in ups), ups     # keyboard: A2 only
-        assert len(ups) <= 9, ups                          # one small update per key: no pressed look
-        for u in ups:                                      # the text field only (screen height < 200 px)
+        assert len(ups) <= 3 * 8 + 4, ups                  # per key: highlight on, text, highlight off
+        for u in ups:                                      # a key or two neighbours, or the text field
             y0, _, y1, _ = map(int, re.findall(r"-?\d+", u.split("area=")[1])[:4])
-            assert y1 - y0 + 1 < 200, u
+            assert y1 - y0 + 1 < 350, u                    # never key + text field (~1100 px)
         srv.tap(300, BAR + 417)                            # Connect
         wait_for(lambda: "SAVE_CONFIG" in wpa.log, what="new network stored")
         time.sleep(0.5)

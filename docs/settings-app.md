@@ -152,9 +152,12 @@ Each step: host tests, deploy, check on the panel, docs.
      `einkd -v` (`work/device/2026-12-07-einkd-kb-1.log`): per key two A2 updates of ~1048x1100 px — LVGL
      redrew the whole keyboard on press and release (it redraws a widget on a state change whenever a
      style exists for that state, even an empty one), and einkd merged that with the text field. Fixes:
-     keyboard without a pressed look; einkd cuts DU/A2 updates to the changed pixels and skips unchanged
-     ones (not GC16, not the GC16 follow-up in HD/REGAL). Host test: ≤ 1 update per key, text field only.
-     Deployed, check open.
+     keyboard without a pressed look; einkd cut DU/A2 updates to the changed pixels. Keyboard responsive,
+     but much more ghosting everywhere (Niklas) → reverted. Guess (not measured): this driver re-drives
+     unchanged pixels inside a DU/A2 rect, which removed ghosting; changed-only updates lose that.
+     Now: einkd sends two DU/A2 areas far apart as two updates instead of their bounding box (merged rect
+     > 200 000 px and > 2x the parts); the keyboard shows a black box over the pressed key only (key area
+     from LVGL's button matrix). Host test: ≤ 3 small updates per key. Deployed, check open.
 
 ## References for the UI design (Niklas, 2026-12-07)
 

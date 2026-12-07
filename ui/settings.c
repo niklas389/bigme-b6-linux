@@ -49,6 +49,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"   /* key areas (LVGL pinned: ui/build.sh) */
+
 #include "apps.h"
 #include "b6lv.h"
 #include "einkd.h"
@@ -993,6 +995,27 @@ static void kb_set(const char *const *map)
 	lv_buttonmatrix_set_ctrl_map(kb, kb_ctrl);
 }
 
+/* Press feedback: a black box with the key's text over the pressed key only (the matrix itself has no
+ * pressed look: that redrew the whole keyboard). */
+static lv_obj_t *kb_hl, *kb_hl_l;
+static uint32_t kb_hl_id = LV_BUTTONMATRIX_BUTTON_NONE;
+
+static void kb_feedback(lv_event_t *e)
+{
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_buttonmatrix_t *m = (lv_buttonmatrix_t *)kb;
+	uint32_t id = code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING ? m->btn_id_sel : LV_BUTTONMATRIX_BUTTON_NONE;
+	if (id == kb_hl_id) return;
+	kb_hl_id = id;
+	if (id == LV_BUTTONMATRIX_BUTTON_NONE || id >= m->btn_cnt) { lv_obj_set_hidden(kb_hl, true); return; }
+	const lv_area_t *a = &m->button_areas[id];
+	lv_obj_set_pos(kb_hl, lv_obj_get_x(kb) + a->x1, lv_obj_get_y(kb) + a->y1);
+	lv_obj_set_size(kb_hl, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1);
+	const char *t = lv_buttonmatrix_get_button_text(kb, id);
+	lv_label_set_text(kb_hl_l, t ? t : "");
+	lv_obj_set_hidden(kb_hl, false);
+}
+
 static void kb_clicked(lv_event_t *e)
 {
 	(void)e;
@@ -1098,6 +1121,22 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 	lv_obj_set_size(kb, w - MARGIN, 5 * 96);
 	kb_set(kb_lower);
 	lv_obj_add_event_cb(kb, kb_clicked, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(kb, kb_feedback, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(kb, kb_feedback, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(kb, kb_feedback, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(kb, kb_feedback, LV_EVENT_PRESS_LOST, NULL);
+	kb_hl = lv_obj_create(pn);
+	lv_obj_remove_style_all(kb_hl);
+	lv_obj_set_clickable(kb_hl, false);
+	lv_obj_set_style_bg_color(kb_hl, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(kb_hl, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(kb_hl, 12, 0);
+	kb_hl_l = lv_label_create(kb_hl);
+	if (text_f) lv_obj_set_style_text_font(kb_hl_l, text_f, 0);
+	lv_obj_set_style_text_color(kb_hl_l, lv_color_white(), 0);
+	lv_label_set_text(kb_hl_l, "");
+	lv_obj_center(kb_hl_l);
+	lv_obj_set_hidden(kb_hl, true);
 
 	wifi_t = lv_timer_create(wifi_update, 2000, NULL);
 	lv_timer_pause(wifi_t);

@@ -211,14 +211,7 @@ class Client:
         for yy in range(y, y + h):
             self.mem[yy * self.stride + x:yy * self.stride + x + w] = bytes([v]) * w
 
-    def damage(self, x=0, y=0, w=0, h=0, refresh=RF_AUTO, change=False):
-        """change: repaint the rect (clipped) with a new gray first; einkd skips DU/A2 updates of
-        unchanged pixels and cuts them to the changed ones"""
-        if change:
-            Client.grays = getattr(Client, "grays", 0) + 1
-            self.gray = 0x10 + Client.grays % 200              # a gray no earlier call used (200 calls)
-            cw, ch = min(w, self.w - x), min(h, self.h - y)
-            self.fill(x, y, cw, ch, self.gray)
+    def damage(self, x=0, y=0, w=0, h=0, refresh=RF_AUTO):
         self.s.send(struct.pack("<IHH6H", MAGIC, DAMAGE, 20, x, y, w, h, refresh, 0))
 
     def focus(self, timeout=2.0):
@@ -265,21 +258,17 @@ def test_server(exe, ctl, tmp):
         assert line.endswith("mode=0xb2 dither=3 area=" + panel(10, 20 + BAR, 30, 40)), line
         scr = srv.screen()
         assert scr[(20 + BAR) * W + 10] == 0 and scr[(20 + BAR) * W + 9] == 0xFF
-        a.damage(0, 0, 8, 8, RF_A2)                            # unchanged pixels: DU/A2 skipped
-        assert srv.drain(0.4) == [], "unchanged A2 update sent"
-        a.fill(2, 3, 2, 2, 0x40)
-        a.damage(0, 0, 8, 8, RF_A2)                            # cut to the changed pixels
-        line = srv.update()
-        assert line.endswith("mode=0xb3 dither=3 area=" + panel(2, 3 + BAR, 2, 2)), line
-        a.damage(0, 0, 8, 8, RF_FULL, change=True)
+        a.damage(0, 0, 8, 8, RF_A2)
+        assert "mode=0xb3 dither=3" in srv.update()
+        a.damage(0, 0, 8, 8, RF_FULL)
         assert "mode=0x4 dither=0" in srv.update()
-        a.damage(0, 0, 4000, 4000, RF_UI, change=True)                      # clipped to the surface
+        a.damage(0, 0, 4000, 4000, RF_UI)                      # clipped to the surface
         assert srv.update().endswith("mode=0xb2 dither=3 area=" + panel(0, BAR, W, H - BAR))
 
         # refresh "auto": profile mode, A2 when the app updates often (5th damage within 1 s)
         modes = []
         for i in range(6):
-            a.damage(0, 0, 8, 8, RF_AUTO, change=True)
+            a.damage(0, 0, 8, 8, RF_AUTO)
             modes.append(srv.update().split()[2])
             time.sleep(0.03)
         assert modes == ["mode=0xb2"] * 4 + ["mode=0xb3"] * 2, modes
@@ -289,26 +278,23 @@ def test_server(exe, ctl, tmp):
         def switched(prof, code):                             # GC16 + new mode, whole screen, at once
             einkctl("profile", prof)
             assert srv.update().endswith("mode=0x4 dither=0 " + full)
-            if code.startswith("mode=0xb2") or code.startswith("mode=0xb3"):
-                assert srv.drain(0.4) == []                  # DU/A2 over the same pixels: skipped
-            else:
-                assert srv.update().endswith(code + " " + full)
+            assert srv.update().endswith(code + " " + full)
 
         switched("video", "mode=0xb3 dither=3")
         time.sleep(1.1)
-        a.damage(0, 0, 8, 8, RF_FAST, change=True)                         # video: "fast" requests in A2 as well
+        a.damage(0, 0, 8, 8, RF_FAST)                         # video: "fast" requests in A2 as well
         assert "mode=0xb3 " in srv.update()
         assert open(srv.ca).read() == "1\n"                  # video: the driver's auto clean on
         srv.no_update(2.5)                                    # no delayed GC16 (Bigme: driver clean_a2)
         switched("magazine", "mode=0xb1 dither=4")
         assert open(srv.ca).read() == "0\n"
         time.sleep(1.1)
-        a.damage(0, 0, 8, 8, RF_PARTIAL, change=True)
+        a.damage(0, 0, 8, 8, RF_PARTIAL)
         assert "mode=0xb1 dither=4" in srv.update()
         srv.no_update(2.5)                                    # magazine: no delayed clean (Bigme)
         switched("default", "mode=0xb2 dither=3")
         srv.no_update(2.5)                                    # the switch itself is not cleaned again
-        a.damage(0, 0, 8, 8, RF_PARTIAL, change=True)
+        a.damage(0, 0, 8, 8, RF_PARTIAL)
         assert "mode=0xb2" in srv.update() and open(srv.ca).read() == "1\n"
         srv.no_update(2.5)                                    # default: no delayed GC16 either
         switched("comic", "mode=0xb1 dither=4")               # regal without key on the host -> HD
@@ -346,8 +332,7 @@ def test_server(exe, ctl, tmp):
         assert b.focus() == (a.id, APP, "app-a")
         assert srv.gc16().endswith("mode=0x4 dither=0 " + FULL)
         scr = srv.screen()                                    # recomposed from the kept surfaces
-        assert scr[10 * W] == 0x80 and scr[(20 + BAR) * W + 10] == a.mem[20 * W + 10] and \
-            scr[(10 + BAR) * W + 500] == a.mem[10 * W + 500]
+        assert scr[10 * W] == 0x80 and scr[(20 + BAR) * W + 10] == 0 and scr[(10 + BAR) * W + 500] == 0xFF
 
         # touch: to the surface under the first finger, surface coordinates, clean MT stream
         srv.tap(500, 30)
@@ -411,12 +396,12 @@ def test_server(exe, ctl, tmp):
         serial, deadline = struct.unpack("<II", a.expect(PREPARE_SLEEP))
         assert deadline == 2000
         a.fill(0, 0, W, 100, 0)
-        a.damage(0, 0, W, 100, RF_FULL, change=True)
+        a.damage(0, 0, W, 100, RF_FULL)
         a.sleep_ready(serial)
         assert srv.gc16().endswith("area=" + panel(0, BAR, W, 100))   # + comic's own redraw, then hold
         th.join(10)
         assert res["r"].returncode == 0 and 1.0 < res["t"] < 3.0, res
-        a.damage(0, 0, 8, 8, RF_FAST, change=True)                         # asleep: held
+        a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held
         srv.no_update(0.4)
         assert "asleep" in einkctl("list").stdout
         srv.tap(500, 500)                                     # asleep: input is dropped
@@ -547,7 +532,7 @@ def test_profiles_overlay(exe, ctl, tmp):
     def partial_mode(c):
         time.sleep(1.1)                                       # out of the merge window
         srv.drain()
-        c.damage(0, 0, 8, 8, RF_PARTIAL, change=True)
+        c.damage(0, 0, 8, 8, RF_PARTIAL)
         return srv.update().split()[2]
 
     try:
@@ -635,7 +620,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         ov.expect(HIDDEN)
         k.quiet()
         srv.drain()
-        ov.damage(refresh=RF_UI, change=True)
+        ov.damage(refresh=RF_UI)
         srv.no_update()
 
         # status bar visible (normal app in front): a tap on the bar opens the overlay below the bar
@@ -666,7 +651,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         full = "area=" + panel(0, 0, W, H)
         assert einkctl("app-profile", "video").returncode == 0
         ups = [srv.update()] + srv.drain(0.3)
-        assert ups == [ups[0]] and ups[0].endswith("mode=0x4 dither=0 " + full), ups   # A2 re-send: skipped
+        assert ups[-2].endswith("mode=0x4 dither=0 " + full) and ups[-1].endswith("mode=0xb3 dither=3 " + full), ups
         assert ov.focus()[2] == "reader" and ov.last_profile == P_VIDEO   # the mode change
         assert einkctl("overlay", "open").returncode == 0
         ov.focus()
@@ -731,24 +716,24 @@ def test_policies(exe, ctl, tmp):
         assert "scroll=1" in einkctl("app-policy").stdout
         srv.drain(1.0)
         srv.events((EV_ABS, TRACK, 3), (EV_ABS, PX, 500), (EV_ABS, PY, 800), (EV_KEY, BTN_TOUCH, 1), (EV_SYN, 0, 0))
-        a.damage(0, 0, 50, 50, RF_PARTIAL, change=True)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
         assert "mode=0xb1 " in srv.update()                         # not moved yet: the app's mode
         srv.events((EV_ABS, PY, 700), (EV_SYN, 0, 0))               # 100 px
         a.input()
         time.sleep(0.1)
-        a.damage(0, 0, 50, 50, RF_PARTIAL, change=True)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
         assert "mode=0xb3 " in srv.update()
         time.sleep(0.05)
-        a.damage(0, 0, 50, 50, RF_FAST, change=True)                             # KOReader pans with "fast"
+        a.damage(0, 0, 50, 50, RF_FAST)                             # KOReader pans with "fast"
         assert "mode=0xb3 " in srv.update()
-        a.damage(0, 100, 50, 50, RF_FULL, change=True)                           # explicit full is kept
+        a.damage(0, 100, 50, 50, RF_FULL)                           # explicit full is kept
         assert "mode=0x4 " in srv.update() and "mode=0xb1 " in srv.update()
         srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
         t0 = time.time()
-        a.damage(0, 0, 50, 50, RF_FAST, change=True)                             # the app's last scrolled frame: A2
+        a.damage(0, 0, 50, 50, RF_FAST)                             # the app's last scrolled frame: A2
         assert "mode=0xb3 " in srv.update()
         time.sleep(0.05)
-        a.damage(0, 200, 50, 50, RF_PARTIAL, change=True)                        # e.g. a swiped page: the app's mode
+        a.damage(0, 200, 50, 50, RF_PARTIAL)                        # e.g. a swiped page: the app's mode
         assert "mode=0xb1 " in srv.update()
         u = srv.update(2.0)                                         # hd: GC16 first, then the mode
         assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
@@ -757,17 +742,17 @@ def test_policies(exe, ctl, tmp):
         # step 2: full refresh every N updates, counted as Bigme (>= 40 % of the screen, >= 0.8 s apart)
         assert einkctl("app-policy", "scroll=0", "clean_every=2").returncode == 0
         srv.drain(1.0)
-        a.damage(0, 0, 20, 20, RF_PARTIAL, change=True)                         # small (a menu): not counted
+        a.damage(0, 0, 20, 20, RF_PARTIAL)                         # small (a menu): not counted
         assert "mode=0xb1 " in srv.update()
         time.sleep(0.9)
-        a.damage(0, 0, W, 700, RF_PARTIAL, change=True)                         # page-sized: 1
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # page-sized: 1
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.3)
-        a.damage(0, 0, W, 700, RF_PARTIAL, change=True)                         # 0.3 s later: not counted
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # 0.3 s later: not counted
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.3)
         time.sleep(0.4)
-        a.damage(0, 0, W, 700, RF_PARTIAL, change=True)                         # 2: clean of the dirty union
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # 2: clean of the dirty union
         assert "mode=0xb1 " in srv.update()
         u = srv.update()
         assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, W, 700)), u

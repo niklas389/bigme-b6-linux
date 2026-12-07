@@ -69,6 +69,7 @@ _Static_assert(EINKD_W == PANEL_H && EINKD_H == PANEL_W, "screen is the rotated 
 #define SCROLL_TAIL_MS 500  /* ... and its content stays in EXTREME this long after release */
 #define COALESCE_MS 20      /* send once no request arrived for this long ... */
 #define MAXLAT_MS   100     /* ... or the oldest pending request is this old */
+#define SPLIT_PX 200000     /* DU/A2: a merged rect above this and twice the parts: sent as parts */
 #define REGAL_KEY   "/vendor/system/eink_key"
 
 /* ======================= panel: merge, modes, clean, double buffer ======================= */
@@ -244,7 +245,6 @@ struct state {
 	struct rect scrolled;      /* drawn in EXTREME because of scrolling: GC16 after the tail */
 	int hold;                  /* asleep: queue, but send nothing */
 	int noclean;               /* no delayed clean (going to sleep) */
-	int shrink;                /* DU/A2 updates cut to the changed pixels (flush); off in older logic tests */
 	send_fn send;
 	void *ctx;
 };
@@ -257,32 +257,7 @@ static long long mono_us(void)
 	return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
-/* Bounding box of the pixels that differ between a and b inside p (panel layer); 0 if none. */
-static int diff_rect(const uint8_t *a, const uint8_t *b, struct rect p, struct rect *out)
-{
-	int found = 0;
-	for (int y = p.y0; y <= p.y1; y++) {
-		const uint8_t *ra = a + (size_t)y * PANEL_W, *rb = b + (size_t)y * PANEL_W;
-		if (!memcmp(ra + p.x0, rb + p.x0, (size_t)(p.x1 - p.x0 + 1))) continue;
-		int x0 = p.x0, x1 = p.x1;
-		while (ra[x0] == rb[x0]) x0++;
-		while (ra[x1] == rb[x1]) x1--;
-		if (!found) { *out = (struct rect){ x0, y, x1, y }; found = 1; }
-		else {
-			if (x0 < out->x0) out->x0 = x0;
-			if (x1 > out->x1) out->x1 = x1;
-			out->y1 = y;
-		}
-	}
-	return found;
-}
-
-/* Send screen rect c in mode. DU and A2 updates are cut to the pixels that changed and skipped when
- * nothing changed: LVGL redraws a pressed button unchanged, and einkd merges such a rect with the real
- * change into one large update (the Settings keyboard took ~1 s per key, 2026-12-07). Other modes go
- * out as asked (GC16 cleans; HD/REGAL re-send a GC16'd rect on purpose), and so does the follow-up of a
- * GC16 in the app's mode (follow). Returns 0 if skipped. */
-static int flush(struct state *st, int mode, struct rect c, int follow)
+static void flush(struct state *st, int mode, struct rect c)
 {
 	if (mode == EINKD_REGAL && !st->regal_ok)
 		mode = EINKD_HD;                /* no key: the kernel would refuse REGAL */
@@ -290,16 +265,6 @@ static int flush(struct state *st, int mode, struct rect c, int follow)
 	copy_panel(st->buf[t], st->buf[st->cur], st->last_sent);   /* bring t up to date */
 	copy_rotated(st->buf[t], st->screen, c);
 	struct rect p = to_panel(c);
-	if (st->shrink && !follow && (mode == EINKD_FAST || mode == EINKD_EXTREME)) {
-		struct rect d;
-		if (!diff_rect(st->buf[t], st->buf[st->cur], p, &d)) {
-			if (st->verbose) fprintf(stderr, "einkd: %s screen=(%d,%d)-(%d,%d) unchanged: skipped\n",
-						 einkd_mode_names[mode], c.x0, c.y0, c.x1, c.y1);
-			st->last_sent = p;              /* t equals cur everywhere now */
-			return 0;
-		}
-		p = d;
-	}
 	long long t0 = st->verbose ? mono_us() : 0;
 	if (st->send(st->ctx, t, MODES[mode].code, MODES[mode].dither, p) < 0)
 		fprintf(stderr, "einkd: update failed: %s\n", strerror(errno));
@@ -310,15 +275,13 @@ static int flush(struct state *st, int mode, struct rect c, int follow)
 	}
 	st->cur = t;
 	st->last_sent = p;
-	return 1;
 }
 
 static void flush_pending(struct state *st, long long now)
 {
 	if (rect_empty(st->pend) || st->hold) return;
-	int sent = flush(st, st->pend_mode, st->pend, st->pend_follow);
-	if (!sent) {
-	} else if (st->pend_mode == EINKD_GC16) {
+	flush(st, st->pend_mode, st->pend);
+	if (st->pend_mode == EINKD_GC16) {
 		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
 	} else if (!st->pend_follow) {
 		st->dirty = rect_union(st->dirty, st->pend);
@@ -369,6 +332,11 @@ static int gray_content(const struct state *st)
 	return m == EINKD_HD || m == EINKD_REGAL;
 }
 
+static long long rect_area(struct rect r)
+{
+	return rect_empty(r) ? 0 : (long long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+}
+
 /* Queue a screen rect in a waveform mode (EINKD_AUTO = the profile's mode). */
 static void panel_request(struct state *st, int mode, struct rect r, long long now)
 {
@@ -392,6 +360,13 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
 		if (mode == EINKD_GC16) st->pend_mode = mode;
 		st->pend_follow = 0;
 		return;
+	}
+	/* DU/A2: two areas far apart go out as two updates, not as their bounding box (a key and the text
+	 * field 600 px above it made one ~1048x1100 A2 update: typing took ~1 s per key, 2026-12-07) */
+	if (!rect_empty(st->pend) && !st->hold && (mode == EINKD_FAST || mode == EINKD_EXTREME)) {
+		struct rect u = rect_union(st->pend, r);
+		if (rect_area(u) > SPLIT_PX && rect_area(u) > 2 * (rect_area(st->pend) + rect_area(r)))
+			flush_pending(st, now);
 	}
 	if (rect_empty(st->pend)) st->pend_first = now;
 	st->pend_mode = mode;
@@ -1838,7 +1813,6 @@ int main(int argc, char **argv)
 
 	static struct srv s;
 	state_init(&s.p, screen, hw.map[0], hw.map[1]);
-	s.p.shrink = 1;
 	s.p.send = hw_send;
 	s.p.ctx = &hw;
 	state_profile(&s.p, profile, NULL);
@@ -2135,26 +2109,27 @@ int main(void)
 	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
 	assert(st.scrolling == 0);
 
-	/* shrink: a DU update over unchanged pixels is skipped, a change is sent as its own bounding box */
-	st.shrink = 1;
+	/* DU/A2: distant rects are not merged into their bounding box; near ones are */
 	state_profile(&st, EINKD_PROF_DEFAULT, NULL);
 	t = 50000;
 	tick(&st, t);
 	tick(&st, t + 5000);
 	sent.n = 0;
-	req(&st, EINKD_AUTO, 100, 200, 300, 400, t + 6000);
+	req(&st, EINKD_AUTO, 30, 300, 800, 50, t + 6000);       /* text field */
+	req(&st, EINKD_AUTO, 10, 940, 110, 100, t + 6005);      /* a key 600 px below */
+	assert(sent.n == 1);
+	p = to_panel((struct rect){ 30, 300, 829, 349 });
+	assert(sent.p.x0 == p.x0 && sent.p.y0 == p.y0 && sent.p.x1 == p.x1 && sent.p.y1 == p.y1);
 	tick(&st, t + 6100);
-	assert(sent.n == 0);
-	screen[(size_t)250 * EINKD_W + 150] ^= 0x80;
-	screen[(size_t)260 * EINKD_W + 170] ^= 0x80;
-	req(&st, EINKD_AUTO, 100, 200, 300, 400, t + 7000);
+	assert(sent.n == 2);
+	p = to_panel((struct rect){ 10, 940, 119, 1039 });
+	assert(sent.p.x0 == p.x0 && sent.p.y0 == p.y0 && sent.p.x1 == p.x1 && sent.p.y1 == p.y1);
+	req(&st, EINKD_AUTO, 10, 940, 110, 100, t + 7000);
+	req(&st, EINKD_AUTO, 120, 940, 110, 100, t + 7005);     /* the next key: merged */
 	tick(&st, t + 7100);
-	p = to_panel((struct rect){ 150, 250, 170, 260 });
-	assert(sent.n == 1 && sent.code == 0xb2 && sent.p.x0 == p.x0 && sent.p.y0 == p.y0 && sent.p.x1 == p.x1 &&
-	       sent.p.y1 == p.y1);
-	assert(panel_matches_screen(&st));
+	assert(sent.n == 3);
 
-	/* double buffering: after any sequence (with shrink), the last buffer equals the rotated screen */
+	/* double buffering: after any sequence, the last buffer equals the rotated screen */
 	state_profile(&st, EINKD_PROF_VIDEO, NULL);
 	srand(1);
 	t = 60000;
