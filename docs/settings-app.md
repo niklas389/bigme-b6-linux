@@ -123,8 +123,20 @@ Each step: host tests, deploy, check on the panel, docs.
    - `ui/light.h`: one mapping for all, the same as KOReader's powerd. First version: intensity = sum of
      both channels up to 190 → far dimmer than Android (Niklas). Now (strong evidence: Bigme's app uses
      0..~190 **per channel**, docs/hardware.md): intensity 0..100 = level of the stronger channel up to
-     190; warmth 0 = cold only, 50 = both at that level, 100 = warm only. Bigme's brightness curve
-     (linear or not) is unchecked: Android comparison.
+     190; warmth 0 = cold only, 50 = both at that level, 100 = warm only. Bigme's brightness curve,
+     **measured on Android 2026-12-07** (certain: `settings get system ColdValue/WarmValue` and
+     `screen_brightness_cold/_warm` polled while Niklas moved the sliders,
+     `work/device/2026-12-07_android_light_curve.txt`): two independent sliders, brightness (cold) and
+     warmth (warm), each 0..36 and each driving only its own channel with the same table: 0 -> 0,
+     1..9 -> 10 x v, 10..23 -> 102 + 6 (v - 10), 24 -> 184, 25 -> 188, 26..36 -> 190 + 2 (v - 26); maximum
+     **210** (our cap of 190 is ~10 % dimmer at the top). Settings also hold `LightDay_Brightness`,
+     `LightDay_ColorTemp`, `LastColdLight` (slider values).
+     **Bigme's light presets** (certain: `xMenu.apk` `com.xrz.util.LightUtils`, jadx, 2026-12-08): table
+     `warmLightBW2` (37 entries, index = slider step 0..36, the curve above, used for both channels);
+     presets `LightMode` 0 Off (0/0), 1 Day (30/0), 2 Night (20/10), 3 Bed (15/10), 4 User (30/0) as
+     (brightness step / warmth step), stored as `Light{Off,Day,Night,Bed,User}_{Brightness,ColorTemp}`;
+     choosing a preset applies its values, a change of the light is stored into the active preset,
+     `resetDefaultLight` writes the defaults back to all five. Niklas wants this on our side (2026-12-08).
    - KOReader's powerd re-reads `/run/b6light` before it reports or switches the light (`sync`), so its
      dialog shows a level set elsewhere; it sets both channels with `b6light set`.
    - Overlay main page: `[-] [Light N %] [+] [WiFi on/off] [Settings...]` above Advanced / Full refresh /

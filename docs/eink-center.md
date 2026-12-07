@@ -182,6 +182,25 @@ Changed (Niklas: Bigme's behaviour; KOReader's menu and explicit requests stay h
 Deployed (driver reads back `clean_a2=1`, `work/device/2026-12-07-clean-a2-deploy.log`).
 **Panel 2026-12-07** (Niklas): redraws after taps without a change are gone; ghosting about the same as before.
 Open: whether a Comic contrast default (Bigme: 90 on an unknown scale) explains Android's cleaner look.
+
+**Android comparison 2026-12-07** (Niklas, Bigme's reader `com.xrz.xreaderV3` set to Comic, Eink Center
+settings changed, pages turned; `work/device/2026-12-07_android_logcat_compare.txt`, device clock 06:47-06:55):
+- Niklas: Android **ghosts as well** in that setup; ours is not clearly worse (observation, no side-by-side).
+- Every app's policy carries `refreshFrequency=30` (logged `DisplayPolicy` of the reader, before and after the
+  change); hwcomposer logs `threshold=30,cur=N`, N rising by one per counted commit (page turn, app start;
+  several commits within the 800 ms rule count once) and **reset to 1 by a GC16** (certain from the log). The
+  clean at 30 itself was not reached (max 26). Our presets have `clean_every` 0: candidate change: 30 in all
+  presets (strong evidence that this is Bigme's default).
+- Mode switches Fast -> HD 256 (`0x800000b1`) with `appAutoClean=0`: "wait last frames complete", then the HD
+  commit, **no GC16** (4 times). Switches into Extreme (0xb3): GC16 full screen within ~100 ms (2 times). So the
+  delayed clean noted in `docs/eink-driver.md` depends on auto clean or the target mode (strong evidence).
+  einkd keeps its GC16 on every mode switch (less ghosting than Bigme's).
+- Anti-flicker on (Default apps: file manager, settings): ~0.6 s after a commit hwcomposer asks SurfaceFlinger
+  for a refresh and re-commits the same frame ("recommit for antiFlicker done"); off for the reader.
+- The policy after Niklas's change: `refreshMode=0x800000b1`, `appColorEnhance=80`, `appAutoClean=0`,
+  `appColorMode=1`, i.e. the Magazine values (`docs/eink-driver.md` table), so colour mode 1 = Magazine (guess:
+  the Comic choice did not stick, or the reader's own menu switched it; the commits also show Regal 0xb4 and
+  Extreme 0xb3 from the reader's own refresh menu).
 Panel photo 2026-12-07 (Niklas, overlay Advanced page opened over a manga page in HD, Custom contrast +40): the
 page and the main page's labels showed through the overlay's black buttons. Cause: the overlay opened in the
 app's mode and its page switches went out in DU. Fixed: open = GC16 of the overlay area, page switch = full
