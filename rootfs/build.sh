@@ -73,7 +73,8 @@ install -m 0755 "$REPO/work/ui/aarch64/b6-statusbar" "$REPO/work/ui/aarch64/b6-l
 	"$STAGE/usr/local/bin/"
 # build id for the Settings app's Info page
 mkdir -p "$STAGE/etc"
-echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$REPO" diff --quiet HEAD 2>/dev/null || echo -dirty)" \
+# (a release tag such as v1 when the tree is at one, else tag-N-gHASH or the hash; -dirty: uncommitted)
+echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo unknown)" \
 	> "$STAGE/etc/b6-release"
 for p in eink-test evdump b6keys b6slot b6net b6light; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
