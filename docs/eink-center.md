@@ -1,0 +1,96 @@
+# Eink Center on Linux: plan
+
+Goal: the functions of Bigme's Android "Eink Center" (per-app display settings) in einkd and the overlay,
+without the remote/community profiles (Niklas, 2026-12-07). Reference: `docs/eink-driver.md` ("Eink Center:
+two levels", "Where the other settings go"). State: refresh-mode presets per app work
+(`docs/user-environment.md` "Refresh modes", verified on the panel 2026-12-07).
+
+## Bigme reference
+
+| Preset | Refresh mode | Contrast | Colour enhance | Anti-flicker | Auto clean |
+|---|---|---|---|---|---|
+| Default | NORMAL = Fast (DU) | 0 | 70 | 1 | 1 |
+| Magazine | HD 256 | 0 | 80 | 0 | 0 |
+| Comic | REGAL | 90 | 90 | 0 | 0 |
+| Video | FAST = Extreme (A2) | 0 | 80 | 1 | 1 |
+| Custom | user choice | sliders | | | |
+
+Further per-app settings: full refresh frequency, brightness level, dark level, text enhance, anti-alias
+(Fast only), scroll flip, bleach (background/icon/text). Source: Eink Center APK + system properties
+(strong evidence); ranges and units of the sliders are **not known** (open question 1).
+
+## What einkd has today vs. what is missing
+
+| Function | Today | Plan | Confidence it can work |
+|---|---|---|---|
+| Presets per app, stored | yes (mode + auto clean) | add the preset's other values | certain |
+| Magazine stays HD (no auto clean) | yes, verified 2026-12-07 | — | certain |
+| Custom: refresh mode | no | HD, REGAL, Fast, Extreme (Hyper 0xb7 is rejected by this kernel) | certain |
+| Auto clean on/off + delay | per preset, fixed | per app | certain |
+| Full refresh every N updates | no | counter per app | certain |
+| Scroll flip (fast while moving) | AUTO class: A2 after 4 updates/s | per app; also driven by touch movement | strong evidence |
+| Contrast, brightness, dark level | no | driver path (step 4a) or LUT in einkd's blit | strong evidence (one of the two) |
+| Bleach (lighter background) | no | LUT: near-white → white, per app | strong evidence |
+| Text enhance | no | sharpen/darken filter in einkd; Bigme's algorithm unknown | guess (how close) |
+| Anti-alias (Fast only) | no | probably the driver's dither types / `anti_alias` | guess, panel test |
+| Anti-flicker ("Smart refresh") | no | driver `anti_flicker`; handler not read yet | guess, panel test |
+| Colour enhance | — | skipped: works on colour before gray conversion; our apps render gray | strong evidence |
+
+## Driver findings that shape the plan (2026-12-07)
+
+`/sys/kernel/debug/eink_debug/` on our Linux (read-only reads, `work/device/2026-12-07-eink_debug-values.txt`):
+`anti_alias: 1 0`, `anti_flicker=0`, `brightness=0`, `contrast=0`, `saturation=0`, `global_dither=0x0`,
+driver `v4.76_20260303` (certain). All these files are mode 0444. The update struct has saturation/contrast/
+brightness fields (offsets 28–36) that the kernel fills from its own state (strong evidence, earlier
+disassembly). So the driver may already do contrast/brightness in its pixel thread, set by a path we have
+not found (ioctl or property bridge). `docs/safety.md`: image-setting files only after reading the handler.
+
+## Architecture
+
+- **Policy instead of profile.** Per app einkd keeps a policy: `mode`, `auto_clean` (ms, 0 = off),
+  `clean_every` (N updates, 0 = off), `scroll` (fast while moving), `contrast`, `brightness`, `dark`,
+  `bleach`, `text_enhance`, `anti_alias`, `anti_flicker`. A preset is a named policy with Bigme's values;
+  Custom = a preset plus the app's own changes.
+- **Storage.** `/var/lib/einkd/profiles` becomes `policies`: one line per app, `name<TAB>key=value …`; the
+  current file (profile + name) is read as a preset choice (migration).
+- **Protocol.** `CTL_APP_POLICY` get/set as text (`preset=comic contrast=20`), so the overlay, einkctl and
+  the Settings app use one path; `FOCUS` keeps carrying the preset number. Apps with `FL_PROFILE` (KOReader)
+  keep deciding about the preset per book; their Custom values are per app (open question 3).
+- **Image processing** where it is cheap: a 256-entry lookup table per app (contrast, brightness, dark level,
+  bleach), applied in einkd's blit from the app surface to the screen (~1.5 Mpx per full screen, a few ms on
+  the A53; guess, to be measured). Text enhance as a separate filter only for the changed rect.
+- **KOReader** stays neutral by default (it has its own contrast, gamma, dithering and night mode;
+  double processing would make both hard to reason about).
+- **UI.** Overlay: preset row (as today) + "Custom…" page with switches and sliders (LVGL); the same page
+  later in the Settings app. The quick panel (frontlight, WiFi) joins the overlay with the Settings app.
+
+## Steps
+
+Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), then a panel check by Niklas.
+
+1. **Policy model** in einkd: struct, presets with Bigme's values, storage + migration, `CTL_APP_POLICY`,
+   `einkctl app-policy`. No visible change (the four presets behave as now).
+2. **Refresh controls:** auto clean per app, full refresh every N updates, scroll mode per app (touch
+   movement switches to Extreme while a finger moves; back to the app's mode on release + one clean).
+   Panel check: ghosting in Video vs Default with moving content (open item from 2026-12-07).
+3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
+4. **Contrast / brightness / dark level / bleach:**
+   a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,
+      `anti_flicker`, `anti_alias`, `global_dither` and the update path that fills offsets 28–36; decide
+      whether the driver can do it safely (only image data, no panel timing or voltages);
+   b. otherwise: LUT in einkd. Measure the cost per full-screen update on the device.
+5. **Text enhance, anti-alias, anti-flicker:** after 4a; each tried on the panel with a test pattern and a
+   book page, compared with Android (open question 2).
+6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
+
+Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides
+how 4–5 are built.
+
+## Open questions for Niklas
+
+1. Slider ranges and defaults (contrast, brightness, dark level, text enhance, colour enhance): readable on
+   Android without changes: `adb shell getprop | grep -i xrz` with each preset selected in Eink Center, plus
+   screenshots of the Custom page. Needs Android booted from slot A (normal boot, nothing flashed). OK?
+2. Side-by-side comparisons with Android need the same page on both systems; a reference book on both?
+3. KOReader: Custom values per app (simple) or per book like the preset (more menu work)?
+4. Bleach: Android offers background / icon / text separately. Is a single "lighter background" enough?
