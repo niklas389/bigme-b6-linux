@@ -15,8 +15,9 @@ import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
-OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "b6-wifi", "einkd", "einkterm", "b6keys", "b6slot", "b6-resize"}
-# in the overlay but not enabled yet: koreader (Alpine's package needs ARMv8.1, docs/user-environment.md)
+OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "b6-wifi", "einkd", "einkterm", "b6keys", "b6slot", "b6-resize",
+        "b6-statusbar", "b6-launcher"}
+# in the overlay but not enabled: koreader (started from the launcher)
 NOT_ENABLED = {"koreader"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
 

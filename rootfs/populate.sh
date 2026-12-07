@@ -63,7 +63,7 @@ add() {
 }
 add sysinit devfs dmesg sysfs mdevd mdevd-init
 add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
-add default b6-usb b6net b6-time dropbear einkd einkterm fuelgauged b6-wifi b6slot
+add default b6-usb b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher fuelgauged b6-wifi b6slot
 add shutdown killprocs mount-ro savecache
 
 # ext4 without orphan_file (kernel >= 5.15); the stock kernel is 4.19

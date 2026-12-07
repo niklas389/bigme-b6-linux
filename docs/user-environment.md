@@ -171,6 +171,23 @@ Open / not built yet:
 - `CONFIGURE` is only sent once; changing the bar height at runtime is not supported.
 - Touch coordinates are taken 1:1 as screen pixels (certain from EVIOCGABS, `docs/hardware.md`).
 
+## LVGL apps: status bar and launcher (2026-12-07, step 3)
+
+Code: `ui/` (`ui/build.sh [aarch64|host]`, LVGL 9.6.0 pinned by version + sha256, config = template +
+`ui/lv_conf.sh`). `b6lv.c`: LVGL renders straight into the einkd surface (L8 = Y8, direct mode), each
+rendered area = one DAMAGE; touch is LVGL's pointer, read on every input frame (event mode); the periodic
+refresh timer is deleted, so an idle app does not wake up. Fonts via tiny_ttf from Alpine's `font-dejavu`
+(text) and `font-awesome-free` (icons, OTF/CFF works). `B6LV_DEBUG=1` logs flushes and messages.
+
+| Program | As built |
+|---|---|
+| `b6-statusbar` | clock (minute), title of the focused app (new einkd message `FOCUS`; names from the app list, launcher = "Home"), WiFi (`wlan0` operstate), USB (`musb-hdrc` state configured), charging, battery icon + %; sysfs every 5 s |
+| `b6-launcher` | 2-column tiles from `/usr/share/b6/apps/*.app` (`name`, `icon` = Font Awesome code point, `exec`, `client`); tap: focus the running client (einkd LIST/FOCUS) or start `exec` detached (log `/var/log/b6-apps.log`), "Starting …" until the app shows |
+
+Services `b6-statusbar`, `b6-launcher` (supervise-daemon), started after einkterm: the launcher is in front
+after boot. Test: `tools/tests/test_ui.py` (host einkd, fake panel and sysfs). Verified on the host only;
+not yet on the panel (antialiased text with the fast waveform is open).
+
 ## KOReader port (2026-12-07)
 
 Code: `koreader/frontend/device.lua` (picks the B6 device when einkd's socket exists, else KOReader's own

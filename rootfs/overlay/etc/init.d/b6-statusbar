@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# LVGL app on einkd (ui/statusbar.c); restarted by supervise-daemon if it exits
+description="Status bar (clock, app title, WiFi, USB, battery)"
+command=/usr/local/bin/b6-statusbar
+supervisor=supervise-daemon
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/b6-statusbar.log
+error_log=/var/log/b6-statusbar.log
+
+depend() {
+	need einkd
+	after einkterm fuelgauged
+}

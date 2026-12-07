@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# LVGL app on einkd (ui/launcher.c); restarted by supervise-daemon if it exits
+description="Launcher (Home key): app tiles"
+command=/usr/local/bin/b6-launcher
+supervisor=supervise-daemon
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/b6-launcher.log
+error_log=/var/log/b6-launcher.log
+
+depend() {
+	need einkd
+	after einkterm fuelgauged
+}

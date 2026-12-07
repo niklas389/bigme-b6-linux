@@ -28,7 +28,7 @@ SRC = os.path.join(HERE, "..", "..", "einkd")
 W, H, PH, BAR = 1072, 1448, 1072, 64
 MAGIC = 0x324B4945
 HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
-CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY = range(0x81, 0x88)
+CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS = range(0x81, 0x89)
 APP, LAUNCHER, STATUSBAR, CONTROL = 1, 2, 3, 4
 FL_FULLSCREEN, FL_SLEEP = 1, 2
 RF_AUTO, RF_FULL, RF_PARTIAL, RF_UI, RF_FAST, RF_A2 = range(6)
@@ -173,6 +173,11 @@ class Client:
     def damage(self, x=0, y=0, w=0, h=0, refresh=RF_AUTO):
         self.s.send(struct.pack("<IHH6H", MAGIC, DAMAGE, 20, x, y, w, h, refresh, 0))
 
+    def focus(self, timeout=2.0):
+        """FOCUS message (status bar) -> (surface id, role, name)"""
+        sid, role, _, name = struct.unpack("<IHH32s", self.expect(FOCUS, timeout))
+        return sid, role, name.rstrip(b"\0").decode()
+
     def sleep_ready(self, serial):
         self.s.send(struct.pack("<IHHII", MAGIC, SLEEP_READY, 16, serial, 0))
 
@@ -234,6 +239,7 @@ def test_server(exe, ctl, tmp):
         b = Client(srv.sock, STATUSBAR, FL_FULLSCREEN, "bar")
         assert (b.x, b.y, b.w, b.h) == (0, 0, W, BAR)
         b.expect(VISIBLE)
+        assert b.focus() == (a.id, APP, "app-a")              # the bar learns the focused app
         b.fill(0, 0, W, BAR, 0x80)
         b.damage(refresh=RF_UI)
         assert srv.update().endswith("area=" + panel(0, 0, W, BAR))
@@ -245,6 +251,7 @@ def test_server(exe, ctl, tmp):
         assert geo == "1072x1448+0+0", geo
         a.expect(HIDDEN)
         b.expect(HIDDEN)
+        assert b.focus() == (int(sid), APP, "einkctl show")
         assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
         srv.drain()                                           # the app's own damage may come separately
         assert set(srv.screen()) == {0}
@@ -257,6 +264,7 @@ def test_server(exe, ctl, tmp):
         show.wait(5)
         a.expect(VISIBLE)
         b.expect(VISIBLE)
+        assert b.focus() == (a.id, APP, "app-a")
         assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
         scr = srv.screen()                                    # recomposed from the kept surfaces
         assert scr[10 * W] == 0x80 and scr[(20 + BAR) * W + 10] == 0 and scr[(10 + BAR) * W + 500] == 0xFF
@@ -292,11 +300,13 @@ def test_server(exe, ctl, tmp):
         ln = Client(srv.sock, LAUNCHER, 0, "launcher")
         ln.expect(VISIBLE)
         a.expect(HIDDEN)
+        assert b.focus() == (ln.id, LAUNCHER, "launcher")
         assert "mode=0x4" in srv.update()
         Client(srv.sock, LAUNCHER, refused=True)              # only one launcher
         einkctl("focus", str(a.id))
         a.expect(VISIBLE)
         ln.expect(HIDDEN)
+        assert b.focus() == (a.id, APP, "app-a")
         assert "mode=0x4" in srv.update()
         srv.key(KEY_HOME)
         ln.expect(VISIBLE)

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Self-test for the LVGL apps (ui/: b6-statusbar, b6-launcher) against a host einkd with a fake panel
+(tools/tests/test_einkd.py). Builds them with `ui/build.sh host` (fetches the pinned LVGL once).
+
+- status bar: drawn into the top 64 px (bottom border black); its title area changes when the focus
+  changes (einkd FOCUS); the battery text changes when the fake sysfs capacity changes;
+- launcher: a tap on a tile starts the app's exec line (once); Home brings the launcher back; another
+  tap focuses the running app instead of starting it again;
+- the launcher does not wake up while idle (no periodic LVGL refresh timer).
+Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
+built-in font. Skipped without a host cc or when the LVGL download fails.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import test_einkd as T  # noqa: E402
+
+BIN = os.path.join(REPO, "work", "ui", "host")
+FONTS = os.path.join(REPO, "work", "src", "fonts", "x", "usr", "share", "fonts")
+BAR = 64
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def ctxsw(pid):
+    with open("/proc/%d/status" % pid) as f:
+        return sum(int(l.split()[1]) for l in f if "ctxt_switches" in l)
+
+
+def wait_for(cond, timeout=10.0, what="condition"):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = cond()
+        if v:
+            return v
+        time.sleep(0.1)
+    raise AssertionError("timeout waiting for " + what)
+
+
+def run(t):
+    exe, ctl = os.path.join(t, "einkd"), os.path.join(t, "einkctl")
+    T.cc(exe, "einkd.c")
+    T.cc(ctl, "einkctl.c")
+    sysd = os.path.join(t, "sysroot")
+    write(sysd + "/sys/class/power_supply/battery/capacity", "73\n")
+    write(sysd + "/sys/class/power_supply/battery/status", "Discharging\n")
+    write(sysd + "/sys/class/net/wlan0/operstate", "up\n")
+    write(sysd + "/sys/class/udc/musb-hdrc/state", "not attached\n")
+    apps = os.path.join(t, "apps")
+    mark = os.path.join(t, "started")
+    write(apps + "/10-show.app", "name=Show\nicon=f02d\nclient=einkctl show\n"
+          "exec=echo x >> %s; exec %s show -t 60 128\n" % (mark, ctl))
+    write(apps + "/20-other.app", "name=Other\nexec=true\n")
+    srv = T.Server(exe, t)
+    env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"))
+    if os.path.isdir(FONTS):
+        env["B6_FONT_DIR"] = FONTS
+    procs = []
+
+    def einkctl(*a):
+        return subprocess.run([ctl, *a], env=srv.env, capture_output=True, text=True, timeout=10).stdout
+
+    def focused():
+        return next((l for l in einkctl("list").splitlines() if " focused" in l), "")
+
+    def bar_px(x0, x1):
+        scr = srv.screen()
+        return b"".join(scr[y * T.W + x0:y * T.W + x1] for y in range(4, 58))
+
+    try:
+        procs.append(subprocess.Popen([os.path.join(BIN, "b6-statusbar")], env=env))
+        procs.append(subprocess.Popen([os.path.join(BIN, "b6-launcher")], env=env))
+        wait_for(lambda: "launcher" in focused() and " statusbar " in einkctl("list"), what="both clients")
+        time.sleep(1.0)
+        srv.drain()
+        scr = srv.screen()
+        assert scr[(BAR - 2) * T.W + 500] == 0, "status bar border"
+        assert min(scr[10 * T.W:50 * T.W]) == 0, "status bar text"
+        assert min(scr[(BAR + 100) * T.W:(BAR + 300) * T.W]) == 0, "launcher tiles"
+        title_home = bar_px(300, 772)
+        batt = bar_px(900, T.W)
+
+        # tap the first tile: the app starts (exec once) and takes focus
+        srv.tap(40 + 238, BAR + 40 + 170)
+        wait_for(lambda: "einkctl show" in focused(), what="app started by the launcher")
+        time.sleep(0.5)
+        srv.drain()
+        assert open(mark).read() == "x\n"
+        wait_for(lambda: bar_px(300, 772) != title_home, 5, "status bar title change")
+
+        # Home: launcher back; second tap: focus the running app, no second start
+        srv.key(T.KEY_HOME)
+        wait_for(lambda: "launcher" in focused(), what="launcher after Home")
+        srv.drain()
+        srv.tap(40 + 238, BAR + 40 + 170)
+        wait_for(lambda: "einkctl show" in focused(), what="running app focused")
+        assert open(mark).read() == "x\n", "app started twice"
+        assert einkctl("list").count("einkctl show") == 1
+
+        # battery: sysfs change shows within the 5 s poll
+        write(sysd + "/sys/class/power_supply/battery/capacity", "12\n")
+        srv.key(T.KEY_HOME)
+        wait_for(lambda: bar_px(900, T.W) != batt, 8, "battery change in the status bar")
+
+        # launcher idle: no wake-ups (statusbar has its 1 s clock timer)
+        lpid = procs[1].pid
+        c0 = ctxsw(lpid)
+        time.sleep(3)
+        assert ctxsw(lpid) - c0 <= 2, "launcher wakes up while idle: %d" % (ctxsw(lpid) - c0)
+    finally:
+        for p in procs:
+            p.terminate()
+        subprocess.run(["pkill", "-f", ctl + " show"], check=False)
+        err = srv.stop()
+        for p in procs:
+            p.wait(5)
+    assert "unknown message" not in err, err
+
+
+def main():
+    if not shutil.which("cc"):
+        print("ui self-test SKIPPED: no host cc")
+        return 0
+    r = subprocess.run(["bash", os.path.join(REPO, "ui", "build.sh"), "host"], capture_output=True, text=True)
+    if r.returncode != 0:
+        if "curl" in r.stderr and not os.path.exists(os.path.join(REPO, "work", "src", "lvgl")):
+            print("ui self-test SKIPPED: LVGL download failed")
+            return 0
+        sys.stderr.write(r.stdout[-2000:] + r.stderr[-4000:])
+        return 1
+    with tempfile.TemporaryDirectory(dir="/tmp") as t:      # short paths: socket name limit
+        run(t)
+    print("ui self-test OK" + ("" if os.path.isdir(FONTS) else " (without TTF fonts)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

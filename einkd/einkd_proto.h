@@ -17,6 +17,8 @@
  *                                     <- PREPARE_SLEEP(serial, deadline)   (flag EINKD_FL_SLEEP)
  *   SLEEP_READY(serial)               ->      (after drawing a sleep screen)
  *                                     <- RESUMED
+ *                                     <- FOCUS(surface, role, flags, name)   (status bar only: on
+ *                                        connect and whenever the focused app changes)
  * Control clients (role CONTROL, no surface) send CTL and get CTL_REPLY.
  */
 #ifndef EINKD_PROTO_H
@@ -55,7 +57,7 @@ enum einkd_refresh {
 enum einkd_msg_type {
 	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4,
 	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
-	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87,
+	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87, EINKD_FOCUS = 0x88,
 };
 
 enum einkd_ctl_op {
@@ -108,6 +110,13 @@ struct einkd_sleep {                     /* PREPARE_SLEEP, SLEEP_READY, RESUMED 
 	uint32_t serial, deadline_ms;
 };
 
+struct einkd_focus {                     /* surface 0, role 0, empty name: no app */
+	struct einkd_hdr h;
+	uint32_t surface;
+	uint16_t role, flags;
+	char name[32];
+};
+
 struct einkd_ctl {
 	struct einkd_hdr h;
 	uint16_t op, arg;
@@ -128,6 +137,7 @@ union einkd_msg {
 	struct einkd_sleep sleep;
 	struct einkd_ctl ctl;
 	struct einkd_ctl_reply reply;
+	struct einkd_focus focus;
 };
 
 _Static_assert(sizeof(struct einkd_hello) == 48, "hello");
@@ -136,5 +146,6 @@ _Static_assert(sizeof(struct einkd_damage) == 20, "damage");
 _Static_assert(sizeof(struct einkd_event) == 16, "event");
 _Static_assert(sizeof(struct einkd_input) == 12 + 16 * EINKD_INPUT_MAX, "input");
 _Static_assert(sizeof(struct einkd_sleep) == 16, "sleep");
+_Static_assert(sizeof(struct einkd_focus) == 48, "focus");
 
 #endif

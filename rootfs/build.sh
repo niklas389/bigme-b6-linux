@@ -20,7 +20,7 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-1024}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant font-dejavu font-awesome-free ${EXTRA_PKGS:-}"
 # Our own packages (tools/abuild-chroot.sh, signed with work/abuild-key), installed with the tag @b6
 # from local repositories copied to /var/lib/b6-apk/<name>: "name:repo-dir:package"
 B6_APKS=${B6_APKS:-"umtprd:$REPO/work/umtpbuild/repo/build:umtprd koreader:$REPO/work/kobuild/repo/build:koreader"}
@@ -66,6 +66,9 @@ cp -a "$HERE/overlay/." "$STAGE/"
 CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/null
+# LVGL apps (status bar, launcher)
+CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 >/dev/null
+install -m 0755 "$REPO/work/ui/aarch64/b6-statusbar" "$REPO/work/ui/aarch64/b6-launcher" "$STAGE/usr/local/bin/"
 for p in eink-test evdump b6keys b6slot b6net b6light; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"

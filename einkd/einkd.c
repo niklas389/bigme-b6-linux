@@ -359,6 +359,23 @@ static void bar_update(struct srv *s)
 	s->bar_shown = s->bar >= 0 && v;
 }
 
+/* Tell the status bar which app is in front. */
+static void bar_focus(struct srv *s)
+{
+	if (s->bar < 0) return;
+	struct einkd_focus m;
+	memset(&m, 0, sizeof m);
+	einkd_hdr_init(&m.h, EINKD_FOCUS, sizeof m);
+	int f = focused(s);
+	if (f >= 0) {
+		m.surface = s->cl[f].id;
+		m.role = (uint16_t)s->cl[f].role;
+		m.flags = (uint16_t)s->cl[f].flags;
+		memcpy(m.name, s->cl[f].name, sizeof m.name);
+	}
+	send_msg(&s->cl[s->bar], &m, sizeof m);
+}
+
 static void focus_changed(struct srv *s, int old, long long now)
 {
 	int f = focused(s);
@@ -366,6 +383,7 @@ static void focus_changed(struct srv *s, int old, long long now)
 	if (old >= 0 && s->cl[old].fd >= 0) send_simple(&s->cl[old], EINKD_HIDDEN);
 	if (f >= 0) send_simple(&s->cl[f], EINKD_VISIBLE);
 	bar_update(s);
+	bar_focus(s);
 	s->owner = -1;                          /* a touch in progress ends with the old app */
 	compose_all(s, now);
 }
@@ -518,6 +536,7 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 		s->bar = i;
 		s->bar_shown = 0;
 		bar_update(s);
+		bar_focus(s);
 		return;
 	}
 	int old = focused(s);
