@@ -3,7 +3,7 @@
 # without root (docs/rootfs.md).
 #
 # Usage: rootfs/build.sh [out.img]          (default work/alpine-rootfs.img, plus .img.gz)
-# Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 512; grown on the device at first boot),
+# Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 1024; grown on the device at first boot),
 #        EXTRA_PKGS, TIMEZONE (default Europe/Berlin), FONT, EINK_KEY (as initramfs/build.sh),
 #        AUTH_KEYS (default work/ssh/authorized_keys: SSH key login only)
 # Needs: apk-tools, qemu-user-static + qemu-user-static-binfmt, util-linux unshare with
@@ -18,12 +18,12 @@ WORK=$REPO/work/rootfs
 OUT=${1:-$REPO/work/alpine-rootfs.img}
 MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
-SIZE_MIB=${SIZE_MIB:-512}
+SIZE_MIB=${SIZE_MIB:-1024}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
 PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant ${EXTRA_PKGS:-}"
 # Our own packages (tools/abuild-chroot.sh, signed with work/abuild-key), installed with the tag @b6
 # from local repositories copied to /var/lib/b6-apk/<name>: "name:repo-dir:package"
-B6_APKS=${B6_APKS:-"umtprd:$REPO/work/umtpbuild/repo/build:umtprd"}
+B6_APKS=${B6_APKS:-"umtprd:$REPO/work/umtpbuild/repo/build:umtprd koreader:$REPO/work/kobuild/repo/build:koreader"}
 TIMEZONE=${TIMEZONE:-Europe/Berlin}
 
 missing=0

@@ -95,9 +95,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    fixed MAC.
    **KOReader port (2026-12-07, step 2):** Lua port written (`koreader/`, `b6-koreader`, service
    `koreader`); verified under qemu against a host einkd (file manager, open a book by tap, sleep screen +
-   SLEEP_READY, resume). **Blocked on the device:** Alpine's `koreader` package dies with SIGILL on the
-   Cortex-A53 (ARMv8.1 LSE atomics in its bundled libraries, built with `-march=native`;
-   `docs/user-environment.md` "KOReader port"). Needs a KOReader build for ARMv8.0.
+   SLEEP_READY, resume). Alpine's `koreader` package dies with SIGILL on the Cortex-A53 (ARMv8.1 LSE
+   atomics, built with `-march=native`); our rebuild `koreader@b6` (`koreader/build-apk.sh`) runs: file
+   browser and opening a book verified on the panel 2026-12-07 (`docs/user-environment.md` "KOReader port").
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

@@ -116,6 +116,15 @@ the focused app; mapping in `/etc/einkd.conf`. The power key stays with `b6keys`
 einkterm + einkkbd become one terminal app (keyboard inside the app at first, system `osk` later); `einkctl`
 and `eink-test` speak the new protocol; the old datagram socket is dropped.
 
+Decisions for step 3 (Niklas, 2026-12-07):
+
+7. Status bar and launcher are two programs (`b6-statusbar`, `b6-launcher`), each its own einkd client.
+8. Launcher: grid of large tiles, 2 columns (icon + name).
+9. Status bar: clock, battery % + charging, WiFi, USB, title of the focused app (einkd tells the bar).
+10. Fonts: TrueType through LVGL's tiny_ttf (stb_truetype, no extra library) with a system font.
+11. Quick panel (tap on the bar: frontlight, WiFi, sleep) comes with the Settings app, which needs the same
+    controls.
+
 ### Implementation order
 
 1. einkd v2: protocol, surfaces, composition, input grab/routing, `einkctl`; terminal app ported. Self-tests
@@ -189,3 +198,11 @@ libharfbuzz 510, libzmq 72, libleptonica 38, liblunasvg 30, libkoreader-cre 7, l
 mupdf and Alpine's system libraries none. Cause (strong evidence): Alpine builds the desktop flavour
 (`EMULATE_READER`), for which `koreader-base/Makefile.defs` uses `-march=native` unless `CI` is set, on a
 build machine with ARMv8.1+. Log: `work/device/2026-12-07_alpine/koreader1_sigill.txt`.
+
+**Fix: own build `koreader@b6` (2026-12-07).** `koreader/build-apk.sh` rebuilds the same aports recipe
+(pinned commit and hash) with KOReader's Cortex-A53 flags (`-march=armv8-a+crc+crypto -mtune=cortex-a53`)
+as `2026.07.2-r100` in an Alpine aarch64 chroot under qemu (about 50 min on the laptop, tests off).
+`tools/armv80_check.py` on the result: 45 ELF files, 0 unguarded ARMv8.1+ instructions (Alpine's package:
+2680). Installed from the local repository `/var/lib/b6-apk/koreader` with the tag `@b6`, so Alpine's
+package never replaces it. Verified on the panel (Niklas, certain): KOReader starts, file browser, opening a
+book. Not yet reported: page turns (tap, Vol±), frontlight, sleep screen via the power key.
