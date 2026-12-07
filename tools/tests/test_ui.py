@@ -300,11 +300,17 @@ def run(t):
         ky = lambda r: BAR + 880 + r * 98 + 44
         srv.tap(500, BAR + 452 + 2 * 102 + 45)             # row 3: Cafe
         time.sleep(1.0)
+        srv.drain()
         for r, c in ((2, 1), (1, 2), (3, 3), (1, 3), (1, 2), (1, 4), (0, 0), (0, 1)):   # s e c r e t 1 2
             srv.tap(kx(c), ky(r))
             time.sleep(0.15)
+        time.sleep(0.5)
+        ups = srv.drain(0.5)
+        assert ups and all("mode=0xb3 " in u for u in ups), ups     # keyboard: A2 only
         srv.tap(300, BAR + 417)                            # Connect
         wait_for(lambda: "SAVE_CONFIG" in wpa.log, what="new network stored")
+        time.sleep(0.5)
+        assert any("mode=0x4 " in u for u in srv.drain(0.5)), "no full refresh after the keyboard"
         assert "SET_NETWORK 1 ssid 43616665" in wpa.log and 'SET_NETWORK 1 psk "secret12"' in wpa.log, wpa.log
         assert wpa.log.index("SELECT_NETWORK 1") < wpa.log.index("ENABLE_NETWORK all") < wpa.log.index("SAVE_CONFIG")
         time.sleep(2.5)                                    # back on the list: Cafe (current), Home, ...

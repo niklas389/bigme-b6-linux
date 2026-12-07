@@ -146,6 +146,16 @@ Each step: host tests, deploy, check on the panel, docs.
    - The device's config already carries `ctrl_interface` and `update_config=1` (wpa_supplicant 2.12.1
      has rewritten it before: its own `dik` keys). `b6-wifi` now creates an empty config if none exists.
    - Not tested on the device yet: WPA3-only networks, a network switch with the DHCP renew.
+   - Verified on the panel 2026-12-07 (Niklas: "Wifi settings work"). The keyboard felt delayed in the
+     profile's fast mode (two updates per key: press, release); while the keyboard is shown all updates now
+     go out in A2, and leaving it does one full refresh (deployed, check open).
+
+## References for the UI design (Niklas, 2026-12-07)
+
+A better visual design of the system apps is planned for later. References:
+[CrossPoint reader](https://github.com/crosspoint-reader/crosspoint-reader),
+[PocketBook's repositories](https://github.com/pocketbook?tab=repositories), and Niklas's PocketBook dump
+(location to be named).
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).

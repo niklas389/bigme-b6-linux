@@ -113,6 +113,20 @@ static void human(double bytes, char *out, size_t n)
 
 /* ---------------- pages ---------------- */
 
+static lv_obj_t *kb;
+
+/* While the on-screen keyboard is shown everything goes out in A2 (fastest, black and white: a key
+ * press is two updates, inverted on press, back on release); leaving it, one full refresh clears
+ * A2's ghosting (Niklas 2026-12-07: the keyboard felt delayed in the profile's fast mode). */
+static void refresh_mode(void)
+{
+	static int was;
+	int on = stack[depth - 1] == P_NET && kb && !lv_obj_is_hidden(kb);
+	ui.refresh = on ? EINKD_RF_A2 : EINKD_RF_UI;
+	if (was && !on) ui.refresh_once = EINKD_RF_FULL;
+	was = on;
+}
+
 static void show(void)
 {
 	int p = stack[depth - 1];
@@ -123,6 +137,7 @@ static void show(void)
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	if (wifi_t) lv_timer_pause(wifi_t);
 	if ((p == P_WIFI || p == P_NET) && wifi_t) { lv_timer_resume(wifi_t); lv_timer_ready(wifi_t); }
+	refresh_mode();
 	lv_obj_invalidate(lv_screen_active());
 }
 
@@ -612,7 +627,7 @@ struct net {
 static struct net nets[NNET], cur_net;
 static int nnets;
 static lv_obj_t *wifi_m, *wifi_state_l, *scan_b, *net_rows[NET_ROWS], *net_name_l[NET_ROWS], *net_info_l[NET_ROWS];
-static lv_obj_t *net_info, *net_msg, *connect_b, *forget_b, *pw_l, *pw_ta, *pw_show_b, *kb;
+static lv_obj_t *net_info, *net_msg, *connect_b, *forget_b, *pw_l, *pw_ta, *pw_show_b;
 static int wifi_want = -1;       /* service switching: the state asked for */
 static int pending = -1, pending_new;  /* connection attempt: network id, added by us */
 static time_t pending_until, scan_until;
@@ -828,6 +843,7 @@ static void net_page_update(void)
 	lv_obj_set_hidden(pw_ta, !need_pw);
 	lv_obj_set_hidden(pw_show_b, !need_pw);
 	lv_obj_set_hidden(kb, !need_pw);
+	refresh_mode();
 	lv_obj_set_hidden(forget_b, !saved);
 	int y = need_pw ? TOP + 260 : TOP + 80;
 	lv_obj_set_y(connect_b, y);
