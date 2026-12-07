@@ -947,7 +947,7 @@ static int resolve_mode(struct srv *s, struct client *c, int refresh, long long 
 	case EINKD_RF_FULL: return EINKD_GC16;
 	case EINKD_RF_PARTIAL:
 	case EINKD_RF_UI: return content;
-	case EINKD_RF_FAST: return EINKD_FAST;
+	case EINKD_RF_FAST: return content == EINKD_EXTREME ? EINKD_EXTREME : EINKD_FAST;  /* Video: A2 is faster */
 	case EINKD_RF_A2: return EINKD_EXTREME;
 	default: {
 		long long oldest = c->dmg[c->dmg_i];

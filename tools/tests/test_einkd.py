@@ -270,6 +270,11 @@ def test_server(exe, ctl, tmp):
             assert srv.update().endswith("mode=0x4 dither=0 " + full)
             assert srv.update().endswith(code + " " + full)
 
+        switched("video", "mode=0xb3 dither=3")
+        time.sleep(1.1)
+        a.damage(0, 0, 8, 8, RF_FAST)                         # video: "fast" requests in A2 as well
+        assert "mode=0xb3 " in srv.update()
+        srv.drain(3.5)                                        # video's delayed clean
         switched("magazine", "mode=0xb1 dither=4")
         time.sleep(1.1)
         a.damage(0, 0, 8, 8, RF_PARTIAL)
