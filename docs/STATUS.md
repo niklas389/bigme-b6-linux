@@ -104,7 +104,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    "Refresh modes"). Open: ghosting of Video (A2) vs Default (DU) with moving content; edge-swipe and
    per-book restore not explicitly confirmed. **Eink Center plan** (2026-12-07): `docs/eink-center.md`
    (per-app policies, Custom preset, contrast etc.; open questions for Niklas there). Step 1 (policy model,
-   `einkctl app-policy`) done 2026-12-07; step 2 (every-N clean, scroll mode) built, panel check open.
+   `einkctl app-policy`) done 2026-12-07; step 2 (scroll in A2 for all presets, every-N clean) done, scrolling
+   verified on the panel (about Android speed). Next: step 3 (overlay "Custom…" page).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

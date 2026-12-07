@@ -98,6 +98,9 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    frames of the app go out in A2; after release only `fast` frames for 500 ms (a swiped page turn
    arrives as a normal update and keeps the app's mode); then the scrolled area once in the app's mode
    (no GC16; nothing in Video). In Video, `fast` requests are A2 in general.
+   **Verified on the panel 2026-12-07** (Niklas: scrolling in Video and Magazine about as fast as Android's
+   Video mode; log: dragged frames A2 at 20–27 frames/s in Default, Magazine and Video, swiped pages in the
+   app's mode; `work/device/2026-12-07-scroll-a2-all.log`). `clean_every` not yet tried on the panel.
 3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,
