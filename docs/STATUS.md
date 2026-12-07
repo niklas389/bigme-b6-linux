@@ -132,7 +132,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    sleep after 10 min, USB to a computer vs wall charger) verified on the panel, auto sleep fired on its own. Step 6 (Date and time: NTP over WiFi, time zone,
    12/24 h, set by hand) verified on the panel. einkd: merged GC16 updates and the focus refresh waiting
    for a new app's first frame fixed black flashes and stretched ghosts (docs/eink-driver.md). Step 7
-   (power menu: 1.5 s menu, 8 s fastboot, b6-power, b6slot set-active) built, device test open. Status bar: USB icon = USB logo, shown only with cable
+   (power menu: 1.5 s menu, 8 s fastboot, b6-power, b6slot set-active) verified for menu, Reboot and
+   Shutdown; Fastboot / Reboot to Android from the menu not tested yet. Frontlight restored at boot. Status bar: USB icon = USB logo, shown only with cable
    power (the UDC state stays "configured" after unplugging). A better visual design of the system apps is planned for later (Niklas).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
