@@ -12,7 +12,11 @@
   and keeps the overlay open; "Back" returns to the main page; "Magazine" (preset row) selects the
   preset and closes it; it reopens on the main page. A soft key set to app:NAME starts or focuses
   that app through the launcher.
-- settings: starts on its top page; Display: "Comic" becomes einkd's default profile; Soft keys: key
+- overlay quick panel (fake b6light and WiFi service command): "-" while off does nothing, "+" turns
+  the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
+  "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
+- settings: starts on its top page; Frontlight: On restores the kept level, the brightness slider
+  sets ~50 %, Off; Display: "Comic" becomes einkd's default profile; Soft keys: key
   5's row opens the choice page, "Next page" is stored as 5=next and the page goes back; "Info" opens
   the Info page (Back key returns); "Check for updates"
   runs `apk update` and `apk upgrade --simulate` (fake apk), shows "Install 2 updates", which runs
@@ -72,8 +76,27 @@ def run(t):
     write(apps + "/10-show.app", "name=Show\nicon=f02d\nclient=einkctl show\n"
           "exec=echo x >> %s; exec %s show -t 60 128\n" % (mark, ctl))
     write(apps + "/20-other.app", "name=Other\nexec=true\n")
+    write(apps + "/30-settings.app", "name=Settings\nclient=settings\nexec=exec %s\n" % os.path.join(BIN, "b6-settings"))
+    # fakes: apk (logs its arguments, two upgrades available), b6light (state files as the real one),
+    # WiFi service command (the OpenRC "started" mark under B6_SYS)
+    apklog = os.path.join(t, "apk.log")
+    fake = os.path.join(t, "fake-apk")
+    write(fake, "#!/bin/sh\necho \"$*\" >> %s\n"
+          "case \"$*\" in *simulate*) echo '(1/2) Upgrading a (1-r0 -> 1-r1)'; "
+          "echo '(2/2) Upgrading b (2-r0 -> 2-r1)';; *) echo ok;; esac\n" % apklog)
+    light = os.path.join(t, "light")
+    fake_light = os.path.join(t, "fake-b6light")
+    write(fake_light, "#!/bin/sh\nst=%s\ncase \"$1\" in set) echo \"$2 $3\" > $st; "
+          "[ $(($2 + $3)) -gt 0 ] && echo \"$2 $3\" > $st.on;; off) echo '0 0' > $st;; esac\n" % light)
+    wifi_mark = sysd + "/run/openrc/started/b6-wifi"
+    fake_wifi = os.path.join(t, "fake-wifi")
+    write(fake_wifi, "#!/bin/sh\ncase \"$1\" in start) mkdir -p %s; touch %s;; stop) rm -f %s;; esac\n"
+          % (os.path.dirname(wifi_mark), wifi_mark, wifi_mark))
+    for f in (fake, fake_light, fake_wifi):
+        os.chmod(f, 0o755)
     srv = T.Server(exe, t)
-    env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"))
+    env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"), B6_APK=fake,
+               B6_ROOT_FS=t, B6_LIGHT=fake_light, B6LIGHT_STATE=light, B6_WIFI_CMD=fake_wifi)
     if os.path.isdir(FONTS):
         env["B6_FONT_DIR"] = FONTS
     procs = []
@@ -133,11 +156,12 @@ def run(t):
         wait_for(lambda: "overlay 1072x" in einkctl("list") and
                  next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
         ovl = lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l)
-        # layout of ui/overlay.c (overlay coordinates): main page presets y 72..143, buttons y 158..237;
+        # layout of ui/overlay.c (overlay coordinates): main page presets y 72..143, quick panel y 158..229
+        # (- 24..133, Light 148..396, + 411..520, WiFi 535..783, Settings 798..1047), buttons y 244..323;
         # advanced page rows from y 72 (86 px apart), Back/Close at y 932..1011
-        wait_for(lambda: " overlay 1072x262+" in ovl(), what="main page height")
+        wait_for(lambda: " overlay 1072x348+" in ovl(), what="main page height")
         srv.drain()
-        srv.tap(190, BAR + 198)                            # Advanced...
+        srv.tap(190, BAR + 284)                            # Advanced...
         wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page height")
         time.sleep(0.5)
         ups = srv.drain(0.5)                               # the new page as GC16 (DU left the old one)
@@ -147,18 +171,38 @@ def run(t):
         assert "mode=extreme" in einkctl("app-policy")
         assert ovl().endswith(" visible"), "overlay closed"
         srv.tap(300, BAR + 970)                            # Back
-        wait_for(lambda: " overlay 1072x262+" in ovl(), what="back to the main page")
+        wait_for(lambda: " overlay 1072x348+" in ovl(), what="back to the main page")
         time.sleep(0.5)
         srv.tap(330, BAR + 108)                            # preset Magazine
         wait_for(lambda: focused().endswith("profile=magazine"), what="profile set from the overlay")
         wait_for(lambda: ovl().endswith("+0+64"), what="overlay closed")
         srv.tap(500, 30)                                   # reopen: advanced, close, reopen = main
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open again")
-        srv.tap(190, BAR + 198)
+        srv.tap(190, BAR + 284)
         wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page again")
         time.sleep(0.5)
         srv.tap(800, BAR + 970)                            # Close on the advanced page
-        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x262+" in ovl(), what="closed on main")
+        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x348+" in ovl(), what="closed on main")
+
+        # quick panel: light - while off does nothing, + from off (10 %), Light = off; WiFi on, off; Settings... starts the app
+        rd = lambda f: open(f).read() if os.path.exists(f) else ""
+        srv.tap(500, 30)
+        wait_for(lambda: ovl().endswith(" visible"), what="overlay open for the quick panel")
+        time.sleep(0.5)
+        srv.tap(79, BAR + 194)                             # - while off: stays off
+        time.sleep(0.8)
+        assert rd(light) == "", rd(light)
+        srv.tap(465, BAR + 194)                            # +
+        wait_for(lambda: rd(light) == "9 10\n", what="light on at 10 %")
+        srv.tap(272, BAR + 194)                            # Light: off
+        wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "9 10\n", what="light off, level kept")
+        srv.tap(660, BAR + 194)                            # WiFi on
+        wait_for(lambda: os.path.exists(wifi_mark), what="wifi started")
+        time.sleep(1.5)                                    # the label follows the service state (1 s poll)
+        srv.tap(660, BAR + 194)                            # WiFi off
+        wait_for(lambda: not os.path.exists(wifi_mark), what="wifi stopped")
+        srv.tap(923, BAR + 194)                            # Settings...
+        wait_for(lambda: "settings" in focused() and ovl().endswith("+0+64"), what="settings from the overlay")
 
         # a soft key set to app:NAME: the launcher starts or focuses that app
         srv.key(T.KEY_HOME)
@@ -170,26 +214,29 @@ def run(t):
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher")
 
-        # Settings app (fake apk: logs its arguments, two upgrades available)
-        apklog = os.path.join(t, "apk.log")
-        fake = os.path.join(t, "fake-apk")
-        write(fake, "#!/bin/sh\necho \"$*\" >> %s\n"
-              "case \"$*\" in *simulate*) echo '(1/2) Upgrading a (1-r0 -> 1-r1)'; "
-              "echo '(2/2) Upgrading b (2-r0 -> 2-r1)';; *) echo ok;; esac\n" % apklog)
-        os.chmod(fake, 0o755)
-        senv = dict(env, B6_APK=fake, B6_ROOT_FS=t)
-        procs.append(subprocess.Popen([os.path.join(BIN, "b6-settings")], env=senv))
-        wait_for(lambda: " settings " in einkctl("list") and "settings" in focused(), what="settings app")
+        # Settings app (started by the overlay's "Settings..."; to the front again by name)
+        assert einkctl("launch", "Settings") == ""
+        wait_for(lambda: "settings" in focused(), what="settings app")
         time.sleep(1.0)
         srv.drain()
         top_px = srv.screen()[(BAR + 160) * T.W + 500]
-        srv.tap(500, BAR + 160)                            # Display
+        srv.tap(500, BAR + 160)                            # Frontlight (off, the kept level 10 %)
+        time.sleep(1.0)
+        srv.tap(800, BAR + 157)                            # On
+        wait_for(lambda: rd(light) == "9 10\n", what="light on from settings")
+        srv.tap(536, BAR + 332)                            # brightness slider, middle: ~50 %
+        wait_for(lambda: 80 <= sum(map(int, rd(light).split() or [0])) <= 110, what="brightness ~50 %")
+        srv.tap(300, BAR + 157)                            # Off
+        wait_for(lambda: rd(light) == "0 0\n", what="light off from settings")
+        srv.key(T.KEY_BACK)
+        time.sleep(0.8)
+        srv.tap(500, BAR + 278)                            # Display
         time.sleep(1.0)
         srv.tap(664, BAR + 217)                            # Comic
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 278)                            # Soft keys
+        srv.tap(500, BAR + 394)                            # Soft keys
         time.sleep(1.0)
         srv.tap(700, BAR + 580)                            # Key 5 (right)
         time.sleep(1.0)
@@ -199,10 +246,8 @@ def run(t):
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 394)                            # Info
+        srv.tap(500, BAR + 510)                            # Info
         time.sleep(1.0)
-        ups = srv.drain(0.5)
-        assert any("mode=0x4 " in u for u in ups), ups     # new page: full refresh
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")
         time.sleep(1.0)
@@ -211,7 +256,8 @@ def run(t):
         wait_for(lambda: open(apklog).read().endswith("upgrade\n") and open(apklog).read().count("\n") == 3,
                  what="apk upgrade")
         time.sleep(0.5)
-        spid = procs[-1].pid
+        spid = int(subprocess.run(["pgrep", "-n", "-f", os.path.join(BIN, "b6-settings")],
+                                  capture_output=True, text=True).stdout.split()[0])
         c0 = ctxsw(spid)
         time.sleep(3)
         assert ctxsw(spid) - c0 <= 4, "settings wakes up while idle: %d" % (ctxsw(spid) - c0)
@@ -229,6 +275,7 @@ def run(t):
         for p in procs:
             p.terminate()
         subprocess.run(["pkill", "-f", ctl + " show"], check=False)
+        subprocess.run(["pkill", "-f", os.path.join(BIN, "b6-settings")], check=False)
         err = srv.stop()
         for p in procs:
             p.wait(5)

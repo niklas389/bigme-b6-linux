@@ -1010,6 +1010,19 @@ static const char *env_or(const char *name, const char *def)
 	return v && *v ? v : def;
 }
 
+/* LAUNCH name to the launcher (start or focus that app); 0 if there is no launcher. */
+static int launch(struct srv *s, const char *name)
+{
+	int l = find_role(s, EINKD_ROLE_LAUNCHER);
+	if (l < 0) return 0;
+	struct einkd_launch m;
+	memset(&m, 0, sizeof m);
+	einkd_hdr_init(&m.h, EINKD_LAUNCH, sizeof m);
+	snprintf(m.app, sizeof m.app, "%.47s", name);
+	send_msg(&s->cl[l], &m, sizeof m);
+	return 1;
+}
+
 /* A press of soft key i with a system action: done here. Returns 0 if the key goes to the app. */
 static int key_system(struct srv *s, int i, long long now)
 {
@@ -1025,17 +1038,7 @@ static int key_system(struct srv *s, int i, long long now)
 	if (!strcmp(a, "refresh")) { panel_clean(&s->p, now); return 1; }
 	if (!strcmp(a, "sleep")) { spawn(env_or("EINKD_SLEEP_CMD", "/usr/local/sbin/b6-power-key")); return 1; }
 	if (!strcmp(a, "light")) { spawn(env_or("EINKD_LIGHT_CMD", "/usr/local/bin/b6light toggle")); return 1; }
-	if (!strncmp(a, "app:", 4)) {
-		int l = find_role(s, EINKD_ROLE_LAUNCHER);
-		if (l >= 0) {
-			struct einkd_launch m;
-			memset(&m, 0, sizeof m);
-			einkd_hdr_init(&m.h, EINKD_LAUNCH, sizeof m);
-			snprintf(m.app, sizeof m.app, "%s", a + 4);
-			send_msg(&s->cl[l], &m, sizeof m);
-		}
-		return 1;
-	}
+	if (!strncmp(a, "app:", 4)) { launch(s, a + 4); return 1; }
 	return 0;
 }
 
@@ -1394,6 +1397,11 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 			if (s->cl[k].fd >= 0 && s->cl[k].hello && (s->cl[k].flags & EINKD_FL_SLEEP))
 				send_simple(&s->cl[k], EINKD_RESUMED);
 		ctl_reply(c, 0, NULL);
+		return;
+	case EINKD_CTL_LAUNCH:
+		if (!ctext || !*ctext) { ctl_reply(c, EINVAL, "no app name"); return; }
+		ovl_close(s, now, 1);
+		ctl_reply(c, launch(s, ctext) ? 0 : ENOENT, NULL);
 		return;
 	case EINKD_CTL_KEYS:
 		if (ctext && *ctext) {

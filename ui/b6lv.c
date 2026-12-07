@@ -1,4 +1,8 @@
 /* b6lv: LVGL on an einkd surface. API and usage: b6lv.h */
+#include <signal.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "b6lv.h"
 
 #include <linux/input.h>
@@ -68,6 +72,24 @@ int b6lv_ctl_text(int op, int arg, const char *text, struct einkd_ctl_reply *rep
 }
 
 int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply) { return b6lv_ctl_text(op, arg, NULL, reply); }
+
+int b6lv_spawn(const char *cmd)
+{
+	pid_t p = fork();
+	if (p < 0) return -1;
+	if (p == 0) {
+		setsid();
+		if (fork() != 0) _exit(0);
+		int nul = open("/dev/null", O_RDWR);
+		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+		for (int fd = 3; fd < 1024; fd++) close(fd);
+		signal(SIGPIPE, SIG_DFL);
+		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	waitpid(p, NULL, 0);
+	return 0;
+}
 
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {

@@ -9,7 +9,7 @@ overlay for the things changed often. Status: plan, decided 2026-12-07 (Decision
 |---|---|---|
 | Soft keys | Settings app, Soft keys (was the overlay's Keys page) | einkd `CTL_KEYS`, `/etc/b6-keys.conf` |
 | Display presets / Custom values | overlay, KOReader menu | einkd `CTL_APP_POLICY`, `/var/lib/einkd/policies` |
-| Frontlight | KOReader only | `b6light` (state `/run/b6light`; driver cannot be read back) |
+| Frontlight | Settings app, overlay quick panel, KOReader, soft key | `b6light` (state `/run/b6light`, "on" level `/var/lib/b6light/on`; driver cannot be read back) |
 | WiFi on/off, network | SSH: `rc-service b6-wifi`, `wpa_passphrase` | service `b6-wifi`, `/etc/wpa_supplicant/wpa_supplicant.conf` (passphrase, 0600) |
 | Sleep on USB, WiFi in sleep | SSH: edit `/etc/b6-power.conf` | read by `b6-power-key`, `b6-suspend` |
 | Clock | automatic from the host over USB only (`b6-timesync`, RFC 868) | no NTP over WiFi yet |
@@ -22,7 +22,7 @@ Gaps found while collecting this (not decided, listed for the questions below):
 - **No clock over WiFi.** Away from the laptop the clock is only right until the next cold boot (the RTC
   keeps it across sleep; guess for cold boot). busybox `ntpd` over WiFi would fix it.
 - **Frontlight has two owners.** KOReader keeps its own level; the soft-key action and a quick panel
-  slider would write `b6light` behind its back (known gap of the soft keys).
+  slider would write `b6light` behind its back (known gap of the soft keys). Solved in step 3.
 
 ## Architecture (proposal)
 
@@ -106,9 +106,25 @@ Each step: host tests, deploy, check on the panel, docs.
    policy file (line `*<TAB>preset`, read at start, overrides `-p`); `CTL_PROFILE` with arg
    `EINKD_PROFILE_BACK` queries it (`einkctl profile`). Soft keys: the overlay's pages moved here unchanged
    (rows per key → choice page in groups); the overlay's main page is back to Advanced / Full refresh /
-   Close (step 3 adds "Settings...").
+   Close (step 3 adds "Settings..."). Verified on the panel 2026-12-07 (Niklas: "Works").
 3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
    (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).
+   **Built 2026-12-07** (host tests; deployed, panel check open):
+   - `b6light set C W` (both channels in one call); every level above 0 is also kept as the "on" level in
+     `/var/lib/b6light/on` (survives reboots; `status` prints it as `on C W`); `toggle` restores it.
+   - `ui/light.h`: one mapping for all (intensity 0..100 = total up to 190, warmth = warm share; the same
+     as KOReader's powerd).
+   - KOReader's powerd re-reads `/run/b6light` before it reports or switches the light (`sync`), so its
+     dialog shows a level set elsewhere; it sets both channels with `b6light set`.
+   - Overlay main page: `[-] [Light N %] [+] [WiFi on/off] [Settings...]` above Advanced / Full refresh /
+     Close. −/+ step 10 %; "−" while off does nothing, "+" while off turns on at 10 %; the Light button
+     toggles. WiFi starts/stops `b6-wifi` (label follows `/run/openrc/started/b6-wifi`). "Settings..." =
+     new einkd request `CTL_LAUNCH` (closes the overlay, launcher starts or focuses the app; `einkctl launch NAME`).
+   - Settings: new top entry "Frontlight": On/Off, Brightness 1..100 % and Warmth 0..100 % sliders (applied
+     on release).
+   - Experiment (Niklas asked whether the black flashes are needed): Settings page changes no longer force
+     a full refresh; they go out in the app's mode (Default: driver auto clean). The overlay keeps its full
+     refresh, since it opens over apps in Comic/Magazine where the driver's cleaning is off.
 4. **WiFi**: `ctrl_interface` in the config, `wpa_cli` scan/connect/forget, passphrase via LVGL keyboard.
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).

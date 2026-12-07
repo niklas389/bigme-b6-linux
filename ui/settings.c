@@ -3,7 +3,10 @@
  *
  * A page stack: the header shows the page title and, below the top page, a Back button (the Back
  * soft key does the same; on the top page it is passed on, nothing happens).
- *   Settings        top page: one button per section (Display, Keys, Info; the others follow the plan)
+ *   Settings        top page: one button per section (Frontlight, Display, Keys, Info; the others
+ *                   follow the plan)
+ *   Frontlight      On/Off, brightness and warmth (0..100 %, applied when the slider is released;
+ *                   light.h, the same level as the overlay's quick panel and KOReader)
  *   Display         display mode for apps without their own (einkd CTL_PROFILE, stored by einkd)
  *   Keys            one row per soft key with its action; a tap opens "Key N": the actions in groups
  *                   System, Apps (the app list), KOReader; a choice is stored (einkd CTL_KEYS,
@@ -13,9 +16,11 @@
  *                   `apk upgrade --simulate` and shows what would change, "Install updates" runs
  *                   `apk upgrade`; the output is shown below (last lines). Alpine packages and our
  *                   @b6 packages only: our own programs are copied files, not packages yet.
- * Page changes go out as a full refresh (GC16), as in the overlay.
+ * Page changes go out in the app's mode (Default: DU with the driver's auto clean); Niklas checks
+ * whether that is clean enough without the full refresh the overlay uses (2026-12-07).
  * Env: B6_SYS (prefix for /sys and /etc files, tests), B6_APK (apk command, default "apk"),
- *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK.
+ *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK, B6_LIGHT,
+ *      B6LIGHT_STATE (light.h).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +43,7 @@
 #include "apps.h"
 #include "b6lv.h"
 #include "einkd.h"
+#include "light.h"
 
 #define MARGIN 24
 #define HEADER_H 96
@@ -48,8 +54,8 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, NPAGES };
-static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display", "Soft keys", "Key" };
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_LIGHT, NPAGES };
+static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display", "Soft keys", "Key", "Frontlight" };
 static char choice_title[32];
 
 static struct b6lv ui;
@@ -105,7 +111,6 @@ static void show(void)
 	if (info_t) lv_timer_pause(info_t);
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	lv_obj_invalidate(lv_screen_active());
-	ui.refresh_once = EINKD_RF_FULL;     /* a new page: full refresh (DU over the old one ghosts) */
 }
 
 static void push(int p) { if (depth < 8) stack[depth++] = p; show(); }
@@ -378,6 +383,74 @@ static lv_obj_t *page(lv_obj_t *scr, int w, int h)
 
 static void open_info(lv_event_t *e) { (void)e; push(P_INFO); }
 
+/* ---------------- Frontlight ---------------- */
+
+static lv_obj_t *light_m, *bright_s, *warm_s, *bright_l, *warm_l;
+static const char *const onoff_map[] = { "Off", "On", "" };
+
+static void light_page_read(void)
+{
+	int on, in, wa;
+	light_read(&on, &in, &wa);
+	lv_buttonmatrix_clear_button_ctrl_all(light_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_buttonmatrix_set_button_ctrl(light_m, on ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_slider_set_value(bright_s, in < 1 ? 1 : in, LV_ANIM_OFF);
+	lv_slider_set_value(warm_s, wa, LV_ANIM_OFF);
+	char t[48];
+	snprintf(t, sizeof t, "Brightness: %d %%", (int)lv_slider_get_value(bright_s));
+	set_text(bright_l, t);
+	snprintf(t, sizeof t, "Warmth: %d %%", (int)lv_slider_get_value(warm_s));
+	set_text(warm_l, t);
+}
+
+static void light_onoff(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(light_m);
+	if (i == 0) light_off();
+	else if (i == 1) light_set((int)lv_slider_get_value(bright_s), (int)lv_slider_get_value(warm_s));
+	light_page_read();
+}
+
+static void slider_moved(lv_event_t *e)      /* label only while dragging */
+{
+	lv_obj_t *s = lv_event_get_target(e);
+	char t[48];
+	snprintf(t, sizeof t, "%s: %d %%", s == bright_s ? "Brightness" : "Warmth", (int)lv_slider_get_value(s));
+	set_text(s == bright_s ? bright_l : warm_l, t);
+}
+
+static void slider_released(lv_event_t *e)   /* apply (turns the light on) */
+{
+	(void)e;
+	light_set((int)lv_slider_get_value(bright_s), (int)lv_slider_get_value(warm_s));
+	light_page_read();
+}
+
+static void open_light(lv_event_t *e) { (void)e; light_page_read(); push(P_LIGHT); }
+
+static lv_obj_t *slider(lv_obj_t *parent, int x, int y, int w, int min, int max)
+{
+	lv_obj_t *s = lv_slider_create(parent);
+	lv_obj_set_pos(s, x, y);
+	lv_obj_set_size(s, w, 40);
+	lv_slider_set_range(s, min, max);
+	lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
+	lv_obj_set_style_border_width(s, 3, LV_PART_MAIN);
+	lv_obj_set_style_border_color(s, lv_color_black(), LV_PART_MAIN);
+	lv_obj_set_style_bg_color(s, lv_color_black(), LV_PART_INDICATOR);
+	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
+	lv_obj_set_style_border_width(s, 4, LV_PART_KNOB);
+	lv_obj_set_style_border_color(s, lv_color_black(), LV_PART_KNOB);
+	lv_obj_set_style_pad_all(s, 14, LV_PART_KNOB);
+	lv_obj_set_ext_click_area(s, 30);
+	lv_obj_add_event_cb(s, slider_moved, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(s, slider_released, LV_EVENT_RELEASED, NULL);
+	return s;
+}
+
 /* ---------------- Display ---------------- */
 
 static const char *const preset_map[] = { "Default", "Magazine", "Comic", "Video", "" };
@@ -514,6 +587,7 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_INFO) info_update(NULL);   /* back in front */
+	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_LIGHT) light_page_read();
 }
 
 int main(void)
@@ -548,9 +622,32 @@ int main(void)
 	/* top page: one button per section */
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
-	button(pt, "Display", MARGIN, TOP, w - 2 * MARGIN, ITEM_H, open_display, NULL, NULL);
-	button(pt, "Soft keys", MARGIN, TOP + (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, open_keys, NULL, NULL);
-	button(pt, "Info", MARGIN, TOP + 2 * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, open_info, NULL, NULL);
+	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
+		{ "Frontlight", open_light }, { "Display", open_display }, { "Soft keys", open_keys }, { "Info", open_info },
+	};
+	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
+		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
+
+	/* Frontlight page */
+	lv_obj_t *pl = pages[P_LIGHT] = page(scr, w, h);
+	lv_obj_move_background(pl);
+	light_m = lv_buttonmatrix_create(pl);
+	style_matrix(light_m);
+	lv_obj_set_pos(light_m, MARGIN, TOP);
+	lv_obj_set_size(light_m, w - 2 * MARGIN, BUTTON_H);
+	lv_buttonmatrix_set_map(light_m, onoff_map);
+	lv_buttonmatrix_set_button_ctrl_all(light_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+	lv_buttonmatrix_set_one_checked(light_m, true);
+	lv_obj_add_event_cb(light_m, light_onoff, LV_EVENT_VALUE_CHANGED, NULL);
+	bright_l = lv_label_create(pl);
+	warm_l = lv_label_create(pl);
+	if (text_f) { lv_obj_set_style_text_font(bright_l, text_f, 0); lv_obj_set_style_text_font(warm_l, text_f, 0); }
+	lv_label_set_text(bright_l, "");
+	lv_label_set_text(warm_l, "");
+	lv_obj_set_pos(bright_l, MARGIN, TOP + BUTTON_H + 40);
+	bright_s = slider(pl, MARGIN + 30, TOP + BUTTON_H + 110, w - 2 * MARGIN - 60, 1, 100);
+	lv_obj_set_pos(warm_l, MARGIN, TOP + BUTTON_H + 210);
+	warm_s = slider(pl, MARGIN + 30, TOP + BUTTON_H + 280, w - 2 * MARGIN - 60, 0, 100);
 
 	/* Display page */
 	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);

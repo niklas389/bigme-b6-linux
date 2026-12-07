@@ -898,6 +898,8 @@ def test_keys(exe, ctl, tmp):
         srv.key(KEY_BACK)                                       # app:NAME -> LAUNCH to the launcher
         body = launcher.expect(LAUNCH)
         assert body[:48].rstrip(b"\0") == b"Notes", body
+        assert einkctl("launch", "Terminal").returncode == 0          # CTL_LAUNCH (overlay "Settings...")
+        assert launcher.expect(LAUNCH)[:48].rstrip(b"\0") == b"Terminal"
         srv.key(KEY_VOLDOWN)                                    # refresh: full GC16
         assert "mode=0x4 " in srv.update()
         srv.key(KEY_VOLUP)                                      # none

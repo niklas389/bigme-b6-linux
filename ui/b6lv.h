@@ -50,5 +50,7 @@ long long b6lv_now_ms(void);
 int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply);
 /* The same with text (CTL_APP_POLICY); text NULL = none. */
 int b6lv_ctl_text(int op, int arg, const char *text, struct einkd_ctl_reply *reply);
+/* Run cmd with /bin/sh -c, detached (own session, no zombie); output to /dev/null. */
+int b6lv_spawn(const char *cmd);
 
 #endif

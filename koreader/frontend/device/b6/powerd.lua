@@ -3,8 +3,10 @@ Battery (sysfs, fuelgauged) and frontlight (b6light: cold and warm LED channels 
 
 KOReader's intensity 0..100 is the total brightness, warmth 0..100 its warm share. The total is
 capped at 190, the highest value Bigme's own settings app uses (docs/hardware.md). The kernel
-driver cannot be read back; b6light keeps the last values in /run/b6light, so the system's sleep
-handling (b6-suspend saves, switches off and restores them) and KOReader agree.
+driver cannot be read back; b6light keeps the last values in /run/b6light and the last "on" level in
+/var/lib/b6light/on. The system owns the light (docs/settings-app.md): the overlay, the Settings app,
+a soft key and sleep handling change it too, so KOReader reads the state file again (sync) before it
+reports or switches the light, instead of trusting what it set itself.
 
 @module device.b6.powerd
 ]]
@@ -12,6 +14,8 @@ handling (b6-suspend saves, switches off and restores them) and KOReader agree.
 local BasePowerD = require("device/generic/powerd")
 
 local B6LIGHT = os.getenv("B6_LIGHT") or "/usr/local/bin/b6light"
+local STATE = os.getenv("B6LIGHT_STATE") or "/run/b6light"
+local STATE_ON = os.getenv("B6LIGHT_STATE") and (STATE .. ".on") or "/var/lib/b6light/on"
 local BAT = "/sys/class/power_supply/battery/"
 local LIGHT_MAX = 190
 local DEFAULT_INTENSITY = 20 -- what "light on" restores if the light was off when KOReader started
@@ -48,18 +52,59 @@ local function readStatus()
     return tonumber(cold) or 0, tonumber(warm) or 0
 end
 
+local function readPair(path)
+    local f = io.open(path, "r")
+    if not f then return end
+    local s = f:read("*l") or ""
+    f:close()
+    local c, w = s:match("^(%d+) (%d+)")
+    return tonumber(c), tonumber(w)
+end
+
 function B6PowerD:init()
-    local intensity, warmth = B6PowerD.fromChannels(readStatus())
+    local cold, warm = readStatus()
+    local intensity, warmth = B6PowerD.fromChannels(cold, warm)
+    self.hw_cold, self.hw_warm = cold, warm
     self.hw_intensity = intensity
     self.hw_warmth = warmth or 50
     self.fl_warmth = self.hw_warmth
 end
 
+--- Take over a level someone else set (state file differs from what KOReader last applied).
+function B6PowerD:sync()
+    local cold, warm = readPair(STATE)
+    if not cold or (cold == self.hw_cold and warm == self.hw_warm) then return end
+    self.hw_cold, self.hw_warm = cold, warm
+    local intensity, warmth = B6PowerD.fromChannels(cold, warm)
+    if intensity > 0 then
+        self.hw_intensity, self.fl_intensity, self.is_fl_on = intensity, intensity, true
+        if warmth then self.hw_warmth, self.fl_warmth = warmth, warmth end
+    else
+        self.hw_intensity, self.is_fl_on = 0, false
+        local oc, ow = readPair(STATE_ON)          -- the level "on" restores
+        if oc and oc + ow > 0 then
+            local oi, owa = B6PowerD.fromChannels(oc, ow)
+            self.fl_intensity = oi
+            if owa then self.hw_warmth, self.fl_warmth = owa, owa end
+        end
+    end
+end
+
+function B6PowerD:isFrontlightOn()
+    self:sync()
+    return self.is_fl_on
+end
+
+function B6PowerD:frontlightWarmth()
+    self:sync()
+    return self.fl_warmth
+end
+
 function B6PowerD:apply(intensity, warmth)
     local cold, warm = B6PowerD.channels(intensity, warmth)
-    os.execute(string.format("%s cold %d >/dev/null 2>&1; %s warm %d >/dev/null 2>&1",
-        B6LIGHT, cold, B6LIGHT, warm))
+    os.execute(string.format("%s set %d %d >/dev/null 2>&1", B6LIGHT, cold, warm))
     self.hw_intensity, self.hw_warmth = intensity, warmth
+    self.hw_cold, self.hw_warm = cold, warm
 end
 
 -- While the light is off, report the intensity "on" should restore (BasePowerD keeps it in

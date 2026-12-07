@@ -36,6 +36,14 @@ def main():
         with open(st + ".on", "w") as f:
             f.write("50 30\n")
         assert tog() == "ioctl 0x7901 50\nioctl 0x7902 30\n"           # off -> the kept values
+        assert subprocess.run([exe, "-n", "set", "12", "34"], capture_output=True, text=True,
+                              env=env).stdout == "ioctl 0x7901 12\nioctl 0x7902 34\n"
+        st_out = subprocess.run([exe, "status"], capture_output=True, text=True, env=env).stdout
+        assert st_out == "cold 0 warm 0\non 50 30\n", st_out                  # off, "on" level kept
+        for bad in (["set", "1"], ["set", "1", "256"], ["set", "x", "1"]):
+            assert subprocess.run([exe, "-n", *bad], capture_output=True, env=env).returncode == 2, bad
+        # a real (non-dry) change on a fake device keeps the "on" level: regular file -> ioctl fails,
+        # so only the state files are checked through "status" above
         for bad in (["cold", "256"], ["warm", "-1"], ["cold", "x"], ["cold", ""]):
             assert run(exe, "-n", *bad).returncode == 2, bad
         for bad in ([], ["cold"], ["bogus"], ["off", "1"]):

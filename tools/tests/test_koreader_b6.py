@@ -7,7 +7,8 @@
 2. With Alpine's KOReader package (aarch64, unpacked in work/src/apk-koreader/x) and a musl
    sysroot with libgcc/libstdc++ (work/ko-sysroot, see below), under qemu-aarch64: the port's Lua
    modules against a host einkd with a fake panel (tools/tests/test_einkd.py):
-   - powerd: intensity/warmth <-> cold/warm channels;
+   - powerd: intensity/warmth <-> cold/warm channels; sync takes over a level set by someone else
+     (state file B6LIGHT_STATE): on with its intensity/warmth, off with the kept "on" level;
    - framebuffer_einkd: full-screen surface 1072x1448, drawing + refreshPartial -> einkd update
      of exactly that rect, pixels in the screen dump; empty rects send nothing;
    - input_einkd: tap -> MT-B events in screen coordinates, soft key -> EV_KEY;
@@ -47,6 +48,13 @@ local c, w = P.channels(100, 0); assert(c == 190 and w == 0, "channels 100/0")
 c, w = P.channels(50, 50); assert(c + w == 95 and w == 48, "channels 50/50: " .. c .. " " .. w)
 local i, wa = P.fromChannels(95, 95); assert(i == 100 and wa == 50, "fromChannels")
 assert(P.fromChannels(0, 0) == 0)
+local st = os.getenv("B6LIGHT_STATE")
+local function put(path, s) local f = assert(io.open(path, "w")); f:write(s); f:close() end
+local o = setmetatable({ hw_cold = 0, hw_warm = 0, hw_intensity = 0, is_fl_on = false, fl_intensity = 20 }, { __index = P })
+put(st, "95 95\n")
+assert(o:isFrontlightOn() and o.fl_intensity == 100 and o.fl_warmth == 50, "sync on")
+put(st, "0 0\n"); put(st .. ".on", "38 0\n")
+assert(not o:isFrontlightOn() and o.fl_intensity == 20 and o.fl_warmth == 0, "sync off: " .. o.fl_intensity)
 
 local BB = require("ffi/blitbuffer")
 local einkd = require("device/b6/einkd")
@@ -163,7 +171,7 @@ def test_lua(t):
     srv = T.Server(exe, t)
     lua = None
     try:
-        env = dict(srv.env, LD_LIBRARY_PATH="/usr/lib:/lib")
+        env = dict(srv.env, LD_LIBRARY_PATH="/usr/lib:/lib", B6LIGHT_STATE=os.path.join(t, "light"))
         lua = subprocess.Popen(["qemu-aarch64-static", "-L", SYSROOT, "./luajit", script], cwd=o, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 

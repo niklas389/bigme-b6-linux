@@ -3,9 +3,12 @@
  * einkd opens it on a tap on the status bar or a swipe down from the top edge, draws it over the app
  * (below the bar if the bar is visible) and closes it on a touch outside or Back.
  *
- * Main page (short; later also frontlight, WiFi):
+ * Main page (with the quick panel, docs/settings-app.md step 3):
  *   Display: <app>
  *   [Default][Magazine][Comic][Video][Custom]       preset: applies it and closes the overlay
+ *   [-] [Light 40 %] [+]  [WiFi on]  [Settings...]  light: -/+ 10 (on if off), tap = on/off (b6light,
+ *                                                   light.h); WiFi: service b6-wifi start/stop;
+ *                                                   Settings...: einkd CTL_LAUNCH "Settings"
  *   [Advanced...]  [Full refresh]  [Close]
  *
  * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
@@ -26,14 +29,18 @@
  * page when it is closed.
  * The rows show the app's effective values (einkctl app-policy), read again on every FOCUS (einkd
  * sends it on focus and profile changes). Later this becomes the quick panel (Settings app).
- * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK.
+ * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK, B6_SYS (prefix for /run/openrc, tests), B6_WIFI_CMD (default
+ * "rc-service b6-wifi"), B6_LIGHT, B6LIGHT_STATE (light.h).
  */
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <unistd.h>
+
 #include "apps.h"
 #include "b6lv.h"
 #include "einkd.h"
+#include "light.h"
 
 #define MARGIN 24
 #define TOP 72          /* first row */
@@ -158,6 +165,78 @@ static void close_clicked(lv_event_t *e)
 	close_overlay();
 }
 
+/* ---------------- quick panel: light, WiFi, Settings ---------------- */
+
+static lv_obj_t *light_l, *wifi_l;
+static lv_timer_t *wifi_t;
+static int wifi_want = -1;                   /* switching: the state asked for, -1 = none */
+
+static void light_show(void)
+{
+	int on, in, wa;
+	char t[32];
+	light_read(&on, &in, &wa);
+	if (on) snprintf(t, sizeof t, "Light %d %%", in); else snprintf(t, sizeof t, "Light off");
+	if (strcmp(lv_label_get_text(light_l), t)) lv_label_set_text(light_l, t);
+}
+
+static void light_step(int d)
+{
+	int on, in, wa;
+	light_read(&on, &in, &wa);
+	if (!on && d < 0) return;                /* "-" while off: stays off */
+	if (!on) in = 0;                          /* "+" while off: on at the lowest step */
+	in += d;
+	if (in < 1) light_off(); else light_set(in > 100 ? 100 : in, wa);
+	light_show();
+}
+
+static void light_minus(lv_event_t *e) { (void)e; light_step(-10); }
+static void light_plus(lv_event_t *e) { (void)e; light_step(10); }
+
+static void light_toggle(lv_event_t *e)
+{
+	(void)e;
+	int on, in, wa;
+	light_read(&on, &in, &wa);
+	if (on) light_off(); else light_set(in, wa);
+	light_show();
+}
+
+static int wifi_on(void)
+{
+	const char *r = getenv("B6_SYS");
+	char p[256];
+	snprintf(p, sizeof p, "%s/run/openrc/started/b6-wifi", r ? r : "");
+	return access(p, F_OK) == 0;
+}
+
+static void wifi_show(void)
+{
+	int on = wifi_on();
+	if (wifi_want >= 0 && on == wifi_want) wifi_want = -1;
+	const char *t = wifi_want >= 0 ? (wifi_want ? "WiFi ..." : "WiFi ...") : on ? "WiFi on" : "WiFi off";
+	if (strcmp(lv_label_get_text(wifi_l), t)) lv_label_set_text(wifi_l, t);
+	if (wifi_want < 0) lv_timer_pause(wifi_t);
+}
+
+static void wifi_tick(lv_timer_t *t) { (void)t; wifi_show(); }
+
+static void wifi_toggle(lv_event_t *e)
+{
+	(void)e;
+	if (wifi_want >= 0) return;               /* still switching */
+	const char *c = getenv("B6_WIFI_CMD");
+	char cmd[200];
+	wifi_want = !wifi_on();
+	snprintf(cmd, sizeof cmd, "%s %s", c && *c ? c : "rc-service b6-wifi", wifi_want ? "start" : "stop");
+	b6lv_spawn(cmd);
+	lv_timer_resume(wifi_t);
+	wifi_show();
+}
+
+static void settings_clicked(lv_event_t *e) { (void)e; b6lv_ctl_text(EINKD_CTL_LAUNCH, 0, "Settings", NULL); }
+
 static void advanced_clicked(lv_event_t *e) { (void)e; show_page(P_ADV); }
 static void back_clicked(lv_event_t *e) { (void)e; show_page(P_MAIN); }
 
@@ -168,6 +247,7 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 		if (cur_page != P_MAIN) show_page(P_MAIN);
 		return;
 	}
+	if (m->h.type == EINKD_VISIBLE) { light_show(); wifi_show(); return; }
 	if (m->h.type != EINKD_FOCUS) return;
 	char name[33], t[48];
 	memcpy(name, m->focus.name, 32);
@@ -220,6 +300,23 @@ static lv_obj_t *page(lv_obj_t *scr, int w, int h)
 	return p;
 }
 
+/* a quick panel button (row height); its label into *label */
+static void quick(lv_obj_t *parent, const char *text, const lv_font_t *f, int x, int y, int w, lv_event_cb_t cb,
+		  lv_obj_t **label)
+{
+	lv_obj_t *b = lv_button_create(parent);
+	lv_obj_remove_style_all(b);
+	lv_obj_set_pos(b, x, y);
+	lv_obj_set_size(b, w, ROW_H);
+	style_box(b, LV_PART_MAIN);
+	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *l = lv_label_create(b);
+	if (f) lv_obj_set_style_text_font(l, f, 0);
+	lv_label_set_text(l, text);
+	lv_obj_center(l);
+	if (label) *label = l;
+}
+
 static void button(lv_obj_t *parent, const char *text, const lv_font_t *f, int x, int y, int w, lv_event_cb_t cb)
 {
 	lv_obj_t *b = lv_button_create(parent);
@@ -252,11 +349,25 @@ int main(void)
 	lv_label_set_text(title_l, "Display");
 	lv_obj_set_pos(title_l, MARGIN, 18);
 
-	/* main page: presets, then Advanced / Full refresh / Close */
-	int h = page_h[P_MAIN] = TOP + ROW_H + ROW_GAP + BOTTOM_H + MARGIN;
+	/* main page: presets, quick panel, then Advanced / Full refresh / Close */
+	int h = page_h[P_MAIN] = TOP + 2 * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
 	lv_obj_t *pm = pages[P_MAIN] = page(scr, w, h);
 	matrix(pm, &rows[0], MARGIN, TOP, w - 2 * MARGIN, text);
-	int bw = (w - 2 * MARGIN - 2 * ROW_GAP) / 3, by = TOP + ROW_H + ROW_GAP;
+	int qy = TOP + ROW_H + ROW_GAP, sw = 110, qw = (w - 2 * MARGIN - 2 * sw - 4 * ROW_GAP) / 3, x = MARGIN;
+	quick(pm, "-", text, x, qy, sw, light_minus, NULL);
+	x += sw + ROW_GAP;
+	quick(pm, "Light", text, x, qy, qw, light_toggle, &light_l);
+	x += qw + ROW_GAP;
+	quick(pm, "+", text, x, qy, sw, light_plus, NULL);
+	x += sw + ROW_GAP;
+	quick(pm, "WiFi", text, x, qy, qw, wifi_toggle, &wifi_l);
+	x += qw + ROW_GAP;
+	quick(pm, "Settings...", text, x, qy, w - MARGIN - x, settings_clicked, NULL);
+	wifi_t = lv_timer_create(wifi_tick, 1000, NULL);
+	lv_timer_pause(wifi_t);
+	light_show();
+	wifi_show();
+	int bw = (w - 2 * MARGIN - 2 * ROW_GAP) / 3, by = TOP + 2 * (ROW_H + ROW_GAP);
 	button(pm, "Advanced...", text, MARGIN, by, bw, advanced_clicked);
 	button(pm, "Full refresh", text, MARGIN + bw + ROW_GAP, by, bw, refresh_clicked);
 	button(pm, "Close", text, MARGIN + 2 * (bw + ROW_GAP), by, bw, close_clicked);

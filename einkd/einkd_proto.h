@@ -96,6 +96,8 @@ enum einkd_ctl_op {
 	                                open overlay redraws the uncovered strip (GC16). */
 	EINKD_CTL_KEYS = 12,         /* soft keys. No text: reply "1=ACTION\n…5=ACTION\n"; text "N=ACTION" (one
 	                              * or more, newline separated): set and store (docs/user-environment.md) */
+	EINKD_CTL_LAUNCH = 13,       /* text = app name: closes the overlay, LAUNCH to the launcher (start or
+	                                focus that app, as its tile); ENOENT without a launcher */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
