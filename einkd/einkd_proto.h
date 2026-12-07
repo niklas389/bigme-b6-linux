@@ -69,7 +69,7 @@ enum einkd_msg_type {
 	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4, EINKD_SET_PROFILE = 5,
 	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
 	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87, EINKD_FOCUS = 0x88,
-	EINKD_PROFILE = 0x89,
+	EINKD_PROFILE = 0x89, EINKD_LAUNCH = 0x8a,
 };
 
 enum einkd_ctl_op {
@@ -92,6 +92,8 @@ enum einkd_ctl_op {
 	EINKD_CTL_OVERLAY_HEIGHT = 11, /* arg = shown height of the overlay surface (64 .. einkd -o; the
 	                                surface keeps its size): its pages differ in height. Shrinking an
 	                                open overlay redraws the uncovered strip (GC16). */
+	EINKD_CTL_KEYS = 12,         /* soft keys. No text: reply "1=ACTION\n…5=ACTION\n"; text "N=ACTION" (one
+	                              * or more, newline separated): set and store (docs/user-environment.md) */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
@@ -145,6 +147,11 @@ struct einkd_focus {                     /* surface 0, role 0, empty name: no ap
 	char name[32];
 };
 
+struct einkd_launch {                    /* LAUNCH (einkd -> launcher): start or focus this app (.app name) */
+	struct einkd_hdr h;
+	char app[48];
+};
+
 struct einkd_profile {                   /* SET_PROFILE (app -> einkd), PROFILE (einkd -> app) */
 	struct einkd_hdr h;
 	uint16_t profile, flags;
@@ -181,6 +188,7 @@ union einkd_msg {
 	struct einkd_ctl_reply reply;
 	struct einkd_focus focus;
 	struct einkd_profile profile;
+	struct einkd_launch launch;
 };
 
 _Static_assert(sizeof(struct einkd_hello) == 48, "hello");

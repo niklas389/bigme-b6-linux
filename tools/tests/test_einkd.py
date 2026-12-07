@@ -28,7 +28,7 @@ SRC = os.path.join(HERE, "..", "..", "einkd")
 W, H, PH, BAR = 1072, 1448, 1072, 64
 MAGIC = 0x324B4945
 HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
-CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE = range(0x81, 0x8A)
+CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE, LAUNCH = range(0x81, 0x8B)
 SET_PROFILE = 5
 APP, LAUNCHER, STATUSBAR, CONTROL, OVERLAY = 1, 2, 3, 4, 5
 FL_FULLSCREEN, FL_SLEEP, FL_PROFILE = 1, 2, 4
@@ -36,7 +36,8 @@ P_DEFAULT, P_MAGAZINE, P_COMIC, P_VIDEO, P_BACK, PERSIST = 0, 1, 2, 3, 0xFFFF, 1
 RF_AUTO, RF_FULL, RF_PARTIAL, RF_UI, RF_FAST, RF_A2 = range(6)
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 SLOT, TRACK, PX, PY, BTN_TOUCH = 0x2F, 0x39, 0x35, 0x36, 330
-KEY_HOME, KEY_BACK, KEY_MENU, KEY_VOLUP = 102, 158, 139, 115
+KEY_HOME, KEY_BACK, KEY_MENU, KEY_VOLUP, KEY_VOLDOWN = 102, 158, 139, 115, 114
+KEY_PAGEUP, KEY_PAGEDOWN, KEY_MACRO1 = 104, 109, 0x290
 
 
 def cc(out, src, *extra):
@@ -65,8 +66,12 @@ class Server:
         self.state = os.path.join(tmp, "policies")
         self.af = os.path.join(tmp, "anti_flicker")             # stand in for the driver's debugfs switches
         self.ca = os.path.join(tmp, "clean_a2")
+        self.keys = os.path.join(tmp, "b6-keys.conf")           # soft key actions (absent: defaults)
+        self.actions = os.path.join(tmp, "actions")             # sleep/light commands append here
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
-                        EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af, EINKD_CLEAN_A2=self.ca)
+                        EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af, EINKD_CLEAN_A2=self.ca,
+                        EINKD_KEYS=self.keys, EINKD_SLEEP_CMD="echo sleep >> " + self.actions,
+                        EINKD_LIGHT_CMD="echo light >> " + self.actions)
         for f in (self.af, self.ca):
             with open(f, "w") as fh:
                 fh.write("0\n")
@@ -458,11 +463,13 @@ def test_term(exe, term, tmp):
     glyphs = b"".join((b"\xff" if 0x21 <= i < 0x7F else b"\x00") * 16 for i in range(128))
     with open(font, "wb") as f:
         f.write(struct.pack("<8I", 0x864AB572, 0, 32, 0, 128, 16, 16, 8) + glyphs)
+    with open(os.path.join(tmp, "b6-keys.conf"), "w") as f:
+        f.write("5=next\n")                         # key 5: page down (the terminal: ESC [6~)
     srv = Server(exe, tmp)
     out = os.path.join(tmp, "typed")
     try:
         # the shell prints, then records 6 typed bytes raw (no echo) into a file
-        cmd = "printf 'ab c'; stty raw -echo; dd bs=1 count=6 of=%s 2>/dev/null; sleep 5" % out
+        cmd = "printf 'ab c'; stty raw -echo; dd bs=1 count=9 of=%s 2>/dev/null; sleep 5" % out
         p = subprocess.Popen([term, "-f", font, "-s", "1", "-i", os.path.join(tmp, "in"), "sh", "-c", cmd],
                              env=srv.env, stderr=subprocess.PIPE, text=True)
         oy = BAR                                    # text area 1384 - 416 - 8 = 960 = 60 rows of 16
@@ -486,13 +493,13 @@ def test_term(exe, term, tmp):
         srv.tap(500, 500)                           # text area: nothing
         srv.tap(1071, H - 1)                        # Enter
         srv.key(KEY_MENU)                           # Esc
-        srv.key(KEY_VOLUP)                          # Ctrl-C (raw mode: a plain byte)
+        srv.key(KEY_VOLUP)                          # key 5 = next: page down
         t0 = time.time()
-        while time.time() - t0 < 3 and not (os.path.exists(out) and os.path.getsize(out) >= 6):
+        while time.time() - t0 < 3 and not (os.path.exists(out) and os.path.getsize(out) >= 9):
             time.sleep(0.05)
         with open(out, "rb") as f:
             got = f.read()
-        assert got == b"qqP\r\x1b\x03", got
+        assert got == b"qqP\r\x1b\x1b[6~", got
     finally:
         p.terminate()
         err = p.communicate(timeout=5)[1]
@@ -810,6 +817,104 @@ def test_policies(exe, ctl, tmp):
         srv.stop()
 
 
+def test_keys(exe, ctl, tmp):
+    """Soft keys: defaults, forwarded actions (menu next prev ko:), system actions (home overlay
+    refresh sleep light app: none), Back closing the overlay, bad settings refused, stored."""
+    for f in ("b6-keys.conf", "actions"):
+        if os.path.exists(os.path.join(tmp, f)):
+            os.unlink(os.path.join(tmp, f))
+    srv = Server(exe, tmp)
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def actions():
+        return open(srv.actions).read() if os.path.exists(srv.actions) else ""
+
+    try:
+        assert einkctl("keys").stdout == "1=menu\n2=home\n3=back\n4=home\n5=overlay\n"
+        launcher = Client(srv.sock, LAUNCHER, 0, "launcher")
+        a = Client(srv.sock, APP, 0, "app")
+        ov = Client(srv.sock, OVERLAY, 0, "overlay")
+        time.sleep(0.3)
+        for c in (launcher, a, ov):
+            while True:
+                try:
+                    c.recv(0.2)
+                except socket.timeout:
+                    break
+        srv.drain()
+        press = [(EV_KEY, None, 1), (EV_SYN, 0, 0), (EV_KEY, None, 0), (EV_SYN, 0, 0)]
+
+        def got(code):
+            return [(t, code if c is None else c, v) for t, c, v in press]
+
+        srv.key(KEY_MENU)                                       # 1 = menu: to the app
+        assert a.input() == got(KEY_MENU)
+        srv.key(KEY_VOLUP)                                      # 5 = overlay: opens it, app gets nothing
+        assert ov.focus()[2] == "app"
+        ov.expect(VISIBLE)
+        a.quiet()
+        srv.key(KEY_BACK)                                       # 3 = back: closes the overlay first
+        ov.expect(HIDDEN)
+        a.quiet()
+        srv.key(KEY_VOLUP)
+        ov.focus()
+        ov.expect(VISIBLE)
+        srv.key(KEY_VOLUP)                                      # overlay again: closes it
+        ov.expect(HIDDEN)
+        srv.drain()
+
+        r = einkctl("keys", "5=next", "4=ko:toc")
+        assert r.returncode == 0 and r.stdout == "1=menu\n2=home\n3=back\n4=ko:toc\n5=next\n", r
+        assert "4=ko:toc\n5=next\n" in open(srv.keys).read()
+        srv.key(KEY_VOLUP)
+        assert a.input() == got(KEY_PAGEDOWN)
+        srv.key(KEY_VOLDOWN)                                    # ko: action of key 4: KEY_MACRO1 + 3
+        assert a.input() == got(KEY_MACRO1 + 3)
+        assert einkctl("keys", "5=prev").returncode == 0
+        srv.key(KEY_VOLUP)
+        assert a.input() == got(KEY_PAGEUP)
+
+        # system actions: not passed on
+        assert einkctl("keys", "1=sleep", "2=light", "3=app:Notes", "4=refresh", "5=none").returncode == 0
+        srv.key(KEY_MENU)
+        srv.key(KEY_HOME)
+        t0 = time.time()
+        while actions() != "sleep\nlight\n" and time.time() - t0 < 3:
+            time.sleep(0.05)
+        assert actions() == "sleep\nlight\n", actions()
+        srv.key(KEY_BACK)                                       # app:NAME -> LAUNCH to the launcher
+        body = launcher.expect(LAUNCH)
+        assert body[:48].rstrip(b"\0") == b"Notes", body
+        srv.key(KEY_VOLDOWN)                                    # refresh: full GC16
+        assert "mode=0x4 " in srv.update()
+        srv.key(KEY_VOLUP)                                      # none
+        a.quiet()
+        srv.no_update()
+
+        # home: the launcher to the front
+        assert einkctl("keys", "4=home").returncode == 0
+        srv.key(KEY_VOLDOWN)
+        assert [l for l in einkctl("list").stdout.splitlines() if " focused" in l][0].split()[2] == "launcher"
+        a.expect(HIDDEN)                                        # the app went behind, got no key
+        a.quiet()
+
+        # refused, nothing changed
+        for bad in ("6=menu", "1=bogus", "1=app:", "x"):
+            assert einkctl("keys", bad).returncode != 0, bad
+        assert einkctl("keys").stdout == "1=sleep\n2=light\n3=app:Notes\n4=home\n5=none\n"
+    finally:
+        srv.stop()
+    srv = Server(exe, tmp)                                      # stored: read at start
+    try:
+        assert subprocess.run([ctl, "keys"], env=srv.env, capture_output=True, text=True,
+                              timeout=10).stdout == "1=sleep\n2=light\n3=app:Notes\n4=home\n5=none\n"
+    finally:
+        srv.stop()
+    os.unlink(srv.keys)
+
+
 def main():
     if not shutil.which("cc"):
         print("einkd self-test SKIPPED (no host cc)")
@@ -830,6 +935,7 @@ def main():
         test_server(exe, ctl, t)
         test_profiles_overlay(exe, ctl, t)
         test_policies(exe, ctl, t)
+        test_keys(exe, ctl, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

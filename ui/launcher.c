@@ -2,11 +2,13 @@
  * b6-launcher: einkd launcher (role launcher; the Home key brings it to the front).
  * A grid of large tiles, 2 columns, one per app of the app list (apps.h). A tap focuses the app if
  * it runs (einkd LIST: an app client with the entry's client name), else starts its exec line
- * detached (/bin/sh -c, output appended to /var/log/b6-apps.log, env B6_LAUNCH_LOG).
+ * detached (/bin/sh -c, output appended to /var/log/b6-apps.log, env B6_LAUNCH_LOG). einkd LAUNCH
+ * (a soft key set to app:NAME) does the same for the app with that name (case ignored).
  * Env: B6_APPS, B6_FONT_DIR, B6_LAUNCH_LOG, EINKD_SOCK.
  */
 #include <signal.h>
 #include <stdio.h>
+#include <strings.h>
 #include <sys/wait.h>
 
 #include "apps.h"
@@ -75,9 +77,9 @@ static int spawn(const char *cmd)
 	return 0;
 }
 
-static void clicked(lv_event_t *e)
+/* Start the app, or bring it to the front if it runs (tile tap, einkd LAUNCH from a soft key). */
+static void launch(struct app *a)
 {
-	struct app *a = lv_event_get_user_data(e);
 	char b[96];
 	unsigned id = running(a->client);
 	if (id) {
@@ -98,10 +100,20 @@ static void clicked(lv_event_t *e)
 	lv_timer_set_repeat_count(status_t, 1);
 }
 
+static void clicked(lv_event_t *e) { launch(lv_event_get_user_data(e)); }
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
 	if (m->h.type == EINKD_HIDDEN) status("");      /* the app came up (or Home elsewhere) */
+	if (m->h.type == EINKD_LAUNCH && m->h.len >= sizeof m->launch) {
+		char name[sizeof m->launch.app + 1];
+		memcpy(name, m->launch.app, sizeof m->launch.app);
+		name[sizeof m->launch.app] = 0;
+		for (int i = 0; i < napps; i++)
+			if (!strcasecmp(apps[i].name, name)) { launch(&apps[i]); return; }
+		fprintf(stderr, "launcher: no app \"%s\"\n", name);
+	}
 }
 
 int main(void)

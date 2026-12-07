@@ -7,6 +7,7 @@
  *   einkctl app-policy [key=value ...]
  *                                focused app's display policy: without arguments print it, else change
  *                                its Custom values (selects Custom) or preset=NAME (docs/eink-center.md)
+ *   einkctl keys [N=ACTION ...]  soft key actions (1..5, left to right): print, or set and store
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -170,6 +171,16 @@ int main(int argc, char **argv)
 		}
 		return ctl_text(EINKD_CTL_APP_POLICY, text, 2000);
 	}
+	if (!strcmp(cmd, "keys")) {
+		char text[EINKD_CTL_TEXT_MAX] = "";
+		size_t o = 0;
+		for (int k = 2; k < argc; k++) {
+			int w = snprintf(text + o, sizeof text - o, "%s\n", argv[k]);
+			if (w < 0 || (size_t)w >= sizeof text - o) goto usage;
+			o += (size_t)w;
+		}
+		return ctl_text(EINKD_CTL_KEYS, text, 2000);
+	}
 	if (!strcmp(cmd, "overlay") && argc == 3 && (!strcmp(argv[2], "open") || !strcmp(argv[2], "close")))
 		return ctl(EINKD_CTL_OVERLAY, !strcmp(argv[2], "open"), 0, 2000);
 	if (!strcmp(cmd, "focus") && argc == 3) {
@@ -194,6 +205,8 @@ usage:
 		"usage: einkctl profile|app-profile default|magazine|comic|video\n"
 		"       einkctl overlay open|close\n"
 		"       einkctl app-policy [preset=NAME] [key=value ...]\n"
+		"       einkctl keys [N=ACTION ...]   (none menu home back overlay refresh sleep light next\n"
+		"                                    prev app:NAME ko:ACTION)\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

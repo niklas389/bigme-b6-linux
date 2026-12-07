@@ -23,6 +23,19 @@ def main():
         assert run(exe, "-n", "cold", "40").stdout == "ioctl 0x7901 40\n"
         assert run(exe, "-n", "warm", "255").stdout == "ioctl 0x7902 255\n"
         assert run(exe, "-n", "off").stdout == "ioctl 0x7901 0\nioctl 0x7902 0\n"
+        # toggle: off when on; on again with the kept values, default 40/40 without any
+        st = os.path.join(t, "light")
+        env = dict(os.environ, B6LIGHT_STATE=st)
+        tog = lambda: subprocess.run([exe, "-n", "toggle"], capture_output=True, text=True, env=env).stdout
+        assert tog() == "ioctl 0x7901 40\nioctl 0x7902 40\n"           # nothing known
+        with open(st, "w") as f:
+            f.write("50 30\n")
+        assert tog() == "ioctl 0x7901 0\nioctl 0x7902 0\n"             # on -> off
+        with open(st, "w") as f:
+            f.write("0 0\n")
+        with open(st + ".on", "w") as f:
+            f.write("50 30\n")
+        assert tog() == "ioctl 0x7901 50\nioctl 0x7902 30\n"           # off -> the kept values
         for bad in (["cold", "256"], ["warm", "-1"], ["cold", "x"], ["cold", ""]):
             assert run(exe, "-n", *bad).returncode == 2, bad
         for bad in ([], ["cold"], ["bogus"], ["off", "1"]):

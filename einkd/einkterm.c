@@ -278,6 +278,8 @@ __attribute__((unused)) static int render(struct term *t, struct view *v, int *f
 static const struct { int code; const char *out; } SOFTKEYS[] = {
 	{ KEY_MENU, "\x1b" }, { KEY_HOME, "\t" }, { KEY_BACK, "\x1b[A" },
 	{ KEY_VOLUMEDOWN, "\x1b[B" }, { KEY_VOLUMEUP, "\x03" },
+	/* einkd soft key actions next / prev (docs/user-environment.md) */
+	{ KEY_PAGEDOWN, "\x1b[6~" }, { KEY_PAGEUP, "\x1b[5~" },
 };
 
 static int master_fd = -1;

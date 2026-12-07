@@ -229,6 +229,38 @@ per-book `SET_PROFILE`, file type default, close). Verified on the host only.
 Verified on the panel 2026-12-07: overlay on a bar tap, mode switching in KOReader, immediate switch.
 Open: ghosting of Video vs Default with moving content; PDF/DjVu default (now the app default).
 
+## Soft keys (2026-12-07)
+
+Niklas: page turns on Vol± are not needed; keys 4 and 5 carry "Apps" and "Settings" icons, so they should
+be configurable, not volume keys. Decided: all five keys configurable; defaults 1 menu, 2 home, 3 back,
+4 home (launcher), 5 overlay (Eink Center); config file plus an overlay page; actions System, page turns,
+start an app, frontlight, KOReader actions.
+
+- **Hardware** (`docs/hardware.md`): left to right KEY_MENU, KEY_HOME, KEY_BACK, KEY_VOLUMEDOWN, KEY_VOLUMEUP.
+- **einkd** maps them by `/etc/b6-keys.conf` (env `EINKD_KEYS`; lines `N=ACTION`, N = 1..5; missing file or
+  lines = defaults; einkd rewrites the file on a change). `CTL_KEYS` reads and sets them (`einkctl keys
+  [N=ACTION ...]`, the overlay's Keys page).
+- **Actions.** Passed to the focused app as a key: `menu` (KEY_MENU), `back` (KEY_BACK; closes an open
+  overlay first), `next` / `prev` (KEY_PAGEDOWN / KEY_PAGEUP), `ko:ID` (KEY_MACRO1 + N − 1). Done by the
+  system: `home` (launcher to the front; to the app if there is no launcher), `overlay` (open/close),
+  `refresh` (full GC16), `sleep` (runs `b6-power-key`, as the power button), `light` (`b6light toggle`: off,
+  or the last values again; 40/40 if none are known, a guess), `app:NAME` (LAUNCH to the launcher: start or
+  focus the app with that name, as a tile tap), `none`.
+- **KOReader** (`koreader/frontend/device/b6/device.lua`): page down/up = RPgFwd/RPgBack; B6Key1..5 go to
+  `plugins/b6keys`, which reads the file at that moment and runs the dispatcher action ID
+  (`frontend/dispatcher.lua`: toc, bookmark_browser, go_to, next_chapter, prev_chapter, book_map,
+  fulltext_search, night_mode, show_menu, show_config_menu, history, show_frontlight_dialog are on the
+  overlay page; any other ID works in the file). Like other key bindings this works while the reader or the
+  file browser is in front, not inside an open KOReader menu (strong evidence, KOReader's key routing).
+- **einkterm**: page down/up send ESC [6~ / ESC [5~. Its old Vol± mapping (Down, Ctrl-C) no longer
+  arrives with the default actions.
+- **Overlay**: main page button "Keys..." → one row per key with its action → a tap opens the choice page
+  (groups System, Apps from the app list, KOReader); a choice is stored, back on the keys page.
+- Known gap: the `light` action switches the LEDs directly; KOReader's own frontlight state does not learn of
+  it (its frontlight dialog may show the old level until changed there).
+- Self-tests: `test_einkd.py` (test_keys), `test_ui.py` (Keys page, app key), `test_koreader_b6.py` (keys
+  under qemu, b6keys plugin with host Lua), `test_b6light.py` (toggle). Deployed 2026-12-07; panel check open.
+
 ## KOReader port (2026-12-07)
 
 Code: `koreader/frontend/device.lua` (picks the B6 device when einkd's socket exists, else KOReader's own

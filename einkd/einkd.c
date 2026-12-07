@@ -30,7 +30,13 @@
  *   -v  log every update to stderr
  *   -F  fake hardware: malloc buffers, print updates to stdout; with EINKD_DUMP=file the screen
  *       is written there after every update (host tests)
- * Environment: EINKD_SOCK (socket path), EINKD_SHM_DIR (default /dev/shm).
+ * Environment: EINKD_SOCK (socket path), EINKD_SHM_DIR (default /dev/shm), EINKD_KEYS (soft key
+ * actions, default /etc/b6-keys.conf), EINKD_SLEEP_CMD (default /usr/local/sbin/b6-power-key),
+ * EINKD_LIGHT_CMD (default "/usr/local/bin/b6light toggle").
+ * Soft keys (left to right 1..5, default menu home back home overlay): "menu", "back", "next", "prev"
+ * (KEY_PAGEDOWN/UP) and "ko:ACTION" (KEY_MACRO1 + N - 1; KOReader runs ACTION) go to the focused app;
+ * "home", "overlay", "refresh", "sleep", "light", "app:NAME" (LAUNCH to the launcher), "none" are
+ * done here. Back closes an open overlay first.
  * Build: einkd/build.sh. Self-test: tools/tests/test_einkd.py (logic part with -DEINKD_SELFTEST).
  */
 #define _GNU_SOURCE
@@ -49,6 +55,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -472,6 +479,15 @@ struct slot { int id, x, y; };
 
 enum { SLEEP_NONE, SLEEP_WAIT_APP, SLEEP_SETTLE };
 
+/* Soft keys below the panel, left to right (docs/hardware.md) and their default actions. */
+#define NKEYS 5
+static const int soft_codes[NKEYS] = { KEY_MENU, KEY_HOME, KEY_BACK, KEY_VOLUMEDOWN, KEY_VOLUMEUP };
+static const char *const key_defaults[NKEYS] = { "menu", "home", "back", "home", "overlay" };
+/* Actions: forwarded to the focused app as a key (menu back next prev ko:ID) or done by the system. */
+static const char *const key_simple[] = { "none", "menu", "home", "back", "overlay", "refresh", "sleep",
+					   "light", "next", "prev", NULL };
+#define KEY_KO_BASE KEY_MACRO1   /* ko:ID on soft key N reaches the app as KEY_MACRO1 + N - 1 */
+
 struct srv {
 	struct state p;
 	struct client cl[MAXCL];
@@ -482,7 +498,7 @@ struct srv {
 	const char *state_path;    /* stored per-app profiles */
 	struct { char name[32]; int prof, has_custom; struct policy custom; } saved[PROF_TABLE];
 	int nsaved;
-	int g_x, g_y, g_dy, back_swallow;   /* system gesture (bar tap, edge swipe), Back closing the overlay */
+	int g_x, g_y, g_dy;        /* system gesture (bar tap, edge swipe) */
 	uint8_t lut[256];          /* image settings of the focused app (policy_lut); lut_on: not identity */
 	int lut_on;
 	int sharpen;               /* text_enhance of the focused app (0 = off), applied in blit */
@@ -490,6 +506,9 @@ struct srv {
 	int af_cur;
 	const char *ca_path;       /* driver auto clean switch clean_a2 (NULL = none); ca_cur as af_cur */
 	int ca_cur;
+	const char *keys_path;     /* soft key actions (EINKD_KEYS, default /etc/b6-keys.conf) */
+	char keys[NKEYS][64];
+	int key_swallow[NKEYS];    /* the press ran a system action: drop its repeat/release */
 	uint32_t next_id;
 	const char *shm_dir;
 	/* sleep */
@@ -497,7 +516,7 @@ struct srv {
 	uint32_t sleep_serial;
 	long long sleep_deadline;
 	/* input */
-	int in_fd, owner, home_swallow;
+	int in_fd, owner;
 	int slot;                  /* current ABS_MT_SLOT of the driver stream */
 	struct slot cur[SLOTS], sent[SLOTS];
 	struct input_event frame[FRAME_MAX];
@@ -887,6 +906,146 @@ static int go_home(struct srv *s, long long now)
 	return 1;
 }
 
+static int key_valid(const char *a)
+{
+	for (int i = 0; key_simple[i]; i++)
+		if (!strcmp(a, key_simple[i])) return 1;
+	if ((!strncmp(a, "app:", 4) || !strncmp(a, "ko:", 3)) && a[a[0] == 'a' ? 4 : 3]) {
+		for (const char *c = a; *c; c++)
+			if ((unsigned char)*c < ' ') return 0;
+		return strlen(a) < 64;
+	}
+	return 0;
+}
+
+/* "N=ACTION" lines; returns 0, or -1 for a bad line (nothing changed then). */
+static int keys_parse(struct srv *s, const char *text, int strict)
+{
+	char k[NKEYS][64];
+	memcpy(k, s->keys, sizeof k);
+	const char *l = text;
+	while (l && *l) {
+		const char *e = strchr(l, '\n');
+		size_t n = e ? (size_t)(e - l) : strlen(l);
+		char line[96];
+		if (n >= sizeof line) { if (strict) return -1; goto next; }
+		memcpy(line, l, n);
+		line[n] = 0;
+		while (n && (line[n - 1] == '\r' || line[n - 1] == ' ')) line[--n] = 0;
+		if (!line[0] || line[0] == '#') goto next;
+		if (line[0] >= '1' && line[0] < '1' + NKEYS && line[1] == '=' && key_valid(line + 2))
+			snprintf(k[line[0] - '1'], sizeof k[0], "%.63s", line + 2);
+		else if (strict) return -1;
+		else fprintf(stderr, "einkd: keys: ignored \"%s\"\n", line);
+	next:
+		l = e ? e + 1 : NULL;
+	}
+	memcpy(s->keys, k, sizeof k);
+	return 0;
+}
+
+static void keys_load(struct srv *s)
+{
+	for (int i = 0; i < NKEYS; i++) snprintf(s->keys[i], sizeof s->keys[i], "%s", key_defaults[i]);
+	FILE *f = s->keys_path ? fopen(s->keys_path, "r") : NULL;
+	if (!f) return;
+	char buf[2048];
+	size_t n = fread(buf, 1, sizeof buf - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	keys_parse(s, buf, 0);
+}
+
+static void keys_save(struct srv *s)
+{
+	if (!s->keys_path) return;
+	char tmp[PATH_MAX];
+	snprintf(tmp, sizeof tmp, "%s.tmp", s->keys_path);
+	FILE *f = fopen(tmp, "w");
+	if (!f) { fprintf(stderr, "einkd: %s: %s\n", tmp, strerror(errno)); return; }
+	fprintf(f, "# Soft keys below the screen, left to right (written by einkd; docs/user-environment.md).\n"
+		   "# Actions: none menu home back overlay refresh sleep light next prev app:NAME ko:ACTION\n");
+	for (int i = 0; i < NKEYS; i++) fprintf(f, "%d=%s\n", i + 1, s->keys[i]);
+	if (fclose(f) == 0) rename(tmp, s->keys_path);
+}
+
+static void keys_format(struct srv *s, char *out, size_t n)
+{
+	size_t o = 0;
+	out[0] = 0;
+	for (int i = 0; i < NKEYS && o < n; i++) {
+		int w = snprintf(out + o, n - o, "%d=%s\n", i + 1, s->keys[i]);
+		if (w < 0) break;
+		o += (size_t)w;
+	}
+}
+
+/* Runs cmd detached (/bin/sh -c; second fork, so no zombie stays). */
+static void spawn(const char *cmd)
+{
+	pid_t p = fork();
+	if (p < 0) { fprintf(stderr, "einkd: fork: %s\n", strerror(errno)); return; }
+	if (p == 0) {
+		setsid();
+		if (fork() != 0) _exit(0);
+		int nul = open("/dev/null", O_RDWR);
+		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); }
+		for (int fd = 3; fd < 1024; fd++) close(fd);
+		signal(SIGPIPE, SIG_DFL);
+		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	waitpid(p, NULL, 0);
+}
+
+static const char *env_or(const char *name, const char *def)
+{
+	const char *v = getenv(name);
+	return v && *v ? v : def;
+}
+
+/* A press of soft key i with a system action: done here. Returns 0 if the key goes to the app. */
+static int key_system(struct srv *s, int i, long long now)
+{
+	const char *a = s->keys[i];
+	if (s->p.verbose) fprintf(stderr, "einkd: soft key %d: %s\n", i + 1, a);
+	if (!strcmp(a, "none")) return 1;
+	if (!strcmp(a, "home")) return go_home(s, now);   /* no launcher: Home to the app */
+	if (!strcmp(a, "overlay")) {
+		if (s->ovl < 0) return 1;
+		if (s->ovl_open) ovl_close(s, now, 1); else ovl_open(s, now);
+		return 1;
+	}
+	if (!strcmp(a, "refresh")) { panel_clean(&s->p, now); return 1; }
+	if (!strcmp(a, "sleep")) { spawn(env_or("EINKD_SLEEP_CMD", "/usr/local/sbin/b6-power-key")); return 1; }
+	if (!strcmp(a, "light")) { spawn(env_or("EINKD_LIGHT_CMD", "/usr/local/bin/b6light toggle")); return 1; }
+	if (!strncmp(a, "app:", 4)) {
+		int l = find_role(s, EINKD_ROLE_LAUNCHER);
+		if (l >= 0) {
+			struct einkd_launch m;
+			memset(&m, 0, sizeof m);
+			einkd_hdr_init(&m.h, EINKD_LAUNCH, sizeof m);
+			snprintf(m.app, sizeof m.app, "%s", a + 4);
+			send_msg(&s->cl[l], &m, sizeof m);
+		}
+		return 1;
+	}
+	return 0;
+}
+
+/* Key code soft key i sends to the app for a forwarded action (0: none). */
+static int key_code(struct srv *s, int i)
+{
+	const char *a = s->keys[i];
+	if (!strcmp(a, "menu")) return KEY_MENU;
+	if (!strcmp(a, "back")) return KEY_BACK;
+	if (!strcmp(a, "home")) return KEY_HOME;
+	if (!strcmp(a, "next")) return KEY_PAGEDOWN;
+	if (!strcmp(a, "prev")) return KEY_PAGEUP;
+	if (!strncmp(a, "ko:", 3)) return KEY_KO_BASE + i;
+	return 0;
+}
+
 static void ctl_reply(struct client *c, int status, const char *text)
 {
 	struct einkd_ctl_reply r;
@@ -1227,6 +1386,14 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 				send_simple(&s->cl[k], EINKD_RESUMED);
 		ctl_reply(c, 0, NULL);
 		return;
+	case EINKD_CTL_KEYS:
+		if (ctext && *ctext) {
+			if (keys_parse(s, ctext, 1) < 0) { ctl_reply(c, EINVAL, "bad key setting"); return; }
+			keys_save(s);
+		}
+		keys_format(s, text, sizeof text);
+		ctl_reply(c, 0, text);
+		return;
 	case EINKD_CTL_LIST:
 		list_clients(s, text, sizeof text);
 		ctl_reply(c, 0, text);
@@ -1445,13 +1612,23 @@ static void process_frame(struct srv *s, long long now)
 	for (int n = 0; n < s->frame_n; n++) {
 		struct input_event *e = &s->frame[n];
 		if (e->type != EV_KEY || e->code == BTN_TOUCH || (e->code >= BTN_MISC && e->code < KEY_OK)) continue;
-		if (e->code == KEY_BACK && e->value == 1 && s->ovl_open) { ovl_close(s, now, 1); s->back_swallow = 1; continue; }
-		if (e->code == KEY_BACK && e->value != 1 && s->back_swallow) { if (e->value == 0) s->back_swallow = 0; continue; }
-		if (e->code == KEY_HOME) {
-			if (e->value == 1 && go_home(s, now)) { s->home_swallow = 1; continue; }
-			if (e->value == 0 && s->home_swallow) { s->home_swallow = 0; continue; }
+		int code = e->code, i = 0;
+		while (i < NKEYS && soft_codes[i] != code) i++;
+		if (i < NKEYS) {                /* soft key: its configured action */
+			if (e->value != 1 && s->key_swallow[i]) { if (e->value == 0) s->key_swallow[i] = 0; continue; }
+			code = key_code(s, i);
+			if (e->value == 1) {
+				/* Back (any key set to back) closes an open overlay instead */
+				if (code == KEY_BACK && s->ovl_open) { ovl_close(s, now, 1); s->key_swallow[i] = 1; continue; }
+				if (code != KEY_BACK && code != KEY_MENU && code != KEY_PAGEDOWN && code != KEY_PAGEUP &&
+				    !(code >= KEY_KO_BASE && code < KEY_KO_BASE + NKEYS) && key_system(s, i, now)) {
+					s->key_swallow[i] = 1;
+					continue;
+				}
+			}
+			if (!code) continue;
 		}
-		out_ev(&k, &e->time, EV_KEY, e->code, e->value);
+		out_ev(&k, &e->time, EV_KEY, code, e->value);
 		out_ev(&k, &e->time, EV_SYN, SYN_REPORT, 0);
 	}
 	out_flush(&k);
@@ -1626,6 +1803,8 @@ int main(int argc, char **argv)
 		    : fake ? NULL : "/sys/kernel/debug/eink_debug/clean_a2";
 	s.ca_cur = -1;
 	ca_write(&s, s.p.pol.auto_clean);
+	s.keys_path = env_or("EINKD_KEYS", "/etc/b6-keys.conf");
+	keys_load(&s);
 	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;

@@ -56,7 +56,8 @@ Physical controls: 5 soft keys below the screen + power button, nothing else (Ni
 | `fts_ts_b6` | event2 | touch + the 5 soft keys |
 | `gpio_keys` | event3 | no physical key found; probably a platform leftover (guess) |
 
-Soft keys (left → right), reported by the touch controller as press+release in the same event:
+Soft keys (left → right), reported by the touch controller as press+release in the same event (icons:
+library, AI, notes, apps, settings; their actions are configurable, `docs/user-environment.md` "Soft keys"):
 KEY_MENU (139), KEY_HOME (102), KEY_BACK (158), KEY_VOLUMEDOWN (114), KEY_VOLUMEUP (115).
 Note: LK treats the right-most key as "Vol-Down" at boot; Linux reports it as KEY_VOLUMEUP.
 

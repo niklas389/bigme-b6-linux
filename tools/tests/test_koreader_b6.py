@@ -208,8 +208,12 @@ def test_lua(t):
         srv.tap(300, 400)
         seen = until("ev 0 0 0")
         assert "ev 3 %d 300" % T.PX in seen and "ev 3 %d 400" % T.PY in seen, seen
-        srv.key(T.KEY_VOLUP)
-        assert "ev 1 115 1" in until("ev 1 115 0")
+        r = subprocess.run([ctl, "keys", "5=next", "4=ko:toc"], env=srv.env, capture_output=True, timeout=10)
+        assert r.returncode == 0, r
+        srv.key(T.KEY_VOLUP)                                    # key 5 = next: page down -> RPgFwd
+        assert "ev 1 109 1" in until("ev 1 109 0")
+        srv.key(T.KEY_VOLDOWN)                                  # key 4 = ko:toc -> B6Key4
+        assert "ev 1 659 1" in until("ev 1 659 0")
 
         t0 = time.time()
         r = subprocess.run([ctl, "sleep"], env=srv.env, capture_output=True, text=True, timeout=10)
@@ -230,11 +234,43 @@ def test_lua(t):
         srv.stop()
 
 
+def test_b6keys_plugin(t):
+    """plugins/b6keys with host Lua and stubs: B6KeyN runs the file's ko: action of key N."""
+    if not shutil.which("lua"):
+        print("  b6keys plugin check skipped (no host lua)")
+        return
+    keys = os.path.join(t, "keys")
+    with open(keys, "w") as f:
+        f.write("# x\n1=menu\n4=ko:toc\n5=ko:next_chapter\n")
+    script = r'''
+local ran = {}
+package.preload["device"] = function() return { model = "Bigme B6" } end
+package.preload["logger"] = function() return { dbg = function() end } end
+package.preload["dispatcher"] = function()
+    return { execute = function(_, s) for k in pairs(s) do ran[#ran + 1] = k end end }
+end
+package.preload["ui/widget/container/inputcontainer"] = function()
+    return { extend = function(_, o) o.__index = o; o.new = function(c) local i = setmetatable({}, c); i:init(); return i end; return o end }
+end
+local P = dofile(arg[1])
+local p = P:new()
+assert(p.key_events.B6Key4[1][1] == "B6Key4" and p.key_events.B6Key4.args == 4)
+assert(P.action(4) == "toc" and P.action(5) == "next_chapter" and P.action(1) == nil and P.action(2) == nil)
+p:onB6SoftKey(4); p:onB6SoftKey(1); p:onB6SoftKey(5)
+assert(#ran == 2 and ran[1] == "toc" and ran[2] == "next_chapter", table.concat(ran, ","))
+print("ok")
+'''
+    r = subprocess.run(["lua", "-", os.path.join(PORT, "plugins", "b6keys.koplugin", "main.lua")], input=script,
+                       capture_output=True, text=True, env=dict(os.environ, B6_KEYS=keys), timeout=30)
+    assert r.stdout.strip() == "ok", r
+
+
 def main():
     subprocess.run(["sh", "-n", LAUNCHER], check=True)
     subprocess.run(["bash", "-n", os.path.join(PORT, "build-apk.sh")], check=True)
     with tempfile.TemporaryDirectory() as t:
         test_overlay(t)
+        test_b6keys_plugin(t)
     why = None
     if not shutil.which("cc"):
         why = "no host cc"

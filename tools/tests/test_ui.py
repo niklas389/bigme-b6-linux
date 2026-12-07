@@ -153,6 +153,29 @@ def run(t):
         time.sleep(0.5)
         srv.tap(800, BAR + 970)                            # Close on the advanced page
         wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x262+" in ovl(), what="closed on main")
+
+        # Keys page: key 5's row opens the choice page; "Next page" stores 5=next, back on the keys page
+        srv.tap(500, 30)
+        wait_for(lambda: ovl().endswith(" visible"), what="overlay open for keys")
+        srv.tap(400, BAR + 198)                            # Keys...
+        wait_for(lambda: " overlay 1072x606+" in ovl(), what="keys page height")
+        time.sleep(0.5)
+        srv.tap(700, BAR + 450)                            # Key 5 (right)
+        wait_for(lambda: " overlay 1072x606+" not in ovl(), what="choice page")
+        time.sleep(0.5)
+        srv.tap(536, BAR + 296)                            # System, 3rd row, middle: Next page
+        wait_for(lambda: "5=next" in einkctl("keys"), what="key 5 = next")
+        wait_for(lambda: " overlay 1072x606+" in ovl(), what="back on the keys page")
+        srv.tap(800, BAR + 540)                            # Close
+        wait_for(lambda: ovl().endswith("+0+64"), what="closed from the keys page")
+
+        # a soft key set to app:NAME: the launcher starts or focuses that app
+        srv.key(T.KEY_HOME)
+        wait_for(lambda: "launcher" in focused(), what="launcher before app key")
+        assert "4=app:Show" in einkctl("keys", "4=app:Show")
+        srv.key(T.KEY_VOLDOWN)
+        wait_for(lambda: "einkctl show" in focused(), what="app from a soft key")
+        assert open(mark).read() == "x\n", "running app started again"
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher")
 

@@ -41,14 +41,17 @@ local B6 = Generic:extend{
     home_dir = os.getenv("B6_BOOKS") or "/root/Books",
 }
 
--- Soft keys below the panel (fts_ts_b6, docs/hardware.md). Home reaches KOReader only while no
--- launcher runs (einkd sends it to the launcher otherwise).
+-- Soft keys below the panel (fts_ts_b6, docs/hardware.md). einkd maps them to their configured
+-- actions (/etc/b6-keys.conf, docs/user-environment.md) and sends KOReader only these: Menu, Back,
+-- Home (only while no launcher runs), page down/up ("next"/"prev"), and B6Key1..5 for a key set to
+-- "ko:ACTION" (KEY_MACRO1 + N - 1; plugins/b6keys runs the dispatcher action).
 B6.event_map = {
     [102] = "Home",
     [139] = "Menu",
     [158] = "Back",
-    [114] = "RPgFwd",  -- Vol-
-    [115] = "RPgBack", -- Vol+
+    [109] = "RPgFwd",  -- KEY_PAGEDOWN
+    [104] = "RPgBack", -- KEY_PAGEUP
+    [656] = "B6Key1", [657] = "B6Key2", [658] = "B6Key3", [659] = "B6Key4", [660] = "B6Key5",
 }
 
 function B6:init()
