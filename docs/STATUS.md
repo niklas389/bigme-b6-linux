@@ -106,7 +106,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    (per-app policies, Custom preset, contrast etc.; open questions for Niklas there). Step 1 (policy model,
    `einkctl app-policy`) done 2026-12-07; step 2 (scroll in A2 for all presets, every-N clean) done, scrolling
    verified on the panel (about Android speed). Step 3 (overlay settings rows) verified on the panel.
-   Next: step 4a (read the driver's image-setting handlers, read-only).
+   Step 4a: the driver's contrast/brightness only work on RGB layers (einkd sends Y8); step 4b (table in
+   einkd, overlay rows Contrast/Brightness/Dark level/Bleach) built, panel check open.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

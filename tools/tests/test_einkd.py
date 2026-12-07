@@ -660,7 +660,7 @@ def test_policies(exe, ctl, tmp):
         a.expect(VISIBLE)
         r = einkctl("app-policy")
         assert r.returncode == 0 and r.stdout.startswith("app=reader preset=comic mode=regal auto_clean=0 "), r
-        assert " contrast=90 " in r.stdout and r.stdout.endswith("anti_flicker=0\n"), r.stdout
+        assert " contrast=0 " in r.stdout and r.stdout.endswith("anti_flicker=0\n"), r.stdout
         srv.drain(1.0)
 
         # Custom values: stored per app, select Custom, applied at once (GC16 + redraw), kept on reconnect
@@ -727,6 +727,24 @@ def test_policies(exe, ctl, tmp):
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.5)
         assert einkctl("app-policy", "clean_every=0").returncode == 0
+        # step 4b: image settings as a table in einkd's blit, only for the focused app; a change
+        # redraws the screen in the app's mode (hd), no GC16
+        srv.drain(0.5)
+        a.fill(0, 0, 50, 50, 0x80)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
+        assert "mode=0xb1 " in srv.update()
+        px = lambda: srv.screen()[(BAR + 10) * W + 10]
+        assert px() == 0x80
+        assert einkctl("app-policy", "contrast=0", "dark=100").returncode == 0   # black point 150: 128 -> 0
+        u = srv.update()
+        assert "mode=0xb1 " in u and u.endswith("area=" + panel(0, 0, W, H)), u
+        assert px() == 0 and srv.screen()[(BAR // 2) * W + 500] != 0  # status bar unchanged
+        srv.no_update(0.3)
+        assert einkctl("app-policy", "dark=0", "brightness=100").returncode == 0
+        assert "mode=0xb1 " in srv.update() and px() > 0xb0
+        assert einkctl("app-policy", "brightness=0").returncode == 0
+        assert "mode=0xb1 " in srv.update() and px() == 0x80
+        srv.no_update(0.3)
         a.close()
 
         # FL_PROFILE app: Custom values are per app, the choice goes to the app (PROFILE custom)
@@ -754,7 +772,7 @@ def test_policies(exe, ctl, tmp):
         a = Client(srv.sock, APP, 0, "reader")
         a.expect(VISIBLE)
         r = subprocess.run([ctl, "app-policy"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
-        assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=-20 " in r, r
+        assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=0 " in r, r
     finally:
         srv.stop()
 

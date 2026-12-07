@@ -91,7 +91,7 @@ The ioctl handler always returns 0; errors only appear in dmesg.
 | 4,8,12,16 | update area x0,y0,x1,y1 | inclusive (right−1, bottom−1); clipped to the layer |
 | 20 | dither | `eink_dither_type`; hwc sets it only for modes 4, 0x84, 0xb1 |
 | 24 | 0 | |
-| 28,32,36 | 0 | kernel overwrites with system saturation/contrast/brightness |
+| 28,32,36 | 0 | saturation/contrast/brightness; `eink_pre_process` overwrites each only when its debugfs global is non-zero (disassembly 2026-12-07); used only for RGB layers |
 | 40 | buffer fd | **dma-buf** (ION) |
 | 44 | format | from gralloc (hwc) / caller (miniui); not read by the gray-panel conversion |
 | 48,52 | layer start x,y | |

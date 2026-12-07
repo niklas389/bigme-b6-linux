@@ -33,7 +33,7 @@ struct eink_update_config {
 	uint32_t x0, y0, x1, y1;       /* inclusive, layer coordinates */
 	uint32_t dither;
 	uint32_t zero24;
-	uint32_t saturation, contrast, brightness;   /* overwritten by the kernel */
+	uint32_t saturation, contrast, brightness;   /* RGB layers only; kernel global wins if != 0 */
 	int32_t fd;                    /* dma-buf */
 	uint32_t format;               /* 1 = Y8 */
 	uint32_t layer_x, layer_y;

@@ -9,6 +9,10 @@
  *   Auto refresh    [Off][1 s][2 s][5 s]            selects Custom and keeps the overlay open
  *   Refresh every   [Off][3][6][12]                 (full refresh after N updates)
  *   Scroll in A2    [Off][On]
+ *   Contrast        [-30][0][+20][+40][+60]         image settings (einkd's table, step 4b)
+ *   Brightness      [-40][-20][0][+20][+40]
+ *   Dark level      [Off][20][40][60]               black point
+ *   Bleach          [Off][20][40][60]               white point (lighter background)
  *   [Full refresh]                    [Close]
  *
  * The rows show the app's effective values (einkctl app-policy), read again on every FOCUS (einkd
@@ -44,6 +48,10 @@ static struct row rows[] = {
 	{ "Auto refresh", "auto_clean", { "Off", "1 s", "2 s", "5 s", "" }, { "0", "1000", "2000", "5000" }, NULL },
 	{ "Refresh every", "clean_every", { "Off", "3", "6", "12", "" }, { "0", "3", "6", "12" }, NULL },
 	{ "Scroll in A2", "scroll", { "Off", "On", "" }, { "0", "1" }, NULL },
+	{ "Contrast", "contrast", { "-30", "0", "+20", "+40", "+60", "" }, { "-30", "0", "20", "40", "60" }, NULL },
+	{ "Brightness", "brightness", { "-40", "-20", "0", "+20", "+40", "" }, { "-40", "-20", "0", "20", "40" }, NULL },
+	{ "Dark level", "dark", { "Off", "20", "40", "60", "" }, { "0", "20", "40", "60" }, NULL },
+	{ "Bleach", "bleach", { "Off", "20", "40", "60", "" }, { "0", "20", "40", "60" }, NULL },
 };
 #define NROWS (int)(sizeof rows / sizeof rows[0])
 

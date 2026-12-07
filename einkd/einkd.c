@@ -24,7 +24,7 @@
  *       presets and Custom values are stored in $EINKD_STATE (default /var/lib/einkd/policies;
  *       the older /var/lib/einkd/profiles is read once if it is missing)
  *   -b  status bar height in pixels (default 64)
- *   -o  overlay height in pixels (default 620)
+ *   -o  overlay height in pixels (default 960)
  *   -i  touch input device (default: the evdev device named fts_ts_b6); -I: no input
  *   -n  no full GC16 update at start
  *   -v  log every update to stderr
@@ -155,7 +155,7 @@ static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[]
 static const struct policy PRESETS[EINKD_NPROFILES] = {
 	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
 	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1 },
-	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1, .contrast = 90 },
+	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1 },   /* Bigme's contrast 90: scale unknown */
 	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 3000, .scroll = 1, .anti_flicker = 1 },
 	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
 };
@@ -287,6 +287,29 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
 /* Content mode with its own gray rendering (HD, REGAL): a GC16 there is followed by the same rect in
  * that mode, so a full refresh clears ghosting and the result still looks like the chosen mode
  * (KOReader paints a book's first page and every 6th with "full"; verified on the panel 2026-12-07). */
+/* Image settings as a lookup table over the 256 gray levels (0 = black), applied to the focused app in
+ * blit (step 4b; the driver's contrast/brightness only work on RGB layers: docs/eink-center.md):
+ * dark 0..100 = black point 0..150 and bleach 0..100 = white point 255..105 (linear stretch between
+ * them), contrast -100..100 = slope 0..4 around 128 (x1 at 0), brightness -100..100 = v + k*v*(255-v)/255
+ * with k = brightness/100 (black and white stay, mid gray +-64). Returns 0 for the identity. */
+static int policy_lut(const struct policy *p, uint8_t lut[256])
+{
+	int bp = p->dark * 150 / 100, wp = 255 - p->bleach * 150 / 100;
+	int slope = p->contrast >= 0 ? 100 + 3 * p->contrast : 100 + p->contrast;   /* percent */
+	int ident = 1;
+	if (wp <= bp) wp = bp + 1;
+	for (int v = 0; v < 256; v++) {
+		int x = (v - bp) * 255 / (wp - bp);
+		x = x < 0 ? 0 : x > 255 ? 255 : x;
+		x = 128 + (x - 128) * slope / 100;
+		x = x < 0 ? 0 : x > 255 ? 255 : x;
+		x += p->brightness * x * (255 - x) / (100 * 255);
+		lut[v] = (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x);
+		if (lut[v] != v) ident = 0;
+	}
+	return !ident;
+}
+
 static int gray_content(const struct state *st)
 {
 	int m = st->pol.mode;
@@ -462,6 +485,8 @@ struct srv {
 	struct { char name[32]; int prof, has_custom; struct policy custom; } saved[PROF_TABLE];
 	int nsaved;
 	int g_x, g_y, g_dy, back_swallow;   /* system gesture (bar tap, edge swipe), Back closing the overlay */
+	uint8_t lut[256];          /* image settings of the focused app (policy_lut); lut_on: not identity */
+	int lut_on;
 	uint32_t next_id;
 	const char *shm_dir;
 	/* sleep */
@@ -516,9 +541,14 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 {
 	r = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
 	if (rect_empty(r) || !c->mem) return EMPTY;
-	for (int y = r.y0; y <= r.y1; y++)
-		memcpy(s->p.screen + (size_t)(c->y + y) * EINKD_W + c->x + r.x0,
-		       c->mem + (size_t)y * c->w + r.x0, (size_t)(r.x1 - r.x0 + 1));
+	int lut = s->lut_on && focused(s) >= 0 && c == &s->cl[focused(s)];
+	size_t n = (size_t)(r.x1 - r.x0 + 1);
+	for (int y = r.y0; y <= r.y1; y++) {
+		uint8_t *d = s->p.screen + (size_t)(c->y + y) * EINKD_W + c->x + r.x0;
+		const uint8_t *src = c->mem + (size_t)y * c->w + r.x0;
+		if (!lut) memcpy(d, src, n);
+		else for (size_t i = 0; i < n; i++) d[i] = s->lut[src[i]];
+	}
 	return (struct rect){ c->x + r.x0, c->y + r.y0, c->x + r.x1, c->y + r.y1 };
 }
 
@@ -687,6 +717,7 @@ static int profile_apply(struct srv *s, long long now)
 	if (p == s->p.profile && !memcmp(&pol, &s->p.pol, sizeof pol)) return 0;
 	flush_pending(&s->p, now);
 	state_profile(&s->p, p, &pol);
+	s->lut_on = policy_lut(&pol, s->lut);
 	if (p == EINKD_PROF_CUSTOM) {
 		char t[256];
 		policy_format(&pol, t, sizeof t);
@@ -743,8 +774,20 @@ static void ovl_close(struct srv *s, long long now, int recompose)
  * screen is only refreshed when the waveform changes (other values show in later updates). */
 static void profile_switch(struct srv *s, long long now, int keep)
 {
-	int old_mode = s->p.pol.mode;
-	if (profile_apply(s, now) && s->p.pol.mode != old_mode) {
+	int old_mode = s->p.pol.mode, old_on = s->lut_on;
+	uint8_t old_lut[256];
+	memcpy(old_lut, s->lut, sizeof old_lut);
+	if (!profile_apply(s, now)) {
+		bar_focus(s);
+		return;
+	}
+	if (s->p.pol.mode == old_mode && (s->lut_on != old_on || (s->lut_on && memcmp(old_lut, s->lut, sizeof old_lut)))) {
+		/* only the image settings changed: the screen again in the app's mode, the overlay stays */
+		compose_rect(s, SCREEN, s->p.pol.mode, now);
+		flush_pending(&s->p, now);
+		if (!s->p.hold) s->p.dirty = EMPTY;
+		s->p.since_clean = s->p.clean_due = 0;
+	} else if (s->p.pol.mode != old_mode) {
 		if (!keep) ovl_close(s, now, 0);
 		compose_rect(s, SCREEN, EINKD_GC16, now);              /* HD/REGAL: + the new mode */
 		if (!gray_content(&s->p)) panel_request(&s->p, s->p.pol.mode, SCREEN, now);
@@ -1485,7 +1528,7 @@ static int listen_socket(const char *path)
 
 int main(int argc, char **argv)
 {
-	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 620, c;
+	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 960, c;
 	const char *input = NULL;
 	while ((c = getopt(argc, argv, "p:b:o:i:InvF")) != -1) {
 		switch (c) {
@@ -1522,7 +1565,7 @@ int main(int argc, char **argv)
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
-	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 620;
+	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 960;
 	s.def_profile = profile;
 	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
 	prof_load(&s);
@@ -1740,6 +1783,28 @@ int main(void)
 	assert(sent.n == 3 && sent.code == 0xb1 && st.since_clean == 0 && rect_empty(st.dirty));
 	assert(sent.p.x0 == to_panel((struct rect){ 0, 0, 104, 104 }).x0);
 	assert(tick(&st, t + 5000) == LLONG_MAX);
+
+	/* image settings: identity at 0, black/white points, contrast around 128, brightness keeps ends */
+	{
+		uint8_t l[256];
+		struct policy q = PRESETS[EINKD_PROF_DEFAULT];
+		assert(!policy_lut(&q, l) && l[0] == 0 && l[128] == 128 && l[255] == 255);
+		q.dark = 100;                                     /* black point 150 */
+		assert(policy_lut(&q, l) && l[150] == 0 && l[255] == 255 && l[200] > 100);
+		q.dark = 0; q.bleach = 100;                       /* white point 105 */
+		assert(policy_lut(&q, l) && l[105] == 255 && l[0] == 0);
+		q.bleach = 0; q.contrast = 50;                    /* slope 2.5 */
+		assert(policy_lut(&q, l) && l[128] == 128 && l[100] < 70 && l[160] > 200);
+		q.contrast = -100;                                /* flat */
+		policy_lut(&q, l);
+		assert(l[0] == 128 && l[255] == 128);
+		q.contrast = 0; q.brightness = 100;
+		assert(policy_lut(&q, l) && l[0] == 0 && l[255] == 255 && l[128] > 180);
+		q.brightness = -100;
+		policy_lut(&q, l);
+		assert(l[0] == 0 && l[255] == 255 && l[128] < 70);
+		for (int v = 1; v < 256; v++) assert(l[v] >= l[v - 1]);
+	}
 
 	/* scroll: content and fast frames in EXTREME while scrolling; after release only fast frames for
 	 * SCROLL_TAIL_MS, then the area once in the app's mode (fast here), not counted as an app update */

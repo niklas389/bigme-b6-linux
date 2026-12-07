@@ -117,6 +117,26 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
       `anti_flicker`, `anti_alias`, `global_dither` and the update path that fills offsets 28–36; decide
       whether the driver can do it safely (only image data, no panel timing or voltages);
    b. otherwise: LUT in einkd. Measure the cost per full-screen update on the device.
+   **4a done 2026-12-07** (read-only disassembly of the stock `Image` with `/proc/kallsyms`):
+   - debugfs `contrast`/`saturation`/`brightness`/`anti_flicker` writes only `kstrtoint` into a global
+     (`set_system_*`; anti-flicker clamped < 128). Nothing touches the PMIC or panel timing (certain).
+   - `eink_pre_process` copies each global into the update request (offsets 28/32/36) only when it is
+     non-zero; otherwise the request keeps the value from userspace (certain).
+   - The values are applied in `eink_color_enhance_process_single` (RGB 3-byte pixels; saturation and
+     contrast clamped 0–99, contrast via per-decade curve tables + slope c/(100−c), brightness value/10
+     clamped ±20) and only for layer formats `0x203` (RGB888) and `0x504` (4-byte RGBA); MTK format
+     IDs carry bytes/pixel in the low byte. einkd sends Y8, so the driver never applies them to our
+     updates (strong evidence; not tried on the panel).
+   - anti-flicker is read by `dither_process` and `__queue_image` (step 5).
+   Decision: 4b, a table in einkd (per app, no driver state, works with Y8).
+   **4b built 2026-12-07** (host tests, deployed): `policy_lut()`: dark 0..100 = black point 0..150,
+   bleach 0..100 = white point 255..105, contrast −100..100 = slope 0..4 around 128, brightness
+   −100..100 = v + k·v·(255−v)/255 (ends fixed). Applied in `blit` to the focused app only (status bar
+   and overlay unchanged); a change of only these values redraws the screen in the app's mode, the
+   overlay stays open. Overlay rows (960 px): Contrast −30/0/+20/+40/+60, Brightness −40…+40, Dark level
+   and Bleach Off/20/40/60. Comic's Bigme contrast 90 is no longer in the preset (its scale is unknown;
+   90 on ours would be a 3.7× slope). Cost per full screen not measured (guess: a few ms on the A53).
+   Panel check open.
 5. **Text enhance, anti-alias, anti-flicker:** after 4a; each tried on the panel with a test pattern and a
    book page, compared with Android (open question 2).
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
