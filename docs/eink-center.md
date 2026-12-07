@@ -81,6 +81,13 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
 2. **Refresh controls:** auto clean per app, full refresh every N updates, scroll mode per app (touch
    movement switches to Extreme while a finger moves; back to the app's mode on release + one clean).
    Panel check: ghosting in Video vs Default with moving content (open item from 2026-12-07).
+   **Built 2026-12-07** (host tests, deployed): `auto_clean` per app (Custom), `clean_every=N` (GC16 of the
+   changed area once N content updates went out; the redraw after a GC16 and a mode switch's redraw do not
+   count), `scroll=1` (finger on the app in front moved > 30 px: its PARTIAL/UI/AUTO updates in A2 until
+   500 ms after release, then GC16 of that area). All presets keep scroll off and clean_every 0. A first
+   Custom value copies the app's current values. Not yet checked on the panel.
+   Seen on the panel 2026-12-07 (Niklas): more ghosting than Android when KOReader menus and the overlay
+   open (Default preset, DU) — later.
 3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,

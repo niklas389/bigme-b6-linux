@@ -679,11 +679,51 @@ def test_policies(exe, ctl, tmp):
             r = einkctl("app-policy", *bad)
             assert r.returncode == 1 and r.stderr, (bad, r)
         assert einkctl("profile", "custom").returncode == 1            # default must be a preset
+
+        # step 2: scroll mode. Finger moving on the app: its content in A2; 500 ms after release one
+        # GC16 (+ HD redraw: custom mode hd) of the scrolled area
+        assert einkctl("app-policy", "scroll=1").returncode == 0
+        srv.drain(1.0)
+        srv.events((EV_ABS, TRACK, 3), (EV_ABS, PX, 500), (EV_ABS, PY, 800), (EV_KEY, BTN_TOUCH, 1), (EV_SYN, 0, 0))
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
+        assert "mode=0xb1 " in srv.update()                         # not moved yet: the app's mode
+        srv.events((EV_ABS, PY, 700), (EV_SYN, 0, 0))               # 100 px
+        a.input()
+        time.sleep(0.1)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
+        assert "mode=0xb3 " in srv.update()
+        a.damage(0, 100, 50, 50, RF_FULL)                           # explicit classes are kept
+        assert "mode=0x4 " in srv.update() and "mode=0xb1 " in srv.update()
+        srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
+        t0 = time.time()
+        a.damage(0, 0, 50, 50, RF_UI)                               # the app's last frame: still A2
+        assert "mode=0xb3 " in srv.update()
+        u = srv.update(2.0)
+        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
+        assert "mode=0xb1 " in srv.update()
+        srv.no_update(0.8)
+        # step 2: full refresh every N content updates
+        assert einkctl("app-policy", "scroll=0", "clean_every=2").returncode == 0
+        srv.drain(1.0)
+        a.damage(0, 0, 20, 20, RF_PARTIAL)
+        assert "mode=0xb1 " in srv.update()
+        srv.no_update(0.3)
+        a.damage(30, 30, 20, 20, RF_PARTIAL)
+        assert "mode=0xb1 " in srv.update()
+        u = srv.update()
+        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)), u   # union of both
+        assert "mode=0xb1 " in srv.update()
+        srv.no_update(0.5)
+        assert einkctl("app-policy", "clean_every=0").returncode == 0
         a.close()
 
         # FL_PROFILE app: Custom values are per app, the choice goes to the app (PROFILE custom)
         k = Client(srv.sock, APP, FL_PROFILE, "ko")
         k.expect(VISIBLE)
+        k.set_profile(P_VIDEO)                                      # first Custom values: copy of video
+        assert einkctl("app-policy", "scroll=1").stdout == "custom\n"
+        assert struct.unpack("<HH", k.expect(PROFILE))[0] == 4
+        assert einkctl("app-policy").stdout.startswith("app=ko preset=custom mode=extreme auto_clean=3000 clean_every=0 scroll=1")
         assert einkctl("app-policy", "mode=regal").stdout == "custom\n"
         assert struct.unpack("<HH", k.expect(PROFILE))[0] == 4
         assert "ko\t-\tmode=regal" in open(srv.state).read()      # no stored preset: the app keeps it

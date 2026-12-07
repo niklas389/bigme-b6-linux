@@ -58,6 +58,8 @@
 
 _Static_assert(EINKD_W == PANEL_H && EINKD_H == PANEL_W, "screen is the rotated panel layer");
 
+#define SCROLL_PX 30        /* scroll mode: finger moved this far from where it went down ... */
+#define SCROLL_TAIL_MS 500  /* ... and its content stays in EXTREME this long after release */
 #define COALESCE_MS 20      /* send once no request arrived for this long ... */
 #define MAXLAT_MS   100     /* ... or the oldest pending request is this old */
 #define REGAL_KEY   "/vendor/system/eink_key"
@@ -224,6 +226,12 @@ struct state {
 	struct rect dirty;         /* screen rect drawn in non-GC16 modes since the last clean */
 	int profile, regal_ok, verbose;
 	struct policy pol;         /* policy of the focused app (profile = its preset, or custom) */
+	int since_clean;           /* content updates since the last GC16 covering the dirty rect */
+	int pend_follow;           /* pend is the redraw after a GC16 (gray_content): not dirty, not counted */
+	int clean_due;             /* pol.clean_every reached: GC16 of the dirty rect when idle */
+	int scrolling;             /* pol.scroll: a finger moves on the app (content in EXTREME) */
+	long long scroll_end;      /* ... released at this time; EXTREME until SCROLL_TAIL_MS later */
+	struct rect scrolled;      /* drawn in EXTREME because of scrolling: GC16 after the tail */
 	int hold;                  /* asleep: queue, but send nothing */
 	int noclean;               /* no delayed clean (going to sleep) */
 	send_fn send;
@@ -252,10 +260,12 @@ static void flush_pending(struct state *st, long long now)
 	if (rect_empty(st->pend) || st->hold) return;
 	flush(st, st->pend_mode, st->pend);
 	if (st->pend_mode == EINKD_GC16) {
-		if (rect_contains(st->pend, st->dirty)) st->dirty = EMPTY;
-	} else {
+		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
+	} else if (!st->pend_follow) {
 		st->dirty = rect_union(st->dirty, st->pend);
+		if (st->pol.clean_every && ++st->since_clean >= st->pol.clean_every) st->clean_due = 1;
 	}
+	st->pend_follow = 0;
 	st->pend = EMPTY;
 	st->last_flush = now;
 }
@@ -275,7 +285,10 @@ static int gray_content(const struct state *st)
 static void panel_request(struct state *st, int mode, struct rect r, long long now)
 {
 	panel_request_one(st, mode, r, now);
-	if (mode == EINKD_GC16 && gray_content(st)) panel_request_one(st, st->pol.mode, r, now);
+	if (mode == EINKD_GC16 && gray_content(st)) {
+		panel_request_one(st, st->pol.mode, r, now);
+		if (st->pend_mode == st->pol.mode && rect_contains(r, st->pend)) st->pend_follow = 1;
+	}
 }
 
 static void panel_request_one(struct state *st, int mode, struct rect r, long long now)
@@ -289,12 +302,14 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
 	if (!rect_empty(st->pend) && st->pend_mode != mode) {   /* held: keep the better-quality mode */
 		st->pend = rect_union(st->pend, r);
 		if (mode == EINKD_GC16) st->pend_mode = mode;
+		st->pend_follow = 0;
 		return;
 	}
 	if (rect_empty(st->pend)) st->pend_first = now;
 	st->pend_mode = mode;
 	st->pend = rect_union(st->pend, r);
 	st->pend_last = now;
+	st->pend_follow = 0;                     /* set again by panel_request for its own follow-up */
 }
 
 static void panel_clean(struct state *st, long long now)
@@ -317,6 +332,26 @@ static long long tick(struct state *st, long long now)
 			return a < b ? a : b;
 		}
 	}
+	/* full refresh every N content updates (pol.clean_every) */
+	if (st->clean_due && !rect_empty(st->dirty)) {
+		struct rect d = st->dirty;
+		panel_request(st, EINKD_GC16, d, now);
+		flush_pending(st, now);
+		st->dirty = EMPTY;
+		st->since_clean = st->clean_due = 0;
+	}
+	/* scroll mode: after the finger is lifted and the app's last frames, one clean of the area */
+	if (!rect_empty(st->scrolled) && !st->scrolling) {
+		if (now >= st->scroll_end + SCROLL_TAIL_MS) {
+			struct rect d = st->scrolled;
+			st->scrolled = EMPTY;
+			panel_request(st, EINKD_GC16, d, now);
+			flush_pending(st, now);
+			if (rect_contains(d, st->dirty)) st->dirty = EMPTY;
+		} else {
+			return st->scroll_end + SCROLL_TAIL_MS;
+		}
+	}
 	int clean_ms = st->pol.auto_clean;
 	if (clean_ms && !st->noclean && !rect_empty(st->dirty)) {
 		if (now - st->last_flush >= clean_ms) {
@@ -335,6 +370,15 @@ static void state_profile(struct state *st, int prof, const struct policy *pol)
 {
 	st->profile = prof;
 	st->pol = pol ? *pol : PRESETS[prof];
+	st->since_clean = st->clean_due = 0;
+	if (!st->pol.scroll) st->scrolling = 0;
+}
+
+/* Mode for content (PARTIAL, UI, AUTO) of the focused app: EXTREME while scrolling and shortly after. */
+static int scroll_mode(struct state *st, int mode, long long now)
+{
+	if (!st->pol.scroll || !(st->scrolling || now < st->scroll_end + SCROLL_TAIL_MS)) return mode;
+	return EINKD_EXTREME;
 }
 
 static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *b1)
@@ -343,7 +387,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 	st->screen = screen;
 	st->buf[0] = b0;
 	st->buf[1] = b1;
-	st->last_sent = st->pend = st->dirty = EMPTY;
+	st->last_sent = st->pend = st->dirty = st->scrolled = EMPTY;
 	st->pol = PRESETS[EINKD_PROF_DEFAULT];
 	copy_rotated(b0, screen, SCREEN);
 	copy_rotated(b1, screen, SCREEN);
@@ -678,6 +722,7 @@ static void profile_switch(struct srv *s, long long now)
 		if (!gray_content(&s->p)) panel_request(&s->p, s->p.pol.mode, SCREEN, now);
 		flush_pending(&s->p, now);
 		if (!s->p.hold) s->p.dirty = EMPTY;
+		s->p.since_clean = s->p.clean_due = 0;   /* the switch's redraw is not an app update */
 	}
 	bar_focus(s);
 }
@@ -906,12 +951,17 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 {
 	struct client *c = &s->cl[i];
 	if (c->role == EINKD_ROLE_CONTROL || !c->mem) return;
-	int mode = resolve_mode(s, c, d->refresh < EINKD_RF_N ? d->refresh : EINKD_RF_AUTO, now);
+	int refresh = d->refresh < EINKD_RF_N ? d->refresh : EINKD_RF_AUTO;
+	int mode = resolve_mode(s, c, refresh, now), base = mode;
 	if (!is_visible(s, i)) return;          /* content stays in the surface for later */
+	if (i == focused(s) && (refresh == EINKD_RF_PARTIAL || refresh == EINKD_RF_UI || refresh == EINKD_RF_AUTO))
+		mode = scroll_mode(&s->p, mode, now);
 	struct rect r = d->w == 0 && d->h_ == 0 ? (struct rect){ 0, 0, c->w - 1, c->h - 1 }
 		: (struct rect){ d->x, d->y, d->x + d->w - 1, d->y + d->h_ - 1 };
 	struct rect sr = blit(s, c, r);
-	if (!rect_empty(sr)) panel_request(&s->p, mode, sr, now);
+	if (rect_empty(sr)) return;
+	if (mode != base) s->p.scrolled = rect_union(s->p.scrolled, sr);
+	panel_request(&s->p, mode, sr, now);
 }
 
 static void list_clients(struct srv *s, char *out, size_t n)
@@ -970,7 +1020,9 @@ static void app_policy(struct srv *s, struct client *c, const char *text, long l
 		ctl_reply(c, 0, out);
 		return;
 	}
-	struct policy cu = custom_of(s, a->name);
+	/* the app's Custom values; the first time a copy of what it uses now */
+	int k0 = prof_find(s, a->name), cur;
+	struct policy cu = k0 >= 0 && s->saved[k0].has_custom ? s->saved[k0].custom : eff_policy(s, f, &cur);
 	int preset, nkeys = policy_parse(&cu, text, &preset, err, sizeof err);
 	if (nkeys < 0) { ctl_reply(c, EINVAL, err); return; }
 	if (nkeys > 0) {                  /* policy keys: the app's Custom values change, Custom is selected */
@@ -1214,6 +1266,10 @@ static void process_frame(struct srv *s, long long now)
 		if (s->owner == OWNER_CLOSE) ovl_close(s, now, 1);
 	}
 	if (first >= 0 && s->cur[first].y - s->g_y > s->g_dy) s->g_dy = s->cur[first].y - s->g_y;
+	/* scroll mode (policy scroll): the finger on the app in front moved far enough */
+	if (first >= 0 && !s->p.scrolling && s->p.pol.scroll && s->owner >= 0 && s->owner == focused(s) &&
+	    (abs(s->cur[first].x - s->g_x) > SCROLL_PX || abs(s->cur[first].y - s->g_y) > SCROLL_PX))
+		s->p.scrolling = 1;
 	struct outbuf o = { .to = s->owner >= 0 ? &s->cl[s->owner] : NULL };
 	int ox = o.to ? o.to->x : 0, oy = o.to ? o.to->y : 0, changed = 0;
 	for (int k = 0; k < SLOTS; k++) {
@@ -1250,6 +1306,10 @@ static void process_frame(struct srv *s, long long now)
 			out_ev(&r, &t, EV_SYN, SYN_REPORT, 0);
 			out_flush(&r);
 		}
+	}
+	if (before > 0 && after == 0 && s->p.scrolling) {
+		s->p.scrolling = 0;
+		s->p.scroll_end = now;
 	}
 	if (after == 0) s->owner = OWNER_NONE;
 	/* 3. keys: Home to the system if there is a launcher, the rest to the focused app */
@@ -1550,6 +1610,7 @@ int main(void)
 {
 	static uint8_t screen[EINKD_W * EINKD_H], b0[PANEL_W * PANEL_H], b1[PANEL_W * PANEL_H];
 	struct state st;
+	long long t;
 	memset(screen, 0xff, sizeof screen);
 	state_init(&st, screen, b0, b1);
 	st.send = fake_send;
@@ -1625,10 +1686,57 @@ int main(void)
 	tick(&st, 40100);
 	assert(sent.code == 0xb4 && tick(&st, 50000) == LLONG_MAX);
 
+	/* clean_every 3 (magazine values): the 3rd content update is followed by GC16 of the dirty union,
+	 * then the mode again (HD has its own grays) */
+	struct policy pol = PRESETS[EINKD_PROF_MAGAZINE];
+	pol.clean_every = 3;
+	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
+	t = 41000;
+	for (int i = 0; i < 2; i++) {
+		sent.n = 0;
+		req(&st, EINKD_AUTO, 10 * i, 0, 5, 5, t);
+		tick(&st, t + 50);
+		assert(sent.n == 1 && sent.code == 0xb1);
+		t += 1000;
+	}
+	sent.n = 0;
+	req(&st, EINKD_AUTO, 100, 100, 5, 5, t);
+	tick(&st, t + 50);                        /* 3rd update, then the clean in the same tick */
+	assert(sent.n == 3 && sent.code == 0xb1 && st.since_clean == 0 && rect_empty(st.dirty));
+	assert(sent.p.x0 == to_panel((struct rect){ 0, 0, 104, 104 }).x0);
+	assert(tick(&st, t + 5000) == LLONG_MAX);
+
+	/* scroll (default values + scroll): content in EXTREME while scrolling and SCROLL_TAIL_MS after
+	 * release, then one GC16 of that area */
+	pol = PRESETS[EINKD_PROF_DEFAULT];
+	pol.scroll = 1;
+	pol.auto_clean = 0;
+	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
+	t = 45000;
+	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_FAST);
+	st.scrolling = 1;
+	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_EXTREME);
+	st.scrolled = (struct rect){ 0, 0, 99, 99 };
+	assert(tick(&st, t) == LLONG_MAX);        /* finger still down: nothing */
+	st.scrolling = 0;
+	st.scroll_end = t + 100;
+	assert(scroll_mode(&st, EINKD_FAST, t + 300) == EINKD_EXTREME);
+	assert(tick(&st, t + 300) == t + 100 + SCROLL_TAIL_MS);
+	sent.n = 0;
+	tick(&st, t + 100 + SCROLL_TAIL_MS);
+	assert(sent.n == 1 && sent.code == 0x04 && rect_empty(st.scrolled));
+	assert(scroll_mode(&st, EINKD_FAST, t + 100 + SCROLL_TAIL_MS) == EINKD_FAST);
+	pol.scroll = 0;                           /* without the policy flag: never */
+	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
+	st.scrolling = 1;
+	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_FAST && st.scrolling == 1);
+	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
+	assert(st.scrolling == 0);
+
 	/* double buffering: after any sequence, the last buffer equals the rotated screen */
 	state_profile(&st, EINKD_PROF_VIDEO, NULL);
 	srand(1);
-	long long t = 60000;
+	t = 60000;
 	for (int i = 0; i < 300; i++) {
 		int x = rand() % EINKD_W, y = rand() % EINKD_H, w = 1 + rand() % 300, h = 1 + rand() % 300;
 		struct rect r = rect_clip((struct rect){ x, y, x + w - 1, y + h - 1 }, SCREEN);
