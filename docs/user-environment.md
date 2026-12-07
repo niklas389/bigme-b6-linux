@@ -223,8 +223,8 @@ in front instead of being global.
 Tests: `test_einkd.py` (profiles, storage, FL_PROFILE, gestures, modal overlay, Back), `test_ui.py`
 (bar tap opens the overlay, "Magazine" sets the profile), `test_koreader_b6.py` (PROFILE → plugin →
 per-book `SET_PROFILE`, file type default, close). Verified on the host only.
-Open: PDF/DjVu default (now the app default); whether REGAL ("comic") works without `eink_key` on
-the device (einkd falls back when regal is off).
+Verified on the panel 2026-12-07: overlay on a bar tap, mode switching in KOReader, immediate switch.
+Open: ghosting of Video vs Default with moving content; PDF/DjVu default (now the app default).
 
 ## KOReader port (2026-12-07)
 
