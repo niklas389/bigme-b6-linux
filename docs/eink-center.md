@@ -136,7 +136,11 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    overlay stays open. Overlay rows (960 px): Contrast −30/0/+20/+40/+60, Brightness −40…+40, Dark level
    and Bleach Off/20/40/60. Comic's Bigme contrast 90 is no longer in the preset (its scale is unknown;
    90 on ours would be a 3.7× slope). Cost per full screen not measured (guess: a few ms on the A53).
-   Panel check open.
+   Panel 2026-12-07 (Niklas): the settings work; +60 contrast is very strong.
+   Changed 2026-12-07 (Niklas: the quick menu will grow with frontlight, WiFi): the overlay's main page
+   has only the presets and Advanced… / Full refresh / Close (262 px); the setting rows are on an
+   "Advanced" sub page (864 px, Back / Close). einkd shows only the current page's height
+   (`CTL_OVERLAY_HEIGHT`; the surface stays einkd `-o` 960 px); the overlay reopens on the main page.
 5. **Text enhance, anti-alias, anti-flicker:** after 4a; each tried on the panel with a test pattern and a
    book page, compared with Android (open question 2).
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).

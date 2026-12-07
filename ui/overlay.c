@@ -3,8 +3,13 @@
  * einkd opens it on a tap on the status bar or a swipe down from the top edge, draws it over the app
  * (below the bar if the bar is visible) and closes it on a touch outside or Back.
  *
+ * Main page (short; later also frontlight, WiFi):
  *   Display: <app>
  *   [Default][Magazine][Comic][Video][Custom]       preset: applies it and closes the overlay
+ *   [Advanced...]  [Full refresh]  [Close]
+ *
+ * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
+ *   Display: <app> - Advanced
  *   Waveform        [Fast][A2][HD][Regal]           settings: the app's Custom values; a change
  *   Auto refresh    [Off][1 s][2 s][5 s]            selects Custom and keeps the overlay open
  *   Refresh every   [Off][3][6][12]                 (full refresh after N updates)
@@ -13,8 +18,10 @@
  *   Brightness      [-40][-20][0][+20][+40]
  *   Dark level      [Off][20][40][60]               black point
  *   Bleach          [Off][20][40][60]               white point (lighter background)
- *   [Full refresh]                    [Close]
+ *   [Back]                            [Close]
  *
+ * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
+ * page when it is closed.
  * The rows show the app's effective values (einkctl app-policy), read again on every FOCUS (einkd
  * sends it on focus and profile changes). Later this becomes the quick panel (Settings app).
  * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK.
@@ -43,7 +50,7 @@ struct row {
 
 static struct row rows[] = {
 	{ NULL, "preset", { "Default", "Magazine", "Comic", "Video", "Custom", "" },
-	  { "default", "magazine", "comic", "video", "custom" }, NULL },
+	  { "default", "magazine", "comic", "video", "custom" }, NULL },      /* main page */
 	{ "Waveform", "mode", { "Fast", "A2", "HD", "Regal", "" }, { "fast", "extreme", "hd", "regal" }, NULL },
 	{ "Auto refresh", "auto_clean", { "Off", "1 s", "2 s", "5 s", "" }, { "0", "1000", "2000", "5000" }, NULL },
 	{ "Refresh every", "clean_every", { "Off", "3", "6", "12", "" }, { "0", "3", "6", "12" }, NULL },
@@ -58,7 +65,27 @@ static struct row rows[] = {
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
-static lv_obj_t *title_l;
+static lv_obj_t *title_l, *page_main, *page_adv;
+static int main_h, adv_h, on_adv;
+static char app_title[64] = "-";
+
+static void show_title(void)
+{
+	char t[96];
+	snprintf(t, sizeof t, "Display: %s%s", app_title, on_adv ? " - Advanced" : "");
+	if (strcmp(lv_label_get_text(title_l), t)) lv_label_set_text(title_l, t);
+}
+
+/* Switch pages: the height first (einkd redraws a strip the page no longer covers), then the page. */
+static void show_page(int adv)
+{
+	on_adv = adv;
+	b6lv_ctl(EINKD_CTL_OVERLAY_HEIGHT, adv ? adv_h : main_h, NULL);
+	lv_obj_set_hidden(page_main, adv);
+	lv_obj_set_hidden(page_adv, !adv);
+	show_title();
+	lv_obj_invalidate(lv_screen_active());
+}
 
 static void close_overlay(void) { b6lv_ctl(EINKD_CTL_OVERLAY, 0, NULL); }
 
@@ -124,16 +151,23 @@ static void close_clicked(lv_event_t *e)
 	close_overlay();
 }
 
+static void advanced_clicked(lv_event_t *e) { (void)e; show_page(1); }
+static void back_clicked(lv_event_t *e) { (void)e; show_page(0); }
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
+	if (m->h.type == EINKD_HIDDEN) {                       /* closed: open on the main page next time */
+		if (on_adv) show_page(0);
+		return;
+	}
 	if (m->h.type != EINKD_FOCUS) return;
-	char name[33], title[96], t[48];
+	char name[33], t[48];
 	memcpy(name, m->focus.name, 32);
 	name[32] = 0;
 	apps_title(apps, napps, name, m->focus.role, t, sizeof t);
-	snprintf(title, sizeof title, "Display: %s", m->focus.surface ? t : "-");
-	if (strcmp(lv_label_get_text(title_l), title)) lv_label_set_text(title_l, title);
+	snprintf(app_title, sizeof app_title, "%s", m->focus.surface ? t : "-");
+	show_title();
 	refresh_values();
 }
 
@@ -166,6 +200,19 @@ static void matrix(lv_obj_t *parent, struct row *r, int x, int y, int w, const l
 	lv_obj_add_event_cb(m, row_changed, LV_EVENT_VALUE_CHANGED, r);
 }
 
+static lv_obj_t *page(lv_obj_t *scr, int w, int h)
+{
+	lv_obj_t *p = lv_obj_create(scr);
+	lv_obj_remove_style_all(p);
+	lv_obj_set_pos(p, 0, 0);
+	lv_obj_set_size(p, w, h);
+	lv_obj_set_scrollable(p, false);
+	lv_obj_set_style_border_side(p, LV_BORDER_SIDE_BOTTOM, 0);   /* the page's lower edge */
+	lv_obj_set_style_border_width(p, 4, 0);
+	lv_obj_set_style_border_color(p, lv_color_black(), 0);
+	return p;
+}
+
 static void button(lv_obj_t *parent, const char *text, const lv_font_t *f, int x, int y, int w, lv_event_cb_t cb)
 {
 	lv_obj_t *b = lv_button_create(parent);
@@ -191,30 +238,36 @@ int main(void)
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_scrollable(scr, false);
-	lv_obj_set_style_border_side(scr, LV_BORDER_SIDE_BOTTOM, 0);
-	lv_obj_set_style_border_width(scr, 4, 0);
-	lv_obj_set_style_border_color(scr, lv_color_black(), 0);
 
-	int w = ui.c.w, h = ui.c.h;
+	int w = ui.c.w;
 	title_l = lv_label_create(scr);
 	if (bold) lv_obj_set_style_text_font(title_l, bold, 0);
 	lv_label_set_text(title_l, "Display");
 	lv_obj_set_pos(title_l, MARGIN, 18);
 
-	for (int k = 0; k < NROWS; k++) {
-		int y = TOP + k * (ROW_H + ROW_GAP);
-		if (!rows[k].label) {
-			matrix(scr, &rows[k], MARGIN, y, w - 2 * MARGIN, text);
-			continue;
-		}
-		lv_obj_t *l = lv_label_create(scr);
+	/* main page: presets, then Advanced / Full refresh / Close */
+	main_h = TOP + ROW_H + ROW_GAP + BOTTOM_H + MARGIN;
+	page_main = page(scr, w, main_h);
+	matrix(page_main, &rows[0], MARGIN, TOP, w - 2 * MARGIN, text);
+	int bw = (w - 2 * MARGIN - 2 * ROW_GAP) / 3, by = TOP + ROW_H + ROW_GAP;
+	button(page_main, "Advanced...", text, MARGIN, by, bw, advanced_clicked);
+	button(page_main, "Full refresh", text, MARGIN + bw + ROW_GAP, by, bw, refresh_clicked);
+	button(page_main, "Close", text, MARGIN + 2 * (bw + ROW_GAP), by, bw, close_clicked);
+
+	/* advanced page: one row per setting, then Back / Close */
+	adv_h = TOP + (NROWS - 1) * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
+	page_adv = page(scr, w, adv_h);
+	for (int k = 1; k < NROWS; k++) {
+		int y = TOP + (k - 1) * (ROW_H + ROW_GAP);
+		lv_obj_t *l = lv_label_create(page_adv);
 		if (text) lv_obj_set_style_text_font(l, text, 0);
 		lv_label_set_text(l, rows[k].label);
 		lv_obj_set_pos(l, MARGIN, y + ROW_H / 2 - 18);
-		matrix(scr, &rows[k], MARGIN + LABEL_W, y, w - 2 * MARGIN - LABEL_W, text);
+		matrix(page_adv, &rows[k], MARGIN + LABEL_W, y, w - 2 * MARGIN - LABEL_W, text);
 	}
-	int bw = (w - 2 * MARGIN - ROW_GAP) / 2, by = h - MARGIN - BOTTOM_H;
-	button(scr, "Full refresh", text, MARGIN, by, bw, refresh_clicked);
-	button(scr, "Close", text, MARGIN + bw + ROW_GAP, by, bw, close_clicked);
+	int bw2 = (w - 2 * MARGIN - ROW_GAP) / 2, by2 = TOP + (NROWS - 1) * (ROW_H + ROW_GAP);
+	button(page_adv, "Back", text, MARGIN, by2, bw2, back_clicked);
+	button(page_adv, "Close", text, MARGIN + bw2 + ROW_GAP, by2, bw2, close_clicked);
+	show_page(0);
 	return b6lv_run(&ui);
 }

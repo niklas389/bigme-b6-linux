@@ -89,6 +89,9 @@ enum einkd_ctl_op {
 	                                alone selects a preset (as CTL_APP_PROFILE). arg flag
 	                                EINKD_POLICY_KEEP_OVERLAY: an open overlay stays open
 	                                (its settings page). docs/eink-center.md */
+	EINKD_CTL_OVERLAY_HEIGHT = 11, /* arg = shown height of the overlay surface (64 .. einkd -o; the
+	                                surface keeps its size): its pages differ in height. Shrinking an
+	                                open overlay redraws the uncovered strip (GC16). */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };

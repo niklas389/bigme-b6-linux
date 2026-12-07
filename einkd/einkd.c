@@ -1145,6 +1145,17 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		if (q->arg) ovl_open(s, now); else ovl_close(s, now, 1);
 		ctl_reply(c, 0, NULL);
 		return;
+	case EINKD_CTL_OVERLAY_HEIGHT: {
+		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
+		struct client *o = &s->cl[s->ovl];
+		int h = q->arg < 64 ? 64 : q->arg > s->ovl_h ? s->ovl_h : q->arg, old = o->h;
+		o->h = h;                       /* rows below h are neither shown nor touchable */
+		if (s->ovl_open && h < old)
+			compose_rect(s, (struct rect){ 0, o->y + h, o->w - 1, o->y + old - 1 }, EINKD_GC16, now);
+		/* growing: the overlay's own redraw of its new page follows as damage */
+		ctl_reply(c, 0, NULL);
+		return;
+	}
 	case EINKD_CTL_CLEAN:
 		panel_clean(&s->p, now);
 		ctl_reply(c, 0, NULL);
