@@ -1,0 +1,32 @@
+#!/bin/sh
+# b6-battlog: battery history for the Settings app's "Sleep and power" page (docs/settings-app.md step 5).
+# Usage: b6-battlog [awake|asleep|loop]
+#   awake / asleep  append one line "EPOCH CAPACITY STATUS STATE" (STATUS from sysfs, spaces as _);
+#                   b6-suspend writes "asleep" before the first suspend and "awake" after the wake
+#   loop            "awake" every INTERVAL s (service b6-battlog); frozen while the device sleeps
+# The log keeps the last MAX lines (about 10 days at 5 min). Nothing is written without a valid
+# capacity (fuelgauged not up yet).
+# Env (tests): B6_SYS, B6_BATTLOG_FILE (default /var/lib/b6/battery.log), B6_BATTLOG_MAX (4000),
+# B6_BATTLOG_INTERVAL (300).
+SYS=${B6_SYS:-/sys}
+LOG=${B6_BATTLOG_FILE:-/var/lib/b6/battery.log}
+MAX=${B6_BATTLOG_MAX:-4000}
+INTERVAL=${B6_BATTLOG_INTERVAL:-300}
+
+sample() {
+	b=$SYS/class/power_supply/battery
+	cap=$(cat "$b/capacity" 2>/dev/null)
+	case $cap in '' | -* | *[!0-9]*) return 0 ;; esac
+	st=$(tr ' ' _ < "$b/status" 2>/dev/null)
+	mkdir -p "${LOG%/*}"
+	echo "$(date +%s) $cap ${st:-Unknown} $1" >> "$LOG"
+	if [ "$(wc -l < "$LOG")" -gt "$MAX" ]; then
+		tail -n $((MAX * 3 / 4)) "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+	fi
+}
+
+case ${1:-awake} in
+	awake | asleep) sample "${1:-awake}" ;;
+	loop) while :; do sample awake; sleep "$INTERVAL"; done ;;
+	*) echo "usage: b6-battlog [awake|asleep|loop]" >&2; exit 2 ;;
+esac

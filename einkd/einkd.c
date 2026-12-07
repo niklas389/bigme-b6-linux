@@ -32,7 +32,12 @@
  *       is written there after every update (host tests)
  * Environment: EINKD_SOCK (socket path), EINKD_SHM_DIR (default /dev/shm), EINKD_KEYS (soft key
  * actions, default /etc/b6-keys.conf), EINKD_SLEEP_CMD (default /usr/local/sbin/b6-power-key),
- * EINKD_LIGHT_CMD (default "/usr/local/bin/b6light toggle").
+ * EINKD_LIGHT_CMD (default "/usr/local/bin/b6light toggle"), EINKD_POWER_CONF (AUTO_SLEEP=minutes,
+ * default /etc/b6-power.conf; missing file: off, missing line: 10), EINKD_AUTOSLEEP_CMD (default
+ * "/usr/local/sbin/b6-suspend auto"), EINKD_IDLE_UNIT_MS (length of a "minute", tests only).
+ * Auto sleep: after AUTO_SLEEP minutes without touch or soft key (not while asleep) the command runs
+ * once; it decides (USB to a computer: stay awake); the next try is a full period later. CTL_IDLE
+ * sets the minutes at run time (Settings app).
  * Soft keys (left to right 1..5, default menu home back home overlay): "menu", "back", "next", "prev"
  * (KEY_PAGEDOWN/UP) and "ko:ACTION" (KEY_MACRO1 + N - 1; KOReader runs ACTION) go to the focused app;
  * "home", "overlay", "refresh", "sleep", "light", "app:NAME" (LAUNCH to the launcher), "none" are
@@ -525,6 +530,9 @@ struct srv {
 	int key_swallow[NKEYS];    /* the press ran a system action: drop its repeat/release */
 	uint32_t next_id;
 	const char *shm_dir;
+	/* auto sleep (CTL_IDLE, AUTO_SLEEP) */
+	int idle_min;
+	long long last_input, idle_unit;   /* idle_unit: ms per minute (60000; EINKD_IDLE_UNIT_MS in tests) */
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
 	uint32_t sleep_serial;
@@ -1403,7 +1411,17 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		}
 		return;
 	}
+	case EINKD_CTL_IDLE:
+		if (q->arg != EINKD_PROFILE_BACK) {
+			if (q->arg > 1440) { ctl_reply(c, EINVAL, "0..1440 minutes"); return; }
+			s->idle_min = q->arg;
+			s->last_input = now;
+		}
+		snprintf(text, sizeof text, "%d", s->idle_min);
+		ctl_reply(c, 0, text);
+		return;
 	case EINKD_CTL_RESUME:
+		s->last_input = now;
 		if (s->sleep_phase != SLEEP_NONE) sleep_finish(s, ECANCELED);
 		s->asleep = s->p.hold = s->p.noclean = 0;
 		for (int k = 0; k < MAXCL; k++)
@@ -1556,8 +1574,28 @@ static int touch_target(struct srv *s, int x, int y)
 	return -1;
 }
 
+/* AUTO_SLEEP=N from the power config (shell syntax, quotes allowed); missing file 0, missing line 10 */
+static int idle_load(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return 0;
+	char l[256];
+	int v = 10;
+	while (fgets(l, sizeof l, f)) {
+		const char *p = l;
+		while (*p == ' ' || *p == '\t') p++;
+		if (strncmp(p, "AUTO_SLEEP=", 11)) continue;
+		p += 11;
+		if (*p == '"' || *p == '\'') p++;
+		v = atoi(p);
+	}
+	fclose(f);
+	return v < 0 ? 0 : v > 1440 ? 1440 : v;
+}
+
 static void process_frame(struct srv *s, long long now)
 {
+	s->last_input = now;
 	struct timeval t = s->frame_n ? s->frame[s->frame_n - 1].time : (struct timeval){ 0, 0 };
 	int before = count_fingers(s->sent);
 	/* 1. apply the driver's MT protocol B state */
@@ -1833,6 +1871,10 @@ int main(int argc, char **argv)
 		    : fake ? NULL : "/sys/kernel/debug/eink_debug/clean_a2";
 	s.ca_cur = -1;
 	ca_write(&s, s.p.pol.auto_clean);
+	s.idle_min = idle_load(env_or("EINKD_POWER_CONF", "/etc/b6-power.conf"));
+	s.idle_unit = atoll(env_or("EINKD_IDLE_UNIT_MS", "60000"));
+	if (s.idle_unit <= 0) s.idle_unit = 60000;
+	s.last_input = now_ms();
 	s.keys_path = env_or("EINKD_KEYS", "/etc/b6-keys.conf");
 	keys_load(&s);
 	prof_load(&s);
@@ -1871,6 +1913,15 @@ int main(int argc, char **argv)
 			sleep_finish(&s, 0);
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;
+		if (s.idle_min > 0 && !s.asleep && s.sleep_phase == SLEEP_NONE) {
+			long long due = s.last_input + s.idle_min * s.idle_unit;
+			if (now >= due) {
+				spawn(env_or("EINKD_AUTOSLEEP_CMD", "/usr/local/sbin/b6-suspend auto"));
+				s.last_input = now;              /* not taken (USB): next try a period later */
+				due = now + s.idle_min * s.idle_unit;
+			}
+			if (due < next) next = due;
+		}
 		int timeout = next == LLONG_MAX ? -1 : (int)(next - now < 0 ? 0 : next - now);
 
 		struct pollfd pfd[MAXCL + 2];

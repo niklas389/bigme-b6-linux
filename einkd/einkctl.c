@@ -10,6 +10,7 @@
  *                                its Custom values (selects Custom) or preset=NAME (docs/eink-center.md)
  *   einkctl keys [N=ACTION ...]  soft key actions (1..5, left to right): print, or set and store
  *   einkctl launch NAME          start or focus the app NAME (launcher; closes the overlay)
+ *   einkctl idle [MINUTES]       auto sleep after MINUTES without input (0 = off); no argument: query
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -174,6 +175,15 @@ int main(int argc, char **argv)
 		}
 		return ctl_text(EINKD_CTL_APP_POLICY, text, 2000);
 	}
+	if (!strcmp(cmd, "idle") && argc <= 3) {
+		long m = EINKD_PROFILE_BACK;
+		if (argc == 3) {
+			char *e;
+			m = strtol(argv[2], &e, 10);
+			if (*e || m < 0 || m > 1440) goto usage;
+		}
+		return ctl(EINKD_CTL_IDLE, (int)m, 1, 2000);
+	}
 	if (!strcmp(cmd, "launch") && argc == 3) return ctl_text(EINKD_CTL_LAUNCH, argv[2], 2000);
 	if (!strcmp(cmd, "keys")) {
 		char text[EINKD_CTL_TEXT_MAX] = "";
@@ -212,6 +222,7 @@ usage:
 		"       einkctl keys [N=ACTION ...]   (none menu home back overlay refresh sleep light next\n"
 		"                                    prev app:NAME ko:ACTION)\n"
 		"       einkctl launch NAME\n"
+		"       einkctl idle [MINUTES]   (auto sleep; 0 = off)\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

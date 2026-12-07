@@ -16,7 +16,9 @@
   the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
   "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
 - statusbar USB icon: shown only with the UDC "configured" and the charger online.
-- settings: starts on its top page; WiFi (fake wpa_supplicant control socket): On starts the
+- settings: starts on its top page; Sleep and power: battery graph drawn from a fake history,
+  "Sleep after 5" stored in the power config and sent to einkd (CTL_IDLE), USB stay awake stored
+  (other lines kept); WiFi (fake wpa_supplicant control socket): On starts the
   service and scans, a new network with a password typed on the on-screen keyboard is added,
   selected and stored once connected, a saved network is forgotten; Display and light: On restores the kept level, the brightness
   slider sets ~50 %, Off; "Comic" becomes einkd's default profile; Soft keys: key
@@ -152,7 +154,11 @@ def run(t):
     srv = T.Server(exe, t)
     env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"), B6_APK=fake,
                B6_ROOT_FS=t, B6_LIGHT=fake_light, B6LIGHT_STATE=light, B6_WIFI_CMD=fake_wifi,
-               B6_WPA_CTRL=os.path.join(t, "wpa"), B6_UDHCPC_PID=os.path.join(t, "none.pid"))
+               B6_WPA_CTRL=os.path.join(t, "wpa"), B6_UDHCPC_PID=os.path.join(t, "none.pid"),
+               B6_POWER_CONF=os.path.join(t, "b6-power.conf"), B6_BATTLOG_FILE=os.path.join(t, "battery.log"))
+    write(env["B6_POWER_CONF"], '# power\nUSB_STAY_AWAKE=yes\nWIFI_SLEEP=off\nAUTO_SLEEP=10\n')
+    now = int(time.time())                                 # 24 h at 50 %, then a sleep: a flat line
+    write(env["B6_BATTLOG_FILE"], "".join("%d 50 Discharging awake\n" % (now - 86400 + k * 300) for k in range(288)))
     wpa = FakeWpa(env["B6_WPA_CTRL"])
     wpa.start()
     if os.path.isdir(FONTS):
@@ -340,7 +346,21 @@ def run(t):
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 394)                            # Soft keys
+        # Sleep and power: the 24 h graph (flat line at 50 %), "Sleep after" 5 -> config + einkd,
+        # USB stay awake Off -> config (other lines kept)
+        srv.tap(500, BAR + 394)                            # Sleep and power
+        time.sleep(1.5)
+        scr = srv.screen()
+        assert any(scr[y * T.W + 600] == 0 for y in range(BAR + 430, BAR + 456)), "no graph line at 50 %"
+        srv.tap(388, BAR + 763)                            # Sleep after: 5
+        wait_for(lambda: "AUTO_SLEEP=5\n" in open(env["B6_POWER_CONF"]).read(), what="AUTO_SLEEP stored")
+        wait_for(lambda: einkctl("idle").strip() == "5", what="einkd idle 5")
+        srv.tap(277, BAR + 945)                            # Stay awake on USB: Off
+        wait_for(lambda: "USB_STAY_AWAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="USB_STAY_AWAKE stored")
+        assert open(env["B6_POWER_CONF"]).read() == "# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
+        srv.key(T.KEY_BACK)
+        time.sleep(0.8)
+        srv.tap(500, BAR + 510)                            # Soft keys
         time.sleep(1.0)
         srv.tap(700, BAR + 580)                            # Key 5 (right)
         time.sleep(1.0)
@@ -350,7 +370,7 @@ def run(t):
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 510)                            # Info
+        srv.tap(500, BAR + 626)                            # Info
         time.sleep(1.0)
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")

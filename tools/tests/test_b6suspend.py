@@ -3,8 +3,9 @@
 
 /sys/power/state and wakeup_count are FIFOs served by a thread, which sets the wake reason each
 suspend "returns" with. b6light is a stub that logs its calls. Checks: re-suspend after
-unwanted wakes, stop on the power key, USB keeps it awake, cancel file, abort limit, display and
-frontlight restored, policy script (debounce, USB, cancel while running)."""
+unwanted wakes, stop on the power key, USB to a computer keeps it awake (a wall charger, DCP, does
+not), cancel file, abort limit, display and frontlight restored, battery history hooks, "auto" (idle
+timeout), policy script (debounce, USB, cancel while running); b6-battlog."""
 import os
 import shutil
 import stat
@@ -238,7 +239,7 @@ def main():
         th.join(5)
         log = f.text(f.log)
         assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
-        assert "USB power gone" in log and "awake after 1" in log, log
+        assert "USB (computer) gone" in log and "awake after 1" in log, log
         assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
         assert f.text(f.calls).split("\n")[-3:-1] == ["cold 40", "warm 10"], f.text(f.calls)
     # watch ends when the screen is switched on (marker gone), without suspending
@@ -252,7 +253,7 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
         stub = os.path.join(t, "stub")
-        open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-online ] && exec %s usb-online\necho "$*" >> %s/stub.log\n'
+        open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-host ] && exec %s usb-host\necho "$*" >> %s/stub.log\n'
                               % (SUSPEND, t))
         os.chmod(stub, 0o755)
         env = f.env(B6_SUSPEND=stub)
@@ -280,6 +281,72 @@ def main():
             assert f.text(stublog) == "now\npre\nwatch\npost\n"
         finally:
             holder.kill()
+
+    # 7. wall charger (DCP): USB power does not keep the device awake; SDP and unknown types do
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        f.w("class/power_supply/chg/usb_type", "Unknown SDP [DCP] CDP\n")
+        assert f.suspend("usb-online").returncode == 0 and f.suspend("usb-host").returncode == 1
+        th = f.wakes([KEY])
+        assert f.suspend().returncode == 0
+        th.join(5)
+        assert f.mems == ["mem"], (f.mems, f.text(f.log))
+        f.w("class/power_supply/chg/usb_type", "Unknown [SDP] DCP CDP\n")
+        assert f.suspend("usb-host").returncode == 0
+
+    # 8. battery history: "asleep" after the screen is off, "awake" before it is on again
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        bl = os.path.join(t, "battlog")
+        open(bl, "w").write('#!/bin/sh\necho "battlog $*" >> %s\n' % f.calls)
+        os.chmod(bl, 0o755)
+        th = f.wakes([KEY])
+        assert subprocess.run(SH + [SUSPEND], env=f.env(B6_BATTLOG=bl), capture_output=True, timeout=30).returncode == 0
+        th.join(5)
+        calls = f.text(f.calls).split("\n")
+        assert calls.index("off") < calls.index("battlog asleep") < calls.index("battlog awake") < \
+            calls.index("einkctl resume"), calls
+
+    # 9. auto (idle timeout): sleeps; not on USB to a computer; not if the screen is already off
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        th = f.wakes([KEY])
+        assert f.suspend("auto").returncode == 0
+        th.join(5)
+        assert f.mems == ["mem"] and "auto sleep after idle" in f.text(f.log), f.text(f.log)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        assert f.suspend("auto").returncode == 0 and f.mems == [] and "staying awake" in f.text(f.log)
+        assert "einkctl sleep" not in f.text(f.calls), "screen switched off on USB"
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(os.path.join(f.run, "b6-screen.off"), "w").close()
+        assert f.suspend("auto").returncode == 0 and f.mems == [] and f.text(f.calls) == ""
+
+    # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        bl = os.path.join(SBIN, "b6-battlog")
+        logf = os.path.join(t, "lib", "battery.log")
+        env = f.env(B6_BATTLOG_FILE=logf, B6_BATTLOG_MAX="8")
+        f.w("class/power_supply/battery/capacity", "-1\n")
+        assert subprocess.run(SH + [bl, "awake"], env=env).returncode == 0 and not os.path.exists(logf)
+        f.w("class/power_supply/battery/capacity", "73\n")
+        f.w("class/power_supply/battery/status", "Not charging\n")
+        subprocess.run(SH + [bl, "asleep"], env=env, check=True)
+        line = f.text(logf).split()
+        assert len(line) == 4 and line[1:] == ["73", "Not_charging", "asleep"] and int(line[0]) > 1.7e9, line
+        for _ in range(9):
+            subprocess.run(SH + [bl], env=env, check=True)
+        n = len(f.text(logf).splitlines())
+        assert n <= 8 and f.text(logf).splitlines()[-1].endswith(" awake"), n
+        assert subprocess.run(SH + [bl, "bogus"], env=env, capture_output=True).returncode == 2
+        p = subprocess.Popen(SH + [bl, "loop"], env=dict(env, B6_BATTLOG_INTERVAL="0.2"))
+        import time
+        time.sleep(1.0)
+        p.kill()
+        assert len(f.text(logf).splitlines()) >= 3
+
     print("b6-suspend self-test OK")
 
 

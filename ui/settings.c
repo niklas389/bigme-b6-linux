@@ -11,6 +11,11 @@
  *                   (on-screen keyboard; WPA2/WPA3 passphrase 8..63 characters) and Connect. A new
  *                   network is stored only once the connection is up (else removed again); after a
  *                   connection the DHCP client renews (SIGUSR1). wpa_supplicant control socket (wpa.h).
+ *   Sleep and       battery (percent, charging), use per hour awake and asleep (last 24 h), time since
+ *   power           the last charge, a 24 h graph of battery % (b6-battlog's log, battlog.h); "Sleep
+ *                   after" Off/2/5/10/15/30/60 min (AUTO_SLEEP in /etc/b6-power.conf + einkd CTL_IDLE);
+ *                   "Stay awake on USB to a computer" (USB_STAY_AWAKE). Refreshed every minute while
+ *                   shown.
  *   Display and     frontlight On/Off, brightness and warmth (0..100 %, applied when the slider is
  *   light           released; light.h, the same level as the overlay's quick panel and KOReader),
  *                   then the display mode for apps without their own (einkd CTL_PROFILE, stored
@@ -28,7 +33,8 @@
  * Env: B6_SYS (prefix for /sys and /etc files, tests), B6_APK (apk command, default "apk"),
  *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK, B6_LIGHT,
  *      B6LIGHT_STATE (light.h), B6_WIFI_CMD (default "rc-service b6-wifi"), B6_WPA_CTRL (wpa.h),
- *      B6_UDHCPC_PID (default /run/udhcpc.wlan0.pid).
+ *      B6_UDHCPC_PID (default /run/udhcpc.wlan0.pid), B6_POWER_CONF (default /etc/b6-power.conf),
+ *      B6_BATTLOG_FILE (default /var/lib/b6/battery.log).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -53,6 +59,7 @@
 
 #include "apps.h"
 #include "b6lv.h"
+#include "battlog.h"
 #include "einkd.h"
 #include "light.h"
 #include "wpa.h"
@@ -66,10 +73,11 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_WIFI, P_NET, NPAGES };
-static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key", "WiFi", "" };
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_WIFI, P_NET, P_POWER, NPAGES };
+static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key", "WiFi", "",
+						 "Sleep and power" };
 static char choice_title[32], net_title[160];
-static lv_timer_t *wifi_t;
+static lv_timer_t *wifi_t, *power_t;
 
 static struct b6lv ui;
 static lv_obj_t *pages[NPAGES], *title_l, *back_b;
@@ -139,6 +147,8 @@ static void show(void)
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	if (wifi_t) lv_timer_pause(wifi_t);
 	if ((p == P_WIFI || p == P_NET) && wifi_t) { lv_timer_resume(wifi_t); lv_timer_ready(wifi_t); }
+	if (power_t) lv_timer_pause(power_t);
+	if (p == P_POWER && power_t) { lv_timer_resume(power_t); lv_timer_ready(power_t); }
 	refresh_mode();
 	lv_obj_invalidate(lv_screen_active());
 }
@@ -1143,12 +1153,224 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 	lv_timer_pause(wifi_t);
 }
 
+/* ---------------- Sleep and power ---------------- */
+
+#define BATT_MAX 4000                /* log lines read (b6-battlog keeps at most 4000) */
+#define GRAPH_PTS 145                /* 24 h, every 10 min */
+
+static const char *const sleep_map[] = { "Off", "2", "5", "10", "15", "30", "60", "" };
+static const int sleep_min[] = { 0, 2, 5, 10, 15, 30, 60 };
+static lv_obj_t *batt_l, *use_l, *charge_l, *graph, *sleep_m, *usb_m;
+static lv_chart_series_t *graph_s;
+
+static const char *power_conf(void)
+{
+	const char *p = getenv("B6_POWER_CONF");
+	return p && *p ? p : "/etc/b6-power.conf";
+}
+
+/* KEY=value of the power config (quotes removed) into out; -1 if absent */
+static int conf_get(const char *key, char *out, size_t n)
+{
+	FILE *f = fopen(power_conf(), "r");
+	if (!f) return -1;
+	char l[256];
+	size_t kl = strlen(key);
+	int found = -1;
+	while (fgets(l, sizeof l, f)) {
+		if (strncmp(l, key, kl) || l[kl] != '=') continue;
+		char *v = l + kl + 1;
+		v[strcspn(v, "\n")] = 0;
+		if (*v == '"' || *v == '\'') { v++; v[strcspn(v, "\"'")] = 0; }
+		snprintf(out, n, "%s", v);
+		found = 0;
+	}
+	fclose(f);
+	return found;
+}
+
+/* Set KEY=value in the power config: replaces the line or appends it; written atomically. */
+static int conf_set(const char *key, const char *val)
+{
+	static char buf[16384], out[16600];
+	const char *path = power_conf();
+	FILE *f = fopen(path, "r");
+	size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0, kl = strlen(key), o = 0;
+	if (f) fclose(f);
+	buf[n] = 0;
+	int done = 0;
+	for (char *l = buf; *l; ) {
+		char *e = strchr(l, '\n');
+		size_t len = e ? (size_t)(e - l) + 1 : strlen(l);
+		if (!strncmp(l, key, kl) && l[kl] == '=') {
+			if (!done) o += (size_t)snprintf(out + o, sizeof out - o, "%s=%s\n", key, val);
+			done = 1;
+		} else if (o + len < sizeof out) {
+			memcpy(out + o, l, len);
+			o += len;
+		}
+		l += len;
+	}
+	if (!done) {
+		if (o && out[o - 1] != '\n') out[o++] = '\n';
+		o += (size_t)snprintf(out + o, sizeof out - o, "%s=%s\n", key, val);
+	}
+	char tmp[300];
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	f = fopen(tmp, "w");
+	if (!f) return -1;
+	int ok = fwrite(out, 1, o, f) == o;
+	ok = fclose(f) == 0 && ok;
+	if (!ok || rename(tmp, path) < 0) { unlink(tmp); return -1; }
+	return 0;
+}
+
+static void power_update(lv_timer_t *timer)
+{
+	(void)timer;
+	static struct batt_rec r[BATT_MAX];
+	static int32_t pts[GRAPH_PTS];
+	char p[256], cap[16] = "?", st[48] = "", t[200], a[32], b[32];
+	snprintf(p, sizeof p, "%s/sys/class/power_supply/battery/capacity", sysroot());
+	read_line(p, cap, sizeof cap);
+	snprintf(p, sizeof p, "%s/sys/class/power_supply/battery/status", sysroot());
+	read_line(p, st, sizeof st);
+	for (char *c = st; *c; c++) *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+	snprintf(t, sizeof t, "Battery: %s %%%s%s%s", atoi(cap) < 0 ? "?" : cap, st[0] ? " (" : "", st, st[0] ? ")" : "");
+	set_text(batt_l, t);
+
+	const char *lp = getenv("B6_BATTLOG_FILE");
+	int n = batt_read(lp && *lp ? lp : "/var/lib/b6/battery.log", r, BATT_MAX);
+	long now = (long)time(NULL);
+	struct batt_usage u;
+	batt_usage(r, n, now, 86400, &u);
+	if (u.awake_ph >= 0) snprintf(a, sizeof a, "%.1f %%", u.awake_ph); else snprintf(a, sizeof a, "not enough data");
+	if (u.asleep_ph >= 0) snprintf(b, sizeof b, "%.1f %%", u.asleep_ph); else snprintf(b, sizeof b, "not enough data");
+	snprintf(t, sizeof t, "Use per hour (last 24 h): awake %s, asleep %s", a, b);
+	set_text(use_l, t);
+	if (u.charging_now) snprintf(t, sizeof t, "On the charger");
+	else if (u.last_charge) { batt_ago(now - u.last_charge, a, sizeof a); snprintf(t, sizeof t, "Last charged %s ago", a); }
+	else snprintf(t, sizeof t, "Last charge: not in the history yet");
+	set_text(charge_l, t);
+	batt_series(r, n, now, 86400, GRAPH_PTS, pts, LV_CHART_POINT_NONE);
+	lv_chart_set_series_values(graph, graph_s, pts, GRAPH_PTS);
+	lv_chart_refresh(graph);
+}
+
+static void power_read(void)
+{
+	char v[32];
+	struct einkd_ctl_reply r;
+	int m = 10;
+	if (b6lv_ctl(EINKD_CTL_IDLE, EINKD_PROFILE_BACK, &r) == 0 && r.status == 0) m = atoi(r.text);
+	else if (conf_get("AUTO_SLEEP", v, sizeof v) == 0) m = atoi(v);
+	lv_buttonmatrix_clear_button_ctrl_all(sleep_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	for (int i = 0; i < (int)(sizeof sleep_min / sizeof sleep_min[0]); i++)
+		if (sleep_min[i] == m) lv_buttonmatrix_set_button_ctrl(sleep_m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
+	int usb = conf_get("USB_STAY_AWAKE", v, sizeof v) < 0 || !strcmp(v, "yes");
+	lv_buttonmatrix_clear_button_ctrl_all(usb_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_buttonmatrix_set_button_ctrl(usb_m, usb ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+static void sleep_changed(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(sleep_m);
+	if (i >= sizeof sleep_min / sizeof sleep_min[0]) return;
+	char v[16];
+	snprintf(v, sizeof v, "%d", sleep_min[i]);
+	if (conf_set("AUTO_SLEEP", v) < 0) fprintf(stderr, "b6-settings: %s: %s\n", power_conf(), strerror(errno));
+	b6lv_ctl(EINKD_CTL_IDLE, sleep_min[i], NULL);
+	power_read();
+}
+
+static void usb_changed(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(usb_m);
+	if (i > 1) return;
+	if (conf_set("USB_STAY_AWAKE", i ? "yes" : "no") < 0)
+		fprintf(stderr, "b6-settings: %s: %s\n", power_conf(), strerror(errno));
+	power_read();
+}
+
+static void open_power(lv_event_t *e) { (void)e; power_read(); push(P_POWER); }
+
+static lv_obj_t *plain_label(lv_obj_t *parent, const lv_font_t *f, const char *text, int x, int y, int w)
+{
+	lv_obj_t *l = lv_label_create(parent);
+	if (f) lv_obj_set_style_text_font(l, f, 0);
+	if (w > 0) { lv_obj_set_width(l, w); lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP); }
+	lv_label_set_text(l, text);
+	lv_obj_set_pos(l, x, y);
+	return l;
+}
+
+static void power_page(lv_obj_t *scr, int w, int h)
+{
+	lv_obj_t *pp = pages[P_POWER] = page(scr, w, h);
+	lv_obj_move_background(pp);
+	int cw = w - 2 * MARGIN;
+	batt_l = plain_label(pp, bold_f, "", MARGIN, TOP, cw);
+	use_l = plain_label(pp, text_f, "", MARGIN, TOP + 60, cw);
+	charge_l = plain_label(pp, text_f, "", MARGIN, TOP + 110, cw);
+	/* 24 h graph: battery % as a black line, 0/25/50/75/100 % lines */
+	int gy = TOP + 180, gh = 300, lw = 110;
+	graph = lv_chart_create(pp);
+	lv_obj_remove_style_all(graph);
+	lv_obj_set_pos(graph, MARGIN + lw, gy);
+	lv_obj_set_size(graph, cw - lw, gh);
+	lv_chart_set_type(graph, LV_CHART_TYPE_LINE);
+	lv_chart_set_point_count(graph, GRAPH_PTS);
+	lv_chart_set_axis_range(graph, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
+	lv_chart_set_div_line_count(graph, 5, 0);
+	lv_chart_set_update_mode(graph, LV_CHART_UPDATE_MODE_SHIFT);
+	lv_obj_set_style_border_width(graph, 2, 0);
+	lv_obj_set_style_border_color(graph, lv_color_black(), 0);
+	lv_obj_set_style_line_color(graph, lv_color_make(0x99, 0x99, 0x99), LV_PART_MAIN);
+	lv_obj_set_style_line_width(graph, 1, LV_PART_MAIN);
+	lv_obj_set_style_line_width(graph, 4, LV_PART_ITEMS);
+	lv_obj_set_style_width(graph, 0, LV_PART_INDICATOR);       /* no point markers */
+	lv_obj_set_style_height(graph, 0, LV_PART_INDICATOR);
+	graph_s = lv_chart_add_series(graph, lv_color_black(), LV_CHART_AXIS_PRIMARY_Y);
+	static const char *const pct[] = { "100 %", "50 %", "0 %" };
+	for (int k = 0; k < 3; k++) plain_label(pp, small_f, pct[k], MARGIN, gy + k * (gh / 2) - (k ? (k == 2 ? 30 : 15) : 0), 0);
+	plain_label(pp, small_f, "-24 h", MARGIN + lw, gy + gh + 6, 0);
+	lv_obj_t *nl = plain_label(pp, small_f, "now", 0, gy + gh + 6, 0);
+	lv_obj_align_to(nl, graph, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, 6);
+
+	int y = gy + gh + 70;
+	plain_label(pp, text_f, "Sleep after (minutes without touch or key)", MARGIN, y, cw);
+	sleep_m = lv_buttonmatrix_create(pp);
+	style_matrix(sleep_m);
+	lv_obj_set_pos(sleep_m, MARGIN, y + 56);
+	lv_obj_set_size(sleep_m, cw, BUTTON_H);
+	lv_buttonmatrix_set_map(sleep_m, sleep_map);
+	lv_obj_add_event_cb(sleep_m, sleep_changed, LV_EVENT_VALUE_CHANGED, NULL);
+	y += 56 + BUTTON_H + 36;
+	plain_label(pp, text_f, "Stay awake while USB is connected to a computer", MARGIN, y, cw);
+	static const char *const onoff[] = { "Off", "On", "" };
+	usb_m = lv_buttonmatrix_create(pp);
+	style_matrix(usb_m);
+	lv_obj_set_pos(usb_m, MARGIN, y + 56);
+	lv_obj_set_size(usb_m, cw, BUTTON_H);
+	lv_buttonmatrix_set_map(usb_m, onoff);
+	lv_obj_add_event_cb(usb_m, usb_changed, LV_EVENT_VALUE_CHANGED, NULL);
+	y += 56 + BUTTON_H + 30;
+	plain_label(pp, small_f, "A wall charger does not keep the reader awake. WiFi is switched off during sleep "
+				 "(no wake-on-WLAN on this kernel) and on again after it.", MARGIN, y, cw);
+
+	power_t = lv_timer_create(power_update, 60000, NULL);
+	lv_timer_pause(power_t);
+}
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_INFO) info_update(NULL);   /* back in front */
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_DISPLAY) light_page_read();
 	if (m->h.type == EINKD_VISIBLE && (stack[depth - 1] == P_WIFI || stack[depth - 1] == P_NET)) wifi_update(NULL);
+	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_POWER) { power_read(); power_update(NULL); }
 }
 
 int main(void)
@@ -1184,8 +1406,8 @@ int main(void)
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
 	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
-		{ "WiFi", open_wifi }, { "Display and light", open_display }, { "Soft keys", open_keys },
-		{ "Info", open_info },
+		{ "WiFi", open_wifi }, { "Display and light", open_display }, { "Sleep and power", open_power },
+		{ "Soft keys", open_keys }, { "Info", open_info },
 	};
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
 		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
@@ -1235,6 +1457,7 @@ int main(void)
 	lv_obj_set_pos(dn, MARGIN, TOP + 560 + BUTTON_H + 24);
 
 	wifi_pages(scr, w, h);
+	power_page(scr, w, h);
 
 	/* Keys page: one row per soft key (button with its action) */
 	napps = apps_load(apps, APPS_MAX);

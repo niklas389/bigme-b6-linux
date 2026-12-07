@@ -86,6 +86,13 @@ Gaps found while collecting this (not decided, listed for the questions below):
   an update source are planned separately.
 - Power key: menu after 1.5 s; holding on to 8 s reboots straight to fastboot (no UI needed).
 
+## Step 5 decisions (Niklas, 2026-12-07)
+
+- Auto sleep after idle (no touch, no key): default 10 min; choices Off, 2, 5, 10, 15, 30, 60 min.
+- Not while USB is connected to a host (as `USB_STAY_AWAKE=yes`); on a plain charger it still sleeps.
+- Usage view: numbers (battery, charging, drain per hour awake and asleep, time since the last charge) and
+  a 24 h graph of battery %.
+
 ## Implementation order
 
 Each step: host tests, deploy, check on the panel, docs.
@@ -170,6 +177,23 @@ A better visual design of the system apps is planned for later. References:
 (location to be named).
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
+   **Built 2026-12-07** (host tests; deployed, panel check open):
+   - `b6-battlog` (service `b6-battlog`, every 5 min; `b6-suspend` writes "asleep" before and "awake" after
+     a sleep): `/var/lib/b6/battery.log`, lines `EPOCH CAPACITY STATUS STATE`, last 4000 kept.
+   - Page "Sleep and power": battery and charging state, use per hour awake and asleep over the last 24 h
+     (awake gaps > 20 min left out as "off"; charger intervals left out; ≥ 30 min per state needed), time
+     since the last charge, 24 h graph (LVGL chart, 10 min steps), "Sleep after" Off/2/5/10/15/30/60, "Stay
+     awake while USB is connected to a computer". Analysis in `ui/battlog.h` (`test_battlog.py`).
+   - Auto sleep: einkd counts time since the last touch/soft key (`AUTO_SLEEP` from `/etc/b6-power.conf`,
+     default 10; `CTL_IDLE`, `einkctl idle [MIN]`) and then runs `b6-suspend auto`, which does nothing on
+     USB to a computer or with the screen already off. Settings writes the config atomically and tells
+     einkd. The power key (b6keys) is not counted: it sleeps anyway.
+   - USB to a computer vs a wall charger: `usb_type` of the charger power supplies, `[SDP]`/`[CDP]` =
+     computer, `[DCP]` = wall charger (BC1.2), unknown = computer (as before). `USB_STAY_AWAKE` applies
+     only to a computer now (power key, auto sleep, wake handling). Seen: `mtk_charger_type/usb_type`
+     `[SDP]` after the laptop (strong evidence); a wall charger showing `[DCP]`: not checked yet.
+   - WiFi during sleep: no setting; it stays off during sleep (no wake-on-WLAN; WiFi left on aborts
+     every suspend, 2026-12-07). Shown as a note on the page.
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).
 7. **Power menu**: b6keys long press 1.5 s → menu (Shutdown, Reboot, Recovery, Reboot to Android), 8 s →
    fastboot directly. Shutdown and the Android switch (A/B data in `para`, as `b6slot`) are tested once

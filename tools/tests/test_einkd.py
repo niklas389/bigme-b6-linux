@@ -71,7 +71,9 @@ class Server:
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
                         EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af, EINKD_CLEAN_A2=self.ca,
                         EINKD_KEYS=self.keys, EINKD_SLEEP_CMD="echo sleep >> " + self.actions,
-                        EINKD_LIGHT_CMD="echo light >> " + self.actions)
+                        EINKD_LIGHT_CMD="echo light >> " + self.actions,
+                        EINKD_POWER_CONF=os.path.join(tmp, "b6-power.conf"),   # absent: no auto sleep
+                        EINKD_AUTOSLEEP_CMD="echo autosleep >> " + self.actions, EINKD_IDLE_UNIT_MS="400")
         for f in (self.af, self.ca):
             with open(f, "w") as fh:
                 fh.write("0\n")
@@ -828,6 +830,50 @@ def test_policies(exe, ctl, tmp):
         srv.stop()
 
 
+def test_idle(exe, ctl, tmp):
+    """Auto sleep: AUTO_SLEEP from the power config (a "minute" is 400 ms here), the command runs after
+    that long without input, touch resets the timer, CTL_IDLE queries and sets (0 = off)."""
+    d = os.path.join(tmp, "idle")
+    os.makedirs(d)
+    with open(os.path.join(d, "b6-power.conf"), "w") as f:
+        f.write('USB_STAY_AWAKE=yes\nAUTO_SLEEP="2"\n')
+    srv = Server(exe, d)
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def actions():
+        return open(srv.actions).read() if os.path.exists(srv.actions) else ""
+
+    try:
+        assert einkctl("idle").stdout.strip() == "2"
+        a = Client(srv.sock, APP, 0, "app")                # touch goes to an app (its messages unread)
+        for _ in range(4):                                 # touch every 0.4 s: never 0.8 s idle
+            time.sleep(0.4)
+            srv.tap(100, 300)
+        assert actions() == "", actions()
+        time.sleep(1.2)
+        assert actions() == "autosleep\n", actions()
+        time.sleep(0.9)                                    # once per period
+        assert actions() == "autosleep\nautosleep\n", actions()
+        assert einkctl("idle", "0").stdout.strip() == "0"
+        time.sleep(1.0)
+        assert actions().count("autosleep") == 2
+        assert einkctl("idle", "5000").returncode != 0
+        assert einkctl("idle", "1").stdout.strip() == "1"
+        time.sleep(0.7)
+        assert actions().count("autosleep") == 3
+    finally:
+        srv.stop()
+    with open(os.path.join(d, "b6-power.conf"), "w") as f:     # no AUTO_SLEEP line: 10
+        f.write("USB_STAY_AWAKE=yes\n")
+    srv = Server(exe, d)
+    try:
+        assert subprocess.run([ctl, "idle"], env=srv.env, capture_output=True, text=True).stdout.strip() == "10"
+    finally:
+        srv.stop()
+
+
 def test_keys(exe, ctl, tmp):
     """Soft keys: defaults, forwarded actions (menu next prev ko:), system actions (home overlay
     refresh sleep light app: none), Back closing the overlay, bad settings refused, stored."""
@@ -949,6 +995,7 @@ def main():
         test_profiles_overlay(exe, ctl, t)
         test_policies(exe, ctl, t)
         test_keys(exe, ctl, t)
+        test_idle(exe, ctl, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+# Battery history (b6-battlog loop: a sample every 5 min) for Settings -> Sleep and power.
+description="Battery history logger"
+command=/usr/local/sbin/b6-battlog
+command_args="loop"
+command_background=yes
+pidfile=/run/b6-battlog.pid
+
+depend() {
+	after fuelgauged
+}
