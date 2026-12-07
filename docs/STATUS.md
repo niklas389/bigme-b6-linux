@@ -133,7 +133,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    12/24 h, set by hand) verified on the panel. einkd: merged GC16 updates and the focus refresh waiting
    for a new app's first frame fixed black flashes and stretched ghosts (docs/eink-driver.md). Step 7
    (power menu: 1.5 s menu, 8 s fastboot, b6-power, b6slot set-active) verified for menu, Reboot,
-   Shutdown and Fastboot (2026-12-07: LK fastboot, slot B kept); Reboot to Android from the menu not tested yet. Frontlight restored at boot.
+   Shutdown and Fastboot (2026-12-07: LK fastboot, slot B kept); Reboot to Android verified 2026-12-07 (Android from slot A; `adb reboot` boots A again, the way back
+   `adb reboot bootloader`, `fastboot set_active b`, `fastboot reboot` worked; LK's `getvar current-slot` still
+   says `a` until the reboot). Frontlight restored at boot.
    Shutdown image (default + chosen in KOReader) verified 2026-12-07; KOReader following the time zone: built, device test open. Status bar: USB icon = USB logo, shown only with cable
    power (the UDC state stays "configured" after unplugging). System app redesign (PocketBook Line style, `docs/ui-design.md`): mockups approved 2026-12-07,
    verified on the panel 2026-12-07 (Niklas: "everything else looks good"; Info page network row now
