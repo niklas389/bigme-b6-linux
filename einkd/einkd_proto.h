@@ -9,7 +9,7 @@
  *   client                               einkd
  *   HELLO(version, role, flags, name) ->
  *                                     <- CONFIGURE(surface id, x, y, w, h, stride, shm name)
- *   map /dev/shm/<shm name> (Y8, 0 = black, 255 = white), draw, then
+ *   map the file <shm> (Y8, 0 = black, 255 = white), draw, then
  *   DAMAGE(x, y, w, h, refresh)       ->      (surface coordinates)
  *                                     <- VISIBLE / HIDDEN (focus changes; to the status bar when a
  *                                        full-screen app hides it)
@@ -81,7 +81,7 @@ struct einkd_configure {
 	struct einkd_hdr h;
 	uint32_t surface;
 	uint16_t x, y, w, h_, stride, pad;   /* screen position and size of the surface */
-	char shm[48];                        /* file name in /dev/shm */
+	char shm[48];                        /* path of the surface file (/dev/shm/einkd-PID-ID) */
 };
 
 struct einkd_damage {

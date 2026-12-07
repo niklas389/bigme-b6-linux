@@ -16,6 +16,8 @@ import sys
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
 OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "b6-wifi", "einkd", "einkterm", "b6keys", "b6slot", "b6-resize"}
+# in the overlay but not enabled yet: koreader (Alpine's package needs ARMv8.1, docs/user-environment.md)
+NOT_ENABLED = {"koreader"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
 
 
@@ -39,7 +41,8 @@ def main():
     for line in re.findall(r"^add (\w+) (.+)$", pop, re.M):
         enabled |= set(line[1].split())
     assert OURS <= enabled, OURS - enabled
-    assert OURS == set(os.listdir(initd)), set(os.listdir(initd)) ^ OURS
+    assert OURS | NOT_ENABLED == set(os.listdir(initd)), set(os.listdir(initd)) ^ (OURS | NOT_ENABLED)
+    assert not NOT_ENABLED & enabled
     assert "/usr/local/sbin/b6-serial" in pop
 
     img = os.path.join(REPO, "work", "alpine-rootfs.img")

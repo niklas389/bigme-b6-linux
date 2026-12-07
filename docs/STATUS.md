@@ -89,7 +89,12 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    handshake), einkctl, einkterm with built-in keyboard; host self-tests pass; verified on the panel.
    **WiFi works (2026-12-07):** service `b6-wifi` at boot, WPA2 + DHCP, IPv4/IPv6, 30 Mbit/s
    (`docs/rootfs.md` "WiFi"). WiFi is off during sleep and reconnects on wake (verified);
-   fixed MAC. Next: KOReader port.
+   fixed MAC.
+   **KOReader port (2026-12-07, step 2):** Lua port written (`koreader/`, `b6-koreader`, service
+   `koreader`); verified under qemu against a host einkd (file manager, open a book by tap, sleep screen +
+   SLEEP_READY, resume). **Blocked on the device:** Alpine's `koreader` package dies with SIGILL on the
+   Cortex-A53 (ARMv8.1 LSE atomics in its bundled libraries, built with `-march=native`;
+   `docs/user-environment.md` "KOReader port"). Needs a KOReader build for ARMv8.0.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

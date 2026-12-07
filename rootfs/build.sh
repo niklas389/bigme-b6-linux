@@ -81,6 +81,9 @@ if [ -f "$EINK_KEY" ]; then
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
 fi
+# KOReader port (Lua; KOReader itself comes from the koreader package): docs/user-environment.md
+mkdir -p "$STAGE/usr/local/share/koreader-b6"
+cp -r "$REPO/koreader/frontend" "$STAGE/usr/local/share/koreader-b6/"
 # SSH keys (public only, gitignored): with work/ssh/authorized_keys the image allows key login only,
 # on all interfaces; without it: USB tunnel only, password login (rootfs/overlay/etc/conf.d/dropbear).
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}

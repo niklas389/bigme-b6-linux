@@ -1,0 +1,63 @@
+#!/bin/sh
+# b6-koreader: run Alpine's KOReader (/usr/lib/koreader, unmodified) with the B6 port
+# (/usr/local/share/koreader-b6: einkd framebuffer + input, device, powerd; docs/user-environment.md).
+#
+# KOReader finds its modules relative to its working directory, so the port goes into an overlay
+# in /run: a symlink to every entry of /usr/lib/koreader, except frontend/device.lua (ours: picks
+# the B6 device when einkd runs) and frontend/device/b6 (ours). Rebuilt on every start, so new
+# files of a koreader upgrade are picked up.
+#
+# Usage: b6-koreader [file or directory]    Books: $B6_BOOKS (default /root/Books)
+# Env (tests): KO_DIR, B6_KO_PORT, B6_KO_OVERLAY; B6_KO_DRYRUN=1 builds the overlay only.
+KO=${KO_DIR:-/usr/lib/koreader}
+PORT=${B6_KO_PORT:-/usr/local/share/koreader-b6}
+O=${B6_KO_OVERLAY:-/run/koreader-b6}
+export KO_DIR=$KO
+export B6_BOOKS=${B6_BOOKS:-/root/Books}
+
+[ -x "$KO/luajit" ] || { echo "b6-koreader: no KOReader in $KO (apk add koreader)" >&2; exit 1; }
+[ -f "$PORT/frontend/device/b6/device.lua" ] || { echo "b6-koreader: port missing in $PORT" >&2; exit 1; }
+
+link_all() {   # src dir, dst dir, names to skip
+	src=$1 dst=$2
+	shift 2
+	for f in "$src"/* "$src"/.[!.]*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		n=${f##*/}
+		for s in "$@"; do [ "$n" = "$s" ] && continue 2; done
+		ln -s "$f" "$dst/$n"
+	done
+}
+
+rm -rf "$O"
+mkdir -p "$O/frontend/device" || exit 1
+link_all "$KO" "$O" frontend
+link_all "$KO/frontend" "$O/frontend" device.lua device
+link_all "$KO/frontend/device" "$O/frontend/device" b6
+ln -s "$PORT/frontend/device.lua" "$O/frontend/device.lua"
+ln -s "$PORT/frontend/device/b6" "$O/frontend/device/b6"
+[ "${B6_KO_DRYRUN:-}" = 1 ] && exit 0
+
+export LC_ALL=en_US.UTF-8
+export KO_MULTIUSER=1          # settings in $HOME/.config/koreader
+export HOME=${HOME:-/root}
+mkdir -p "$B6_BOOKS"
+[ $# -eq 0 ] && set -- "$B6_BOOKS"
+cd "$O" || exit 1
+
+# Restart loop as KOReader's koreader.sh (exit code 85 = restart); SIGTERM is passed on.
+pid=
+stop=
+trap 'stop=1; [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null' TERM INT
+while :; do
+	./reader.lua "$@" &
+	pid=$!
+	wait "$pid"
+	rc=$?
+	if [ -n "$stop" ]; then
+		wait "$pid" 2>/dev/null
+		exit 0
+	fi
+	[ "$rc" -eq 85 ] || exit "$rc"
+	set --
+done

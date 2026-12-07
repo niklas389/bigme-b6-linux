@@ -161,3 +161,31 @@ Open / not built yet:
   (guess). Check on the panel that the sleep screen is complete before `fb0/blank` 4.
 - `CONFIGURE` is only sent once; changing the bar height at runtime is not supported.
 - Touch coordinates are taken 1:1 as screen pixels (certain from EVIOCGABS, `docs/hardware.md`).
+
+## KOReader port (2026-12-07)
+
+Code: `koreader/frontend/device.lua` (picks the B6 device when einkd's socket exists, else KOReader's own
+probing), `koreader/frontend/device/b6/`: `einkd.lua` (protocol v2 over LuaJIT FFI), `framebuffer_einkd.lua`
+(full-screen surface, BB8, refresh classes → einkd's), `input_einkd.lua` (INPUT → evdev tables;
+PREPARE_SLEEP / RESUMED → fake keys IntoSS / OutOfSS as on the Kindle), `device.lua`, `powerd.lua`
+(battery from sysfs; frontlight via `b6light`: intensity 0..100 = cold + warm up to 190, warmth = warm
+share). Launcher `/usr/local/sbin/b6-koreader`: symlink overlay of `/usr/lib/koreader` in `/run/koreader-b6`
+with our two entries, KOReader's restart loop (exit 85), SIGTERM passed on; books in `/root/Books`
+(`B6_BOOKS`), settings in `/root/.config/koreader`. Service `koreader` (not in the runlevel yet).
+Soft keys: Home/Menu/Back as named, Vol− = next page, Vol+ = previous page. KOReader does not suspend,
+power off, reboot or switch WiFi: the system does (`canSuspend` etc. = no).
+
+Self-test `tools/tests/test_koreader_b6.py`: overlay build; with the package (`work/src/apk-koreader/x`) and
+a musl sysroot (`work/ko-sysroot`: the device's `/lib` + `/usr/lib` without KOReader) the modules run under
+`qemu-aarch64-static` against a host einkd: draw + damage, tap, soft key, sleep handshake answered at once
+(not by einkd's 2 s timeout), resume. Manually under qemu (2026-12-07): full KOReader start → file manager
+on the fake panel, tap opens a book, `einkctl sleep` → "Sleeping" screen, handshake 1.25 s, resume clears it.
+
+**Blocker on the device (certain):** KOReader exits with SIGILL while building its font list.
+`debug.exception-trace`: undefined instruction in `libharfbuzz.so.0` at offset 0x2cc14 = `ldaddal`
+(`hb_blob_reference`), an ARMv8.1 LSE atomic; the MT6765's Cortex-A53 (`CPU part 0xd03`, features without
+`atomics`) is ARMv8.0. Instructions beyond ARMv8.0 in the package (objdump count): libkoreader-djvu 1378,
+libharfbuzz 510, libzmq 72, libleptonica 38, liblunasvg 30, libkoreader-cre 7, libk2pdfopt 7; luajit,
+mupdf and Alpine's system libraries none. Cause (strong evidence): Alpine builds the desktop flavour
+(`EMULATE_READER`), for which `koreader-base/Makefile.defs` uses `-march=native` unless `CI` is set, on a
+build machine with ARMv8.1+. Log: `work/device/2026-12-07_alpine/koreader1_sigill.txt`.

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Self-test for the KOReader port (koreader/, rootfs/overlay/usr/local/sbin/b6-koreader).
+
+1. b6-koreader builds its overlay (B6_KO_DRYRUN=1) from a fake KOReader tree: every entry linked,
+   frontend/device.lua and frontend/device/b6 replaced by the port, dotfiles included.
+2. With Alpine's KOReader package (aarch64, unpacked in work/src/apk-koreader/x) and a musl
+   sysroot with libgcc/libstdc++ (work/ko-sysroot, see below), under qemu-aarch64: the port's Lua
+   modules against a host einkd with a fake panel (tools/tests/test_einkd.py):
+   - powerd: intensity/warmth <-> cold/warm channels;
+   - framebuffer_einkd: full-screen surface 1072x1448, drawing + refreshPartial -> einkd update
+     of exactly that rect, pixels in the screen dump; empty rects send nothing;
+   - input_einkd: tap -> MT-B events in screen coordinates, soft key -> EV_KEY;
+     einkctl sleep -> fake key IntoSS (10000), SLEEP_READY ends the handshake at once (not by
+     einkd's 2 s timeout); einkctl resume -> OutOfSS (10001).
+   Skipped (with the reason) when the package, the sysroot or qemu-aarch64-static is missing.
+
+Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
+  ssh root@b6 'tar -C / -cf - lib usr/lib --exclude=usr/lib/koreader' | tar -C work/ko-sysroot -xf -
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import test_einkd as T  # noqa: E402
+
+LAUNCHER = os.path.join(REPO, "rootfs", "overlay", "usr", "local", "sbin", "b6-koreader")
+PORT = os.path.join(REPO, "koreader")
+KO = os.environ.get("KO_PKG", os.path.join(REPO, "work", "src", "apk-koreader", "x", "usr", "lib", "koreader"))
+SYSROOT = os.environ.get("KO_SYSROOT", os.path.join(REPO, "work", "ko-sysroot"))
+
+LUA = r'''
+require("setupkoenv")
+local function out(...) io.stdout:write("T ", table.concat({...}, " "), "\n"); io.stdout:flush() end
+
+local P = require("device/b6/powerd")
+local c, w = P.channels(100, 0); assert(c == 190 and w == 0, "channels 100/0")
+c, w = P.channels(50, 50); assert(c + w == 95 and w == 48, "channels 50/50: " .. c .. " " .. w)
+local i, wa = P.fromChannels(95, 95); assert(i == 100 and wa == 50, "fromChannels")
+assert(P.fromChannels(0, 0) == 0)
+
+local BB = require("ffi/blitbuffer")
+local einkd = require("device/b6/einkd")
+local fb = require("device/b6/framebuffer_einkd"):new{}
+out("surface", fb.conn.w, fb.conn.h, fb.conn.x, fb.conn.y)
+fb.bb:paintRect(100, 200, 50, 60, BB.COLOR_BLACK)
+fb:refreshPartial(100, 200, 50, 60)
+fb:refreshUI(5000, 5000, 10, 10) -- outside: nothing sent
+out("drawn")
+
+local input = require("device/b6/input_einkd")
+local deadline = os.time() + 60
+while os.time() < deadline do
+    local ok, evs = input.waitForEvent(1, 0)
+    if ok == nil then out("lost"); os.exit(1) end
+    if ok then
+        for _, e in ipairs(evs) do
+            out("ev", e.type, e.code, e.value)
+            if e.type == 1 and e.code == 10000 then
+                einkd.sleep_ready(einkd.conn, input.sleep_serial)
+                out("sleep_ready")
+            elseif e.type == 1 and e.code == 10001 then
+                out("resumed")
+                fb:close()
+                os.exit(0)
+            end
+        end
+    end
+end
+out("timeout")
+os.exit(1)
+'''
+
+
+def overlay(dst, ko, extra_env=None):
+    env = dict(os.environ, KO_DIR=ko, B6_KO_PORT=PORT, B6_KO_OVERLAY=dst, B6_KO_DRYRUN="1")
+    env.update(extra_env or {})
+    return subprocess.run(["sh", LAUNCHER], env=env, capture_output=True, text=True)
+
+
+def test_overlay(t):
+    ko = os.path.join(t, "ko")
+    for d in ("frontend/device/kobo", "ffi"):
+        os.makedirs(os.path.join(ko, d))
+    for f in ("luajit", "reader.lua", ".hidden", "ffi/x.lua", "frontend/device.lua", "frontend/ui.lua",
+              "frontend/device/input.lua"):
+        open(os.path.join(ko, f), "w").close()
+    os.chmod(os.path.join(ko, "luajit"), 0o755)
+    o = os.path.join(t, "ov")
+    r = overlay(o, ko)
+    assert r.returncode == 0, r
+    link = lambda p: os.readlink(os.path.join(o, p))
+    assert link("reader.lua") == ko + "/reader.lua" and link(".hidden") == ko + "/.hidden"
+    assert link("ffi") == ko + "/ffi" and not os.path.islink(os.path.join(o, "frontend"))
+    assert link("frontend/ui.lua") == ko + "/frontend/ui.lua"
+    assert link("frontend/device.lua") == PORT + "/frontend/device.lua"
+    assert link("frontend/device/b6") == PORT + "/frontend/device/b6"
+    assert link("frontend/device/kobo") == ko + "/frontend/device/kobo"
+    assert link("frontend/device/input.lua") == ko + "/frontend/device/input.lua"
+    assert overlay(o, ko).returncode == 0, "rebuild over an existing overlay"
+    assert overlay(o, os.path.join(t, "none")).returncode == 1, "missing KOReader not detected"
+
+
+def test_lua(t):
+    exe, ctl = os.path.join(t, "einkd"), os.path.join(t, "einkctl")
+    T.cc(exe, "einkd.c")
+    T.cc(ctl, "einkctl.c")
+    o = os.path.join(t, "kov")
+    assert overlay(o, KO).returncode == 0
+    script = os.path.join(t, "t.lua")
+    open(script, "w").write(LUA)
+    srv = T.Server(exe, t)
+    lua = None
+    try:
+        env = dict(srv.env, LD_LIBRARY_PATH="/usr/lib:/lib")
+        lua = subprocess.Popen(["qemu-aarch64-static", "-L", SYSROOT, "./luajit", script], cwd=o, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        def line(timeout=60):
+            end = time.time() + timeout
+            while time.time() < end:
+                s = lua.stdout.readline()
+                if s.startswith("T "):            # skip KOReader's own output
+                    return s[2:].strip()
+                if s:
+                    continue
+                if lua.poll() is not None:
+                    raise AssertionError("lua exited: " + lua.stderr.read())
+            raise AssertionError("no output from lua")
+
+        def until(want, timeout=20):
+            seen = []
+            end = time.time() + timeout
+            while time.time() < end:
+                s = line(timeout)
+                seen.append(s)
+                if s == want:
+                    return seen
+            raise AssertionError((want, seen))
+
+        first = line(120)
+        assert first == "surface 1072 1448 0 0", (first, lua.stdout.read() if lua.poll() is not None else "")
+        assert line() == "drawn"
+        ups = srv.drain(1.0)
+        assert any(T.panel(100, 200, 50, 60) in u for u in ups), ups
+        assert len([u for u in ups if T.panel(100, 200, 50, 60) in u]) == 1, ups
+        scr = srv.screen()
+        assert scr[200 * T.W + 100] == 0 and scr[259 * T.W + 149] == 0 and scr[199 * T.W + 100] == 255
+
+        srv.tap(300, 400)
+        seen = until("ev 0 0 0")
+        assert "ev 3 %d 300" % T.PX in seen and "ev 3 %d 400" % T.PY in seen, seen
+        srv.key(T.KEY_VOLUP)
+        assert "ev 1 115 1" in until("ev 1 115 0")
+
+        t0 = time.time()
+        r = subprocess.run([ctl, "sleep"], env=srv.env, capture_output=True, text=True, timeout=10)
+        took = time.time() - t0
+        assert r.returncode == 0, r
+        seen = until("sleep_ready")
+        assert "ev 1 10000 1" in seen, seen
+        assert took < 1.9, "SLEEP_READY did not end the handshake (%.1f s)" % took
+        subprocess.run([ctl, "resume"], env=srv.env, check=True, capture_output=True, timeout=10)
+        assert "ev 1 10001 1" in until("resumed")
+        assert lua.wait(30) == 0
+    finally:
+        if lua and lua.poll() is None:
+            lua.kill()
+        srv.stop()
+
+
+def main():
+    subprocess.run(["sh", "-n", LAUNCHER], check=True)
+    with tempfile.TemporaryDirectory() as t:
+        test_overlay(t)
+    why = None
+    if not shutil.which("cc"):
+        why = "no host cc"
+    elif not shutil.which("qemu-aarch64-static"):
+        why = "no qemu-aarch64-static"
+    elif not os.path.exists(os.path.join(KO, "luajit")):
+        why = "no KOReader package in " + KO
+    elif not os.path.exists(os.path.join(SYSROOT, "usr", "lib", "libgcc_s.so.1")):
+        why = "no sysroot " + SYSROOT
+    if why:
+        print("koreader-b6 self-test OK (overlay; Lua part SKIPPED: %s)" % why)
+        return
+    with tempfile.TemporaryDirectory() as t:
+        test_lua(t)
+    print("koreader-b6 self-test OK")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

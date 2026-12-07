@@ -1,0 +1,98 @@
+--[[--
+Battery (sysfs, fuelgauged) and frontlight (b6light: cold and warm LED channels of the LM3630A).
+
+KOReader's intensity 0..100 is the total brightness, warmth 0..100 its warm share. The total is
+capped at 190, the highest value Bigme's own settings app uses (docs/hardware.md). The kernel
+driver cannot be read back; b6light keeps the last values in /run/b6light, so the system's sleep
+handling (b6-suspend saves, switches off and restores them) and KOReader agree.
+
+@module device.b6.powerd
+]]
+
+local BasePowerD = require("device/generic/powerd")
+
+local B6LIGHT = os.getenv("B6_LIGHT") or "/usr/local/bin/b6light"
+local BAT = "/sys/class/power_supply/battery/"
+local LIGHT_MAX = 190
+local DEFAULT_INTENSITY = 20 -- what "light on" restores if the light was off when KOReader started
+
+local B6PowerD = BasePowerD:new{
+    fl_min = 0,
+    fl_max = 100,
+    fl_warmth_min = 0,
+    fl_warmth_max = 100,
+}
+
+local function round(x) return math.floor(x + 0.5) end
+
+--- Split intensity (0..100) and warmth (0..100) into the two channel values (0..LIGHT_MAX).
+function B6PowerD.channels(intensity, warmth)
+    local total = round(intensity * LIGHT_MAX / 100)
+    local warm = round(total * warmth / 100)
+    return total - warm, warm
+end
+
+--- Inverse of channels(): returns intensity, warmth.
+function B6PowerD.fromChannels(cold, warm)
+    local total = cold + warm
+    if total <= 0 then return 0, nil end
+    return math.min(100, round(total * 100 / LIGHT_MAX)), round(warm * 100 / total)
+end
+
+local function readStatus()
+    local f = io.popen(B6LIGHT .. " status 2>/dev/null")
+    if not f then return 0, 0 end
+    local s = f:read("*a") or ""
+    f:close()
+    local cold, warm = s:match("cold (%d+) warm (%d+)")
+    return tonumber(cold) or 0, tonumber(warm) or 0
+end
+
+function B6PowerD:init()
+    local intensity, warmth = B6PowerD.fromChannels(readStatus())
+    self.hw_intensity = intensity
+    self.hw_warmth = warmth or 50
+    self.fl_warmth = self.hw_warmth
+end
+
+function B6PowerD:apply(intensity, warmth)
+    local cold, warm = B6PowerD.channels(intensity, warmth)
+    os.execute(string.format("%s cold %d >/dev/null 2>&1; %s warm %d >/dev/null 2>&1",
+        B6LIGHT, cold, B6LIGHT, warm))
+    self.hw_intensity, self.hw_warmth = intensity, warmth
+end
+
+-- While the light is off, report the intensity "on" should restore (BasePowerD keeps it in
+-- fl_intensity and decides on/off with isFrontlightOnHW).
+function B6PowerD:frontlightIntensityHW()
+    return self.hw_intensity > 0 and self.hw_intensity or DEFAULT_INTENSITY
+end
+function B6PowerD:frontlightWarmthHW() return self.hw_warmth end
+function B6PowerD:isFrontlightOnHW() return self.hw_intensity > 0 end
+
+function B6PowerD:setIntensityHW(intensity)
+    self:apply(intensity, self.fl_warmth or self.hw_warmth)
+end
+
+function B6PowerD:setWarmthHW(warmth)
+    -- the warmth is kept while the light is off, applied with the next intensity
+    if self.hw_intensity > 0 then
+        self:apply(self.hw_intensity, warmth)
+    else
+        self.hw_warmth = warmth
+    end
+end
+
+function B6PowerD:getCapacityHW()
+    return self:read_int_file(BAT .. "capacity")
+end
+
+function B6PowerD:isChargingHW()
+    return self:read_str_file(BAT .. "status") == "Charging"
+end
+
+function B6PowerD:isChargedHW()
+    return self:read_str_file(BAT .. "status") == "Full"
+end
+
+return B6PowerD

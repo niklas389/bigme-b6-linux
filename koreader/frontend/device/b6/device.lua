@@ -1,0 +1,115 @@
+--[[--
+Bigme B6 (MT6765, 6" 1072x1448 300 dpi e-ink, Alpine Linux) as an einkd client.
+bigme-b6-linux: docs/user-environment.md "KOReader".
+
+The system owns power, sleep, WiFi and the frontlight state across sleep (b6-power-key,
+b6-suspend). Before the device sleeps einkd sends PREPARE_SLEEP: KOReader shows its sleep screen,
+then answers SLEEP_READY; after the wake RESUMED closes it. KOReader never suspends by itself.
+
+@module device.b6.device
+]]
+
+local Generic = require("device/generic/device")
+local einkd = require("device/b6/einkd")
+local logger = require("logger")
+
+local function yes() return true end
+local function no() return false end
+
+local B6 = Generic:extend{
+    model = "Bigme B6",
+    isTouchDevice = yes,
+    hasMultitouch = yes,
+    hasKeys = yes,
+    hasFewKeys = yes,
+    hasFrontlight = yes,
+    hasNaturalLight = yes,
+    canTurnFrontlightOff = yes,
+    hasEinkScreen = yes,
+    canHWInvert = no,
+    display_dpi = 300,
+    isAlwaysFullscreen = yes,
+    -- the system decides about sleep, WiFi, power off and reboot
+    canSuspend = no,
+    canStandby = no,
+    canPowerOff = no,
+    canReboot = no,
+    canRestart = yes,
+    hasWifiToggle = no,
+    hasWifiManager = no,
+    needsScreenRefreshAfterResume = no,
+    home_dir = os.getenv("B6_BOOKS") or "/root/Books",
+}
+
+-- Soft keys below the panel (fts_ts_b6, docs/hardware.md). Home reaches KOReader only while no
+-- launcher runs (einkd sends it to the launcher otherwise).
+B6.event_map = {
+    [102] = "Home",
+    [139] = "Menu",
+    [158] = "Back",
+    [114] = "RPgFwd",  -- Vol-
+    [115] = "RPgBack", -- Vol+
+}
+
+function B6:init()
+    self.screen = require("device/b6/framebuffer_einkd"):new{
+        device = self,
+        debug = logger.dbg,
+    }
+    self.powerd = require("device/b6/powerd"):new{ device = self }
+    self.input = require("device/input"):new{
+        device = self,
+        input = require("device/b6/input_einkd"),
+        event_map = B6.event_map,
+    }
+    logger.info("B6: einkd surface", self.screen.conn.surface,
+        string.format("%dx%d+%d+%d", self.screen.conn.w, self.screen.conn.h, self.screen.conn.x, self.screen.conn.y))
+    Generic.init(self)
+end
+
+function B6:supportsScreensaver() return true end
+
+-- PREPARE_SLEEP: sleep screen, settings flushed, then SLEEP_READY. The damage messages of the
+-- repaint are on the socket before SLEEP_READY, so einkd shows the sleep screen before it sleeps.
+function B6:intoScreenSaver()
+    local UIManager = require("ui/uimanager")
+    if not self.screen_saver_mode then
+        local Screensaver = require("ui/screensaver")
+        Screensaver:setup()
+        Screensaver:show()
+    end
+    UIManager:forceRePaint()
+    self.powerd:beforeSuspend()
+    local input = require("device/b6/input_einkd")
+    if input.sleep_serial and einkd.conn then
+        einkd.sleep_ready(einkd.conn, input.sleep_serial)
+        input.sleep_serial = nil
+    end
+end
+
+-- RESUMED
+function B6:outofScreenSaver()
+    if self.screen_saver_mode then
+        local Screensaver = require("ui/screensaver")
+        Screensaver:close()
+    end
+    self.powerd:afterResume()
+end
+
+function B6:setEventHandlers(UIManager)
+    UIManager.event_handlers.IntoSS = function()
+        self:intoScreenSaver()
+    end
+    UIManager.event_handlers.OutOfSS = function()
+        self:outofScreenSaver()
+    end
+end
+
+-- WiFi is managed by the system (service b6-wifi); KOReader only asks whether it is online.
+function B6:initNetworkManager(NetworkMgr)
+    function NetworkMgr:isWifiOn() return true end
+    function NetworkMgr:isConnected() return true end
+    function NetworkMgr:getNetworkInterfaceName() return "wlan0" end
+end
+
+return B6

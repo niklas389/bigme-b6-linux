@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# KOReader on einkd (full screen; /usr/local/sbin/b6-koreader). Started after einkterm, so it is
+# the focused app after boot. Exiting KOReader leaves the terminal in front.
+description="KOReader"
+command=/usr/local/sbin/b6-koreader
+command_background=yes
+pidfile=/run/koreader.pid
+output_log=/var/log/koreader.log
+error_log=/var/log/koreader.log
+retry=TERM/10/KILL/5
+
+depend() {
+	need einkd
+	after einkterm fuelgauged
+}
