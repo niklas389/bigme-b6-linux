@@ -88,6 +88,12 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    Custom value copies the app's current values. Not yet checked on the panel.
    Seen on the panel 2026-12-07 (Niklas): more ghosting than Android when KOReader menus and the overlay
    open (Default preset, DU) — later.
+   Panel 2026-12-07: scroll mode works (A2 while dragging, flash after release). KOReader pans with the
+   `fast` class (now also A2 in scroll mode) and at 2 frames/s on e-ink by default ("Use smaller panning
+   rate"); off (B6 default now) → 18–27 frames/s from KOReader, einkd passes every frame on, update
+   ioctl ≤ 6 ms (timed verbose log, `work/device/2026-12-07-scroll-fastpan.log`). The remaining limit
+   is the panel's waveform time (DU in Default; A2 in Video untested). Android's Video mode scrolls at
+   almost LCD speed (Niklas), so the panel can go faster.
 3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,
