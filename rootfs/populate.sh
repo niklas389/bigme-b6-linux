@@ -29,9 +29,12 @@ if [ -n "${B6_PKGS:-}" ]; then
 	for d in "$R"/var/lib/b6-apk/*; do
 		echo "@b6 /var/lib/b6-apk/${d##*/}" >> "$R/etc/apk/repositories"
 	done
-	apk --root "$R" --arch aarch64 --no-interactive \
-		--repositories-file /dev/null $(for d in "$R"/var/lib/b6-apk/*; do printf -- '-X @b6 %s ' "$d"; done) \
-		-X "$MIRROR/$BRANCH/main" -X "$MIRROR/$BRANCH/community" add $B6_PKGS
+	# tagged repositories only through a repositories file (apk 3 takes no tag with -X)
+	RF=$(mktemp)
+	{ printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community"
+	  for d in "$R"/var/lib/b6-apk/*; do echo "@b6 $d"; done; } > "$RF"
+	apk --root "$R" --arch aarch64 --no-interactive --repositories-file "$RF" add $B6_PKGS
+	rm -f "$RF"
 fi
 cleanup
 trap - EXIT

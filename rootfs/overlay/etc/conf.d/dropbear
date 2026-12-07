@@ -1,3 +1,3 @@
-# SSH only through the USB tunnel (b6net, 172.16.42.1). Password login allowed for now (debug);
-# root has no password until `passwd` is run on the device.
-DROPBEAR_OPTS="-p 172.16.42.1:22"
+# SSH: key login only (-s: no password logins), all interfaces (USB tunnel 172.16.42.1 and WiFi).
+# Keys: /root/.ssh/authorized_keys.
+DROPBEAR_OPTS="-s"
