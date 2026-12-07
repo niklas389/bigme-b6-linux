@@ -176,6 +176,7 @@ def test_lua(t):
 
 def main():
     subprocess.run(["sh", "-n", LAUNCHER], check=True)
+    subprocess.run(["bash", "-n", os.path.join(PORT, "build-apk.sh")], check=True)
     with tempfile.TemporaryDirectory() as t:
         test_overlay(t)
     why = None
