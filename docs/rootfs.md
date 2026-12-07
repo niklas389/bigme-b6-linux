@@ -157,6 +157,9 @@ reads it from the current root) → the image must not be shared.
 ## Power (2026-12-06)
 
 - Frontlight: `b6light cold|warm N` (0..255), `b6light off`, `b6light status` (`/dev/lm3630a` ioctls, docs/hardware.md).
+  Since 2026-12-07 the light comes back after a reboot or shutdown as it was (Niklas: it stayed off after
+  every boot): every change is kept in `/var/lib/b6light/last`, service `b6light` runs `b6light restore`
+  at boot; `b6-suspend` switches it off and on with `-t` (not kept).
 - Battery percentage: MediaTek's `fuelgauged` (32-bit bionic, vendor partition) runs in the chroot `/opt/android`
   built by `rootfs/android-chroot.sh` from `work/super` (Android linker, 11 libraries, 3.6 MB). Service `fuelgauged`
   (supervise-daemon, bind mounts of /dev, /proc, /sys). Gauge history in `/opt/android/mnt/vendor/nvcfg/fg`:

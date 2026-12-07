@@ -240,5 +240,7 @@ A better visual design of the system apps is planned for later. References:
      command resumes the panel (and sets slot B again). `test_b6power.py`.
    - `b6slot set-active _a|_b`: as LK's `fastboot set_active` (suffix field, target priority 15 / tries 7,
      successful kept, other slot 15 → 14); compared with the metadata LK wrote (`_b`, B 0x9f, A 0x9e).
+   - Device 2026-12-07: menu and Reboot work (Niklas). The light stayed off after the reboot: fixed with
+     `b6light restore` at boot (`docs/rootfs.md`).
    - Open on the device: does `poweroff` switch the PMIC off cleanly, and what does LK do with USB power
      connected (charger screen?); Android boots after set-active; the way back with `fastboot set_active b`.

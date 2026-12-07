@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Self-test for initramfs/b6light.c: argument parsing and ioctl numbers (dry run), error on a
-device that is not the LM3630A, cross build."""
+"""Self-test for initramfs/b6light.c: argument parsing and ioctl numbers (dry run), the kept "on" and
+"last" values (-t leaves "last" alone), restore at boot (only if not set since boot, nothing without a
+kept value), error on a device that is not the LM3630A, cross build."""
 import os
 import shutil
 import subprocess
@@ -39,14 +40,35 @@ def main():
         assert subprocess.run([exe, "-n", "set", "12", "34"], capture_output=True, text=True,
                               env=env).stdout == "ioctl 0x7901 12\nioctl 0x7902 34\n"
         st_out = subprocess.run([exe, "status"], capture_output=True, text=True, env=env).stdout
-        assert st_out == "cold 0 warm 0\non 50 30\n", st_out                  # off, "on" level kept
+        assert st_out == "cold 12 warm 34\non 12 34\n", st_out
+        rd = lambda f: open(f).read() if os.path.exists(f) else ""
+        assert rd(st + ".last") == "12 34\n"                                   # kept for the next boot
+        subprocess.run([exe, "-n", "off"], capture_output=True, env=env)
+        assert rd(st + ".last") == "0 0\n" and rd(st + ".on") == "12 34\n"   # off: "on" level kept
+        subprocess.run([exe, "-n", "set", "70", "10"], capture_output=True, env=env)
+        subprocess.run([exe, "-n", "-t", "off"], capture_output=True, env=env)  # sleep: not kept
+        assert rd(st) == "0 0\n" and rd(st + ".last") == "70 10\n"
+        # restore at boot: /run state gone -> the kept values; set since boot -> nothing; nothing kept -> off
+        rest = lambda: subprocess.run([exe, "-n", "restore"], capture_output=True, text=True, env=env)
+        os.unlink(st)
+        r = rest()
+        assert r.returncode == 0 and r.stdout == "ioctl 0x7901 70\nioctl 0x7902 10\n", r
+        assert rd(st) == "70 10\n" and rd(st + ".last") == "70 10\n"
+        assert rest().stdout == ""                                             # already set this boot
+        os.unlink(st)
+        open(st + ".last", "w").write("0 0\n")
+        assert rest().stdout == "ioctl 0x7901 0\nioctl 0x7902 0\n"             # off before: off
+        os.unlink(st)
+        os.unlink(st + ".last")
+        r = rest()
+        assert r.returncode == 0 and r.stdout == "" and not os.path.exists(st), r
         for bad in (["set", "1"], ["set", "1", "256"], ["set", "x", "1"]):
             assert subprocess.run([exe, "-n", *bad], capture_output=True, env=env).returncode == 2, bad
         # a real (non-dry) change on a fake device keeps the "on" level: regular file -> ioctl fails,
         # so only the state files are checked through "status" above
         for bad in (["cold", "256"], ["warm", "-1"], ["cold", "x"], ["cold", ""]):
             assert run(exe, "-n", *bad).returncode == 2, bad
-        for bad in ([], ["cold"], ["bogus"], ["off", "1"]):
+        for bad in ([], ["cold"], ["bogus"], ["off", "1"], ["restore", "1"]):
             assert run(exe, "-n", *bad).returncode == 2, bad
         r = run(exe, "-d", os.path.join(t, "nonexistent"), "cold", "1")
         assert r.returncode == 1 and "nonexistent" in r.stderr, r

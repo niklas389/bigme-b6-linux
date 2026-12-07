@@ -98,7 +98,7 @@ pre() {
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
 		*) rm -f "$RUN/b6-suspend.light" ;;
 	esac
-	"$LIGHT" off > /dev/null 2>&1
+	"$LIGHT" -t off > /dev/null 2>&1                        # -t: not kept for the next boot
 	echo 4 > "$SYS/class/graphics/fb0/blank"
 	: > "$RUN/b6-screen.off"
 }
@@ -108,8 +108,8 @@ post() {
 	"$EINKCTL" resume > /dev/null 2>&1
 	if [ -r "$RUN/b6-suspend.light" ]; then
 		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
-		"$LIGHT" cold "$cold" > /dev/null 2>&1
-		"$LIGHT" warm "$warm" > /dev/null 2>&1
+		"$LIGHT" -t cold "$cold" > /dev/null 2>&1
+		"$LIGHT" -t warm "$warm" > /dev/null 2>&1
 		rm -f "$RUN/b6-suspend.light"
 	fi
 	rm -f "$RUN/b6-screen.off"

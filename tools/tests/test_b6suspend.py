@@ -40,7 +40,7 @@ class Fake:
         with open(self.light, "w") as f:
             # remembers "off" like the real b6light (/run/b6light), so a second "pre" would save 0 0
             st = os.path.join(t, "light.state")
-            f.write('#!/bin/sh\necho "$*" >> %s\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
+            f.write('#!/bin/sh\necho "$*" >> %s\n[ "$1" = -t ] && shift\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
                     ' off) echo "cold 0 warm 0" > %s ;;\nesac\nexit 0\n' % (self.calls, st, st))
         os.chmod(self.light, 0o755)
         self.einkctl = os.path.join(t, "einkctl")
@@ -120,8 +120,8 @@ def main():
         log = f.text(f.log)
         assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
-        assert f.text(f.calls).split("\n")[:6] == ["einkctl sleep", "status", "off", "einkctl resume", "cold 40",
-                                                  "warm 10"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[:6] == ["einkctl sleep", "status", "-t off", "einkctl resume",
+                                                  "-t cold 40", "-t warm 10"], f.text(f.calls)
         assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
 
@@ -136,7 +136,7 @@ def main():
         th.join(5)
         assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems)
         calls = f.text(f.calls).split("\n")
-        assert calls[:4] == ["einkctl sleep", "status", "off", "rc b6-wifi stop"], calls
+        assert calls[:4] == ["einkctl sleep", "status", "-t off", "rc b6-wifi stop"], calls
         assert calls.count("rc b6-wifi stop") == 1 and "WiFi off for the sleep" in f.text(f.log)
         assert subprocess.run(["flock", "-n", os.path.join(f.run, "b6-suspend.lock"), "true"]).returncode == 0
         for _ in range(30):
@@ -225,7 +225,7 @@ def main():
         assert f.suspend("post").returncode == 0
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
         assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
-        assert f.text(f.calls).split("\n")[-3:-1] == ["cold 40", "warm 10"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[-3:-1] == ["-t cold 40", "-t warm 10"], f.text(f.calls)
         assert f.suspend("bogus").returncode == 2
 
     # 5b. watch: screen off on USB, then unplugged -> suspend; wake by key restores screen and light
@@ -241,7 +241,7 @@ def main():
         assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
         assert "USB (computer) gone" in log and "awake after 1" in log, log
         assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
-        assert f.text(f.calls).split("\n")[-3:-1] == ["cold 40", "warm 10"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[-3:-1] == ["-t cold 40", "-t warm 10"], f.text(f.calls)
     # watch ends when the screen is switched on (marker gone), without suspending
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t, usb=True)
@@ -304,7 +304,7 @@ def main():
         assert subprocess.run(SH + [SUSPEND], env=f.env(B6_BATTLOG=bl), capture_output=True, timeout=30).returncode == 0
         th.join(5)
         calls = f.text(f.calls).split("\n")
-        assert calls.index("off") < calls.index("battlog asleep") < calls.index("battlog awake") < \
+        assert calls.index("-t off") < calls.index("battlog asleep") < calls.index("battlog awake") < \
             calls.index("einkctl resume"), calls
 
     # 9. auto (idle timeout): sleeps; not on USB to a computer; not if the screen is already off

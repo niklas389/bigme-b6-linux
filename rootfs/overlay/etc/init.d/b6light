@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Frontlight at boot: as it was before the reboot or shutdown (b6light restore, /var/lib/b6light/last).
+description="Restore the frontlight"
+
+depend() {
+	after mdevd-init
+	before einkd
+}
+
+start() {
+	ebegin "Restoring the frontlight"
+	/usr/local/bin/b6light restore
+	eend $?
+}
