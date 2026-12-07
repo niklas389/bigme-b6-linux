@@ -148,3 +148,65 @@ Split `userdata` (Android stays usable after its one-time reset; a factory reset
 Option 1 (split `userdata`) + postmarketOS/Alpine now; Arch once a kernel with devtmpfs/FHANDLE exists.
 Open questions for Niklas: keep Android usable as a fallback (→ 1) or not (→ 2)? Is the current Android data
 worth backing up first (`adb pull /sdcard` works without root)? Distribution?
+
+## Assessment after V1 (2026-12-08): mainline, distribution, Android removal
+
+Niklas (2026-12-08): how far does mainline get with what we actually use; a distribution he knows (Debian,
+Arch) with KOReader and more UI tooling; remove Android and simplify the boot ("on -> U-Boot -> Linux").
+
+### What V1 uses from the stock kernel and from Android, and the mainline state
+
+| Function in use | Stock interface today | Mainline | Confidence |
+|---|---|---|---|
+| E-ink output, modes Fast/A2/HD/Regal, GC16, anti-flicker, clean | built-in driver: `/dev/mtk_disp_mgr`, ION, debugfs; CPU waveform engine; Regal needs Bigme's `eink_key` | MT6765 DSI reported working with the mt8183 driver (pmOS wiki); ICN6211 bridge upstream; **TPS65185 driver missing; waveform engine missing; `.awf` format and its "decryption" not understood**; Regal is Bigme-licensed and would be lost | DSI: moderate; rest strong |
+| Touch + 5 soft keys | `fts_ts_b6` (vendor FT5x46 driver; soft keys come from the touch controller) | `edt-ft5x06` family; the soft-key reports need a check/patch | guess |
+| Power key, RTC | MT6357 PMIC keys / RTC | MT6357 support in mainline mfd/keys (RTC: to check) | strong (keys), guess (RTC) |
+| Frontlight (2 channels) | `/dev/lm3630a` ioctls | `lm3630a_bl` (two backlight devices) | strong |
+| Battery % | `fuelgauged` (Android GM3.0 blob, chroot) | no MT6357 gauge; only a voltage-based estimate | strong |
+| Charging, USB status | mt6370 / RT9465 drivers | MT6370 charger upstream; RT9465 unknown | moderate |
+| WiFi | connsys modules + `wmt_loader`/`wmt_launcher` (Android blobs) | **none for MT6765 connsys** | strong |
+| Suspend (real standby) | SPM deep idle, 26 MHz off | **broken** on MT6765 mainline (CCI, SVS, idle states) | moderate (pmOS wiki) |
+| USB gadget (serial, network, MTP) | musb + configfs/FunctionFS | musb glue for MT6765: unknown | guess |
+| eMMC, timers, I2C, GPIO | stock | partly working in the community forks | moderate |
+
+Result: a mainline kernel can plausibly reach a USB shell, touch, keys and frontlight. The three things that
+make it an e-reader are each a large open project: the e-ink engine (+ `.awf`), suspend, and WiFi; the battery
+percentage becomes an estimate. The earlier odds stand (daily-usable < 15 % near-term, guess); nothing in V1
+reduced the SoC-level gaps. Mainline is a research track, not a replacement for the stock kernel.
+
+### Distribution on the stock kernel
+
+The blocker is the kernel config, not the distribution (certain, `analysis/kernel-4.19.191.config`): no
+`DEVTMPFS`, no `FHANDLE` -> **systemd and modern udev do not run**.
+
+| Option | Works on the stock kernel? | KOReader | Notes |
+|---|---|---|---|
+| Alpine (now) | yes | our package | musl; small |
+| **Debian with sysvinit-core** (or runit), `/dev` by busybox mdev/mdevd as now | yes (glibc supports 4.19) | official KOReader `.deb` (arm64) + our port overlay | apt, large package set; no udev/systemd |
+| Arch Linux ARM | no: systemd is mandatory | AUR | needs a rebuilt kernel (see below) |
+| PocketBook-style vendor Linux | — | — | PocketBook's firmware is its own embedded Linux (no package manager), nothing to adopt |
+
+**What unblocks Debian/Arch with systemd: the GPL source of the 4.19 kernel.** Rebuilding the *same* kernel with
+`DEVTMPFS`, `FHANDLE`, `VT`, `USER_NS` keeps every driver we use and removes the userland limits. Request it
+from Bigme (the e-ink driver is built in, so it is part of the GPL work); not in our hands.
+
+### Removing Android, simplifying the boot
+
+- Android is no longer in the runtime path: the Android blobs we still use (fuelgauged, connsys daemons, firmware,
+  connsys modules) are copied into our rootfs (`/opt/android`, `rootfs/android-chroot.sh`) (certain).
+- Today's boot: power -> BROM -> preloader -> LK -> stock kernel + our initramfs (`boot_b`) -> Alpine.
+  Android only shows up as slot A, LK's AVB "orange" pause and the slot metadata.
+- **"On -> U-Boot -> Linux" is not possible**: the preloader (DRAM init, closed MediaTek blob) and ATF stay
+  (strong evidence). U-Boot could only replace or follow LK; no MT6765 support in upstream U-Boot was found
+  (guess). Chainloading U-Boot from LK adds a stage; it only pays off for mainline kernels. Replacing LK loses
+  fastboot (our flashing and rescue path) and touches the protected `lk` partition.
+- What removal gives realistically, with low risk:
+  1. Retire slot A (Android): free `super` (12 GiB) and Android's `userdata` (15 GiB) for Linux; the power
+     menu's "Reboot to Android" goes. Requires lifting "never write super" in `docs/safety.md` (Niklas'
+     decision) and the full dump + mtkclient restore path (exists).
+  2. Use the freed slot A as the **test slot** for kernel experiments (rebuilt 4.19 or mainline), with slot B
+     (V1) as the fallback: LK falls back to the other slot when one fails.
+  3. Optionally boot without the initramfs (its jobs move into the rootfs init); saves little.
+  The LK stage, its orange-state pause and fastboot remain.
+
+Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.mediatek` (via web search 2026-12-08).
