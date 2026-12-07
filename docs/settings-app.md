@@ -178,7 +178,7 @@ A better visual design of the system apps is planned for later. References:
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
    **Verified on the panel 2026-12-07** (page, controls, laptop/wall charger detection, margins; the
-   10-min auto sleep itself not yet observed on the device):
+   10-min auto sleep fired on its own on the wall charger, Niklas 2026-12-07):
    - `b6-battlog` (service `b6-battlog`, every 5 min; `b6-suspend` writes "asleep" before and "awake" after
      a sleep): `/var/lib/b6/battery.log`, lines `EPOCH CAPACITY STATUS STATE`, last 4000 kept.
    - Page "Sleep and power": battery and charging state, use per hour awake and asleep over the last 24 h
@@ -203,6 +203,22 @@ A better visual design of the system apps is planned for later. References:
    - WiFi during sleep: no setting; it stays off during sleep (no wake-on-WLAN; WiFi left on aborts
      every suspend, 2026-12-07). Shown as a note on the page.
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).
+   Decisions (Niklas 2026-12-07): server pool.ntp.org; zone by region, then city; manual setting with
+   +/-; status bar 24 h by default with a 12/24 h setting.
+   **Built 2026-12-07** (host tests; deploy and panel check open):
+   - `b6-clock` (`sync`, `loop`, `set EPOCH`, `host`, `last`) and service `b6-ntp` (`b6-clock loop`):
+     `ntpd -n -q -p NTP_SERVER` once while `wlan0` is up, every `INTERVAL` (3600 s), after a failure
+     every `RETRY` (60 s). After every set the RTC is written (`hwclock -w -u`): the kernel reads the RTC
+     at boot (`RTC_HCTOSYS`) but has no `RTC_SYSTOHC` (certain, kernel config). Last sync in
+     `/var/lib/b6/clock.last` ("EPOCH network|host|manual"); `b6-timesync` (USB) calls `b6-clock host`.
+     Config `/etc/b6-time.conf`: `CLOCK_FORMAT`, `NTP_SERVER`, `INTERVAL`, `RETRY`. `test_b6clock.py`.
+   - Page "Date and time": date and time; time zone button → regions (Africa … Pacific, UTC) → cities
+     (pages of 10, Previous/Next, current one marked; `ui/tz.h`, `test_tz.py`); last sync + "Sync now";
+     clock format 24/12 h; set by hand (day, month, year, hour, minute; "Set" → `b6-clock set`).
+   - Zone change: `/etc/localtime` link replaced atomically, `/etc/timezone` written. musl reads the zone
+     once per process: the status bar follows the link (TZ from its target, checked every second);
+     **KOReader shows the new zone only after its next start** (gap; it could follow the same way).
+   - einkd's timers use `CLOCK_MONOTONIC`: a clock step does not trigger auto sleep (certain, source).
 7. **Power menu**: b6keys long press 1.5 s → menu (Shutdown, Reboot, Recovery, Reboot to Android), 8 s →
    fastboot directly. Shutdown and the Android switch (A/B data in `para`, as `b6slot`) are tested once
    with Niklas at the device; device-changing commands as approved there.

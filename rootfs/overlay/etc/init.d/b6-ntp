@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# Clock over WiFi: NTP (busybox ntpd -q) while wlan0 is up, hourly; RTC written after every sync.
+# Server and interval in /etc/b6-time.conf. Loop in /usr/local/sbin/b6-clock.
+description="Set the clock over WiFi (NTP)"
+command=/usr/local/sbin/b6-clock
+command_args="loop"
+command_background=yes
+pidfile=/run/b6-ntp.pid
+
+depend() {
+	after b6-wifi
+}

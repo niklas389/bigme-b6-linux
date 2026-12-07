@@ -16,6 +16,10 @@
  *                   after" Off/2/5/10/15/30/60 min (AUTO_SLEEP in /etc/b6-power.conf + einkd CTL_IDLE);
  *                   "Stay awake on USB to a computer" (USB_STAY_AWAKE). Refreshed every minute while
  *                   shown.
+ *   Date and time   current date and time; time zone (region, then city: pages of 10 rows; tz.h); network
+ *                   time: last sync and "Sync now" (b6-clock sync: NTP over WiFi); set by hand (+/- for day,
+ *                   month, year, hour, minute; "Set" = b6-clock set EPOCH, system clock and RTC); clock
+ *                   format 24/12 h (CLOCK_FORMAT in /etc/b6-time.conf, read by the status bar).
  *   Display and     frontlight On/Off, brightness and warmth (0..100 %, applied when the slider is
  *   light           released; light.h, the same level as the overlay's quick panel and KOReader),
  *                   then the display mode for apps without their own (einkd CTL_PROFILE, stored
@@ -34,7 +38,9 @@
  *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK, B6_LIGHT,
  *      B6LIGHT_STATE (light.h), B6_WIFI_CMD (default "rc-service b6-wifi"), B6_WPA_CTRL (wpa.h),
  *      B6_UDHCPC_PID (default /run/udhcpc.wlan0.pid), B6_POWER_CONF (default /etc/b6-power.conf),
- *      B6_BATTLOG_FILE (default /var/lib/b6/battery.log).
+ *      B6_BATTLOG_FILE (default /var/lib/b6/battery.log), B6_TIME_CONF (default /etc/b6-time.conf),
+ *      B6_CLOCK_CMD (default /usr/local/sbin/b6-clock), B6_CLOCK_LAST (default /var/lib/b6/clock.last),
+ *      B6_ZONEINFO, B6_LOCALTIME, B6_TIMEZONE_FILE (tz.h).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -62,6 +68,7 @@
 #include "battlog.h"
 #include "einkd.h"
 #include "light.h"
+#include "tz.h"
 #include "wpa.h"
 
 #define MARGIN 24
@@ -73,11 +80,11 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_WIFI, P_NET, P_POWER, NPAGES };
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_WIFI, P_NET, P_POWER, P_TIME, P_ZREGION, P_ZCITY, NPAGES };
 static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key", "WiFi", "",
-						 "Sleep and power" };
-static char choice_title[32], net_title[160];
-static lv_timer_t *wifi_t, *power_t;
+						 "Sleep and power", "Date and time", "Time zone", "" };
+static char choice_title[32], net_title[160], zone_title[48];
+static lv_timer_t *wifi_t, *power_t, *time_tm;
 
 static struct b6lv ui;
 static lv_obj_t *pages[NPAGES], *title_l, *back_b;
@@ -142,13 +149,15 @@ static void show(void)
 	int p = stack[depth - 1];
 	for (int k = 0; k < NPAGES; k++) lv_obj_set_hidden(pages[k], k != p);
 	lv_obj_set_hidden(back_b, depth < 2);
-	set_text(title_l, p == P_CHOICE ? choice_title : p == P_NET ? net_title : page_titles[p]);
+	set_text(title_l, p == P_CHOICE ? choice_title : p == P_NET ? net_title : p == P_ZCITY ? zone_title : page_titles[p]);
 	if (info_t) lv_timer_pause(info_t);
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	if (wifi_t) lv_timer_pause(wifi_t);
 	if ((p == P_WIFI || p == P_NET) && wifi_t) { lv_timer_resume(wifi_t); lv_timer_ready(wifi_t); }
 	if (power_t) lv_timer_pause(power_t);
 	if (p == P_POWER && power_t) { lv_timer_resume(power_t); lv_timer_ready(power_t); }
+	if (time_tm) lv_timer_pause(time_tm);
+	if (p == P_TIME && time_tm) { lv_timer_resume(time_tm); lv_timer_ready(time_tm); }
 	refresh_mode();
 	lv_obj_invalidate(lv_screen_active());
 }
@@ -1169,10 +1178,10 @@ static const char *power_conf(void)
 	return p && *p ? p : "/etc/b6-power.conf";
 }
 
-/* KEY=value of the power config (quotes removed) into out; -1 if absent */
-static int conf_get(const char *key, char *out, size_t n)
+/* KEY=value of a shell-style config (quotes removed) into out; -1 if absent */
+static int conf_get_at(const char *path, const char *key, char *out, size_t n)
 {
-	FILE *f = fopen(power_conf(), "r");
+	FILE *f = fopen(path, "r");
 	if (!f) return -1;
 	char l[256];
 	size_t kl = strlen(key);
@@ -1189,11 +1198,10 @@ static int conf_get(const char *key, char *out, size_t n)
 	return found;
 }
 
-/* Set KEY=value in the power config: replaces the line or appends it; written atomically. */
-static int conf_set(const char *key, const char *val)
+/* Set KEY=value in a shell-style config: replaces the line or appends it; written atomically. */
+static int conf_set_at(const char *path, const char *key, const char *val)
 {
 	static char buf[16384], out[16600];
-	const char *path = power_conf();
 	FILE *f = fopen(path, "r");
 	size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0, kl = strlen(key), o = 0;
 	if (f) fclose(f);
@@ -1224,6 +1232,9 @@ static int conf_set(const char *key, const char *val)
 	if (!ok || rename(tmp, path) < 0) { unlink(tmp); return -1; }
 	return 0;
 }
+
+static int conf_get(const char *key, char *out, size_t n) { return conf_get_at(power_conf(), key, out, n); }
+static int conf_set(const char *key, const char *val) { return conf_set_at(power_conf(), key, val); }
 
 static void power_update(lv_timer_t *timer)
 {
@@ -1368,6 +1379,350 @@ static void power_page(lv_obj_t *scr, int w, int h)
 	lv_timer_pause(power_t);
 }
 
+/* ---------------- Date and time ---------------- */
+
+#define ZROWS 10                     /* zone list rows per page */
+#define ZROW_H 90
+#define ZROW_GAP 10
+#define ZMAX 400                     /* cities per region (America: ~150) */
+
+enum { ST_DAY, ST_MON, ST_YEAR, ST_HOUR, ST_MIN, NSTEP };
+static lv_obj_t *now_l, *zone_l, *sync_l, *fmt_m, *step_l[NSTEP], *set_note_l;
+static int step_v[NSTEP];
+static char sync_before[64];         /* clock.last when "Sync now" was pressed */
+static long long sync_started;       /* monotonic ms; 0 = no sync running */
+static const char *const fmt_map[] = { "24 h", "12 h", "" };
+
+struct zlist {
+	lv_obj_t *row[ZROWS], *row_l[ZROWS], *prev, *next, *pg_l;
+	char (*items)[TZ_NAME];
+	int n, first;
+	char cur[TZ_NAME];               /* item to mark as current */
+};
+static struct zlist zreg, zcity;
+static char city_items[ZMAX][TZ_NAME], reg_items[TZ_NREGIONS][TZ_NAME];
+
+static const char *time_conf(void)
+{
+	const char *p = getenv("B6_TIME_CONF");
+	return p && *p ? p : "/etc/b6-time.conf";
+}
+
+static const char *clock_cmd(void)
+{
+	const char *p = getenv("B6_CLOCK_CMD");
+	return p && *p ? p : "/usr/local/sbin/b6-clock";
+}
+
+static long long mono_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int clock_12h(void)
+{
+	char v[16];
+	return conf_get_at(time_conf(), "CLOCK_FORMAT", v, sizeof v) == 0 && !strcmp(v, "12");
+}
+
+static void read_last(char *out, size_t n)
+{
+	const char *p = getenv("B6_CLOCK_LAST");
+	FILE *f = fopen(p && *p ? p : "/var/lib/b6/clock.last", "r");
+	out[0] = 0;
+	if (!f) return;
+	if (!fgets(out, (int)n, f)) out[0] = 0;
+	fclose(f);
+	out[strcspn(out, "\n")] = 0;
+}
+
+static int days_in(int mon, int year)
+{
+	static const int d[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	int leap = (year % 4 == 0 && year % 100) || year % 400 == 0;
+	return mon == 2 && leap ? 29 : d[mon - 1];
+}
+
+static void steps_show(void)
+{
+	static const char *const mon[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	char b[16];
+	snprintf(b, sizeof b, "%d", step_v[ST_DAY]);
+	set_text(step_l[ST_DAY], b);
+	set_text(step_l[ST_MON], mon[step_v[ST_MON] - 1]);
+	snprintf(b, sizeof b, "%d", step_v[ST_YEAR]);
+	set_text(step_l[ST_YEAR], b);
+	snprintf(b, sizeof b, "%02d", step_v[ST_HOUR]);
+	set_text(step_l[ST_HOUR], b);
+	snprintf(b, sizeof b, "%02d", step_v[ST_MIN]);
+	set_text(step_l[ST_MIN], b);
+}
+
+static void steps_from_now(void)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+	localtime_r(&t, &tm);
+	step_v[ST_DAY] = tm.tm_mday;
+	step_v[ST_MON] = tm.tm_mon + 1;
+	step_v[ST_YEAR] = tm.tm_year + 1900;
+	step_v[ST_HOUR] = tm.tm_hour;
+	step_v[ST_MIN] = tm.tm_min;
+	if (step_v[ST_YEAR] < 2024) step_v[ST_YEAR] = 2024;
+	if (step_v[ST_YEAR] > 2099) step_v[ST_YEAR] = 2099;
+	steps_show();
+	set_text(set_note_l, "");
+}
+
+static void step_clicked(lv_event_t *e)
+{
+	int a = (int)(intptr_t)lv_event_get_user_data(e), k = a / 2, d = a % 2 ? -1 : 1;
+	static const int lo[] = { 1, 1, 2024, 0, 0 }, hi[] = { 31, 12, 2099, 23, 59 };
+	int h = k == ST_DAY ? days_in(step_v[ST_MON], step_v[ST_YEAR]) : hi[k];
+	step_v[k] += d;
+	if (step_v[k] > h) step_v[k] = lo[k];
+	if (step_v[k] < lo[k]) step_v[k] = h;
+	int dm = days_in(step_v[ST_MON], step_v[ST_YEAR]);
+	if (step_v[ST_DAY] > dm) step_v[ST_DAY] = dm;
+	steps_show();
+	set_text(set_note_l, "");
+}
+
+static void set_clicked(lv_event_t *e)
+{
+	(void)e;
+	struct tm tm = { .tm_mday = step_v[ST_DAY], .tm_mon = step_v[ST_MON] - 1, .tm_year = step_v[ST_YEAR] - 1900,
+			 .tm_hour = step_v[ST_HOUR], .tm_min = step_v[ST_MIN], .tm_isdst = -1 };
+	time_t t = mktime(&tm);
+	if (t == (time_t)-1) return;
+	char cmd[400];
+	snprintf(cmd, sizeof cmd, "%s set %lld", clock_cmd(), (long long)t);
+	b6lv_spawn(cmd);
+	set_text(set_note_l, "Set. Network time replaces it once WiFi is connected.");
+}
+
+static void time_update(lv_timer_t *timer)
+{
+	(void)timer;
+	time_t t = time(NULL);
+	struct tm tm;
+	localtime_r(&t, &tm);
+	char wd[16], mo[16], d[64], hm[32], b[160];
+	strftime(wd, sizeof wd, "%A", &tm);
+	strftime(mo, sizeof mo, "%B", &tm);
+	snprintf(d, sizeof d, "%s, %d %s %d", wd, tm.tm_mday, mo, tm.tm_year + 1900);
+	if (clock_12h()) snprintf(hm, sizeof hm, "%d:%02d %s", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+	else snprintf(hm, sizeof hm, "%02d:%02d", tm.tm_hour, tm.tm_min);
+	snprintf(b, sizeof b, "%s, %s", d, hm);
+	set_text(now_l, b);
+
+	char z[TZ_NAME], r[32], c[TZ_NAME], dc[96];
+	tz_current(z, sizeof z);
+	tz_split(z, r, sizeof r, c, sizeof c);
+	tz_display(c, dc, sizeof dc);
+	snprintf(b, sizeof b, "Time zone: %s", !z[0] ? "unknown" : !c[0] ? "UTC" : dc);
+	set_text(zone_l, b);
+
+	char last[64], ago[32], src[16] = "";
+	read_last(last, sizeof last);
+	long when = 0;
+	sscanf(last, "%ld %15s", &when, src);
+	if (sync_started && strcmp(last, sync_before)) sync_started = 0;
+	if (sync_started && mono_ms() - sync_started > 40000) {
+		sync_started = 0;
+		set_text(sync_l, "Sync failed. Is WiFi connected?");
+		return;
+	}
+	if (sync_started) { set_text(sync_l, "Synchronising..."); return; }
+	if (!when) { set_text(sync_l, "Last sync: none yet"); return; }
+	batt_ago((long)t - when, ago, sizeof ago);
+	snprintf(b, sizeof b, "Last sync: %s ago (%s)", ago,
+		 !strcmp(src, "network") ? "WiFi" : !strcmp(src, "host") ? "USB" : !strcmp(src, "manual") ? "set by hand" : src);
+	set_text(sync_l, b);
+}
+
+static void sync_clicked(lv_event_t *e)
+{
+	(void)e;
+	char cmd[300];
+	read_last(sync_before, sizeof sync_before);
+	sync_started = mono_ms();
+	snprintf(cmd, sizeof cmd, "%s sync", clock_cmd());
+	b6lv_spawn(cmd);
+	time_update(NULL);
+}
+
+static void fmt_read(void)
+{
+	lv_buttonmatrix_clear_button_ctrl_all(fmt_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_buttonmatrix_set_button_ctrl(fmt_m, clock_12h() ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+static void fmt_changed(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(fmt_m);
+	if (i > 1) return;
+	if (conf_set_at(time_conf(), "CLOCK_FORMAT", i ? "12" : "24") < 0)
+		fprintf(stderr, "b6-settings: %s: %s\n", time_conf(), strerror(errno));
+	fmt_read();
+	time_update(NULL);
+}
+
+static void open_time(lv_event_t *e)
+{
+	(void)e;
+	char z[TZ_NAME];
+	tz_current(z, sizeof z);
+	if (z[0]) tz_apply(z);                     /* the zone may have changed since start */
+	steps_from_now();
+	fmt_read();
+	push(P_TIME);
+}
+
+/* zone lists: pages of ZROWS rows, Previous / Next */
+static void zlist_show(struct zlist *zl, int city)
+{
+	char b[TZ_NAME + 40], dn[TZ_NAME + 16];
+	for (int i = 0; i < ZROWS; i++) {
+		int k = zl->first + i;
+		lv_obj_set_hidden(zl->row[i], k >= zl->n);
+		if (k >= zl->n) continue;
+		if (city) tz_display(zl->items[k], dn, sizeof dn); else snprintf(dn, sizeof dn, "%s", zl->items[k]);
+		snprintf(b, sizeof b, "%s%s", dn, !strcmp(zl->items[k], zl->cur) ? "  (current)" : "");
+		set_text(zl->row_l[i], b);
+	}
+	int pages = (zl->n + ZROWS - 1) / ZROWS;
+	lv_obj_set_hidden(zl->prev, pages < 2);
+	lv_obj_set_hidden(zl->next, pages < 2);
+	snprintf(b, sizeof b, pages > 1 ? "%d / %d" : "", zl->first / ZROWS + 1, pages);
+	set_text(zl->pg_l, b);
+}
+
+static void zone_done(const char *zone)
+{
+	if (tz_set(zone) < 0) { fprintf(stderr, "b6-settings: time zone %s: %s\n", zone, strerror(errno)); return; }
+	while (depth > 1 && stack[depth - 1] != P_TIME) depth--;
+	steps_from_now();
+	show();
+	time_update(NULL);
+}
+
+static void zrow_clicked(lv_event_t *e)
+{
+	int i = (int)(intptr_t)lv_event_get_user_data(e);
+	if (stack[depth - 1] == P_ZREGION) {
+		const char *reg = zreg.items[zreg.first + i];
+		if (!strcmp(reg, "UTC")) { zone_done("Etc/UTC"); return; }
+		snprintf(zone_title, sizeof zone_title, "%s", reg);
+		zcity.n = tz_cities(reg, city_items, ZMAX);
+		zcity.first = 0;
+		char z[TZ_NAME], r[32];
+		tz_current(z, sizeof z);
+		tz_split(z, r, sizeof r, zcity.cur, sizeof zcity.cur);
+		if (strcmp(r, reg)) zcity.cur[0] = 0;
+		for (int k = 0; k < zcity.n; k++)
+			if (zcity.cur[0] && !strcmp(city_items[k], zcity.cur)) zcity.first = k / ZROWS * ZROWS;
+		zlist_show(&zcity, 1);
+		push(P_ZCITY);
+	} else {
+		char z[TZ_NAME * 2];
+		snprintf(z, sizeof z, "%s/%s", zone_title, zcity.items[zcity.first + i]);
+		zone_done(z);
+	}
+}
+
+static void zpage_clicked(lv_event_t *e)
+{
+	int d = (int)(intptr_t)lv_event_get_user_data(e);
+	int city = stack[depth - 1] == P_ZCITY;
+	struct zlist *zl = city ? &zcity : &zreg;
+	int pages = (zl->n + ZROWS - 1) / ZROWS, pg = zl->first / ZROWS;
+	pg = (pg + d + pages) % pages;
+	zl->first = pg * ZROWS;
+	zlist_show(zl, city);
+	ui.refresh_once = EINKD_RF_FULL;           /* a whole new list: no ghost of the old one */
+}
+
+static void open_zones(lv_event_t *e)
+{
+	(void)e;
+	char z[TZ_NAME], c[TZ_NAME];
+	tz_current(z, sizeof z);
+	tz_split(z, zreg.cur, sizeof zreg.cur, c, sizeof c);
+	if (!z[0]) zreg.cur[0] = 0;
+	zreg.first = 0;
+	zlist_show(&zreg, 0);
+	push(P_ZREGION);
+}
+
+static void zlist_page(lv_obj_t *scr, int w, int h, int pg, struct zlist *zl, char (*items)[TZ_NAME])
+{
+	lv_obj_t *p = pages[pg] = page(scr, w, h);
+	lv_obj_move_background(p);
+	zl->items = items;
+	for (int i = 0; i < ZROWS; i++) {
+		zl->row[i] = button(p, "", MARGIN, TOP + i * (ZROW_H + ZROW_GAP), w - 2 * MARGIN, ZROW_H, zrow_clicked,
+				    (void *)(intptr_t)i, &zl->row_l[i]);
+		lv_obj_align(zl->row_l[i], LV_ALIGN_LEFT_MID, 24, 0);
+	}
+	int y = TOP + ZROWS * (ZROW_H + ZROW_GAP) + 10;
+	zl->prev = button(p, "Previous", MARGIN, y, 300, ZROW_H, zpage_clicked, (void *)(intptr_t)-1, NULL);
+	zl->next = button(p, "Next", w - MARGIN - 300, y, 300, ZROW_H, zpage_clicked, (void *)(intptr_t)1, NULL);
+	zl->pg_l = plain_label(p, text_f, "", 0, 0, 0);
+	lv_obj_align(zl->pg_l, LV_ALIGN_TOP_MID, 0, y + 24);
+}
+
+static void time_pages(lv_obj_t *scr, int w, int h)
+{
+	lv_obj_t *p = pages[P_TIME] = page(scr, w, h);
+	lv_obj_move_background(p);
+	int cw = w - 2 * MARGIN;
+	now_l = plain_label(p, bold_f, "", MARGIN, TOP, cw);
+	button(p, "", MARGIN, TOP + 70, cw, BUTTON_H, open_zones, NULL, &zone_l);
+	lv_obj_align(zone_l, LV_ALIGN_LEFT_MID, 24, 0);
+	sync_l = plain_label(p, text_f, "", MARGIN, TOP + 200, cw - 320);
+	button(p, "Sync now", w - MARGIN - 300, TOP + 180, 300, BUTTON_H, sync_clicked, NULL, NULL);
+
+	plain_label(p, text_f, "Clock format", MARGIN, TOP + 310, cw);
+	fmt_m = lv_buttonmatrix_create(p);
+	style_matrix(fmt_m);
+	lv_obj_set_pos(fmt_m, MARGIN, TOP + 366);
+	lv_obj_set_size(fmt_m, cw, BUTTON_H);
+	lv_buttonmatrix_set_map(fmt_m, fmt_map);
+	lv_obj_add_event_cb(fmt_m, fmt_changed, LV_EVENT_VALUE_CHANGED, NULL);
+
+	/* set by hand: one column per field, + / value / - */
+	int y = TOP + 500, gap = 16, colw = (cw - (NSTEP - 1) * gap) / NSTEP;
+	plain_label(p, text_f, "Set by hand", MARGIN, y, cw);
+	static const char *const head[] = { "Day", "Month", "Year", "Hour", "Minute" };
+	for (int k = 0; k < NSTEP; k++) {
+		int x = MARGIN + k * (colw + gap);
+		lv_obj_t *hl = plain_label(p, small_f, head[k], 0, 0, colw);
+		lv_obj_set_style_text_align(hl, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(hl, x, y + 60);
+		button(p, "+", x, y + 100, colw, 80, step_clicked, (void *)(intptr_t)(k * 2), NULL);
+		step_l[k] = plain_label(p, bold_f, "", 0, 0, colw);
+		lv_obj_set_style_text_align(step_l[k], LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(step_l[k], x, y + 196);
+		button(p, "-", x, y + 260, colw, 80, step_clicked, (void *)(intptr_t)(k * 2 + 1), NULL);
+	}
+	button(p, "Set", MARGIN, y + 370, 300, BUTTON_H, set_clicked, NULL, NULL);
+	set_note_l = plain_label(p, small_f, "", MARGIN + 330, y + 382, cw - 330);
+	plain_label(p, small_f, "With WiFi the clock is set from the network (pool.ntp.org) every hour, over USB from "
+				 "the computer.", MARGIN, y + 490, cw);
+
+	zlist_page(scr, w, h, P_ZREGION, &zreg, reg_items);
+	zreg.n = TZ_NREGIONS;
+	for (int i = 0; i < TZ_NREGIONS; i++) snprintf(reg_items[i], TZ_NAME, "%s", tz_regions[i]);
+	zlist_page(scr, w, h, P_ZCITY, &zcity, city_items);
+
+	time_tm = lv_timer_create(time_update, 2000, NULL);
+	lv_timer_pause(time_tm);
+}
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
@@ -1375,6 +1730,7 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_DISPLAY) light_page_read();
 	if (m->h.type == EINKD_VISIBLE && (stack[depth - 1] == P_WIFI || stack[depth - 1] == P_NET)) wifi_update(NULL);
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_POWER) { power_read(); power_update(NULL); }
+	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_TIME) { fmt_read(); time_update(NULL); }
 }
 
 int main(void)
@@ -1411,7 +1767,7 @@ int main(void)
 	lv_obj_move_background(pt);
 	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
 		{ "WiFi", open_wifi }, { "Display and light", open_display }, { "Sleep and power", open_power },
-		{ "Soft keys", open_keys }, { "Info", open_info },
+		{ "Date and time", open_time }, { "Soft keys", open_keys }, { "Info", open_info },
 	};
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
 		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
@@ -1462,6 +1818,7 @@ int main(void)
 
 	wifi_pages(scr, w, h);
 	power_page(scr, w, h);
+	time_pages(scr, w, h);
 
 	/* Keys page: one row per soft key (button with its action) */
 	napps = apps_load(apps, APPS_MAX);

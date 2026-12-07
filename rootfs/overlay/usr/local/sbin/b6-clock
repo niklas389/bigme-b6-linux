@@ -1,0 +1,71 @@
+#!/bin/sh
+# b6-clock: clock sync and manual setting (docs/settings-app.md step 6, docs/rootfs.md "Clock").
+#   b6-clock sync        NTP once (busybox ntpd -q, NTP_SERVER), then the RTC; exit 0 when set
+#   b6-clock loop        service b6-ntp: sync while WiFi is up; every INTERVAL s, after a failure RETRY s
+#   b6-clock set EPOCH   set the clock by hand (system clock and RTC)
+#   b6-clock host        after b6-timesync set the clock from the USB host: RTC + record
+#   b6-clock last        print the last sync: "EPOCH SOURCE" (network | host | manual), nothing if none
+# The kernel reads the RTC at boot (RTC_HCTOSYS) but never writes it (no RTC_SYSTOHC): every set
+# writes it here (hwclock -w -u; the RTC keeps UTC).
+# Test overrides: B6_TIME_CONF, B6_CLOCK_LAST, B6_SYS, B6_NTPD, B6_HWCLOCK, B6_DATE, B6_LOG.
+CONF=${B6_TIME_CONF:-/etc/b6-time.conf}
+LAST=${B6_CLOCK_LAST:-/var/lib/b6/clock.last}
+NTPD=${B6_NTPD:-ntpd}
+HWCLOCK=${B6_HWCLOCK:-hwclock}
+DATE=${B6_DATE:-date}
+NTP_SERVER=pool.ntp.org
+INTERVAL=3600
+RETRY=60
+[ -r "$CONF" ] && . "$CONF"
+
+log() {
+	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-clock "$*"; fi
+}
+
+record() {    # source
+	mkdir -p "$(dirname "$LAST")"
+	echo "$($DATE +%s) $1" > "$LAST.new" && mv "$LAST.new" "$LAST"
+}
+
+rtc() {
+	$HWCLOCK -w -u || log "RTC write failed"
+}
+
+wifi_up() {
+	[ "$(cat "${B6_SYS:-}/sys/class/net/wlan0/operstate" 2>/dev/null)" = up ]
+}
+
+sync_ntp() {
+	if timeout 30 $NTPD -n -q -p "$NTP_SERVER" >/dev/null 2>&1; then
+		rtc
+		record network
+		log "clock set from $NTP_SERVER: $($DATE)"
+		return 0
+	fi
+	log "NTP sync with $NTP_SERVER failed"
+	return 1
+}
+
+case "$1" in
+sync)
+	sync_ntp ;;
+loop)
+	while :; do
+		if wifi_up && sync_ntp; then sleep "$INTERVAL"; else sleep "$RETRY"; fi
+	done ;;
+set)
+	case "$2" in ''|*[!0-9]*) echo "usage: b6-clock set EPOCH" >&2; exit 2 ;; esac
+	$DATE -s "@$2" >/dev/null || exit 1
+	rtc
+	record manual
+	log "clock set by hand: $($DATE)" ;;
+host)
+	rtc
+	record host ;;
+last)
+	[ -r "$LAST" ] && cat "$LAST"
+	exit 0 ;;
+*)
+	echo "usage: b6-clock sync|loop|set EPOCH|host|last" >&2
+	exit 2 ;;
+esac

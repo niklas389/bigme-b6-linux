@@ -16,7 +16,9 @@
   the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
   "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
 - statusbar USB icon: shown only with the UDC "configured" and the charger online.
-- settings: starts on its top page; Sleep and power: battery graph drawn from a fake history,
+- settings: starts on its top page; Date and time: Sync now runs b6-clock sync, time zone via region and
+  city (paging), /etc/localtime link + /etc/timezone, the status bar clock follows the zone and the 12 h
+  setting, set by hand (day +1) runs b6-clock set with the right epoch; Sleep and power: battery graph drawn from a fake history,
   "Sleep after 5" stored in the power config and sent to einkd (CTL_IDLE), USB stay awake stored
   (other lines kept); WiFi (fake wpa_supplicant control socket): On starts the
   service and scans, a new network with a password typed on the on-screen keyboard is added,
@@ -29,6 +31,8 @@
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
+import calendar
+import datetime
 import os
 import re
 import threading
@@ -38,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -47,6 +52,19 @@ import test_einkd as T  # noqa: E402
 BIN = os.path.join(REPO, "work", "ui", "host")
 FONTS = os.path.join(REPO, "work", "src", "fonts", "x", "usr", "share", "fonts")
 BAR = 64
+ZONEINFO = "/usr/share/zoneinfo"                           # the host's tzdata (read only)
+
+
+def zones(region):
+    """cities of a region as ui/tz.h lists them: TZif files, one subdirectory deep"""
+    out, base = [], os.path.join(ZONEINFO, region)
+    for e in os.listdir(base):
+        p = os.path.join(base, e)
+        subs = [(e + "/" + f, os.path.join(p, f)) for f in os.listdir(p)] if os.path.isdir(p) else [(e, p)]
+        for rel, f in subs:
+            if os.path.isfile(f) and open(f, "rb").read(4) == b"TZif":
+                out.append(rel)
+    return out
 
 
 def write(path, text):
@@ -155,7 +173,17 @@ def run(t):
     env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"), B6_APK=fake,
                B6_ROOT_FS=t, B6_LIGHT=fake_light, B6LIGHT_STATE=light, B6_WIFI_CMD=fake_wifi,
                B6_WPA_CTRL=os.path.join(t, "wpa"), B6_UDHCPC_PID=os.path.join(t, "none.pid"),
-               B6_POWER_CONF=os.path.join(t, "b6-power.conf"), B6_BATTLOG_FILE=os.path.join(t, "battery.log"))
+               B6_POWER_CONF=os.path.join(t, "b6-power.conf"), B6_BATTLOG_FILE=os.path.join(t, "battery.log"),
+               B6_TIME_CONF=os.path.join(t, "b6-time.conf"), B6_CLOCK_CMD=os.path.join(t, "b6-clock"),
+               B6_CLOCK_LAST=os.path.join(t, "clock.last"), B6_ZONEINFO=ZONEINFO,
+               B6_LOCALTIME=os.path.join(t, "localtime"), B6_TIMEZONE_FILE=os.path.join(t, "timezone"))
+    write(env["B6_TIME_CONF"], "CLOCK_FORMAT=24\nNTP_SERVER=pool.ntp.org\n")
+    write(env["B6_CLOCK_LAST"], "%d network\n" % (int(time.time()) - 300))
+    clocklog = os.path.join(t, "clock.log")
+    write(env["B6_CLOCK_CMD"], '#!/bin/sh\necho "$*" >> %s\n[ "$1" = sync ] && echo "$(date +%%s) network" > %s\nexit 0\n'
+          % (clocklog, env["B6_CLOCK_LAST"]))
+    os.chmod(env["B6_CLOCK_CMD"], 0o755)
+    os.symlink(os.path.join(ZONEINFO, "Europe", "Berlin"), env["B6_LOCALTIME"])
     write(env["B6_POWER_CONF"], '# power\nUSB_STAY_AWAKE=yes\nWIFI_SLEEP=off\nAUTO_SLEEP=10\n')
     now = int(time.time())                                 # 24 h at 50 %, then a sleep: a flat line
     write(env["B6_BATTLOG_FILE"], "".join("%d 50 Discharging awake\n" % (now - 86400 + k * 300) for k in range(288)))
@@ -360,7 +388,54 @@ def run(t):
         assert open(env["B6_POWER_CONF"]).read() == "# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 510)                            # Soft keys
+        # Date and time: Sync now; zone Europe -> Amsterdam; America, page 2, first city (status bar
+        # clock follows); 12 h (config + status bar); set by hand: day +1, Set -> b6-clock set EPOCH
+        srv.tap(500, BAR + 510)                            # Date and time
+        time.sleep(1.0)
+        srv.tap(898, BAR + 337)                            # Sync now
+        wait_for(lambda: rd(clocklog) == "sync\n", what="b6-clock sync")
+        Y = lambda i: BAR + 112 + i * 100 + 45             # zone list rows
+        srv.tap(500, BAR + 227)                            # Time zone
+        time.sleep(1.0)
+        srv.tap(500, Y(6))                                 # Europe (Berlin current: first page)
+        time.sleep(1.0)
+        srv.tap(500, Y(0))                                 # Amsterdam
+        wait_for(lambda: os.readlink(env["B6_LOCALTIME"]).endswith("/Europe/Amsterdam"), what="zone Amsterdam")
+        assert rd(env["B6_TIMEZONE_FILE"]) == "Europe/Amsterdam\n"
+        time.sleep(1.0)
+        clock_px = bar_px(0, 250)
+        america = sorted(zones("America"))
+        srv.tap(500, BAR + 227)                            # Time zone
+        time.sleep(1.0)
+        srv.tap(500, Y(1))                                 # America
+        time.sleep(1.0)
+        srv.tap(898, BAR + 112 + 1010 + 45)                # Next
+        time.sleep(1.0)
+        srv.tap(500, Y(0))                                 # page 2, row 1
+        wait_for(lambda: os.readlink(env["B6_LOCALTIME"]) == os.path.join(ZONEINFO, "America", america[10]),
+                 what="zone America/" + america[10])
+        wait_for(lambda: bar_px(0, 250) != clock_px, 5, "status bar clock in the new zone")
+        clock_px = bar_px(0, 250)
+        srv.tap(792, BAR + 523)                            # Clock format: 12 h
+        wait_for(lambda: "CLOCK_FORMAT=12\n" in rd(env["B6_TIME_CONF"]), what="CLOCK_FORMAT stored")
+        assert rd(env["B6_TIME_CONF"]) == "CLOCK_FORMAT=12\nNTP_SERVER=pool.ntp.org\n"
+        wait_for(lambda: bar_px(0, 250) != clock_px, 5, "status bar clock 12 h")
+        tz = ZoneInfo("America/" + america[10])
+        before = datetime.datetime.now(tz)
+        srv.tap(120, BAR + 752)                            # Day +
+        time.sleep(0.5)
+        srv.tap(174, BAR + 1027)                           # Set
+        wait_for(lambda: "set " in rd(clocklog), what="b6-clock set")
+        epoch = int(rd(clocklog).split("set ")[1].split()[0])
+        got = datetime.datetime.fromtimestamp(epoch, tz)
+        dim = calendar.monthrange(before.year, before.month)[1]
+        assert got.day == before.day % dim + 1 and got.month == before.month and got.year == before.year, got
+        # the fields were filled when the zone was chosen: the minute may differ by one from `before`
+        near = [before + datetime.timedelta(minutes=d) for d in (-1, 0, 1)]
+        assert (got.hour, got.minute) in [(n.hour, n.minute) for n in near], (got, before)
+        srv.key(T.KEY_BACK)
+        time.sleep(0.8)
+        srv.tap(500, BAR + 626)                            # Soft keys
         time.sleep(1.0)
         srv.tap(700, BAR + 580)                            # Key 5 (right)
         time.sleep(1.0)
@@ -370,7 +445,7 @@ def run(t):
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 626)                            # Info
+        srv.tap(500, BAR + 742)                            # Info
         time.sleep(1.0)
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")

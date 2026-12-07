@@ -54,6 +54,9 @@ Clock: the device boots with the kernel build date (May 2026), which breaks TLS 
 (apk). `tools/b6net.py` serves RFC 868 time on 172.16.42.2:37; the `b6-time` service
 (`/usr/local/sbin/b6-timesync`) runs busybox `rdate -s` every 15 s until it succeeds, then hourly.
 Timezone Europe/Berlin (`tzdata`, `/etc/localtime`; build option `TIMEZONE`).
+Since 2026-12-07 also NTP over WiFi (service `b6-ntp`, `/usr/local/sbin/b6-clock`, `/etc/b6-time.conf`),
+the RTC is written after every sync (no `RTC_SYSTOHC` in the kernel), and Settings → Date and time sets
+the zone, the 12/24 h status bar clock and the time by hand (`docs/settings-app.md` step 6).
 
 ## SSH (2026-12-07)
 

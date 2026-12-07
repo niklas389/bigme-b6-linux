@@ -3,10 +3,14 @@
  * Left: clock. Middle: title of the focused app (einkd FOCUS; app names from the app list, apps.h).
  * Right: WiFi, USB, charging, battery icon and percent.
  * Redraws only what changed: clock once a minute, sysfs state checked every 5 s.
- * Env: B6_SYS (prefix for /sys, tests), B6_FONT_DIR, B6_APPS, EINKD_SOCK.
+ * Clock: 24 or 12 h (CLOCK_FORMAT in /etc/b6-time.conf); time zone = target of /etc/localtime, followed
+ * while running (musl reads /etc/localtime only once per process, so a change goes in via TZ).
+ * Env: B6_SYS (prefix for /sys, tests), B6_FONT_DIR, B6_APPS, EINKD_SOCK, B6_TIME_CONF, B6_LOCALTIME.
  */
 #include <stdio.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "apps.h"
 #include "b6lv.h"
@@ -48,16 +52,64 @@ static void set_icon(lv_obj_t *l, unsigned cp, int on)
 	set_text(l, on ? b6lv_utf8(cp, b) : "");
 }
 
+static const char *env_or(const char *k, const char *d)
+{
+	const char *v = getenv(k);
+	return v && *v ? v : d;
+}
+
+/* Follow the time zone (TZ from the link target) and return 1 for a 12 h clock. Checked every second:
+ * one readlink, one stat. */
+static int clock_settings(void)
+{
+	static char zone[512];
+	static struct timespec conf_mtime;
+	static int h12 = -1;
+	char t[512];
+	ssize_t k = readlink(env_or("B6_LOCALTIME", "/etc/localtime"), t, sizeof t - 1);
+	if (k > 0) {
+		t[k] = 0;
+		if (strcmp(t, zone)) {
+			snprintf(zone, sizeof zone, "%s", t);
+			if (t[0] == '/') { setenv("TZ", t, 1); tzset(); }
+		}
+	}
+	const char *conf = env_or("B6_TIME_CONF", "/etc/b6-time.conf");
+	struct stat st;
+	if (stat(conf, &st) < 0) st.st_mtim = (struct timespec){ 0, 0 };
+	if (h12 < 0 || st.st_mtim.tv_sec != conf_mtime.tv_sec || st.st_mtim.tv_nsec != conf_mtime.tv_nsec) {
+		conf_mtime = st.st_mtim;
+		int v = 0;
+		FILE *f = fopen(conf, "r");
+		char l[128];
+		while (f && fgets(l, sizeof l, f))
+			if (!strncmp(l, "CLOCK_FORMAT=", 13)) v = atoi(l + 13 + (l[13] == '"')) == 12;
+		if (f) fclose(f);
+		h12 = v;
+	}
+	return h12;
+}
+
 static void update_clock(void)
 {
+	static int was12 = -1;
+	static char was_tz[512];
+	int h12 = clock_settings();
+	const char *tz = getenv("TZ");
+	if (h12 != was12 || strcmp(tz ? tz : "", was_tz)) {
+		was12 = h12;
+		snprintf(was_tz, sizeof was_tz, "%s", tz ? tz : "");
+		shown.minute = -1;
+	}
 	time_t t = time(NULL);
 	struct tm tm;
 	localtime_r(&t, &tm);
 	int m = tm.tm_hour * 60 + tm.tm_min;
 	if (m == shown.minute) return;
 	shown.minute = m;
-	char b[8];
-	snprintf(b, sizeof b, "%02d:%02d", tm.tm_hour, tm.tm_min);
+	char b[16];
+	if (h12) snprintf(b, sizeof b, "%d:%02d %s", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+	else snprintf(b, sizeof b, "%02d:%02d", tm.tm_hour, tm.tm_min);
 	set_text(clock_l, b);
 }
 

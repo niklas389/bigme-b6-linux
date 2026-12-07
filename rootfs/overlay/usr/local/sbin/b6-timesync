@@ -3,6 +3,7 @@
 # Retries every 15 s until the host side runs, then resyncs hourly. Started by /etc/init.d/b6-time.
 while :; do
 	if rdate -s 172.16.42.2 2>/dev/null; then
+		/usr/local/sbin/b6-clock host        # RTC + "last sync" for Settings
 		logger -t b6-time "clock set from host: $(date)"
 		sleep 3600
 	else
