@@ -46,5 +46,7 @@ long long b6lv_now_ms(void);
 /* One control request over a separate connection (the app's own connection keeps its messages).
  * Returns einkd's status (0 = ok) or -1; reply text into reply if not NULL. */
 int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply);
+/* The same with text (CTL_APP_POLICY); text NULL = none. */
+int b6lv_ctl_text(int op, int arg, const char *text, struct einkd_ctl_reply *reply);
 
 #endif

@@ -101,7 +101,15 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    **Verified on the panel 2026-12-07** (Niklas: scrolling in Video and Magazine about as fast as Android's
    Video mode; log: dragged frames A2 at 20–27 frames/s in Default, Magazine and Video, swiped pages in the
    app's mode; `work/device/2026-12-07-scroll-a2-all.log`). `clean_every` not yet tried on the panel.
+   Changed 2026-12-07 (Niklas, panel): in Magazine and Comic the redraw after scrolling alone left a lot
+   of ghosting around images, so there it is GC16 + the mode (Default: redraw in DU, then its delayed
+   clean; Video: nothing).
 3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
+   **Built 2026-12-07** (host tests, deployed): no separate page; the overlay (620 px, einkd `-o`) has
+   compact rows: presets (Default … Video, Custom; tap = apply + close) and the app's values (Waveform
+   Fast/A2/HD/Regal, Auto refresh Off/1/2/5 s, Refresh every Off/3/6/12, Scroll in A2 Off/On; tap =
+   Custom value, the overlay stays open: `CTL_APP_POLICY` with `EINKD_POLICY_KEEP_OVERLAY`). A switch
+   refreshes the screen only when the waveform changes. Panel check open.
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,
       `anti_flicker`, `anti_alias`, `global_dither` and the update path that fills offsets 28–36; decide

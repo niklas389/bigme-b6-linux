@@ -86,7 +86,9 @@ enum einkd_ctl_op {
 	EINKD_CTL_APP_POLICY = 10,   /* focused app's display policy. No text: reply "app=NAME preset=P
 	                                key=value ..." (effective values). Text "key=value ...": change the
 	                                app's Custom values (stored per name) and select Custom; "preset=P"
-	                                alone selects a preset (as CTL_APP_PROFILE). docs/eink-center.md */
+	                                alone selects a preset (as CTL_APP_PROFILE). arg flag
+	                                EINKD_POLICY_KEEP_OVERLAY: an open overlay stays open
+	                                (its settings page). docs/eink-center.md */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
@@ -150,6 +152,7 @@ struct einkd_ctl {
 	uint16_t op, arg;
 };
 
+#define EINKD_POLICY_KEEP_OVERLAY 1       /* CTL_APP_POLICY arg */
 #define EINKD_CTL_TEXT_MAX 256
 struct einkd_ctl_text {                  /* CTL with text; len = 12 + text length incl. the NUL */
 	struct einkd_hdr h;

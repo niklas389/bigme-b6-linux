@@ -7,8 +7,9 @@
 - launcher: a tap on a tile starts the app's exec line (once); Home brings the launcher back; another
   tap focuses the running app instead of starting it again;
 - the launcher does not wake up while idle (no periodic LVGL refresh timer);
-- overlay: a tap on the status bar opens it; a tap on "Magazine" sets the focused app's profile
-  (einkd LIST) and closes it.
+- overlay: a tap on the status bar opens it; a tap on "A2" (waveform row) switches the app to Custom
+  with mode extreme and keeps the overlay open; a tap on "Magazine" (preset row) selects the preset
+  and closes it.
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
@@ -124,7 +125,12 @@ def run(t):
         srv.tap(500, 30)
         wait_for(lambda: "overlay 1072x" in einkctl("list") and
                  next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
-        srv.tap(794, BAR + 96 + 70)
+        # layout of ui/overlay.c: preset row y 72..143, waveform row y 158..229 (overlay coordinates)
+        srv.tap(556, BAR + 194)                            # Waveform: A2
+        wait_for(lambda: focused().endswith("profile=custom"), what="custom from the waveform row")
+        assert "mode=extreme" in einkctl("app-policy")
+        assert next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), "overlay closed"
+        srv.tap(330, BAR + 108)                            # preset Magazine
         wait_for(lambda: focused().endswith("profile=magazine"), what="profile set from the overlay")
         wait_for(lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith("+0+64"),
                  what="overlay closed")

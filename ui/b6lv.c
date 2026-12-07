@@ -58,14 +58,16 @@ lv_font_t *b6lv_font(const char *file, int px)
 	return lv_tiny_ttf_create_data(files[i].data, files[i].size, px);
 }
 
-int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply)
+int b6lv_ctl_text(int op, int arg, const char *text, struct einkd_ctl_reply *reply)
 {
 	struct einkd_conn c;
 	if (einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "b6lv") < 0) return -1;
-	int r = einkd_ctl(&c, op, arg, reply, 3000);
+	int r = einkd_ctl_text(&c, op, arg, text, reply, 3000);
 	einkd_close(&c);
 	return r;
 }
+
+int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply) { return b6lv_ctl_text(op, arg, NULL, reply); }
 
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {

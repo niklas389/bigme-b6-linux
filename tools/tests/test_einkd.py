@@ -709,8 +709,9 @@ def test_policies(exe, ctl, tmp):
         time.sleep(0.05)
         a.damage(0, 200, 50, 50, RF_PARTIAL)                        # e.g. a swiped page: the app's mode
         assert "mode=0xb1 " in srv.update()
-        u = srv.update(2.0)                                         # the redraw, no flash
-        assert "mode=0xb1 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
+        u = srv.update(2.0)                                         # hd: GC16 first, then the mode
+        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
+        assert "mode=0xb1 " in srv.update()
         srv.no_update(0.8)
         # step 2: full refresh every N content updates
         assert einkctl("app-policy", "scroll=0", "clean_every=2").returncode == 0
@@ -721,7 +722,8 @@ def test_policies(exe, ctl, tmp):
         a.damage(30, 30, 20, 20, RF_PARTIAL)
         assert "mode=0xb1 " in srv.update()
         u = srv.update()
-        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)), u   # union of both
+        # dirty union: both + the swiped-page rect of the scroll test (no clean since: custom hd)
+        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 250)), u
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.5)
         assert einkctl("app-policy", "clean_every=0").returncode == 0

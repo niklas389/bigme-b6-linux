@@ -24,7 +24,7 @@
  *       presets and Custom values are stored in $EINKD_STATE (default /var/lib/einkd/policies;
  *       the older /var/lib/einkd/profiles is read once if it is missing)
  *   -b  status bar height in pixels (default 64)
- *   -o  overlay height in pixels (default 560)
+ *   -o  overlay height in pixels (default 620)
  *   -i  touch input device (default: the evdev device named fts_ts_b6); -I: no input
  *   -n  no full GC16 update at start
  *   -v  log every update to stderr
@@ -353,12 +353,18 @@ static long long tick(struct state *st, long long now)
 		st->since_clean = st->clean_due = 0;
 	}
 	/* scroll mode: after the finger is lifted and the app's last frames, the area once in the app's
-	 * mode (nothing to do in EXTREME); Default's delayed clean follows as after any update */
+	 * mode (nothing to do in EXTREME; GC16 first in Magazine/Comic); Default's delayed clean follows as after
+	 * any update */
 	if (!rect_empty(st->scrolled) && !st->scrolling) {
 		if (now >= st->scroll_end + SCROLL_TAIL_MS) {
 			struct rect d = st->scrolled;
 			st->scrolled = EMPTY;
-			if (st->pol.mode != EINKD_EXTREME) {
+			if (gray_content(st)) {
+				/* Magazine/Comic: HD or REGAL alone leave A2 ghosting around images (panel
+				 * 2026-12-07): GC16, then the mode (panel_request adds it) */
+				panel_request(st, EINKD_GC16, d, now);
+				flush_pending(st, now);
+			} else if (st->pol.mode != EINKD_EXTREME) {
 				panel_request(st, st->pol.mode, d, now);
 				st->pend_follow = 1;     /* a redraw, not an app update (the A2 frames made it dirty) */
 				flush_pending(st, now);
@@ -733,10 +739,13 @@ static void ovl_close(struct srv *s, long long now, int recompose)
  * whole screen at once: GC16 (always visible, clears the old mode's ghosting), then the content in
  * the new mode, which is not cleaned again (DU/A2 leave an unchanged image as it is, so the GC16 is
  * what shows the switch; HD/REGAL redraw their own grays). */
-static void profile_switch(struct srv *s, long long now)
+/* keep: the request came from the overlay's settings, which stay open (redrawn with the screen). The
+ * screen is only refreshed when the waveform changes (other values show in later updates). */
+static void profile_switch(struct srv *s, long long now, int keep)
 {
-	if (profile_apply(s, now)) {
-		ovl_close(s, now, 0);
+	int old_mode = s->p.pol.mode;
+	if (profile_apply(s, now) && s->p.pol.mode != old_mode) {
+		if (!keep) ovl_close(s, now, 0);
 		compose_rect(s, SCREEN, EINKD_GC16, now);              /* HD/REGAL: + the new mode */
 		if (!gray_content(&s->p)) panel_request(&s->p, s->p.pol.mode, SCREEN, now);
 		flush_pending(&s->p, now);
@@ -1013,7 +1022,7 @@ static void list_clients(struct srv *s, char *out, size_t n)
 
 /* The user chose profile prof for app f (overlay, einkctl): FL_PROFILE apps get PROFILE and keep it
  * themselves (KOReader per book), for the others einkd stores it. Applied at once. */
-static void app_choose(struct srv *s, int f, int prof, long long now)
+static void app_choose(struct srv *s, int f, int prof, int keep, long long now)
 {
 	struct client *a = &s->cl[f];
 	a->prof_cur = prof;
@@ -1028,11 +1037,11 @@ static void app_choose(struct srv *s, int f, int prof, long long now)
 		a->prof_saved = prof;
 		prof_store(s, a->name, prof);
 	}
-	profile_switch(s, now);
+	profile_switch(s, now, keep);
 }
 
 /* CTL_APP_POLICY: no text = report, else change the focused app's Custom values / preset. */
-static void app_policy(struct srv *s, struct client *c, const char *text, long long now)
+static void app_policy(struct srv *s, struct client *c, const char *text, int keep, long long now)
 {
 	int f = focused(s);
 	if (f < 0) { ctl_reply(c, ENOENT, "no app"); return; }
@@ -1059,8 +1068,8 @@ static void app_policy(struct srv *s, struct client *c, const char *text, long l
 		prof_write(s);
 		if (preset < 0) preset = EINKD_PROF_CUSTOM;
 	}
-	if (preset >= 0) app_choose(s, f, preset, now);
-	else profile_switch(s, now);
+	if (preset >= 0) app_choose(s, f, preset, keep, now);
+	else profile_switch(s, now, keep);
 	eff_policy(s, f, &preset);
 	ctl_reply(c, 0, einkd_profile_names[preset]);
 }
@@ -1074,19 +1083,19 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		if (q->arg >= EINKD_NPRESETS) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		s->def_profile = q->arg;
 		fprintf(stderr, "einkd: default profile %s\n", einkd_profile_names[s->def_profile]);
-		profile_switch(s, now);
+		profile_switch(s, now, 0);
 		ctl_reply(c, 0, NULL);
 		return;
 	case EINKD_CTL_APP_PROFILE: {
 		int f = focused(s);
 		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		if (f < 0) { ctl_reply(c, ENOENT, "no app"); return; }
-		app_choose(s, f, q->arg, now);
+		app_choose(s, f, q->arg, 0, now);
 		ctl_reply(c, 0, NULL);
 		return;
 	}
 	case EINKD_CTL_APP_POLICY:
-		app_policy(s, c, ctext, now);
+		app_policy(s, c, ctext, q->arg & EINKD_POLICY_KEEP_OVERLAY, now);
 		return;
 	case EINKD_CTL_OVERLAY:
 		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
@@ -1160,7 +1169,7 @@ static void on_set_profile(struct srv *s, int i, const struct einkd_profile *p, 
 	} else {
 		return;
 	}
-	if (i == focused(s)) profile_switch(s, now);
+	if (i == focused(s)) profile_switch(s, now, 0);
 }
 
 static void on_message(struct srv *s, int i, const union einkd_msg *m, ssize_t n, long long now)
@@ -1476,7 +1485,7 @@ static int listen_socket(const char *path)
 
 int main(int argc, char **argv)
 {
-	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 560, c;
+	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 620, c;
 	const char *input = NULL;
 	while ((c = getopt(argc, argv, "p:b:o:i:InvF")) != -1) {
 		switch (c) {
@@ -1513,7 +1522,7 @@ int main(int argc, char **argv)
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
-	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 560;
+	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 620;
 	s.def_profile = profile;
 	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
 	prof_load(&s);
@@ -1754,6 +1763,16 @@ int main(void)
 	tick(&st, t + 100 + SCROLL_TAIL_MS);
 	assert(sent.n == 1 && sent.code == 0xb2 && rect_empty(st.scrolled) && st.since_clean == 0);
 	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_FAST, t + 100 + SCROLL_TAIL_MS) == EINKD_FAST);
+	state_profile(&st, EINKD_PROF_COMIC, NULL);   /* comic: GC16, then REGAL */
+	st.scrolled = (struct rect){ 0, 0, 99, 99 };
+	sent.n = 0;
+	tick(&st, t + 10000);
+	assert(sent.n == 2 && sent.code == 0xb4 && rect_empty(st.scrolled));
+	state_profile(&st, EINKD_PROF_MAGAZINE, NULL);   /* magazine: GC16, then HD */
+	st.scrolled = (struct rect){ 0, 0, 99, 99 };
+	sent.n = 0;
+	tick(&st, t + 10000);
+	assert(sent.n == 2 && sent.code == 0xb1 && rect_empty(st.scrolled));
 	state_profile(&st, EINKD_PROF_VIDEO, NULL);   /* video: no redraw after scrolling */
 	st.scrolled = (struct rect){ 0, 0, 99, 99 };
 	sent.n = 0;
