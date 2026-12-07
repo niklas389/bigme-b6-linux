@@ -54,6 +54,10 @@
 #define TI_PLUS 0xeb0b
 #define TI_POWER 0xeb0d
 #define TI_REFRESH 0xeb13
+#define TI_ANTENNA_BARS_1 0xecc7       /* 1..5: + n - 1 */
+#define TI_ANTENNA_BARS_OFF 0xf0aa
+#define TI_LOCK 0xeae2
+#define TI_LOCK_OPEN 0xeae1
 #define TI_SNOWFLAKE 0xec0b
 #define TI_FLAME 0xec2c
 #define TI_SETTINGS 0xeb20
@@ -368,6 +372,9 @@ static inline void st_slider(lv_obj_t *s)
 	lv_obj_set_style_border_color(s, lv_color_black(), LV_PART_KNOB);
 	lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_pad_all(s, 18, LV_PART_KNOB);
+	/* touch band ~96 px around the 16 px track: LVGL's default (LV_DPX(8)) made the slider hard to grab
+	 * with a finger (Niklas 2026-12-08) */
+	lv_obj_set_ext_click_area(s, 40);
 }
 
 #endif

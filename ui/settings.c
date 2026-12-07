@@ -634,6 +634,7 @@ static void style_matrix(lv_obj_t *m) { style_matrix_ex(m, 1); }
 #define NNET 24
 #define NET_ROWS 8
 #define NET_ROW_H 90
+#define NET_ICON 44                  /* lock and signal icons in a network row */
 #define CONNECT_S 25             /* a connection attempt gives up after this */
 
 struct net {
@@ -645,7 +646,8 @@ struct net {
 };
 static struct net nets[NNET], cur_net;
 static int nnets;
-static lv_obj_t *wifi_m, *wifi_state_l, *scan_b, *net_rows[NET_ROWS], *net_name_l[NET_ROWS], *net_info_l[NET_ROWS];
+static lv_obj_t *wifi_m, *wifi_state_l, *scan_b, *net_rows[NET_ROWS], *net_name_l[NET_ROWS], *net_info_l[NET_ROWS],
+	*net_lock_i[NET_ROWS], *net_bars_i[NET_ROWS];
 static lv_obj_t *net_info, *net_msg, *connect_b, *forget_b, *pw_l, *pw_ta, *pw_show_b;
 static int wifi_want = -1;       /* service switching: the state asked for */
 static int pending = -1, pending_new;  /* connection attempt: network id, added by us */
@@ -736,14 +738,14 @@ static void wifi_rows(void)
 		lv_obj_set_hidden(net_rows[i], !on);
 		if (!on) continue;
 		struct net *n = &nets[i];
-		char t[96];
 		set_text(net_name_l[i], n->ssid);
-		snprintf(t, sizeof t, "%s%s%s%s", n->current ? "connected · " : n->id >= 0 ? "saved · " : "",
-			 n->secure >= 0 ? sec_text(n->secure) : "", n->secure >= 0 ? " · " : "", "");
-		size_t l = strlen(t);
-		if (n->dbm) snprintf(t + l, sizeof t - l, "%d %%", wpa_quality(n->dbm));
-		else snprintf(t + l, sizeof t - l, "not in range");
-		set_text(net_info_l[i], t);
+		/* text: state only; security as a lock, signal as bars (Niklas 2026-12-08) */
+		set_text(net_info_l[i], n->current ? "connected" : n->secure == 3 ? sec_text(3) :
+					 n->id >= 0 ? "saved" : "");
+		st_set_icon(net_lock_i[i], n->secure < 0 ? 0 : n->secure == 0 ? TI_LOCK_OPEN : TI_LOCK);
+		int q = n->dbm ? wpa_quality(n->dbm) : -1;
+		st_set_icon(net_bars_i[i], q < 0 ? TI_ANTENNA_BARS_OFF : TI_ANTENNA_BARS_1 + (q >= 80 ? 4 : q >= 60 ? 3 :
+											   q >= 40 ? 2 : q >= 20 ? 1 : 0));
 	}
 }
 
@@ -1073,7 +1075,17 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 		net_info_l[i] = lv_label_create(net_rows[i]);
 		if (small_f) lv_obj_set_style_text_font(net_info_l[i], small_f, 0);
 		lv_label_set_text(net_info_l[i], "");
-		lv_obj_align(net_info_l[i], LV_ALIGN_RIGHT_MID, -20, 0);
+		lv_obj_align(net_info_l[i], LV_ALIGN_RIGHT_MID, -20 - 2 * NET_ICON - 14 - 24, 0);
+		lv_font_t *nf = st_font(ST_ICON_SMALL, NET_ICON);   /* colour inherited: inverted when pressed */
+		lv_font_t *bf = st_font(ST_ICON_SMALL, NET_ICON + 14);   /* the bars glyph is drawn small */
+		net_lock_i[i] = lv_label_create(net_rows[i]);
+		net_bars_i[i] = lv_label_create(net_rows[i]);
+		if (nf) lv_obj_set_style_text_font(net_lock_i[i], nf, 0);
+		if (bf) lv_obj_set_style_text_font(net_bars_i[i], bf, 0);
+		lv_label_set_text(net_lock_i[i], "");
+		lv_label_set_text(net_bars_i[i], "");
+		lv_obj_align(net_lock_i[i], LV_ALIGN_RIGHT_MID, -20 - NET_ICON - 14 - 12, 0);
+		lv_obj_align(net_bars_i[i], LV_ALIGN_RIGHT_MID, -20, 0);
 		lv_obj_set_hidden(net_rows[i], true);
 	}
 

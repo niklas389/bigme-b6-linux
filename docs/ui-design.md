@@ -82,6 +82,10 @@ Not in scope now: einkterm's keyboard (einkd, not LVGL), KOReader's own UI.
 
 ## Status
 
+- 2026-12-08 (Niklas): WiFi list rows show the state as text only ("connected", "saved", "unsupported
+  security"), security as `lock` / `lock-open`, signal as `antenna-bars-1..5` (quality < 20 / 40 / 60 / 80 /
+  above; out of range `antenna-bars-off`). Sliders: touch band 40 px around the track (`st_slider`), the
+  default made them hard to grab. Quick panel: warmth row (`snowflake` / `flame`), light presets.
 - 2026-12-07: deployed to the device (binaries, Tabler fonts in `/usr/share/fonts/tabler`, Noto link,
   KOReader port with `b6home`); `rootfs/build.sh` installs the fonts. The on-screen keyboard keeps no
   pressed style (`st_choice_ex(m, 0)`): with one, every key press redrew the whole keyboard.

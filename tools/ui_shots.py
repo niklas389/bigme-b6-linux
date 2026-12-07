@@ -37,7 +37,7 @@ def shots(outdir, names=None):
     os.makedirs(outdir, exist_ok=True)
     written = []
     with tempfile.TemporaryDirectory() as t:
-        _, ctl, _, _, _, _, _, _, srv, env, _, _, _ = U.setup(t)
+        _, ctl, _, _, _, _, _, wifi_mark, srv, env, _, _, _ = U.setup(t)
         apps = os.path.join(t, "shot-apps")
         os.makedirs(apps)
         src = os.path.join(HERE, "..", "rootfs", "overlay", "usr", "share", "b6", "apps")
@@ -90,8 +90,13 @@ def shots(outdir, names=None):
                 if not name.startswith("settings"):
                     continue
                 extra = {"B6_SETTINGS_OPEN": name.split("-")[1]} if "-" in name else {}
+                if name == "settings-0":                   # WiFi on: the fake networks of test_ui
+                    os.makedirs(os.path.dirname(wifi_mark), exist_ok=True)
+                    U.write(wifi_mark, "")
                 p = start("b6-settings", extra=extra)
                 U.wait_for(lambda: " settings " in einkctl("list"), what="settings")
+                if name == "settings-0":
+                    time.sleep(3)                          # status and scan results (2 s poll)
                 settle()
                 save(name)
                 p.terminate()
