@@ -109,7 +109,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    Step 4a: the driver's contrast/brightness only work on RGB layers (einkd sends Y8); step 4b (table in
    einkd, overlay rows Contrast/Brightness/Dark level/Bleach) verified on the panel; the setting rows moved
    to an "Advanced" sub page of the overlay (verified on the panel). Step 5: text enhance (einkd) and
-   anti-flicker (driver debugfs switch) built and host-tested; anti-alias has no driver effect (not built).
+   anti-flicker (driver debugfs switch) verified on the panel; anti-alias has no driver effect (not built).
+   Next: step 6 (KOReader menu) or the menu/overlay ghosting.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

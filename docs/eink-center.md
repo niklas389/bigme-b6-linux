@@ -162,8 +162,9 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    of the focused app's value (env `EINKD_ANTI_FLICKER`, not in `-F` test mode) and redraws in the app's
    mode. `text_enhance` 0..100: 4-neighbour unsharp mask (amount /100) in `blit` before the table, the
    rect one pixel wider. Overlay Advanced rows Text enhance Off/20/40/60, Anti-flicker Off/On (page
-   1036 px, einkd `-o` default 1100). Contrast softer: slope 1 + c/60. Deploy waits for Niklas's OK (first
-   write to driver state).
+   1036 px, einkd `-o` default 1100). Contrast softer: slope 1 + c/60. Deployed with Niklas's OK (first
+   write to driver state; the driver reads back `anti_flicker=1`, `work/device/2026-12-07-step5-deploy.log`).
+   **Verified on the panel 2026-12-07** (Niklas: "Works"; no side-by-side comparison with Android yet).
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
 
 Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides
