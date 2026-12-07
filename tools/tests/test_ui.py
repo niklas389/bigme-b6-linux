@@ -28,6 +28,7 @@ Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awe
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
 import os
+import re
 import threading
 import socket
 import shutil
@@ -307,6 +308,10 @@ def run(t):
         time.sleep(0.5)
         ups = srv.drain(0.5)
         assert ups and all("mode=0xb3 " in u for u in ups), ups     # keyboard: A2 only
+        assert len(ups) <= 9, ups                          # one small update per key: no pressed look
+        for u in ups:                                      # the text field only (screen height < 200 px)
+            y0, _, y1, _ = map(int, re.findall(r"-?\d+", u.split("area=")[1])[:4])
+            assert y1 - y0 + 1 < 200, u
         srv.tap(300, BAR + 417)                            # Connect
         wait_for(lambda: "SAVE_CONFIG" in wpa.log, what="new network stored")
         time.sleep(0.5)

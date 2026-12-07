@@ -204,8 +204,9 @@ def test_lua(t):
         assert first == "surface 1072 1448 0 0", (first, lua.stdout.read() if lua.poll() is not None else "")
         assert line() == "drawn"
         ups = srv.drain(1.0)
-        assert any(T.panel(100, 200, 50, 60) in u for u in ups), ups
-        assert len([u for u in ups if T.panel(100, 200, 50, 60) in u]) == 1, ups
+        # the rect goes out at most once on its own: if the focus GC16 already showed it, einkd skips
+        # the DU update of unchanged pixels
+        assert len([u for u in ups if T.panel(100, 200, 50, 60) in u]) <= 1, ups
         scr = srv.screen()
         assert scr[200 * T.W + 100] == 0 and scr[259 * T.W + 149] == 0 and scr[199 * T.W + 100] == 255, (scr[200 * T.W + 100], scr[259 * T.W + 149], scr[199 * T.W + 100], ups)
 

@@ -148,7 +148,13 @@ Each step: host tests, deploy, check on the panel, docs.
    - Not tested on the device yet: WPA3-only networks, a network switch with the DHCP renew.
    - Verified on the panel 2026-12-07 (Niklas: "Wifi settings work"). The keyboard felt delayed in the
      profile's fast mode (two updates per key: press, release); while the keyboard is shown all updates now
-     go out in A2, and leaving it does one full refresh (deployed, check open).
+     go out in A2, and leaving it does one full refresh. Still ~1 s per key (Niklas). Measured with
+     `einkd -v` (`work/device/2026-12-07-einkd-kb-1.log`): per key two A2 updates of ~1048x1100 px — LVGL
+     redrew the whole keyboard on press and release (it redraws a widget on a state change whenever a
+     style exists for that state, even an empty one), and einkd merged that with the text field. Fixes:
+     keyboard without a pressed look; einkd cuts DU/A2 updates to the changed pixels and skips unchanged
+     ones (not GC16, not the GC16 follow-up in HD/REGAL). Host test: ≤ 1 update per key, text field only.
+     Deployed, check open.
 
 ## References for the UI design (Niklas, 2026-12-07)
 

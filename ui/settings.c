@@ -115,8 +115,7 @@ static void human(double bytes, char *out, size_t n)
 
 static lv_obj_t *kb;
 
-/* While the on-screen keyboard is shown everything goes out in A2 (fastest, black and white: a key
- * press is two updates, inverted on press, back on release); leaving it, one full refresh clears
+/* While the on-screen keyboard is shown everything goes out in A2 (fastest, black and white); leaving it, one full refresh clears
  * A2's ghosting (Niklas 2026-12-07: the keyboard felt delayed in the profile's fast mode). */
 static void refresh_mode(void)
 {
@@ -592,7 +591,10 @@ static void choice_changed(lv_event_t *e)
 	pop();
 }
 
-static void style_matrix(lv_obj_t *m)
+/* pressed: black while pressed. Without it no style exists for the pressed state, so a press does not
+ * redraw the whole matrix (LVGL redraws a widget on a state change if any style is registered for that
+ * state, even an empty one: lv_obj_style_state_compare). */
+static void style_matrix_ex(lv_obj_t *m, int pressed)
 {
 	lv_obj_remove_style_all(m);
 	lv_obj_set_style_pad_column(m, 10, 0);
@@ -605,10 +607,14 @@ static void style_matrix(lv_obj_t *m)
 	lv_obj_set_style_radius(m, 12, LV_PART_ITEMS);
 	lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_CHECKED);
 	lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_CHECKED);
-	lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_PRESSED);
-	lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_PRESSED);
+	if (pressed) {
+		lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_PRESSED);
+		lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_PRESSED);
+	}
 	if (text_f) lv_obj_set_style_text_font(m, text_f, LV_PART_ITEMS);
 }
+
+static void style_matrix(lv_obj_t *m) { style_matrix_ex(m, 1); }
 
 /* ---------------- WiFi ---------------- */
 
@@ -1083,7 +1089,10 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 	lv_label_set_text(net_msg, "");
 	lv_obj_set_pos(net_msg, MARGIN, TOP + 200);
 	kb = lv_buttonmatrix_create(pn);
-	style_matrix(kb);
+	/* no pressed look: with it LVGL redrew the whole keyboard (~1048x480) on press and release, which
+	 * made typing take ~1 s per key on the panel (einkd -v log 2026-12-07). Now a key changes only the
+	 * text field: one small update. */
+	style_matrix_ex(kb, 0);
 	lv_obj_set_style_pad_row(kb, 10, 0);
 	lv_obj_set_pos(kb, MARGIN / 2, h - 5 * 96 - MARGIN);
 	lv_obj_set_size(kb, w - MARGIN, 5 * 96);
