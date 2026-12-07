@@ -88,7 +88,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    **Step 1 done (2026-12-07):** einkd v2 (protocol, surfaces, composition, input routing, sleep
    handshake), einkctl, einkterm with built-in keyboard; host self-tests pass; verified on the panel.
    **WiFi works (2026-12-07):** service `b6-wifi` at boot, WPA2 + DHCP, IPv4/IPv6, 30 Mbit/s
-   (`docs/rootfs.md` "WiFi"). Open: behaviour across suspend. Next: KOReader port.
+   (`docs/rootfs.md` "WiFi"). WiFi is off during sleep and reconnects on wake (verified);
+   fixed MAC. Next: KOReader port.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

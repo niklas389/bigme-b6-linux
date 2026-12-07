@@ -6,13 +6,16 @@
 #           patch download, stays running) in the Android chroot with the property shim, load the
 #           WiFi modules, power WiFi on (/dev/wmtWifi) and wait for wlan0. Order as Android's
 #           init.wmt_drv.rc, init_connectivity.rc, init.wlan_drv.rc. Safe to run again.
+#           MAC: the driver has no NVRAM (Android's) and picks a random address on every power-on;
+#           b6-wifi sets a fixed one: generated once (random, locally administered), kept in $MACFILE.
 #   down    wlan0 down, WiFi function off (modules and launcher stay; wlan0 stays registered)
 #   status  modules, launcher, properties, interface
-# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s).
+# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file).
 R=${B6_ANDROID:-/opt/android}
 M=$R/vendor/lib/modules
 PROPS=$R/data/vendor/b6prop
 T=${B6_WIFI_TIMEOUT:-10}
+MACFILE=${B6_WIFI_MAC:-/var/lib/b6-wifi/mac}
 # set for the host chroot command too: musl skips a preload path it cannot find (it is inside $R)
 PRELOAD=LD_PRELOAD=/system/lib64/libb6prop.so
 
@@ -25,6 +28,16 @@ wait_for() {   # path, seconds
 	[ -e "$1" ]
 }
 prop() { sed -n "s/^$1=//p" "$PROPS" 2>/dev/null; }
+
+# Fixed MAC (see above): 02:xx:xx:xx:xx:xx, generated on the first call
+mac() {
+	if [ ! -s "$MACFILE" ]; then
+		mkdir -p "$(dirname "$MACFILE")"
+		printf '02:%02x:%02x:%02x:%02x:%02x\n' $(od -An -N5 -tu1 /dev/urandom) > "$MACFILE"
+		log "new WiFi MAC $(cat "$MACFILE")" >&2
+	fi
+	cat "$MACFILE"
+}
 
 mounts() {   # the chroot needs /dev, /proc, /sys (also bound by the fuelgauged service)
 	for d in dev proc sys; do
@@ -67,6 +80,11 @@ up() {
 		sleep 1
 	done
 	wait_for /sys/class/net/wlan0 "$T" || die "no wlan0"
+	m=$(mac)
+	if [ "$(cat /sys/class/net/wlan0/address)" != "$m" ]; then
+		ip link set wlan0 down
+		ip link set wlan0 address "$m" || log "cannot set MAC $m"
+	fi
 	ip link set wlan0 up || die "wlan0 up failed"
 	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), firmware $(prop persist.vendor.connsys.wifi_fw_ver)"
 }

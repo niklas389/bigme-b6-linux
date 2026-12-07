@@ -77,7 +77,17 @@ without that file the image falls back to the overlay's setting (USB tunnel only
 - Measured 2026-12-07 (`work/device/2026-12-07_alpine/wifi*.txt`): bring-up 1.7 s; WPA2-PSK, 2.4 GHz ch 6,
   −65 dBm, link 72 Mbit/s, **30 Mbit/s** sustained HTTPS download; 3 × service stop/start OK. In the first
   seconds after a start, IPv6 connections timed out once (addresses still settling; guess).
-- Open: behaviour across suspend (wake-on-WLAN, power), switch off in `b6-suspend pre`?
+- MAC: the driver reads its MAC from Android's NVRAM, which it does not have here (`glLoadNvram: Nvram not
+  available`), and picks a random `00:08:22:…` address on every power-on (6 different ones seen; certain). Every
+  WiFi start then got a new DHCP lease. `b6-wifi up` generates a random locally administered MAC (`02:…`) once,
+  keeps it in `/var/lib/b6-wifi/mac` (per device, not in the image) and sets it before `wlan0` goes up.
+  Verified: same MAC and DHCP address over restarts and a sleep.
+- Suspend: without wake-on-WLAN the driver disconnects on the suspend attempt and wpa_supplicant's
+  reconnect aborts every attempt (WLAN wakeup sources; 6 aborts in 7 s, `wifi10_suspend.txt`). So
+  `b6-suspend` stops a running `b6-wifi` service right before the first real suspend attempt (only then, not
+  for screen-off on USB) and starts it in the background after the wake (`WIFI_SLEEP=off` in
+  `/etc/b6-power.conf`). Verified 2026-12-07 on battery: 81 s sleep, power-key wake, WiFi connected again
+  about 1 s after the wake, same address (`wifi13_suspend.txt`). No wake on network traffic in sleep.
 
 ## Build (`rootfs/build.sh`)
 
@@ -121,7 +131,8 @@ reads it from the current root) → the image must not be shared.
     progress; ignores the press that woke the device (3 s after resume); USB power + `USB_STAY_AWAKE=yes` →
     stay awake and toggle the screen (`pre`/`post`; `b6-suspend watch` suspends once USB is unplugged while
     the screen is off; unplugging with the screen on keeps the device awake); else `b6-suspend now`. Holding power 3 s still reboots into fastboot.
-  - `/etc/b6-power.conf`: `WAKE_ON="mtk-pmic-keys hall"` (hall IRQ name unverified), `USB_STAY_AWAKE=yes`.
+  - `/etc/b6-power.conf`: `WAKE_ON="mtk-pmic-keys hall"` (hall IRQ name unverified), `USB_STAY_AWAKE=yes`,
+    `WIFI_SLEEP=off` (WiFi off during sleep, see "WiFi").
 
 ## Open
 

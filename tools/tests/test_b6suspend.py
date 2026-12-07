@@ -46,6 +46,15 @@ class Fake:
         with open(self.einkctl, "w") as f:
             f.write('#!/bin/sh\necho "einkctl $*" >> %s\nexit 0\n' % self.calls)
         os.chmod(self.einkctl, 0o755)
+        # rc-service stub: "b6-wifi status" is 0 while $t/wifi.on exists; stop/start logged; start
+        # takes 1 s (checks that the background start does not keep the suspend lock)
+        self.rc = os.path.join(t, "rc-service")
+        on = os.path.join(t, "wifi.on")
+        with open(self.rc, "w") as f:
+            f.write('#!/bin/sh\ncase $2 in\n status) [ -e %s ] ;;\n stop) echo "rc $*" >> %s; rm -f %s ;;\n'
+                    ' start) sleep 1; echo "rc $*" >> %s; touch %s ;;\nesac\n' % (on, self.calls, on, self.calls, on))
+        os.chmod(self.rc, 0o755)
+        self.wifi_on = on
         self.uptime = os.path.join(t, "uptime")
         open(self.uptime, "w").write("1000.5 900.0\n")
         self.conf = os.path.join(t, "conf")
@@ -57,7 +66,7 @@ class Fake:
 
     def env(self, **extra):
         e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
-                 B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime)
+                 B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime, B6_RC=self.rc)
         e.update(extra)
         return e
 
@@ -115,11 +124,43 @@ def main():
         assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
 
+    # 1b. WiFi running: stopped before the first suspend (not again on re-suspend), started in the
+    #     background after the wake; the suspend lock is free while the start still runs
+    with tempfile.TemporaryDirectory() as t:
+        import time
+        f = Fake(t)
+        open(f.wifi_on, "w").close()
+        th = f.wakes([RTC, KEY])
+        r = f.suspend()
+        th.join(5)
+        assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems)
+        calls = f.text(f.calls).split("\n")
+        assert calls[:4] == ["einkctl sleep", "status", "off", "rc b6-wifi stop"], calls
+        assert calls.count("rc b6-wifi stop") == 1 and "WiFi off for the sleep" in f.text(f.log)
+        assert subprocess.run(["flock", "-n", os.path.join(f.run, "b6-suspend.lock"), "true"]).returncode == 0
+        for _ in range(30):
+            if "rc b6-wifi start" in f.text(f.calls):
+                break
+            time.sleep(0.1)
+        assert f.text(f.calls).split("\n")[-2] == "rc b6-wifi start", f.text(f.calls)
+        assert not os.path.exists(os.path.join(f.run, "b6-suspend.wifi"))
+    # WIFI_SLEEP=on: WiFi untouched
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(f.wifi_on, "w").close()
+        open(f.conf, "a").write("WIFI_SLEEP=on\n")
+        th = f.wakes([KEY])
+        assert f.suspend().returncode == 0
+        th.join(5)
+        assert "rc b6-wifi" not in f.text(f.calls), f.text(f.calls)
+
     # 2. USB power connected and USB_STAY_AWAKE=yes: no suspend at all
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t, usb=True)
+        open(f.wifi_on, "w").close()
         assert f.suspend().returncode == 0
         assert f.mems == [] and "staying awake after 0" in f.text(f.log), f.text(f.log)
+        assert "rc b6-wifi" not in f.text(f.calls), "WiFi stopped although no suspend happened"
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
         assert f.suspend("usb-online").returncode == 0
     with tempfile.TemporaryDirectory() as t:
