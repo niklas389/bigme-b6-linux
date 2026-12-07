@@ -242,7 +242,8 @@ struct state {
 	int profile, regal_ok, verbose;
 	struct policy pol;         /* policy of the focused app (profile = its preset, or custom) */
 	int since_clean;           /* content updates since the last GC16 covering the dirty rect */
-	int pend_follow;           /* pend is the redraw after a GC16 (gray_content): not dirty, not counted */
+	int pend_follow;           /* pend is a redraw (scroll tail): not dirty, not counted */
+	struct rect follow;        /* GC16 rects to redraw in the gray content mode once the GC16 is out */
 	int clean_due;             /* pol.clean_every reached: GC16 of the dirty rect when idle */
 	long long last_count;      /* last update counted for clean_every */
 	int scrolling;             /* pol.scroll: a finger moves on the app (content in EXTREME) */
@@ -282,9 +283,12 @@ static void flush(struct state *st, int mode, struct rect c)
 	st->last_sent = p;
 }
 
+static int gray_content(const struct state *st);
+
 static void flush_pending(struct state *st, long long now)
 {
 	if (rect_empty(st->pend) || st->hold) return;
+	int was_gc16 = st->pend_mode == EINKD_GC16;
 	flush(st, st->pend_mode, st->pend);
 	if (st->pend_mode == EINKD_GC16) {
 		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
@@ -301,12 +305,20 @@ static void flush_pending(struct state *st, long long now)
 	st->pend_follow = 0;
 	st->pend = EMPTY;
 	st->last_flush = now;
+	/* the follow-up of all GC16 rects merged into this update, as one update (not dirty, not counted).
+	 * It used to be queued right behind each GC16 request: the mode switch flushed every rect on its
+	 * own, a list page in Settings became ~12 GC16 + 12 REGAL updates (panel log 2026-12-07). */
+	if (was_gc16 && !rect_empty(st->follow)) {
+		struct rect f = st->follow;
+		st->follow = EMPTY;
+		if (gray_content(st)) flush(st, st->pol.mode, f);
+	}
 }
 
 static void panel_request_one(struct state *st, int mode, struct rect r, long long now);
 
 /* Content mode with its own gray rendering (HD, REGAL): a GC16 there is followed by the same rect in
- * that mode, so a full refresh clears ghosting and the result still looks like the chosen mode
+ * that mode (one update for all GC16 rects sent together, see flush_pending), so a full refresh clears ghosting and the result still looks like the chosen mode
  * (KOReader paints a book's first page and every 6th with "full"; verified on the panel 2026-12-07). */
 /* Image settings as a lookup table over the 256 gray levels (0 = black), applied to the focused app in
  * blit (step 4b; the driver's contrast/brightness only work on RGB layers: docs/eink-center.md):
@@ -346,10 +358,7 @@ static long long rect_area(struct rect r)
 static void panel_request(struct state *st, int mode, struct rect r, long long now)
 {
 	panel_request_one(st, mode, r, now);
-	if (mode == EINKD_GC16 && gray_content(st)) {
-		panel_request_one(st, st->pol.mode, r, now);
-		if (st->pend_mode == st->pol.mode && rect_contains(r, st->pend)) st->pend_follow = 1;
-	}
+	if (mode == EINKD_GC16 && gray_content(st)) st->follow = rect_union(st->follow, rect_clip(r, SCREEN));
 }
 
 static void panel_request_one(struct state *st, int mode, struct rect r, long long now)
@@ -458,7 +467,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 	st->screen = screen;
 	st->buf[0] = b0;
 	st->buf[1] = b1;
-	st->last_sent = st->pend = st->dirty = st->scrolled = EMPTY;
+	st->last_sent = st->pend = st->dirty = st->scrolled = st->follow = EMPTY;
 	st->pol = PRESETS[EINKD_PROF_DEFAULT];
 	copy_rotated(b0, screen, SCREEN);
 	copy_rotated(b1, screen, SCREEN);
@@ -2148,6 +2157,20 @@ int main(void)
 	sent.n = 0;
 	tick(&st, t + 10000);
 	assert(sent.n == 2 && sent.code == 0xb1 && rect_empty(st.scrolled));
+	/* GC16 rects arriving together (a redrawn list: rows, page label, button) in a gray content mode:
+	 * one GC16 of their union, then one REGAL of it, not GC16/REGAL per rect */
+	state_profile(&st, EINKD_PROF_COMIC, NULL);
+	sent.n = 0;
+	panel_request(&st, EINKD_GC16, (struct rect){ 42, 193, 251, 249 }, t + 20000);
+	panel_request(&st, EINKD_GC16, (struct rect){ 42, 293, 215, 349 }, t + 20005);
+	panel_request(&st, EINKD_GC16, (struct rect){ 478, 1201, 594, 1257 }, t + 20010);
+	assert(sent.n == 0);
+	tick(&st, t + 20010 + COALESCE_MS);
+	assert(sent.n == 2 && sent.code == 0xb4 && rect_empty(st.follow) && rect_empty(st.pend));
+	{
+		struct rect u = to_panel((struct rect){ 42, 193, 594, 1257 });
+		assert(sent.p.x0 == u.x0 && sent.p.y0 == u.y0 && sent.p.x1 == u.x1 && sent.p.y1 == u.y1);
+	}
 	state_profile(&st, EINKD_PROF_VIDEO, NULL);   /* video: no redraw after scrolling */
 	st.scrolled = (struct rect){ 0, 0, 99, 99 };
 	sent.n = 0;

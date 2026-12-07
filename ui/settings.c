@@ -1642,8 +1642,8 @@ static void zpage_clicked(lv_event_t *e)
 	int pages = (zl->n + ZROWS - 1) / ZROWS, pg = zl->first / ZROWS;
 	pg = (pg + d + pages) % pages;
 	zl->first = pg * ZROWS;
-	zlist_show(zl, city);
-	ui.refresh_once = EINKD_RF_FULL;           /* a whole new list: no ghost of the old one */
+	zlist_show(zl, city);                      /* normal UI refresh (REGAL): a forced full refresh
+						    * flashed every row as a black box (Niklas 2026-12-07) */
 }
 
 static void open_zones(lv_event_t *e)
