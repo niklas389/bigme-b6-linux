@@ -235,13 +235,17 @@ def test_server(exe, ctl, tmp):
             modes.append(srv.update().split()[2])
             time.sleep(0.03)
         assert modes == ["mode=0xb2"] * 4 + ["mode=0xb3"] * 2, modes
-        einkctl("profile", "magazine")
+        srv.drain(2.5)
+        einkctl("profile", "magazine")                        # redraw of the whole screen in the new mode
+        assert srv.update().endswith("mode=0xb1 dither=4 area=" + panel(0, 0, W, H))
         time.sleep(1.1)
         a.damage(0, 0, 8, 8, RF_PARTIAL)
         assert "mode=0xb1 dither=4" in srv.update()
         einkctl("profile", "default")
+        assert srv.update().endswith("mode=0xb2 dither=3 area=" + panel(0, 0, W, H))
         assert "mode=0x4" in srv.update(4.0)                  # delayed GC16 clean of the dirty area
         einkctl("profile", "comic")                           # no delayed clean from here on: exact updates
+        assert "mode=0xb1 dither=4" in srv.update()           # redraw: regal without key on the host -> HD
 
         # status bar: top strip, visible next to a normal app
         b = Client(srv.sock, STATUSBAR, FL_FULLSCREEN, "bar")
@@ -571,6 +575,28 @@ def test_profiles_overlay(exe, ctl, tmp):
         c = Client(srv.sock, APP, 0, "third")
         ov.expect(HIDDEN)
         c.close()
+        assert ov.focus()[2] == "third" and ov.focus()[2] == "reader"
+        time.sleep(2.5)                                       # focus GC16 and delayed clean done
+        srv.drain()
+
+        # a mode change redraws the whole screen once in the new mode, at once; with the overlay open
+        # it closes without a GC16 redraw of its area
+        full = "area=" + panel(0, 0, W, H)
+        assert einkctl("app-profile", "video").returncode == 0
+        ups = [srv.update()] + srv.drain(0.3)
+        assert ups[-1].endswith("mode=0xb3 dither=3 " + full), ups   # an earlier GC16 may come first
+        assert ov.focus()[2] == "reader" and ov.last_profile == P_VIDEO   # the mode change
+        assert einkctl("overlay", "open").returncode == 0
+        ov.focus()
+        ov.expect(VISIBLE)
+        srv.drain(0.5)
+        assert einkctl("app-profile", "magazine").returncode == 0
+        ov.expect(HIDDEN)
+        ups = [srv.update()] + srv.drain(0.3)
+        assert "mode=0xb1" in ups[0] and ups[0].endswith(full), ups
+        assert not any("mode=0x4 " in u for u in ups), ups
+        assert einkctl("app-profile", "magazine").returncode == 0   # unchanged: no redraw
+        srv.no_update()
     finally:
         srv.stop()
 

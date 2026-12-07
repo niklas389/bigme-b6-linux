@@ -445,13 +445,15 @@ static int eff_profile(struct srv *s, int i)
 }
 
 /* The panel uses the profile of the focused app. */
-static void profile_apply(struct srv *s, long long now)
+/* Make the panel profile the focused app's; returns 1 if it changed. */
+static int profile_apply(struct srv *s, long long now)
 {
 	int p = eff_profile(s, focused(s));
-	if (p == s->p.profile) return;
+	if (p == s->p.profile) return 0;
 	flush_pending(&s->p, now);
 	s->p.profile = p;
 	fprintf(stderr, "einkd: profile %s\n", einkd_profile_names[p]);
+	return 1;
 }
 
 /* Tell the status bar when a full-screen app hides it or it shows again. */
@@ -490,6 +492,18 @@ static void ovl_close(struct srv *s, long long now, int recompose)
 	s->ovl_open = 0;
 	send_simple(&s->cl[s->ovl], EINKD_HIDDEN);
 	if (recompose) compose_rect(s, ovl_rect(s), EINKD_GC16, now);
+}
+
+/* A profile request (user or app): apply it; if the mode changed, close the overlay without its GC16
+ * redraw and redraw the whole screen once in the new mode (as Bigme's Android does), so the choice
+ * shows at once instead of with the app's next update. */
+static void profile_switch(struct srv *s, long long now)
+{
+	if (profile_apply(s, now)) {
+		ovl_close(s, now, 0);
+		compose_rect(s, SCREEN, PROFILES[s->p.profile].mode, now);
+	}
+	bar_focus(s);
 }
 
 static void ovl_open(struct srv *s, long long now)
@@ -754,8 +768,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		s->def_profile = q->arg;
 		fprintf(stderr, "einkd: default profile %s\n", einkd_profile_names[s->def_profile]);
-		profile_apply(s, now);
-		bar_focus(s);
+		profile_switch(s, now);
 		ctl_reply(c, 0, NULL);
 		return;
 	case EINKD_CTL_APP_PROFILE: {
@@ -775,8 +788,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 			a->prof_saved = q->arg;
 			prof_store(s, a->name, q->arg);
 		}
-		profile_apply(s, now);
-		bar_focus(s);
+		profile_switch(s, now);
 		ctl_reply(c, 0, NULL);
 		return;
 	}
@@ -852,7 +864,7 @@ static void on_set_profile(struct srv *s, int i, const struct einkd_profile *p, 
 	} else {
 		return;
 	}
-	if (i == focused(s)) { profile_apply(s, now); bar_focus(s); }
+	if (i == focused(s)) profile_switch(s, now);
 }
 
 static void on_message(struct srv *s, int i, const union einkd_msg *m, ssize_t n, long long now)
