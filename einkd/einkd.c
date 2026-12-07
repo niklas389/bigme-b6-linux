@@ -1400,6 +1400,11 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		return;
 	case EINKD_CTL_OVERLAY:
 		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
+		if (q->arg == 2) {               /* power menu: the overlay switches to that page, then opens */
+			struct einkd_page pg = { .page = EINKD_PAGE_POWER };
+			einkd_hdr_init(&pg.h, EINKD_PAGE, sizeof pg);
+			send_msg(&s->cl[s->ovl], &pg, sizeof pg);
+		}
 		if (q->arg) ovl_open(s, now); else ovl_close(s, now, 1);
 		ctl_reply(c, 0, NULL);
 		return;

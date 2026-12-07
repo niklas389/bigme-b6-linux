@@ -69,7 +69,8 @@ OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/n
 # LVGL apps (status bar, launcher)
 CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 >/dev/null
 install -m 0755 "$REPO/work/ui/aarch64/b6-statusbar" "$REPO/work/ui/aarch64/b6-launcher" \
-	"$REPO/work/ui/aarch64/b6-overlay" "$REPO/work/ui/aarch64/b6-settings" "$STAGE/usr/local/bin/"
+	"$REPO/work/ui/aarch64/b6-overlay" "$REPO/work/ui/aarch64/b6-settings" "$REPO/work/ui/aarch64/b6-screen" \
+	"$STAGE/usr/local/bin/"
 # build id for the Settings app's Info page
 mkdir -p "$STAGE/etc"
 echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$REPO" diff --quiet HEAD 2>/dev/null || echo -dirty)" \

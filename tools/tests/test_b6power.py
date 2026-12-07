@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Self-test for rootfs/overlay/usr/local/sbin/b6-power (stubs): each action shows its screen, holds the
+panel (einkctl sleep) and then runs its command; android sets slot A active first and does nothing if
+that fails; a failing final command resumes the panel, stops the screen and (android) sets slot B
+again; unknown actions are refused."""
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+SCRIPT = os.path.join(ROOT, "rootfs", "overlay", "usr", "local", "sbin", "b6-power")
+
+
+def main():
+    with tempfile.TemporaryDirectory() as t:
+        calls = os.path.join(t, "calls")
+
+        def stub(name, body=""):
+            p = os.path.join(t, name)
+            with open(p, "w") as f:
+                f.write('#!/bin/sh\necho "%s $*" >> %s\n%s\n' % (name, calls, body))
+            os.chmod(p, 0o755)
+            return p
+
+        env = dict(os.environ, B6_SCREEN=stub("screen", "sleep 30"), B6_EINKCTL=stub("einkctl"),
+                   B6_SLOT=stub("b6slot", '[ -e %s/slot-fail ] && exit 1; exit 0' % t),
+                   B6_POWEROFF=stub("poweroff", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
+                   B6_REBOOT=stub("reboot", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
+                   B6_FASTBOOT=stub("fastboot", "exit 0"), B6_SETTLE="0.3", B6_LOG=os.path.join(t, "log"))
+
+        def run(*a):
+            if os.path.exists(calls):
+                os.unlink(calls)
+            r = subprocess.run(["sh", SCRIPT, *a], env=env, capture_output=True, text=True, timeout=20)
+            subprocess.run(["pkill", "-f", os.path.join(t, "screen")], capture_output=True)
+            return r.returncode, open(calls).read().splitlines() if os.path.exists(calls) else []
+
+        rc, c = run("shutdown")
+        assert rc == 0 and c == ["screen -i f011 Switched off Hold the power key to start", "einkctl sleep",
+                                 "poweroff "], c
+        rc, c = run("reboot")
+        assert rc == 0 and c[0].startswith("screen -i f2f9 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
+        rc, c = run("fastboot")
+        assert rc == 0 and c[0].startswith("screen -i f0ad Fastboot") and c[1:] == ["einkctl sleep", "fastboot "], c
+        rc, c = run("android")
+        assert rc == 0 and c[0] == "b6slot set-active _a" and c[1].startswith("screen -i f2f9 Starting Android") \
+            and c[2:] == ["einkctl sleep", "reboot "], c
+        open(os.path.join(t, "slot-fail"), "w").close()
+        rc, c = run("android")                         # slot not switched: nothing else happens
+        assert rc == 1 and c == ["b6slot set-active _a"], c
+        os.unlink(os.path.join(t, "slot-fail"))
+        open(os.path.join(t, "cmd-fail"), "w").close()
+        rc, c = run("android")                         # reboot fails: slot B again, panel resumed
+        assert rc == 1 and c[-3:] == ["reboot ", "b6slot set-active _b", "einkctl resume"], c
+        rc, c = run("shutdown")
+        assert rc == 1 and c[-2:] == ["poweroff ", "einkctl resume"], c
+        rc, c = run("bogus")
+        assert rc == 2 and c == []
+    print("b6-power self-test OK")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

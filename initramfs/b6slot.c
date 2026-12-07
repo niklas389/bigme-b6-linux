@@ -7,8 +7,12 @@
  * boot-control HAL; `b6slot mark` does the same for our Linux: successful_boot = 1,
  * tries_remaining = 1 (as AOSP libboot_control), CRC32 updated. Nothing else is touched; nothing is
  * written if the slot is already marked.
+ * `b6slot set-active _a|_b` does what LK's `fastboot set_active` did (compared 2026-12-07, docs/bootloader.md):
+ * active suffix field = the slot, its priority 15 and tries 7, its successful bit unchanged; the other
+ * slot's priority lowered to 14 if it was 15. Used by the power menu's "Reboot to Android" (_a).
  *
  * Usage: b6slot [-d device] [-s _a|_b] status|mark
+ *        b6slot [-d device] set-active _a|_b
  *   -d  block device or file holding misc (default: partition named "para", found via sysfs)
  *   -s  slot suffix (default: androidboot.slot_suffix from /proc/cmdline)
  */
@@ -91,12 +95,17 @@ int main(int argc, char **argv)
 		else if (c == 's' && (!strcmp(optarg, "_a") || !strcmp(optarg, "_b"))) strcpy(suffix, optarg);
 		else goto usage;
 	}
-	if (optind != argc - 1) goto usage;
+	if (optind >= argc) goto usage;
 	const char *cmd = argv[optind];
-	int mark = !strcmp(cmd, "mark");
-	if (!mark && strcmp(cmd, "status")) goto usage;
+	int mark = !strcmp(cmd, "mark"), activate = !strcmp(cmd, "set-active");
+	if (activate) {
+		if (optind != argc - 2 || (strcmp(argv[optind + 1], "_a") && strcmp(argv[optind + 1], "_b"))) goto usage;
+		strcpy(suffix, argv[optind + 1]);
+	} else if (optind != argc - 1 || (!mark && strcmp(cmd, "status"))) {
+		goto usage;
+	}
 	if (!dev[0] && find_para(dev, sizeof dev) < 0) { fprintf(stderr, "b6slot: no partition named para\n"); return 1; }
-	int fd = open(dev, mark ? O_RDWR | O_SYNC : O_RDONLY);
+	int fd = open(dev, mark || activate ? O_RDWR | O_SYNC : O_RDONLY);
 	if (fd < 0) { fprintf(stderr, "b6slot: %s: %s\n", dev, strerror(errno)); return 1; }
 	uint8_t b[32];
 	if (pread(fd, b, sizeof b, OFF) != (ssize_t)sizeof b) { fprintf(stderr, "b6slot: read failed\n"); return 1; }
@@ -106,15 +115,22 @@ int main(int argc, char **argv)
 		fprintf(stderr, "b6slot: no valid bootloader_control at %s+0x%x, not touching it\n", dev, OFF);
 		return 1;
 	}
-	if (!mark) { show(b); return 0; }
+	if (!mark && !activate) { show(b); return 0; }
 	if (!suffix[0] && cmdline_suffix(suffix) < 0) { fprintf(stderr, "b6slot: slot unknown (no -s, no cmdline)\n"); return 1; }
 	int s = suffix[1] - 'a';
 	uint8_t m = b[12 + 2 * s];
-	if ((m >> 7) == 1 && ((m >> 4) & 7) > 0) {
+	if (activate) {
+		uint8_t o = b[12 + 2 * (1 - s)];
+		if ((o & 15) >= 15) b[12 + 2 * (1 - s)] = (uint8_t)((o & ~15) | 14);
+		b[12 + 2 * s] = (uint8_t)((m & 0x80) | 7 << 4 | 15);
+		b[0] = '_';
+		b[1] = (uint8_t)suffix[1];
+	} else if ((m >> 7) == 1 && ((m >> 4) & 7) > 0) {
 		printf("b6slot: slot %c already marked successful\n", 'a' + s);
 		return 0;
+	} else {
+		b[12 + 2 * s] = (uint8_t)((m & 15) | 1 << 4 | 1 << 7);
 	}
-	b[12 + 2 * s] = (uint8_t)((m & 15) | 1 << 4 | 1 << 7);
 	crc = crc32(b, 28);
 	for (int i = 0; i < 4; i++) b[28 + i] = (uint8_t)(crc >> (8 * i));
 	uint8_t check[32];
@@ -123,9 +139,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "b6slot: write failed\n");
 		return 1;
 	}
-	printf("b6slot: slot %c marked successful (0x%02x -> 0x%02x)\n", 'a' + s, m, b[12 + 2 * s]);
+	if (activate) printf("b6slot: slot %c active (0x%02x -> 0x%02x)\n", 'a' + s, m, b[12 + 2 * s]);
+	else printf("b6slot: slot %c marked successful (0x%02x -> 0x%02x)\n", 'a' + s, m, b[12 + 2 * s]);
 	return 0;
 usage:
-	fprintf(stderr, "usage: b6slot [-d device] [-s _a|_b] status|mark\n");
+	fprintf(stderr, "usage: b6slot [-d device] [-s _a|_b] status|mark\n       b6slot [-d device] set-active _a|_b\n");
 	return 2;
 }

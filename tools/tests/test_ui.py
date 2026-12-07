@@ -16,6 +16,9 @@
   the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
   "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
 - statusbar USB icon: shown only with the UDC "configured" and the charger online.
+- overlay power page (einkctl overlay power): Reboot to Android runs b6-power only on a second tap in a
+  row, Shutdown on one tap; Close/Back; opened plainly afterwards it is on the main page.
+- b6-screen: full screen, focused, one full GC16 with its text; the previous app returns when it exits.
 - settings: starts on its top page; Date and time: Sync now runs b6-clock sync, time zone via region and
   city (paging), /etc/localtime link + /etc/timezone, the status bar clock follows the zone and the 12 h
   setting, set by hand (day +1) runs b6-clock set with the right epoch; Sleep and power: battery graph drawn from a fake history,
@@ -176,7 +179,11 @@ def run(t):
                B6_POWER_CONF=os.path.join(t, "b6-power.conf"), B6_BATTLOG_FILE=os.path.join(t, "battery.log"),
                B6_TIME_CONF=os.path.join(t, "b6-time.conf"), B6_CLOCK_CMD=os.path.join(t, "b6-clock"),
                B6_CLOCK_LAST=os.path.join(t, "clock.last"), B6_ZONEINFO=ZONEINFO,
-               B6_LOCALTIME=os.path.join(t, "localtime"), B6_TIMEZONE_FILE=os.path.join(t, "timezone"))
+               B6_LOCALTIME=os.path.join(t, "localtime"), B6_TIMEZONE_FILE=os.path.join(t, "timezone"),
+               B6_POWER_CMD=os.path.join(t, "b6-power"))
+    powerlog = os.path.join(t, "power.log")
+    write(env["B6_POWER_CMD"], '#!/bin/sh\necho "$*" >> %s\n' % powerlog)
+    os.chmod(env["B6_POWER_CMD"], 0o755)
     write(env["B6_TIME_CONF"], "CLOCK_FORMAT=24\nNTP_SERVER=pool.ntp.org\n")
     write(env["B6_CLOCK_LAST"], "%d network\n" % (int(time.time()) - 300))
     clocklog = os.path.join(t, "clock.log")
@@ -288,8 +295,54 @@ def run(t):
         srv.tap(800, BAR + 970)                            # Close on the advanced page
         wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x348+" in ovl(), what="closed on main")
 
-        # quick panel: light - while off does nothing, + from off (10 %), Light = off; WiFi on, off; Settings... starts the app
+        # power menu (b6keys at 1.5 s: einkctl overlay power): its own page; Reboot to Android and Fastboot
+        # need a second tap (another button in between resets it); Close; reopened plain: main page
         rd = lambda f: open(f).read() if os.path.exists(f) else ""
+        assert einkctl("overlay", "power") == ""
+        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x494+" in ovl(), what="power page")
+        time.sleep(0.5)
+        srv.tap(795, BAR + 236)                            # Reboot to Android: first tap
+        time.sleep(0.6)
+        srv.tap(276, BAR + 236)                            # Fastboot: first tap (resets Android)
+        time.sleep(0.6)
+        srv.tap(795, BAR + 236)                            # Reboot to Android: first tap again
+        time.sleep(0.8)
+        assert rd(powerlog) == "", rd(powerlog)
+        srv.tap(795, BAR + 236)                            # second tap: runs
+        wait_for(lambda: rd(powerlog) == "android\n", what="b6-power android")
+        srv.tap(536, BAR + 430)                            # Close
+        wait_for(lambda: ovl().endswith("+0+64"), what="power page closed")
+        assert einkctl("overlay", "power") == ""
+        wait_for(lambda: ovl().endswith(" visible"), what="power page again")
+        time.sleep(0.5)
+        srv.tap(276, BAR + 122)                            # Shutdown: one tap
+        wait_for(lambda: rd(powerlog) == "android\nshutdown\n", what="b6-power shutdown")
+        srv.key(T.KEY_BACK)
+        wait_for(lambda: ovl().endswith("+0+64"), what="power page closed by Back")
+        assert einkctl("overlay", "open") == ""
+        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x348+" in ovl(), what="main page after power")
+        srv.key(T.KEY_BACK)
+        wait_for(lambda: ovl().endswith("+0+64"), what="closed")
+
+        # b6-screen (b6-power's message): full screen, focused, drawn with one GC16 of the whole panel
+        srv.drain()
+        before = focused().split()[0]
+        sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "f011", "Switched off", "Hold the power key"],
+                              env=env)
+        try:
+            wait_for(lambda: "screen" in focused() and "fullscreen" in focused(), what="b6-screen focused")
+            time.sleep(1.0)
+            ups = srv.drain()
+            assert [u for u in ups if "mode=0x4 " in u and u.endswith(T.FULL)], ups
+            scr = srv.screen()
+            assert min(scr[(T.H // 2) * T.W:(T.H // 2 + 200) * T.W]) == 0, "no text on the screen"
+            assert min(scr[0:40 * T.W]) == 255, "status bar shown over b6-screen"
+        finally:
+            sp.terminate()
+            sp.wait()
+        wait_for(lambda: focused().split()[0] == before, what="previous app after b6-screen")
+
+        # quick panel: light - while off does nothing, + from off (10 %), Light = off; WiFi on, off; Settings... starts the app
         srv.tap(500, 30)
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open for the quick panel")
         time.sleep(0.5)

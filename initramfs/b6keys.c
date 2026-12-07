@@ -4,9 +4,12 @@
  * (LK fastboot). Works without a USB host.
  *
  * Optionally a short press (released within -S ms, default 1000) runs another command in the
- * background (-s; Alpine: b6-power-key, sleep).
+ * background (-s; Alpine: b6-power-key, sleep), and holding for -m ms runs -M in the background while
+ * the key is still down (Alpine: the power menu at 1.5 s); a release after that runs nothing, holding
+ * on still reaches -t.
  *
  * Usage: b6keys [-t ms] [-d /dev/input/eventN] [-n name] [-x command] [-s command [-S ms]]
+ *               [-M command -m ms]
  *        b6keys -q CODE [-t ms] [-d dev] [-n name]
  *   -d  input device (default: the one whose name is -n, default "mtk-pmic-keys")
  *   -x  command run via /bin/sh -c (default /bin/reboot-bootloader)
@@ -36,6 +39,20 @@ static long long now_ms(void)
 	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
+/* run cmd via /bin/sh -c, detached (no zombies: SIGCHLD is ignored with SA_NOCLDWAIT) */
+static void spawn(const char *cmd, int fd)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		close(fd);
+		signal(SIGCHLD, SIG_DFL);   /* SIG_IGN survives exec: sh would lose exit codes */
+		setsid();
+		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	if (pid < 0) perror("b6keys: fork");
+}
+
 static int find_device(const char *name)
 {
 	glob_t g;
@@ -56,9 +73,10 @@ static int find_device(const char *name)
 
 int main(int argc, char **argv)
 {
-	int hold_ms = 3000, short_ms = 1000, c, fd = -1, query = -1;
-	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader", *short_cmd = NULL;
-	while ((c = getopt(argc, argv, "t:d:n:x:q:s:S:")) != -1) {
+	int hold_ms = 3000, short_ms = 1000, menu_ms = 1500, c, fd = -1, query = -1;
+	const char *dev = NULL, *name = "mtk-pmic-keys", *cmd = "/bin/reboot-bootloader", *short_cmd = NULL,
+		   *menu_cmd = NULL;
+	while ((c = getopt(argc, argv, "t:d:n:x:q:s:S:m:M:")) != -1) {
 		switch (c) {
 		case 't': hold_ms = atoi(optarg); break;
 		case 'd': dev = optarg; break;
@@ -67,8 +85,11 @@ int main(int argc, char **argv)
 		case 'q': query = atoi(optarg); break;
 		case 's': short_cmd = optarg; break;
 		case 'S': short_ms = atoi(optarg); break;
+		case 'm': menu_ms = atoi(optarg); break;
+		case 'M': menu_cmd = optarg; break;
 		default:
-			fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command] [-s command [-S ms]] | -q code\n");
+			fprintf(stderr, "usage: b6keys [-t ms] [-d dev] [-n name] [-x command] [-s command [-S ms]] "
+				"[-M command -m ms] | -q code\n");
 			return 2;
 		}
 	}
@@ -90,14 +111,26 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	fprintf(stderr, "b6keys: hold power for %d ms to run: %s\n", hold_ms, cmd);
-	if (short_cmd) {
-		fprintf(stderr, "b6keys: short press (< %d ms) runs: %s\n", short_ms, short_cmd);
+	if (short_cmd) fprintf(stderr, "b6keys: short press (< %d ms) runs: %s\n", short_ms, short_cmd);
+	if (menu_cmd) fprintf(stderr, "b6keys: held %d ms runs: %s\n", menu_ms, menu_cmd);
+	if (short_cmd || menu_cmd) {
 		struct sigaction sa = { .sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT };
-		sigaction(SIGCHLD, &sa, NULL);                     /* no zombies from short commands */
+		sigaction(SIGCHLD, &sa, NULL);                     /* no zombies from the commands */
 	}
 	long long down = -1;
+	int menu_done = 0;
 	for (;;) {
 		int timeout = down < 0 ? -1 : (int)(down + hold_ms - now_ms());
+		if (down >= 0 && menu_cmd && !menu_done) {
+			int tm = (int)(down + menu_ms - now_ms());
+			if (tm <= 0) {
+				fprintf(stderr, "b6keys: power held %d ms, running %s\n", menu_ms, menu_cmd);
+				spawn(menu_cmd, fd);
+				menu_done = 1;
+			} else if (tm < timeout) {
+				timeout = tm;
+			}
+		}
 		if (down >= 0 && timeout <= 0) {
 			fprintf(stderr, "b6keys: power held %d ms, running %s\n", hold_ms, cmd);
 			fflush(stderr);
@@ -119,18 +152,10 @@ int main(int argc, char **argv)
 		if (ev.type == EV_KEY && ev.code == KEY_POWER) {
 			if (ev.value == 1) {
 				down = now_ms();
+				menu_done = 0;
 			} else if (ev.value == 0) {
-				if (short_cmd && down >= 0 && now_ms() - down < short_ms) {
-					pid_t pid = fork();
-					if (pid == 0) {
-						close(fd);
-						signal(SIGCHLD, SIG_DFL);   /* SIG_IGN survives exec: sh would lose exit codes */
-						setsid();
-						execl("/bin/sh", "sh", "-c", short_cmd, (char *)NULL);
-						_exit(127);
-					}
-					if (pid < 0) perror("b6keys: fork");
-				}
+				if (short_cmd && down >= 0 && !menu_done && now_ms() - down < short_ms)
+					spawn(short_cmd, fd);
 				down = -1;
 			}
 		}

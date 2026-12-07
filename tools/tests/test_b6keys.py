@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for initramfs/b6keys.c: host build, feed input_event structs through a FIFO.
-A short press must not trigger; holding KEY_POWER for -t ms must run the -x command.
+A short press must not trigger; holding KEY_POWER for -t ms must run the -x command. With -M/-m: the
+menu command runs while the key is still held at -m ms; releasing then runs no short command; holding
+on still runs -x.
 Also cross-compiles it (skipped without aarch64-linux-gnu-gcc)."""
 import os
 import shutil
@@ -50,6 +52,32 @@ def run(events, wait, short=False, settle=0.0):
         return fired
 
 
+def run_menu(events, wait):
+    """-t 600, -s (-S 100), -M at 150 ms: (long, short, menu) fired"""
+    with tempfile.TemporaryDirectory() as t:
+        exe, fifo = os.path.join(t, "b6keys"), os.path.join(t, "ev")
+        marks = [os.path.join(t, n) for n in ("long", "short", "menu")]
+        subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exe, SRC], check=True)
+        os.mkfifo(fifo)
+        p = subprocess.Popen([exe, "-t", "600", "-d", fifo, "-x", "touch " + marks[0], "-s", "touch " + marks[1],
+                              "-S", "100", "-M", "touch " + marks[2], "-m", "150"], stderr=subprocess.DEVNULL)
+        w = os.open(fifo, os.O_WRONLY)
+        for e, delay in events:
+            os.write(w, e)
+            time.sleep(delay)
+        time.sleep(wait)
+        end = time.time() + 5
+        while wait > 0.9 and not os.path.exists(marks[0]) and time.time() < end:   # long press: sync() first
+            time.sleep(0.05)
+        fired = tuple(os.path.exists(m) for m in marks)
+        os.close(w)
+        try:
+            p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        return fired
+
+
 def query(events):
     """b6keys -q 139 -t 400 on a FIFO (EVIOCGKEY fails there, so only events count): exit code."""
     with tempfile.TemporaryDirectory() as t:
@@ -77,6 +105,12 @@ def main():
     assert run([(down, 0.05), (up, 0)], 0.3, short=True) == (False, True), "short press: -s not run"
     assert run([(down, 0.25), (up, 0)], 0.3, short=True) == (False, False), "medium press ran -s"
     assert run([(down, 0)], 0.7, short=True, settle=5) == (True, False), "long press with -s"
+    assert run_menu([(down, 0.05), (up, 0)], 0.3) == (False, True, False), "menu: short press"
+    assert run_menu([(down, 0.3), (up, 0)], 0.5) == (False, False, True), "menu: held past -m, released"
+    assert run_menu([(down, 0.12), (up, 0)], 0.4) == (False, False, False), "menu: between -S and -m"
+    assert run_menu([(down, 0)], 1.0) == (True, False, True), "menu: held to -t"
+    assert run_menu([(down, 0.3), (up, 0.05), (down, 0.05), (up, 0)], 0.3) == (False, True, True), \
+        "menu: a short press after a menu press runs -s"
     assert query([ev(EV_KEY, 139, 1)])[0] == 0, "query: pressed key not seen"
     rc, dt = query([ev(EV_KEY, 115, 1)])
     assert rc == 1 and dt >= 0.3, ("query: other key or no timeout", rc, dt)

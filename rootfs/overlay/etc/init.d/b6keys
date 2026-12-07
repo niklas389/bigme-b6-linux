@@ -1,9 +1,10 @@
 #!/sbin/openrc-run
-# Power key: short press -> b6-power-key (sleep/wake policy, /etc/b6-power.conf);
-# held 3 s -> LK fastboot (rescue)
-description="Power key (short: sleep, hold 3 s: fastboot)"
+# Power key: short press (< 1 s) -> b6-power-key (sleep/wake policy, /etc/b6-power.conf);
+# held 1.5 s -> power menu (overlay page: Shutdown, Reboot, Fastboot, Reboot to Android; b6-power);
+# held 8 s -> LK fastboot directly (rescue, needs neither einkd nor the UI; PMIC hard reset ~10 s)
+description="Power key (short: sleep, 1.5 s: power menu, 8 s: fastboot)"
 command=/usr/local/bin/b6keys
-command_args="-x /usr/local/bin/reboot-bootloader -s /usr/local/sbin/b6-power-key"
+command_args="-t 8000 -x /usr/local/bin/reboot-bootloader -s /usr/local/sbin/b6-power-key -M '/usr/local/bin/einkctl overlay power' -m 1500"
 command_background=yes
 pidfile=/run/b6keys.pid
 output_log=/var/log/b6keys.log

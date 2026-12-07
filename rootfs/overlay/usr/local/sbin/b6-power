@@ -1,0 +1,59 @@
+#!/bin/sh
+# b6-power ACTION: the power menu's actions (docs/settings-app.md step 7), run by b6-overlay.
+#   shutdown  "Switched off" screen, then poweroff
+#   reboot    "Restarting" screen, then reboot
+#   fastboot  "Fastboot" screen, then LK fastboot (reboot-bootloader, as the 8 s power key)
+#   android   slot A active (b6slot set-active _a), "Starting Android" screen, then reboot. The way back
+#             is manual until rooting gets its own plan: fastboot set_active b from the computer.
+# The message stays on the panel: einkctl sleep waits for the panel and then holds einkd's updates while
+# the services stop. If the final command fails, everything is undone (slot B again, updates resumed).
+# Test overrides: B6_SCREEN, B6_EINKCTL, B6_SLOT, B6_POWEROFF, B6_REBOOT, B6_FASTBOOT, B6_SETTLE, B6_LOG.
+SCREEN=${B6_SCREEN:-/usr/local/bin/b6-screen}
+EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
+SLOT=${B6_SLOT:-/usr/local/bin/b6slot}
+POWEROFF=${B6_POWEROFF:-poweroff}
+REBOOT=${B6_REBOOT:-reboot}
+FASTBOOT=${B6_FASTBOOT:-/usr/local/bin/reboot-bootloader}
+SETTLE=${B6_SETTLE:-2}
+SCREEN_PID=
+
+log() {
+	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-power "$*"; fi
+}
+
+show() {    # ICON TITLE TEXT
+	"$SCREEN" -i "$1" "$2" "$3" > /dev/null 2>&1 &
+	SCREEN_PID=$!
+	sleep "$SETTLE"                         # first frame -> einkd's focus GC16
+	"$EINKCTL" sleep > /dev/null 2>&1       # panel done, then no more updates
+}
+
+failed() {
+	log "$1 failed"
+	"$EINKCTL" resume > /dev/null 2>&1
+	[ -n "$SCREEN_PID" ] && kill "$SCREEN_PID" 2> /dev/null
+	exit 1
+}
+
+case "$1" in
+shutdown)
+	log "shutdown"
+	show f011 "Switched off" "Hold the power key to start"
+	$POWEROFF || failed poweroff ;;
+reboot)
+	log "reboot"
+	show f2f9 "Restarting" ""
+	$REBOOT || failed reboot ;;
+fastboot)
+	log "reboot to fastboot"
+	show f0ad "Fastboot" "Connect USB to the computer"
+	$FASTBOOT || failed fastboot ;;
+android)
+	"$SLOT" set-active _a > /dev/null || { log "slot A not set active"; exit 1; }
+	log "reboot to Android (slot A active)"
+	show f2f9 "Starting Android" "Back to Linux: fastboot set_active b from the computer"
+	$REBOOT || { "$SLOT" set-active _b > /dev/null; failed "reboot to Android"; } ;;
+*)
+	echo "usage: b6-power shutdown|reboot|fastboot|android" >&2
+	exit 2 ;;
+esac

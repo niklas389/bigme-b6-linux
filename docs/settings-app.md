@@ -225,3 +225,20 @@ A better visual design of the system apps is planned for later. References:
 7. **Power menu**: b6keys long press 1.5 s → menu (Shutdown, Reboot, Recovery, Reboot to Android), 8 s →
    fastboot directly. Shutdown and the Android switch (A/B data in `para`, as `b6slot`) are tested once
    with Niklas at the device; device-changing commands as approved there.
+   Decisions (Niklas 2026-12-07): a page of the overlay; Fastboot and Reboot to Android need a second
+   tap; "Recovery" = LK fastboot, labelled "Fastboot"; after Shutdown a "Switched off" screen (later a
+   custom image).
+   **Built 2026-12-07** (host tests; device test open):
+   - `b6keys -M CMD -m 1500`: runs the menu command while the key is still held; a release after that
+     sleeps no more; held on to `-t 8000` → `reboot-bootloader`. Short press (< 1 s) sleeps as before.
+   - `einkctl overlay power` (CTL_OVERLAY arg 2): einkd sends PAGE (`EINKD_PAGE_POWER`) to the overlay,
+     then opens it. Overlay page "Power": Shutdown, Reboot (one tap), Fastboot, Reboot to Android
+     (second tap, the line below says what happens), Close.
+   - `b6-power shutdown|reboot|fastboot|android`: message screen `b6-screen` (full screen, one GC16 thanks
+     to the first-frame wait), `einkctl sleep` (panel done, einkd holds updates while services stop), then
+     `poweroff` / `reboot` / `reboot-bootloader` / `b6slot set-active _a` + `reboot`. A failing final
+     command resumes the panel (and sets slot B again). `test_b6power.py`.
+   - `b6slot set-active _a|_b`: as LK's `fastboot set_active` (suffix field, target priority 15 / tries 7,
+     successful kept, other slot 15 → 14); compared with the metadata LK wrote (`_b`, B 0x9f, A 0x9e).
+   - Open on the device: does `poweroff` switch the PMIC off cleanly, and what does LK do with USB power
+     connected (charger screen?); Android boots after set-active; the way back with `fastboot set_active b`.

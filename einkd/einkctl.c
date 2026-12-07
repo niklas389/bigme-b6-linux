@@ -4,7 +4,8 @@
  *   einkctl profile [default|magazine|comic|video]    default for apps without their own profile
  *                                (stored by einkd); without an argument print it
  *   einkctl app-profile default|magazine|comic|video  profile of the focused app (stored per app)
- *   einkctl overlay open|close   the overlay (refresh modes) over the focused app
+ *   einkctl overlay open|close|power   the overlay over the focused app (power: on the power menu
+ *                                page; b6keys runs it when the power key is held 1.5 s)
  *   einkctl app-policy [key=value ...]
  *                                focused app's display policy: without arguments print it, else change
  *                                its Custom values (selects Custom) or preset=NAME (docs/eink-center.md)
@@ -195,8 +196,9 @@ int main(int argc, char **argv)
 		}
 		return ctl_text(EINKD_CTL_KEYS, text, 2000);
 	}
-	if (!strcmp(cmd, "overlay") && argc == 3 && (!strcmp(argv[2], "open") || !strcmp(argv[2], "close")))
-		return ctl(EINKD_CTL_OVERLAY, !strcmp(argv[2], "open"), 0, 2000);
+	if (!strcmp(cmd, "overlay") && argc == 3 && (!strcmp(argv[2], "open") || !strcmp(argv[2], "close") ||
+						      !strcmp(argv[2], "power")))
+		return ctl(EINKD_CTL_OVERLAY, !strcmp(argv[2], "open") ? 1 : !strcmp(argv[2], "power") ? 2 : 0, 0, 2000);
 	if (!strcmp(cmd, "focus") && argc == 3) {
 		char *e;
 		long id = strtol(argv[2], &e, 10);
@@ -217,7 +219,7 @@ int main(int argc, char **argv)
 usage:
 	fprintf(stderr,
 		"usage: einkctl profile|app-profile default|magazine|comic|video\n"
-		"       einkctl overlay open|close\n"
+		"       einkctl overlay open|close|power\n"
 		"       einkctl app-policy [preset=NAME] [key=value ...]\n"
 		"       einkctl keys [N=ACTION ...]   (none menu home back overlay refresh sleep light next\n"
 		"                                    prev app:NAME ko:ACTION)\n"

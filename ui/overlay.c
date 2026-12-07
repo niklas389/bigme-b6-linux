@@ -25,12 +25,20 @@
  *   Anti-flicker    [Off][On]                       driver: dithering of DU/A2 updates
  *   [Back]                            [Close]
  *
+ * Power page (docs/settings-app.md step 7; einkd sends PAGE when b6keys runs "einkctl overlay power"
+ * at 1.5 s of the power key):
+ *   Power
+ *   [Shutdown]            [Reboot]                  b6-power shutdown|reboot (B6_POWER_CMD)
+ *   [Fastboot]            [Reboot to Android]       second tap needed (text below says what happens)
+ *   <confirmation / state>
+ *   [Close]
+ *
  * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
  * page when it is closed.
  * The rows show the app's effective values (einkctl app-policy), read again on every FOCUS (einkd
  * sends it on focus and profile changes). Later this becomes the quick panel (Settings app).
  * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK, B6_SYS (prefix for /run/openrc, tests), B6_WIFI_CMD (default
- * "rc-service b6-wifi"), B6_LIGHT, B6LIGHT_STATE (light.h).
+ * "rc-service b6-wifi"), B6_LIGHT, B6LIGHT_STATE (light.h), B6_POWER_CMD (default /usr/local/sbin/b6-power).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,7 +84,7 @@ static struct row rows[] = {
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
-enum { P_MAIN, P_ADV, NPAGES };
+enum { P_MAIN, P_ADV, P_POWER, NPAGES };
 static lv_obj_t *title_l, *pages[NPAGES];
 static int page_h[NPAGES], cur_page;
 static char app_title[64] = "-";
@@ -84,7 +92,8 @@ static char app_title[64] = "-";
 static void show_title(void)
 {
 	char t[96];
-	snprintf(t, sizeof t, "Display: %s%s", app_title, cur_page == P_ADV ? " - Advanced" : "");
+	if (cur_page == P_POWER) snprintf(t, sizeof t, "Power");
+	else snprintf(t, sizeof t, "Display: %s%s", app_title, cur_page == P_ADV ? " - Advanced" : "");
 	if (strcmp(lv_label_get_text(title_l), t)) lv_label_set_text(title_l, t);
 }
 
@@ -238,6 +247,46 @@ static void wifi_toggle(lv_event_t *e)
 static void settings_clicked(lv_event_t *e) { (void)e; b6lv_ctl_text(EINKD_CTL_LAUNCH, 0, "Settings", NULL); }
 
 static void advanced_clicked(lv_event_t *e) { (void)e; show_page(P_ADV); }
+
+/* ---- power page ---- */
+static const char *const power_actions[] = { "shutdown", "reboot", "fastboot", "android" };
+static const char *const power_confirm[] = {
+	NULL, NULL,
+	"Tap Fastboot again: the reader restarts into the bootloader (fastboot, USB to the computer).",
+	"Tap again: Android starts. Back to Linux only from the computer: fastboot set_active b.",
+};
+static lv_obj_t *power_l;
+static int power_pending = -1, power_busy;
+
+static void power_note(const char *t)
+{
+	if (strcmp(lv_label_get_text(power_l), t)) lv_label_set_text(power_l, t);
+}
+
+static void power_clicked(lv_event_t *e)
+{
+	int a = (int)(intptr_t)lv_event_get_user_data(e);
+	if (power_busy) return;
+	if (power_confirm[a] && power_pending != a) {
+		power_pending = a;
+		power_note(power_confirm[a]);
+		return;
+	}
+	const char *c = getenv("B6_POWER_CMD");
+	char cmd[300];
+	snprintf(cmd, sizeof cmd, "%s %s", c && *c ? c : "/usr/local/sbin/b6-power", power_actions[a]);
+	power_busy = 1;
+	power_pending = -1;
+	power_note(a == 0 ? "Switching off..." : "Restarting...");
+	b6lv_spawn(cmd);                     /* its message screen takes the focus and closes the overlay */
+}
+
+static void power_reset(void)
+{
+	power_pending = -1;
+	power_busy = 0;
+	power_note("");
+}
 static void back_clicked(lv_event_t *e) { (void)e; show_page(P_MAIN); }
 
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
@@ -245,6 +294,12 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	(void)u;
 	if (m->h.type == EINKD_HIDDEN) {                       /* closed: open on the main page next time */
 		if (cur_page != P_MAIN) show_page(P_MAIN);
+		power_reset();
+		return;
+	}
+	if (m->h.type == EINKD_PAGE && m->page.page == EINKD_PAGE_POWER) {
+		power_reset();
+		if (cur_page != P_POWER) show_page(P_POWER);
 		return;
 	}
 	if (m->h.type == EINKD_VISIBLE) { light_show(); wifi_show(); return; }
@@ -386,6 +441,31 @@ int main(void)
 	int bw2 = (w - 2 * MARGIN - ROW_GAP) / 2, by2 = TOP + (NROWS - 1) * (ROW_H + ROW_GAP);
 	button(pa, "Back", text, MARGIN, by2, bw2, back_clicked);
 	button(pa, "Close", text, MARGIN + bw2 + ROW_GAP, by2, bw2, close_clicked);
+
+	/* power page: 2 x 2 actions, a line for the confirmation, Close */
+	int pbh = 100, pbw = (w - 2 * MARGIN - ROW_GAP) / 2, py = TOP;
+	page_h[P_POWER] = TOP + 2 * (pbh + ROW_GAP) + 90 + BOTTOM_H + MARGIN;
+	lv_obj_t *pp = pages[P_POWER] = page(scr, w, page_h[P_POWER]);
+	static const char *const ptext[] = { "Shutdown", "Reboot", "Fastboot", "Reboot to Android" };
+	for (int k = 0; k < 4; k++) {
+		lv_obj_t *b = lv_button_create(pp);
+		lv_obj_remove_style_all(b);
+		lv_obj_set_pos(b, MARGIN + (k % 2) * (pbw + ROW_GAP), py + (k / 2) * (pbh + ROW_GAP));
+		lv_obj_set_size(b, pbw, pbh);
+		style_box(b, LV_PART_MAIN);
+		lv_obj_add_event_cb(b, power_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+		lv_obj_t *l = lv_label_create(b);
+		if (bold) lv_obj_set_style_text_font(l, bold, 0);
+		lv_label_set_text(l, ptext[k]);
+		lv_obj_center(l);
+	}
+	power_l = lv_label_create(pp);
+	if (text) lv_obj_set_style_text_font(power_l, text, 0);
+	lv_obj_set_width(power_l, w - 2 * MARGIN);
+	lv_label_set_long_mode(power_l, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(power_l, "");
+	lv_obj_set_pos(power_l, MARGIN, py + 2 * (pbh + ROW_GAP));
+	button(pp, "Close", text, MARGIN, py + 2 * (pbh + ROW_GAP) + 90, w - 2 * MARGIN, close_clicked);
 
 	show_page(P_MAIN);
 	return b6lv_run(&ui);
