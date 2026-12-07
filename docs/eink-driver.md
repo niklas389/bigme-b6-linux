@@ -228,6 +228,31 @@ With Fast/Extreme the log shows `auto_clean(0, 1, 0)`; no kernel-initiated clean
 delayed GC16 clean seen on Android comes from hwcomposer ("handle delay clean"), not from the driver
 (strong evidence). Per-update frame statistics (`total=`) only appear at higher `print_level` (currently 0).
 
+## How Bigme cleans the screen (analysis 2026-12-07)
+
+Sources: `hwcomposer.mt6765.so` disassembly (symbols present: `CommitPolicy::*`, `OverlayEngine::triggerEink`),
+`libXrzFramework_runtime.so`, kernel `Image` + kallsyms, Android logcat `work/device/2026-12-06_android_logcat_modes.txt`.
+
+- **"Auto clean" is the driver's `clean_a2` switch**, not a delayed GC16. `XrzEinkManagerInternal.setAutoCleanEnable`
+  sets `vendor.xrz.auto_clean_enabled` and calls `nativeSetAutoCleanEnable`, which writes 1/0 to
+  `/sys/kernel/debug/eink_debug/clean_a2` (strong evidence: the writer at 0x4fe0 opens that path; its JNI name is
+  inferred from the order). Kernel: the write stores a flag (`set_clean_a2_mode`); `get_clean_a2_mode(mode)` is
+  on for kernel mode 0x21 (HD) always, otherwise flag && `is_clean_mode(mode)` = DU 0x02/0x03, A2 0x10/0x11,
+  0x89/0x90/0xb7 (certain). The clean itself is driver-internal (`create_auto_clean_data*`, `sw_calc_clean_a2_*`,
+  `eink_clean_thread0`; not read further). `__queue_image` forces the flag on for modes 0xb6 and 0x89 (INPUT).
+  On our Linux `clean_a2=0` (never set).
+- In hwcomposer, auto clean only matters for layer modes 0xb2/0xb3 (Fast/Extreme): then partial-rect commits
+  are disabled ("disable rect commit, reason: auto clean"), so every commit is full screen (certain).
+- **Delayed GC16 ("trigger clean delay" / "handle delay clean") happens only after a mode change from a fast mode
+  (0xb2/0xb3/0xb7) to another**: armed in `triggerEink`, fired via a Looper message after the frame's delay (400 ms
+  if none). Logcat: 3 occurrences, each right after Fast → HD/Regal, GC16 full screen 415–431 ms later; hundreds
+  of Default (0xb2) commits with no GC16 at all (certain for that log).
+- **Refresh every N (`vendor.xrz.clean_frequency`)**: `needCleanScreen` counts a commit only if its dirty area is
+  ≥ 40 % of the screen (`countFlushLimit`, constant 0.4) and ≥ 800 ms after the last counted one; clean when the
+  count reaches N; a GC16 commit resets it (strong evidence).
+- Magazine/Comic: no hwc clean. HD gets the driver clean anyway (0x21); Regal (0x40) gets none.
+- App refresh hints: hwcomposer commits per layer mode; Android apps cannot request GC16 flashes this way.
+
 ## Where the other settings go (`DisplayPolicyController.applyDisplayPolicy`)
 
 | Setting | Goes to | Notes |
