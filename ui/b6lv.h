@@ -27,6 +27,8 @@ struct b6lv {
 	lv_display_t *disp;
 	lv_indev_t *touch;
 	int refresh;                       /* refresh class of the next flushes (EINKD_RF_*) */
+	int refresh_once;                  /* != 0: class for all flushes of the next render only */
+	int flushed;                       /* internal: a flush happened in the current render */
 	int visible;
 	int tx, ty, pressed;               /* touch state from INPUT */
 	/* callbacks (optional) */

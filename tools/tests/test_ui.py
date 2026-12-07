@@ -130,9 +130,12 @@ def run(t):
         # layout of ui/overlay.c (overlay coordinates): main page presets y 72..143, buttons y 158..237;
         # advanced page rows from y 72 (86 px apart), Back/Close at y 932..1011
         wait_for(lambda: " overlay 1072x262+" in ovl(), what="main page height")
+        srv.drain()
         srv.tap(190, BAR + 198)                            # Advanced...
         wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page height")
         time.sleep(0.5)
+        ups = srv.drain(0.5)                               # the new page as GC16 (DU left the old one)
+        assert any("mode=0x4 " in u for u in ups), ups
         srv.tap(556, BAR + 108)                            # Waveform: A2
         wait_for(lambda: focused().endswith("profile=custom"), what="custom from the waveform row")
         assert "mode=extreme" in einkctl("app-policy")

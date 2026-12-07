@@ -75,7 +75,9 @@ static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 	struct b6lv *ui = lv_display_get_user_data(d);
 	if (debug) fprintf(stderr, "b6lv: flush %d,%d %dx%d\n", (int)a->x1, (int)a->y1,
 			   (int)(a->x2 - a->x1 + 1), (int)(a->y2 - a->y1 + 1));
-	einkd_damage(&ui->c, a->x1, a->y1, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1, ui->refresh);
+	einkd_damage(&ui->c, a->x1, a->y1, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1,
+		     ui->refresh_once ? ui->refresh_once : ui->refresh);
+	ui->flushed = 1;
 	lv_display_flush_ready(d);
 }
 
@@ -136,7 +138,9 @@ int b6lv_run(struct b6lv *ui)
 	lv_display_refr_timer(NULL);   /* our only display; refresh timer deleted */
 	for (;;) {
 		uint32_t next = lv_timer_handler();
+		ui->flushed = 0;
 		lv_display_refr_timer(NULL);   /* our only display; refresh timer deleted */
+		if (ui->flushed) ui->refresh_once = 0;   /* that render used it */
 		struct pollfd p = { ui->c.fd, POLLIN, 0 };
 		int r = poll(&p, 1, next == LV_NO_TIMER_READY ? -1 : (int)next);
 		if (r < 0 && errno != EINTR) return 1;
