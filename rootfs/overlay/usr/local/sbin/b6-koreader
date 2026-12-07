@@ -4,7 +4,8 @@
 #
 # KOReader finds its modules relative to its working directory, so the port goes into an overlay
 # in /run: a symlink to every entry of /usr/lib/koreader, except frontend/device.lua (ours: picks
-# the B6 device when einkd runs) and frontend/device/b6 (ours). Rebuilt on every start, so new
+# the B6 device when einkd runs), frontend/device/b6 (ours) and our plugins (plugins/*.koplugin of the
+# port, next to KOReader's). Rebuilt on every start, so new
 # files of a koreader upgrade are picked up.
 #
 # Usage: b6-koreader [file or directory]    Books: $B6_BOOKS (default /root/Books)
@@ -31,7 +32,14 @@ link_all() {   # src dir, dst dir, names to skip
 
 rm -rf "$O"
 mkdir -p "$O/frontend/device" || exit 1
-link_all "$KO" "$O" frontend
+link_all "$KO" "$O" frontend plugins
+mkdir -p "$O/plugins" || exit 1
+link_all "$KO/plugins" "$O/plugins"
+for p in "$PORT"/plugins/*.koplugin; do
+	[ -d "$p" ] || continue
+	rm -f "$O/plugins/${p##*/}"
+	ln -s "$p" "$O/plugins/${p##*/}"
+done
 link_all "$KO/frontend" "$O/frontend" device.lua device
 link_all "$KO/frontend/device" "$O/frontend/device" b6
 ln -s "$PORT/frontend/device.lua" "$O/frontend/device.lua"

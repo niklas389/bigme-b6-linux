@@ -124,6 +124,9 @@ Decisions for step 3 (Niklas, 2026-12-07):
 10. Fonts: TrueType through LVGL's tiny_ttf (stb_truetype, no extra library) with a system font.
 11. Quick panel (tap on the bar: frontlight, WiFi, sleep) comes with the Settings app, which needs the same
     controls.
+12. Refresh-mode overlay: opened by a swipe down from the top edge or a tap on the status bar; contents are
+    the four modes + "Full refresh" (later the quick panel). Modes are stored per app, permanently.
+    KOReader: per book (document settings) and defaults by file type.
 
 ### Implementation order
 
@@ -187,6 +190,35 @@ refresh timer is deleted, so an idle app does not wake up. Fonts via tiny_ttf fr
 Services `b6-statusbar`, `b6-launcher` (supervise-daemon), started after einkterm: the launcher is in front
 after boot. Test: `tools/tests/test_ui.py` (host einkd, fake panel and sysfs). Verified on the host only;
 not yet on the panel (antialiased text with the fast waveform is open).
+
+## Refresh modes: per-app profiles and the overlay (2026-12-07)
+
+The einkd profile (default = fast, magazine = HD, comic = REGAL, video = extreme; einkd.h) follows the app
+in front instead of being global.
+
+- **Effective profile** of an app: temporary (`SET_PROFILE` without `PERSIST`, e.g. one KOReader book)
+  → stored for its client name (`$EINKD_STATE`, default `/var/lib/einkd/profiles`, lines
+  `profile<TAB>name`) → einkd's default (`-p`, `einkctl profile`). `einkctl list` shows `profile=`; `FOCUS`
+  carries it to the status bar and the overlay.
+- **Overlay** (role 5, one client, `b6-overlay`, `ui/overlay.c`): full width, `-o` height (default
+  560 px), below the bar if the bar is visible, else at the top. einkd opens it on a tap on the bar or a
+  downward swipe of ≥ 120 px starting in the top 40 px (only while an overlay client runs); a short tap
+  in that edge strip goes to the app after release. While open it is modal: a touch outside or Back
+  closes it (the app gets neither); a focus change and sleep close it too. Closing redraws its area
+  with GC16. `einkctl overlay open|close`.
+- **Choosing a mode** in the overlay = `CTL_APP_PROFILE`: einkd stores it for the app's name, unless
+  the app said `FL_PROFILE` at HELLO; then the app gets `PROFILE` and decides.
+- **KOReader** (`FL_PROFILE`, plugin `koreader/plugins/b6einkmode.koplugin`, linked into the overlay
+  by `b6-koreader`): with a book open the choice is stored in the book's settings (`b6_eink_mode`) and
+  applied while it is open; in the file browser it becomes KOReader's app default (`PERSIST`). Opening a
+  book: its own mode → by file type (`b6_eink_by_type`; CBZ/CBR/CB7/CBT = comic) → app default; closing
+  returns to the app default. Menu: Settings → Screen → E-ink refresh mode (book, defaults by file type).
+
+Tests: `test_einkd.py` (profiles, storage, FL_PROFILE, gestures, modal overlay, Back), `test_ui.py`
+(bar tap opens the overlay, "Magazine" sets the profile), `test_koreader_b6.py` (PROFILE → plugin →
+per-book `SET_PROFILE`, file type default, close). Verified on the host only.
+Open: PDF/DjVu default (now the app default); whether REGAL ("comic") works without `eink_key` on
+the device (einkd falls back when regal is off).
 
 ## KOReader port (2026-12-07)
 

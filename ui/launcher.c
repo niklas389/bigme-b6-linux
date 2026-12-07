@@ -39,34 +39,18 @@ static void status_clear(lv_timer_t *t)
 /* einkd surface id of the running app with this client name, 0 if none */
 static unsigned running(const char *client)
 {
-	struct einkd_conn c;
 	struct einkd_ctl_reply r;
-	unsigned id = 0;
-	if (!client[0] || einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "launcher") < 0) return 0;
-	if (einkd_ctl(&c, EINKD_CTL_LIST, 0, &r, 2000) == 0) {
-		size_t n = strlen(client);
-		for (char *l = r.text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
-			unsigned i;
-			int off = 0;
-			/* "<id> app <name> <w>x<h>+<x>+<y> ..." (the name may contain spaces) */
-			if (sscanf(l, "%u app %n", &i, &off) == 1 && off && !strncmp(l + off, client, n) &&
-			    l[off + n] == ' ' && l[off + n + 1] >= '0' && l[off + n + 1] <= '9') {
-				id = i;
-				break;
-			}
-		}
+	if (!client[0] || b6lv_ctl(EINKD_CTL_LIST, 0, &r) != 0) return 0;
+	size_t n = strlen(client);
+	for (char *l = r.text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+		unsigned i;
+		int off = 0;
+		/* "<id> app <name> <w>x<h>+<x>+<y> ..." (the name may contain spaces) */
+		if (sscanf(l, "%u app %n", &i, &off) == 1 && off && !strncmp(l + off, client, n) &&
+		    l[off + n] == ' ' && l[off + n + 1] >= '0' && l[off + n + 1] <= '9')
+			return i;
 	}
-	einkd_close(&c);
-	return id;
-}
-
-static int focus(unsigned id)
-{
-	struct einkd_conn c;
-	if (einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "launcher") < 0) return -1;
-	int r = einkd_ctl(&c, EINKD_CTL_FOCUS, (int)id, NULL, 2000);
-	einkd_close(&c);
-	return r;
+	return 0;
 }
 
 static int spawn(const char *cmd)
@@ -97,7 +81,7 @@ static void clicked(lv_event_t *e)
 	char b[96];
 	unsigned id = running(a->client);
 	if (id) {
-		if (focus(id) != 0) {
+		if (b6lv_ctl(EINKD_CTL_FOCUS, (int)id, NULL) != 0) {
 			snprintf(b, sizeof b, "%.47s: focus failed", a->name);
 			status(b);
 		}

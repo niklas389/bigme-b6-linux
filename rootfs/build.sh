@@ -68,7 +68,8 @@ STRIP=${STRIP:-aarch64-linux-gnu-strip}
 OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" >/dev/null
 # LVGL apps (status bar, launcher)
 CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 >/dev/null
-install -m 0755 "$REPO/work/ui/aarch64/b6-statusbar" "$REPO/work/ui/aarch64/b6-launcher" "$STAGE/usr/local/bin/"
+install -m 0755 "$REPO/work/ui/aarch64/b6-statusbar" "$REPO/work/ui/aarch64/b6-launcher" \
+	"$REPO/work/ui/aarch64/b6-overlay" "$STAGE/usr/local/bin/"
 for p in eink-test evdump b6keys b6slot b6net b6light; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
@@ -93,7 +94,7 @@ if [ -f "$EINK_KEY" ]; then
 fi
 # KOReader port (Lua; KOReader itself comes from the koreader package): docs/user-environment.md
 mkdir -p "$STAGE/usr/local/share/koreader-b6"
-cp -r "$REPO/koreader/frontend" "$STAGE/usr/local/share/koreader-b6/"
+cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$STAGE/usr/local/share/koreader-b6/"
 # SSH keys (public only, gitignored): with work/ssh/authorized_keys the image allows key login only,
 # on all interfaces; without it: USB tunnel only, password login (rootfs/overlay/etc/conf.d/dropbear).
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}

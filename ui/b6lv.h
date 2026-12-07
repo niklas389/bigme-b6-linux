@@ -43,5 +43,8 @@ lv_font_t *b6lv_font(const char *file, int px);
 /* Text of a UTF-8 code point (icon fonts): buf must hold 5 bytes. */
 const char *b6lv_utf8(uint32_t cp, char *buf);
 long long b6lv_now_ms(void);
+/* One control request over a separate connection (the app's own connection keeps its messages).
+ * Returns einkd's status (0 = ok) or -1; reply text into reply if not NULL. */
+int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply);
 
 #endif

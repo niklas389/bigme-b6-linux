@@ -2,7 +2,8 @@
 """Self-test for the KOReader port (koreader/, rootfs/overlay/usr/local/sbin/b6-koreader).
 
 1. b6-koreader builds its overlay (B6_KO_DRYRUN=1) from a fake KOReader tree: every entry linked,
-   frontend/device.lua and frontend/device/b6 replaced by the port, dotfiles included.
+   frontend/device.lua and frontend/device/b6 replaced by the port, the port's plugins next to
+   KOReader's, dotfiles included.
 2. With Alpine's KOReader package (aarch64, unpacked in work/src/apk-koreader/x) and a musl
    sysroot with libgcc/libstdc++ (work/ko-sysroot, see below), under qemu-aarch64: the port's Lua
    modules against a host einkd with a fake panel (tools/tests/test_einkd.py):
@@ -11,7 +12,10 @@
      of exactly that rect, pixels in the screen dump; empty rects send nothing;
    - input_einkd: tap -> MT-B events in screen coordinates, soft key -> EV_KEY;
      einkctl sleep -> fake key IntoSS (10000), SLEEP_READY ends the handshake at once (not by
-     einkd's 2 s timeout); einkctl resume -> OutOfSS (10001).
+     einkd's 2 s timeout); einkctl resume -> OutOfSS (10001);
+   - plugins/b6einkmode (fake ReaderUI, a .cbz book): opening applies "comic" (by file type);
+     einkctl app-profile (the overlay) -> PROFILE -> stored in the book's settings and applied, not
+     stored by einkd; closing the book returns to the app default.
    Skipped (with the reason) when the package, the sysroot or qemu-aarch64-static is missing.
 
 Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
@@ -53,6 +57,30 @@ fb:refreshPartial(100, 200, 50, 60)
 fb:refreshUI(5000, 5000, 10, 10) -- outside: nothing sent
 out("drawn")
 
+-- refresh mode plugin with a fake reader; the overlay's PROFILE goes to it via a stub UIManager
+local store = {}
+G_reader_settings = { readSetting = function() end, saveSetting = function() end }
+local plugin
+package.loaded["ui/uimanager"] = {
+    nextTick = function(_, f) f() end,
+    broadcastEvent = function(_, ev)
+        plugin[ev.handler](plugin, unpack(ev.args, 1, ev.args.n))
+        out("profile", ev.args[1], tostring(store.b6_eink_mode))
+    end,
+}
+plugin = dofile("plugins/b6einkmode.koplugin/main.lua"):new{ ui = {
+    menu = { registerToMainMenu = function() end },
+    document = { file = "/root/Books/x.CBZ" },
+    doc_settings = {
+        readSetting = function(_, k) return store[k] end,
+        saveSetting = function(_, k, v) store[k] = v end,
+        delSetting = function(_, k) store[k] = nil end,
+    },
+} }
+plugin:onReaderReady()
+out("ready")
+local closing = false
+
 local input = require("device/b6/input_einkd")
 local deadline = os.time() + 60
 while os.time() < deadline do
@@ -66,6 +94,10 @@ while os.time() < deadline do
                 out("sleep_ready")
             elseif e.type == 1 and e.code == 10001 then
                 out("resumed")
+                plugin:onCloseDocument()
+                out("closed")
+                closing = true
+            elseif closing and e.type == 1 then
                 fb:close()
                 os.exit(0)
             end
@@ -85,7 +117,7 @@ def overlay(dst, ko, extra_env=None):
 
 def test_overlay(t):
     ko = os.path.join(t, "ko")
-    for d in ("frontend/device/kobo", "ffi"):
+    for d in ("frontend/device/kobo", "ffi", "plugins/hello.koplugin"):
         os.makedirs(os.path.join(ko, d))
     for f in ("luajit", "reader.lua", ".hidden", "ffi/x.lua", "frontend/device.lua", "frontend/ui.lua",
               "frontend/device/input.lua"):
@@ -102,6 +134,9 @@ def test_overlay(t):
     assert link("frontend/device/b6") == PORT + "/frontend/device/b6"
     assert link("frontend/device/kobo") == ko + "/frontend/device/kobo"
     assert link("frontend/device/input.lua") == ko + "/frontend/device/input.lua"
+    assert not os.path.islink(os.path.join(o, "plugins"))
+    assert link("plugins/hello.koplugin") == ko + "/plugins/hello.koplugin"
+    assert link("plugins/b6einkmode.koplugin") == PORT + "/plugins/b6einkmode.koplugin"
     assert overlay(o, ko).returncode == 0, "rebuild over an existing overlay"
     assert overlay(o, os.path.join(t, "none")).returncode == 1, "missing KOReader not detected"
 
@@ -150,7 +185,25 @@ def test_lua(t):
         assert any(T.panel(100, 200, 50, 60) in u for u in ups), ups
         assert len([u for u in ups if T.panel(100, 200, 50, 60) in u]) == 1, ups
         scr = srv.screen()
-        assert scr[200 * T.W + 100] == 0 and scr[259 * T.W + 149] == 0 and scr[199 * T.W + 100] == 255
+        assert scr[200 * T.W + 100] == 0 and scr[259 * T.W + 149] == 0 and scr[199 * T.W + 100] == 255, (scr[200 * T.W + 100], scr[259 * T.W + 149], scr[199 * T.W + 100], ups)
+
+        def ko_profile():
+            out = subprocess.run([ctl, "list"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
+            return next(l for l in out.splitlines() if " koreader " in l).rsplit("profile=", 1)[1]
+
+        def wait_profile(want):
+            end = time.time() + 10
+            while ko_profile() != want:
+                assert time.time() < end, (want, ko_profile())
+                time.sleep(0.1)
+
+        assert line() == "ready"
+        wait_profile("comic")                                   # .cbz -> comic by file type
+        subprocess.run([ctl, "app-profile", "magazine"], env=srv.env, check=True, capture_output=True, timeout=10)
+        assert line() == "profile magazine magazine"            # stored for the book
+        wait_profile("magazine")
+        state = os.path.join(t, "profiles")
+        assert not os.path.exists(state) or "koreader" not in open(state).read(), "einkd stored KOReader's choice"
 
         srv.tap(300, 400)
         seen = until("ev 0 0 0")
@@ -167,6 +220,9 @@ def test_lua(t):
         assert took < 1.9, "SLEEP_READY did not end the handshake (%.1f s)" % took
         subprocess.run([ctl, "resume"], env=srv.env, check=True, capture_output=True, timeout=10)
         assert "ev 1 10001 1" in until("resumed")
+        assert line() == "closed"
+        wait_profile("default")                                 # book closed: app default
+        srv.key(T.KEY_VOLUP)
         assert lua.wait(30) == 0
     finally:
         if lua and lua.poll() is None:

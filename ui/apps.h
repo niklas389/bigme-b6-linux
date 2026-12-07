@@ -21,19 +21,19 @@ struct app {
 	unsigned icon;
 };
 
-static int apps_cmp(const void *a, const void *b)
+static inline int apps_cmp(const void *a, const void *b)
 {
 	return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-static const char *apps_dir(void)
+static inline const char *apps_dir(void)
 {
 	const char *d = getenv("B6_APPS");
 	return d && *d ? d : "/usr/share/b6/apps";
 }
 
 /* Returns the number of apps read into a[]. */
-static int apps_load(struct app *a, int max)
+static inline int apps_load(struct app *a, int max)
 {
 	DIR *d = opendir(apps_dir());
 	if (!d) return 0;
@@ -69,6 +69,14 @@ static int apps_load(struct app *a, int max)
 		if (p->name[0]) k++;
 	}
 	return k;
+}
+
+/* Title for an einkd client: the app list's name for its client name, "Home" for the launcher. */
+static inline void apps_title(const struct app *a, int n, const char *client, int role, char *out, size_t len)
+{
+	snprintf(out, len, "%s", role == 2 /* EINKD_ROLE_LAUNCHER */ ? "Home" : client);
+	for (int i = 0; i < n; i++)
+		if (a[i].client[0] && !strcmp(a[i].client, client)) snprintf(out, len, "%.47s", a[i].name);
 }
 
 #endif

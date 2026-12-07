@@ -1,7 +1,9 @@
 /*
  * einkctl: command-line client for einkd (protocol: einkd_proto.h).
  *
- *   einkctl profile default|magazine|comic|video
+ *   einkctl profile default|magazine|comic|video      default for apps without their own profile
+ *   einkctl app-profile default|magazine|comic|video  profile of the focused app (stored per app)
+ *   einkctl overlay open|close   the overlay (refresh modes) over the focused app
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -142,6 +144,13 @@ int main(int argc, char **argv)
 		if (p < 0) goto usage;
 		return ctl(EINKD_CTL_PROFILE, p, 0, 2000);
 	}
+	if (!strcmp(cmd, "app-profile") && argc == 3) {
+		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, argv[2]);
+		if (p < 0) goto usage;
+		return ctl(EINKD_CTL_APP_PROFILE, p, 0, 2000);
+	}
+	if (!strcmp(cmd, "overlay") && argc == 3 && (!strcmp(argv[2], "open") || !strcmp(argv[2], "close")))
+		return ctl(EINKD_CTL_OVERLAY, !strcmp(argv[2], "open"), 0, 2000);
 	if (!strcmp(cmd, "focus") && argc == 3) {
 		char *e;
 		long id = strtol(argv[2], &e, 10);
@@ -161,7 +170,8 @@ int main(int argc, char **argv)
 	}
 usage:
 	fprintf(stderr,
-		"usage: einkctl profile default|magazine|comic|video\n"
+		"usage: einkctl profile|app-profile default|magazine|comic|video\n"
+		"       einkctl overlay open|close\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

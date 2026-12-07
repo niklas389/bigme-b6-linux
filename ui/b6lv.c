@@ -58,6 +58,15 @@ lv_font_t *b6lv_font(const char *file, int px)
 	return lv_tiny_ttf_create_data(files[i].data, files[i].size, px);
 }
 
+int b6lv_ctl(int op, int arg, struct einkd_ctl_reply *reply)
+{
+	struct einkd_conn c;
+	if (einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "b6lv") < 0) return -1;
+	int r = einkd_ctl(&c, op, arg, reply, 3000);
+	einkd_close(&c);
+	return r;
+}
+
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
 	(void)px;
@@ -100,6 +109,7 @@ int b6lv_init(struct b6lv *ui, int role, uint32_t flags, const char *name)
 	lv_indev_set_user_data(ui->touch, ui);
 	lv_indev_set_mode(ui->touch, LV_INDEV_MODE_EVENT);       /* read when INPUT arrives, no polling */
 	lv_obj_set_style_bg_color(lv_screen_active(), lv_color_white(), 0);
+	lv_obj_set_style_text_color(lv_screen_active(), lv_color_black(), 0);   /* theme default is gray */
 	return 0;
 }
 

@@ -19,9 +19,11 @@
  *
  * The kernel does waveform, VCOM and panel power; einkd never touches the PMIC or panel timing.
  *
- * Usage: einkd [-p profile] [-b bar_height] [-i input | -I] [-n] [-v] [-F]
- *   -p  start profile (default, magazine, comic, video)
+ * Usage: einkd [-p profile] [-b bar_height] [-o overlay_height] [-i input | -I] [-n] [-v] [-F]
+ *   -p  default profile for apps without their own (default, magazine, comic, video); per-app
+ *       profiles are stored in $EINKD_STATE (default /var/lib/einkd/profiles)
  *   -b  status bar height in pixels (default 64)
+ *   -o  overlay height in pixels (default 560)
  *   -i  touch input device (default: the evdev device named fts_ts_b6); -I: no input
  *   -n  no full GC16 update at start
  *   -v  log every update to stderr
@@ -253,6 +255,10 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 #define SLEEP_SETTLE_MS 1200   /* wait after the last update before the display may be switched off */
 #define AUTO_N 4               /* AUTO: a damage after this many earlier ones ... */
 #define AUTO_WINDOW_MS 1000    /* ... within this time is sent in EXTREME (A2) */
+#define EDGE_PX 40             /* overlay gesture: swipe down starting this close to the top edge ... */
+#define SWIPE_PX 120           /* ... and moving at least this far down */
+#define PROF_TABLE 64          /* stored per-app profiles */
+enum { OWNER_NONE = -1, OWNER_CLOSE = -2, OWNER_BAR = -3, OWNER_EDGE = -4 };  /* touch owners besides clients */
 
 struct client {
 	int fd;                    /* -1 = free */
@@ -265,6 +271,7 @@ struct client {
 	char shm[48];
 	long long dmg[AUTO_N];
 	int dmg_i;
+	int prof_cur, prof_saved;  /* refresh profile: temporary (SET_PROFILE), stored for the name; -1 = none */
 };
 
 struct slot { int id, x, y; };
@@ -276,6 +283,12 @@ struct srv {
 	struct client cl[MAXCL];
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
 	int bar, bar_h, bar_shown; /* status bar client (-1 = none), height, last VISIBLE/HIDDEN sent */
+	int ovl, ovl_h, ovl_open;  /* overlay client (-1 = none), its height, shown */
+	int def_profile;           /* profile of apps without their own (einkd -p, CTL_PROFILE) */
+	const char *state_path;    /* stored per-app profiles */
+	struct { char name[32]; int prof; } saved[PROF_TABLE];
+	int nsaved;
+	int g_x, g_y, g_dy, back_swallow;   /* system gesture (bar tap, edge swipe), Back closing the overlay */
 	uint32_t next_id;
 	const char *shm_dir;
 	/* sleep */
@@ -321,6 +334,7 @@ static int bar_visible(struct srv *s)
 
 static int is_visible(struct srv *s, int i)
 {
+	if (s->cl[i].role == EINKD_ROLE_OVERLAY) return s->ovl_open;
 	return s->cl[i].role == EINKD_ROLE_STATUSBAR ? bar_visible(s) : i == focused(s);
 }
 
@@ -348,7 +362,96 @@ static void compose_all(struct srv *s, long long now)
 		struct client *c = &s->cl[f];
 		blit(s, c, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
 	}
+	if (s->ovl_open) {
+		struct client *o = &s->cl[s->ovl];
+		blit(s, o, (struct rect){ 0, 0, o->w - 1, o->h - 1 });
+	}
 	panel_request(&s->p, EINKD_GC16, SCREEN, now);
+}
+
+/* Recompose one screen rect from the visible surfaces (overlay open/close). */
+static void compose_rect(struct srv *s, struct rect r, int mode, long long now)
+{
+	for (int y = r.y0; y <= r.y1; y++) memset(s->p.screen + (size_t)y * EINKD_W + r.x0, 0xff, (size_t)(r.x1 - r.x0 + 1));
+	int order[3] = { bar_visible(s) ? s->bar : -1, focused(s), s->ovl_open ? s->ovl : -1 };
+	for (int k = 0; k < 3; k++) {
+		if (order[k] < 0) continue;
+		struct client *c = &s->cl[order[k]];
+		blit(s, c, (struct rect){ r.x0 - c->x, r.y0 - c->y, r.x1 - c->x, r.y1 - c->y });
+	}
+	panel_request(&s->p, mode, r, now);
+}
+
+static struct rect ovl_rect(struct srv *s)
+{
+	struct client *o = &s->cl[s->ovl];
+	return (struct rect){ 0, o->y, o->w - 1, o->y + o->h - 1 };
+}
+
+/* ---- per-app refresh profiles ---- */
+
+static int prof_find(struct srv *s, const char *name)
+{
+	for (int k = 0; k < s->nsaved; k++)
+		if (!strcmp(s->saved[k].name, name)) return k;
+	return -1;
+}
+
+static void prof_load(struct srv *s)
+{
+	FILE *f = fopen(s->state_path, "r");
+	char line[96];
+	if (!f) return;
+	while (s->nsaved < PROF_TABLE && fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\n")] = 0;
+		char *tab = strchr(line, '\t');
+		if (!tab) continue;
+		*tab = 0;
+		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, line);
+		if (p < 0 || !tab[1]) continue;
+		snprintf(s->saved[s->nsaved].name, sizeof s->saved[0].name, "%s", tab + 1);
+		s->saved[s->nsaved++].prof = p;
+	}
+	fclose(f);
+}
+
+/* Store (prof >= 0) or forget (prof < 0) the profile for an app name; written at once. */
+static void prof_store(struct srv *s, const char *name, int prof)
+{
+	int k = prof_find(s, name);
+	if (prof < 0 && k >= 0) s->saved[k] = s->saved[--s->nsaved];
+	else if (prof >= 0 && k >= 0) s->saved[k].prof = prof;
+	else if (prof >= 0 && s->nsaved < PROF_TABLE) {
+		snprintf(s->saved[s->nsaved].name, sizeof s->saved[0].name, "%s", name);
+		s->saved[s->nsaved++].prof = prof;
+	}
+	char tmp[300], dir[256];
+	snprintf(dir, sizeof dir, "%s", s->state_path);
+	char *sl = strrchr(dir, '/');
+	if (sl && sl != dir) { *sl = 0; mkdir(dir, 0755); }
+	snprintf(tmp, sizeof tmp, "%s.tmp", s->state_path);
+	FILE *f = fopen(tmp, "w");
+	if (!f) { fprintf(stderr, "einkd: %s: %s\n", tmp, strerror(errno)); return; }
+	fprintf(f, "# einkd: refresh profile per app (profile<TAB>client name)\n");
+	for (int j = 0; j < s->nsaved; j++) fprintf(f, "%s\t%s\n", einkd_profile_names[s->saved[j].prof], s->saved[j].name);
+	if (fclose(f) == 0) rename(tmp, s->state_path);
+}
+
+static int eff_profile(struct srv *s, int i)
+{
+	if (i < 0) return s->def_profile;
+	struct client *c = &s->cl[i];
+	return c->prof_cur >= 0 ? c->prof_cur : c->prof_saved >= 0 ? c->prof_saved : s->def_profile;
+}
+
+/* The panel uses the profile of the focused app. */
+static void profile_apply(struct srv *s, long long now)
+{
+	int p = eff_profile(s, focused(s));
+	if (p == s->p.profile) return;
+	flush_pending(&s->p, now);
+	s->p.profile = p;
+	fprintf(stderr, "einkd: profile %s\n", einkd_profile_names[p]);
 }
 
 /* Tell the status bar when a full-screen app hides it or it shows again. */
@@ -359,10 +462,11 @@ static void bar_update(struct srv *s)
 	s->bar_shown = s->bar >= 0 && v;
 }
 
-/* Tell the status bar which app is in front. */
-static void bar_focus(struct srv *s)
+/* Tell the status bar and the overlay which app is in front and its profile. */
+#define TO_BAR 1
+#define TO_OVL 2
+static void focus_info(struct srv *s, int to)
 {
-	if (s->bar < 0) return;
 	struct einkd_focus m;
 	memset(&m, 0, sizeof m);
 	einkd_hdr_init(&m.h, EINKD_FOCUS, sizeof m);
@@ -373,7 +477,30 @@ static void bar_focus(struct srv *s)
 		m.flags = (uint16_t)s->cl[f].flags;
 		memcpy(m.name, s->cl[f].name, sizeof m.name);
 	}
-	send_msg(&s->cl[s->bar], &m, sizeof m);
+	m.profile = (uint16_t)eff_profile(s, f);
+	if ((to & TO_BAR) && s->bar >= 0) send_msg(&s->cl[s->bar], &m, sizeof m);
+	if ((to & TO_OVL) && s->ovl >= 0) send_msg(&s->cl[s->ovl], &m, sizeof m);
+}
+
+static void bar_focus(struct srv *s) { focus_info(s, TO_BAR | TO_OVL); }
+
+static void ovl_close(struct srv *s, long long now, int recompose)
+{
+	if (s->ovl < 0 || !s->ovl_open) return;
+	s->ovl_open = 0;
+	send_simple(&s->cl[s->ovl], EINKD_HIDDEN);
+	if (recompose) compose_rect(s, ovl_rect(s), EINKD_GC16, now);
+}
+
+static void ovl_open(struct srv *s, long long now)
+{
+	if (s->ovl < 0 || s->ovl_open || s->asleep || s->sleep_phase != SLEEP_NONE) return;
+	struct client *o = &s->cl[s->ovl];
+	o->y = bar_visible(s) ? s->bar_h : 0;
+	focus_info(s, TO_OVL);
+	s->ovl_open = 1;
+	send_simple(o, EINKD_VISIBLE);
+	compose_rect(s, ovl_rect(s), PROFILES[s->p.profile].mode, now);
 }
 
 static void focus_changed(struct srv *s, int old, long long now)
@@ -382,7 +509,9 @@ static void focus_changed(struct srv *s, int old, long long now)
 	if (f == old) return;
 	if (old >= 0 && s->cl[old].fd >= 0) send_simple(&s->cl[old], EINKD_HIDDEN);
 	if (f >= 0) send_simple(&s->cl[f], EINKD_VISIBLE);
+	ovl_close(s, now, 0);                   /* compose_all below covers it */
 	bar_update(s);
+	profile_apply(s, now);
 	bar_focus(s);
 	s->owner = -1;                          /* a touch in progress ends with the old app */
 	compose_all(s, now);
@@ -452,6 +581,13 @@ static void remove_client(struct srv *s, int i, long long now)
 	if (s->owner == i) s->owner = -1;
 	if (s->sleep_ctl == i) { s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; }
 	else if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) sleep_settle(s, now);
+	if (s->ovl == i) {
+		int was_open = s->ovl_open;
+		struct rect r = ovl_rect(s);
+		s->ovl_open = 0;
+		s->ovl = -1;
+		if (was_open) compose_rect(s, r, EINKD_GC16, now);
+	}
 	int was_bar_visible = bar_visible(s);
 	if (s->bar == i) {
 		s->bar = -1;
@@ -476,6 +612,8 @@ static int make_surface(struct srv *s, struct client *c)
 {
 	if (c->role == EINKD_ROLE_STATUSBAR) {
 		c->x = 0; c->y = 0; c->w = EINKD_W; c->h = s->bar_h;
+	} else if (c->role == EINKD_ROLE_OVERLAY) {
+		c->x = 0; c->y = s->bar_h; c->w = EINKD_W; c->h = s->ovl_h;   /* y set when opened */
 	} else if (c->flags & EINKD_FL_FULLSCREEN) {
 		c->x = 0; c->y = 0; c->w = EINKD_W; c->h = EINKD_H;
 	} else {
@@ -503,7 +641,8 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 {
 	struct client *c = &s->cl[i];
 	if (c->hello || h->version != EINKD_PROTO_VERSION || h->role < EINKD_ROLE_APP ||
-	    h->role > EINKD_ROLE_CONTROL || (h->role == EINKD_ROLE_STATUSBAR && s->bar >= 0) ||
+	    h->role > EINKD_ROLE_OVERLAY || (h->role == EINKD_ROLE_STATUSBAR && s->bar >= 0) ||
+	    (h->role == EINKD_ROLE_OVERLAY && s->ovl >= 0) ||
 	    (h->role == EINKD_ROLE_LAUNCHER && find_role(s, EINKD_ROLE_LAUNCHER) >= 0)) {
 		fprintf(stderr, "einkd: HELLO refused (version %u, role %u)\n", h->version, h->role);
 		remove_client(s, i, now);
@@ -515,8 +654,11 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 	c->name[sizeof c->name - 1] = 0;
 	c->id = ++s->next_id;
 	c->hello = 1;
+	c->prof_cur = -1;
+	int sp = prof_find(s, c->name);
+	c->prof_saved = sp >= 0 ? s->saved[sp].prof : -1;
 	if (c->role == EINKD_ROLE_CONTROL) return;
-	if (c->role == EINKD_ROLE_STATUSBAR) c->flags &= ~(uint32_t)EINKD_FL_FULLSCREEN;
+	if (c->role == EINKD_ROLE_STATUSBAR || c->role == EINKD_ROLE_OVERLAY) c->flags &= ~(uint32_t)EINKD_FL_FULLSCREEN;
 	if (make_surface(s, c) < 0) {
 		fprintf(stderr, "einkd: surface for %s: %s\n", c->name, strerror(errno));
 		remove_client(s, i, now);
@@ -537,6 +679,13 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 		s->bar_shown = 0;
 		bar_update(s);
 		bar_focus(s);
+		return;
+	}
+	if (c->role == EINKD_ROLE_OVERLAY) {
+		s->ovl = i;
+		s->ovl_open = 0;
+		send_simple(c, EINKD_HIDDEN);
+		focus_info(s, TO_OVL);
 		return;
 	}
 	int old = focused(s);
@@ -583,10 +732,12 @@ static void list_clients(struct srv *s, char *out, size_t n)
 	for (int i = 0; i < MAXCL && o < n; i++) {
 		struct client *c = &s->cl[i];
 		if (c->fd < 0 || !c->hello || c->role == EINKD_ROLE_CONTROL) continue;
-		static const char *const roles[] = { "?", "app", "launcher", "statusbar", "control" };
-		int w = snprintf(out + o, n - o, "%u %s %s %dx%d+%d+%d%s%s%s\n", c->id, roles[c->role], c->name,
+		static const char *const roles[] = { "?", "app", "launcher", "statusbar", "control", "overlay" };
+		int app = c->role == EINKD_ROLE_APP || c->role == EINKD_ROLE_LAUNCHER;
+		int w = snprintf(out + o, n - o, "%u %s %s %dx%d+%d+%d%s%s%s%s%s\n", c->id, roles[c->role], c->name,
 				 c->w, c->h, c->x, c->y, (c->flags & EINKD_FL_FULLSCREEN) ? " fullscreen" : "",
-				 i == f ? " focused" : "", is_visible(s, i) ? " visible" : "");
+				 i == f ? " focused" : "", is_visible(s, i) ? " visible" : "",
+				 app ? " profile=" : "", app ? einkd_profile_names[eff_profile(s, i)] : "");
 		if (w < 0) break;
 		o += (size_t)w;
 	}
@@ -601,9 +752,37 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 	switch (q->op) {
 	case EINKD_CTL_PROFILE:
 		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
-		flush_pending(&s->p, now);
-		s->p.profile = q->arg;
-		fprintf(stderr, "einkd: profile %s\n", einkd_profile_names[s->p.profile]);
+		s->def_profile = q->arg;
+		fprintf(stderr, "einkd: default profile %s\n", einkd_profile_names[s->def_profile]);
+		profile_apply(s, now);
+		bar_focus(s);
+		ctl_reply(c, 0, NULL);
+		return;
+	case EINKD_CTL_APP_PROFILE: {
+		int f = focused(s);
+		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
+		if (f < 0) { ctl_reply(c, ENOENT, "no app"); return; }
+		struct client *a = &s->cl[f];
+		a->prof_cur = q->arg;
+		if (a->flags & EINKD_FL_PROFILE) {          /* the app decides what to keep (e.g. per book) */
+			struct einkd_profile m;
+			memset(&m, 0, sizeof m);
+			einkd_hdr_init(&m.h, EINKD_PROFILE, sizeof m);
+			m.profile = q->arg;
+			send_msg(a, &m, sizeof m);
+		} else {
+			a->prof_cur = -1;
+			a->prof_saved = q->arg;
+			prof_store(s, a->name, q->arg);
+		}
+		profile_apply(s, now);
+		bar_focus(s);
+		ctl_reply(c, 0, NULL);
+		return;
+	}
+	case EINKD_CTL_OVERLAY:
+		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
+		if (q->arg) ovl_open(s, now); else ovl_close(s, now, 1);
 		ctl_reply(c, 0, NULL);
 		return;
 	case EINKD_CTL_CLEAN:
@@ -613,6 +792,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 	case EINKD_CTL_SLEEP: {
 		if (s->sleep_phase != SLEEP_NONE) { ctl_reply(c, EBUSY, "sleep already in progress"); return; }
 		if (s->asleep) { ctl_reply(c, 0, "already asleep"); return; }
+		ovl_close(s, now, 1);
 		s->sleep_ctl = i;
 		s->sleep_serial++;
 		int f = focused(s);
@@ -659,6 +839,22 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 	}
 }
 
+static void on_set_profile(struct srv *s, int i, const struct einkd_profile *p, long long now)
+{
+	struct client *c = &s->cl[i];
+	int persist = p->flags & EINKD_PROFILE_PERSIST;
+	if (p->profile == EINKD_PROFILE_BACK) {
+		c->prof_cur = -1;
+		if (persist) { c->prof_saved = -1; prof_store(s, c->name, -1); }
+	} else if (p->profile < EINKD_NPROFILES) {
+		if (persist) { c->prof_cur = -1; c->prof_saved = p->profile; prof_store(s, c->name, p->profile); }
+		else c->prof_cur = p->profile;
+	} else {
+		return;
+	}
+	if (i == focused(s)) { profile_apply(s, now); bar_focus(s); }
+}
+
 static void on_message(struct srv *s, int i, const union einkd_msg *m, ssize_t n, long long now)
 {
 	struct client *c = &s->cl[i];
@@ -681,6 +877,10 @@ static void on_message(struct srv *s, int i, const union einkd_msg *m, ssize_t n
 		break;
 	case EINKD_CTL:
 		if (n >= (ssize_t)sizeof m->ctl) on_ctl(s, i, &m->ctl, now);
+		break;
+	case EINKD_SET_PROFILE:
+		if (n >= (ssize_t)sizeof m->profile && (c->role == EINKD_ROLE_APP || c->role == EINKD_ROLE_LAUNCHER))
+			on_set_profile(s, i, &m->profile, now);
 		break;
 	default:
 		fprintf(stderr, "einkd: unknown message %u from client %u\n", m->h.type, c->id);
@@ -719,9 +919,18 @@ static int count_fingers(const struct slot *sl)
 	return n;
 }
 
-/* Touch owner for a contact starting at screen (x, y): status bar or the focused app. */
+/* Touch owner for a contact starting at screen (x, y): overlay (modal while open), the system
+ * gestures that open it (while an overlay client exists), status bar or the focused app. */
 static int touch_target(struct srv *s, int x, int y)
 {
+	if (s->ovl_open) {
+		struct client *o = &s->cl[s->ovl];
+		return y >= o->y && y < o->y + o->h ? s->ovl : OWNER_CLOSE;
+	}
+	if (s->ovl >= 0) {
+		if (bar_visible(s) && y < s->bar_h) return OWNER_BAR;
+		if (!bar_visible(s) && y < EDGE_PX) return OWNER_EDGE;
+	}
 	if (bar_visible(s)) {
 		struct client *b = &s->cl[s->bar];
 		if (y >= b->y && y < b->y + b->h) return s->bar;
@@ -757,11 +966,17 @@ static void process_frame(struct srv *s, long long now)
 		return;
 	}
 	/* 2. touch: new owner when the first finger goes down; clean stream to the owner */
+	int first = -1;
+	for (int k = 0; k < SLOTS && first < 0; k++)
+		if (s->cur[k].id >= 0) first = k;
 	if (before == 0 && after > 0) {
-		s->owner = -1;
-		for (int k = 0; k < SLOTS && s->owner < 0; k++)
-			if (s->cur[k].id >= 0) s->owner = touch_target(s, s->cur[k].x, s->cur[k].y);
+		s->owner = touch_target(s, s->cur[first].x, s->cur[first].y);
+		s->g_x = s->cur[first].x;
+		s->g_y = s->cur[first].y;
+		s->g_dy = 0;
+		if (s->owner == OWNER_CLOSE) ovl_close(s, now, 1);
 	}
+	if (first >= 0 && s->cur[first].y - s->g_y > s->g_dy) s->g_dy = s->cur[first].y - s->g_y;
 	struct outbuf o = { .to = s->owner >= 0 ? &s->cl[s->owner] : NULL };
 	int ox = o.to ? o.to->x : 0, oy = o.to ? o.to->y : 0, changed = 0;
 	for (int k = 0; k < SLOTS; k++) {
@@ -780,13 +995,34 @@ static void process_frame(struct srv *s, long long now)
 	if (before > 0 && after == 0) out_ev(&o, &t, EV_KEY, BTN_TOUCH, 0);
 	if (changed) out_ev(&o, &t, EV_SYN, SYN_REPORT, 0);
 	out_flush(&o);
-	if (after == 0) s->owner = -1;
+	if (before > 0 && after == 0) {
+		if (s->owner == OWNER_BAR || (s->owner == OWNER_EDGE && s->g_dy >= SWIPE_PX)) {
+			ovl_open(s, now);
+		} else if (s->owner == OWNER_EDGE && focused(s) >= 0) {
+			/* a tap at the top edge, not a swipe: give it to the app (late, as one tap) */
+			struct client *a = &s->cl[focused(s)];
+			struct outbuf r = { .to = a };
+			out_ev(&r, &t, EV_ABS, ABS_MT_SLOT, 0);
+			out_ev(&r, &t, EV_ABS, ABS_MT_TRACKING_ID, 1);
+			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_X, s->g_x - a->x);
+			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_Y, s->g_y - a->y);
+			out_ev(&r, &t, EV_KEY, BTN_TOUCH, 1);
+			out_ev(&r, &t, EV_SYN, SYN_REPORT, 0);
+			out_ev(&r, &t, EV_ABS, ABS_MT_TRACKING_ID, -1);
+			out_ev(&r, &t, EV_KEY, BTN_TOUCH, 0);
+			out_ev(&r, &t, EV_SYN, SYN_REPORT, 0);
+			out_flush(&r);
+		}
+	}
+	if (after == 0) s->owner = OWNER_NONE;
 	/* 3. keys: Home to the system if there is a launcher, the rest to the focused app */
 	int f = focused(s);
 	struct outbuf k = { .to = f >= 0 ? &s->cl[f] : NULL };
 	for (int n = 0; n < s->frame_n; n++) {
 		struct input_event *e = &s->frame[n];
 		if (e->type != EV_KEY || e->code == BTN_TOUCH || (e->code >= BTN_MISC && e->code < KEY_OK)) continue;
+		if (e->code == KEY_BACK && e->value == 1 && s->ovl_open) { ovl_close(s, now, 1); s->back_swallow = 1; continue; }
+		if (e->code == KEY_BACK && e->value != 1 && s->back_swallow) { if (e->value == 0) s->back_swallow = 0; continue; }
 		if (e->code == KEY_HOME) {
 			if (e->value == 1 && go_home(s, now)) { s->home_swallow = 1; continue; }
 			if (e->value == 0 && s->home_swallow) { s->home_swallow = 0; continue; }
@@ -917,9 +1153,9 @@ static int listen_socket(const char *path)
 
 int main(int argc, char **argv)
 {
-	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, c;
+	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 560, c;
 	const char *input = NULL;
-	while ((c = getopt(argc, argv, "p:b:i:InvF")) != -1) {
+	while ((c = getopt(argc, argv, "p:b:o:i:InvF")) != -1) {
 		switch (c) {
 		case 'p':
 			if ((profile = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, optarg)) < 0) {
@@ -928,6 +1164,7 @@ int main(int argc, char **argv)
 			}
 			break;
 		case 'b': bar_h = atoi(optarg); break;
+		case 'o': ovl_h = atoi(optarg); break;
 		case 'i': input = optarg; break;
 		case 'I': no_input = 1; break;
 		case 'n': no_init = 1; break;
@@ -952,6 +1189,11 @@ int main(int argc, char **argv)
 	s.p.regal_ok = access(REGAL_KEY, R_OK) == 0;
 	s.bar = -1;
 	s.bar_h = bar_h;
+	s.ovl = -1;
+	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 560;
+	s.def_profile = profile;
+	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/profiles";
+	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";

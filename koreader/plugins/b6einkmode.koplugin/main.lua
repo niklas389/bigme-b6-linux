@@ -1,0 +1,174 @@
+--[[--
+E-ink refresh mode per book (bigme-b6-linux, docs/user-environment.md "Refresh modes").
+
+einkd keeps a refresh profile per app; KOReader connects with FL_PROFILE, so a choice in the
+system overlay comes here (event B6EinkProfile) instead of being stored by einkd:
+- with a book open: stored for the book (doc setting b6_eink_mode), applied while it is open;
+- in the file browser: KOReader's app default (einkd stores it, SET_PROFILE with PERSIST).
+Opening a book applies its own mode, else the mode for its file type (setting b6_eink_by_type;
+comic archives default to "comic"), else the app default. Closing it returns to the app default.
+Menu: Settings > Screen > E-ink refresh mode (book, defaults by file type).
+
+@module koplugin.b6einkmode
+]]
+
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local util = require("util")
+local _ = require("gettext")
+
+local ok, einkd = pcall(require, "device/b6/einkd")
+if not ok then
+    return { disabled = true }
+end
+
+local LABELS = {
+    default = _("Default (fast, text)"),
+    magazine = _("Magazine (HD, finer gray)"),
+    comic = _("Comic (REGAL, least ghosting)"),
+    video = _("Video (fastest, black and white)"),
+}
+local TYPE_DEFAULTS = { cbz = "comic", cbr = "comic", cb7 = "comic", cbt = "comic" }
+local TYPES = { "epub", "pdf", "djvu", "cbz", "cbr", "cb7", "cbt", "fb2", "mobi", "txt" }
+
+local B6EinkMode = WidgetContainer:extend{
+    name = "b6einkmode",
+    is_doc_only = false,
+}
+
+local function by_type()
+    local t = G_reader_settings:readSetting("b6_eink_by_type")
+    if t == nil then
+        t = util.tableDeepCopy(TYPE_DEFAULTS)
+    end
+    return t
+end
+
+local function send(name, flags)
+    if not einkd.conn then return end
+    local n = name and einkd.profile_number(name) or einkd.PROFILE_BACK
+    logger.dbg("b6einkmode: profile", name or "back", flags or 0)
+    einkd.set_profile(einkd.conn, n, flags or 0)
+end
+
+function B6EinkMode:init()
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function B6EinkMode:suffix()
+    local file = self.ui.document and self.ui.document.file
+    return file and util.getFileNameSuffix(file):lower()
+end
+
+--- Mode of the open book: its own, else by file type, else nil (app default).
+function B6EinkMode:bookMode()
+    if not self.ui.document then return end
+    local own = self.ui.doc_settings and self.ui.doc_settings:readSetting("b6_eink_mode")
+    if own then return own, "book" end
+    local t = by_type()[self:suffix() or ""]
+    if t then return t, "type" end
+end
+
+function B6EinkMode:apply()
+    local mode = self:bookMode()   -- first value only: the second says where it came from
+    send(mode)
+end
+
+function B6EinkMode:onReaderReady() self:apply() end
+
+function B6EinkMode:onCloseDocument() send(nil) end
+
+--- Overlay choice (einkd PROFILE).
+function B6EinkMode:onB6EinkProfile(name)
+    if self.ui.document then
+        self.ui.doc_settings:saveSetting("b6_eink_mode", name)
+        send(name)
+    else
+        send(name, einkd.PERSIST)
+    end
+    return true
+end
+
+function B6EinkMode:addToMainMenu(menu_items)
+    if not self.ui.document then return end
+    local function book_item(name)
+        return {
+            text = LABELS[name],
+            radio = true,
+            checked_func = function()
+                return self.ui.doc_settings:readSetting("b6_eink_mode") == name
+            end,
+            callback = function()
+                self.ui.doc_settings:saveSetting("b6_eink_mode", name)
+                self:apply()
+            end,
+        }
+    end
+    local function type_menu(suffix)
+        local items = {
+            {
+                text = _("App default"),
+                radio = true,
+                checked_func = function() return by_type()[suffix] == nil end,
+                callback = function()
+                    local t = by_type()
+                    t[suffix] = nil
+                    G_reader_settings:saveSetting("b6_eink_by_type", t)
+                    self:apply()
+                end,
+            },
+        }
+        for _, name in ipairs(einkd.PROFILES) do
+            items[#items + 1] = {
+                text = LABELS[name],
+                radio = true,
+                checked_func = function() return by_type()[suffix] == name end,
+                callback = function()
+                    local t = by_type()
+                    t[suffix] = name
+                    G_reader_settings:saveSetting("b6_eink_by_type", t)
+                    self:apply()
+                end,
+            }
+        end
+        return items
+    end
+    local sub = {
+        {
+            text_func = function()
+                local t = by_type()[self:suffix() or ""]
+                return t and _("By file type: ") .. LABELS[t] or _("By file type / app default")
+            end,
+            radio = true,
+            checked_func = function()
+                return self.ui.doc_settings:readSetting("b6_eink_mode") == nil
+            end,
+            callback = function()
+                self.ui.doc_settings:delSetting("b6_eink_mode")
+                self:apply()
+            end,
+        },
+    }
+    for _, name in ipairs(einkd.PROFILES) do
+        sub[#sub + 1] = book_item(name)
+    end
+    sub[#sub].separator = true
+    local types = {}
+    for _, suffix in ipairs(TYPES) do
+        types[#types + 1] = {
+            text_func = function()
+                local t = by_type()[suffix]
+                return suffix:upper() .. ": " .. (t and LABELS[t] or _("App default"))
+            end,
+            sub_item_table = type_menu(suffix),
+        }
+    end
+    sub[#sub + 1] = { text = _("Defaults by file type"), sub_item_table = types }
+    menu_items.b6_eink_mode = {
+        text = _("E-ink refresh mode"),
+        sorting_hint = "screen",
+        sub_item_table = sub,
+    }
+end
+
+return B6EinkMode

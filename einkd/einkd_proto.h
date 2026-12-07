@@ -17,8 +17,16 @@
  *                                     <- PREPARE_SLEEP(serial, deadline)   (flag EINKD_FL_SLEEP)
  *   SLEEP_READY(serial)               ->      (after drawing a sleep screen)
  *                                     <- RESUMED
- *                                     <- FOCUS(surface, role, flags, name)   (status bar only: on
- *                                        connect and whenever the focused app changes)
+ *                                     <- FOCUS(surface, role, flags, profile, name)  (status bar and
+ *                                        overlay: on connect, on focus or profile changes)
+ *   SET_PROFILE(profile, flags)       ->      (an app sets its own refresh profile; PERSIST = store
+ *                                        it for its name, else only while it runs; 0xffff = back)
+ *                                     <- PROFILE(profile)   (flag EINKD_FL_PROFILE: the user chose a
+ *                                        profile for this app in the overlay; already applied)
+ *
+ * Overlay (role OVERLAY, one client): a surface einkd draws over the focused app while it is open
+ * (VISIBLE/HIDDEN). einkd opens it on a tap on the status bar or a swipe down from the top edge
+ * (only while an overlay client exists); a touch outside or the Back key closes it.
  * Control clients (role CONTROL, no surface) send CTL and get CTL_REPLY.
  */
 #ifndef EINKD_PROTO_H
@@ -36,11 +44,13 @@ enum einkd_role {
 	EINKD_ROLE_LAUNCHER = 2,     /* like an app; the Home key brings it to the front */
 	EINKD_ROLE_STATUSBAR = 3,    /* top strip, shown while the focused app is not full screen */
 	EINKD_ROLE_CONTROL = 4,      /* no surface: CTL requests (einkctl, b6-suspend) */
+	EINKD_ROLE_OVERLAY = 5,      /* drawn over the focused app while open (refresh modes, later quick panel) */
 };
 
 enum einkd_flags {
 	EINKD_FL_FULLSCREEN = 1,     /* app covers the whole screen, status bar hidden */
 	EINKD_FL_SLEEP = 2,          /* wants PREPARE_SLEEP before the device sleeps */
+	EINKD_FL_PROFILE = 4,        /* handles profile choices itself (gets PROFILE; e.g. KOReader per book) */
 };
 
 /* Refresh class of a DAMAGE: einkd maps it to a waveform via the active profile. */
@@ -55,19 +65,23 @@ enum einkd_refresh {
 };
 
 enum einkd_msg_type {
-	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4,
+	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4, EINKD_SET_PROFILE = 5,
 	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
 	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87, EINKD_FOCUS = 0x88,
+	EINKD_PROFILE = 0x89,
 };
 
 enum einkd_ctl_op {
-	EINKD_CTL_PROFILE = 1,       /* arg = profile (einkd.h: default, magazine, comic, video) */
+	EINKD_CTL_PROFILE = 1,       /* arg = default profile for apps without their own (einkd.h names) */
 	EINKD_CTL_CLEAN = 2,         /* full GC16 update of the screen */
 	EINKD_CTL_SLEEP = 3,         /* PREPARE_SLEEP to the focused app, wait, flush; reply when done */
 	EINKD_CTL_RESUME = 4,        /* allow updates again, RESUMED to clients */
 	EINKD_CTL_LIST = 5,          /* reply text: one line per client */
 	EINKD_CTL_HOME = 6,          /* as the Home key: launcher to the front */
 	EINKD_CTL_FOCUS = 7,         /* arg = surface id of an app: bring it to the front */
+	EINKD_CTL_APP_PROFILE = 8,   /* arg = profile for the focused app (stored per name; FL_PROFILE apps
+	                                get PROFILE and decide themselves) */
+	EINKD_CTL_OVERLAY = 9,       /* arg 1 = open the overlay, 0 = close it */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
@@ -110,11 +124,20 @@ struct einkd_sleep {                     /* PREPARE_SLEEP, SLEEP_READY, RESUMED 
 	uint32_t serial, deadline_ms;
 };
 
+#define EINKD_PROFILE_BACK 0xffff        /* SET_PROFILE: drop the app's temporary/stored profile */
+#define EINKD_PROFILE_PERSIST 1          /* SET_PROFILE flag: store for the app's name */
+
 struct einkd_focus {                     /* surface 0, role 0, empty name: no app */
 	struct einkd_hdr h;
 	uint32_t surface;
 	uint16_t role, flags;
+	uint16_t profile, pad;               /* refresh profile in effect for the focused app */
 	char name[32];
+};
+
+struct einkd_profile {                   /* SET_PROFILE (app -> einkd), PROFILE (einkd -> app) */
+	struct einkd_hdr h;
+	uint16_t profile, flags;
 };
 
 struct einkd_ctl {
@@ -138,6 +161,7 @@ union einkd_msg {
 	struct einkd_ctl ctl;
 	struct einkd_ctl_reply reply;
 	struct einkd_focus focus;
+	struct einkd_profile profile;
 };
 
 _Static_assert(sizeof(struct einkd_hello) == 48, "hello");
@@ -146,6 +170,7 @@ _Static_assert(sizeof(struct einkd_damage) == 20, "damage");
 _Static_assert(sizeof(struct einkd_event) == 16, "event");
 _Static_assert(sizeof(struct einkd_input) == 12 + 16 * EINKD_INPUT_MAX, "input");
 _Static_assert(sizeof(struct einkd_sleep) == 16, "sleep");
-_Static_assert(sizeof(struct einkd_focus) == 48, "focus");
+_Static_assert(sizeof(struct einkd_focus) == 52, "focus");
+_Static_assert(sizeof(struct einkd_profile) == 12, "profile");
 
 #endif

@@ -28,9 +28,11 @@ SRC = os.path.join(HERE, "..", "..", "einkd")
 W, H, PH, BAR = 1072, 1448, 1072, 64
 MAGIC = 0x324B4945
 HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
-CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS = range(0x81, 0x89)
-APP, LAUNCHER, STATUSBAR, CONTROL = 1, 2, 3, 4
-FL_FULLSCREEN, FL_SLEEP = 1, 2
+CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE = range(0x81, 0x8A)
+SET_PROFILE = 5
+APP, LAUNCHER, STATUSBAR, CONTROL, OVERLAY = 1, 2, 3, 4, 5
+FL_FULLSCREEN, FL_SLEEP, FL_PROFILE = 1, 2, 4
+P_DEFAULT, P_MAGAZINE, P_COMIC, P_VIDEO, P_BACK, PERSIST = 0, 1, 2, 3, 0xFFFF, 1
 RF_AUTO, RF_FULL, RF_PARTIAL, RF_UI, RF_FAST, RF_A2 = range(6)
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 SLOT, TRACK, PX, PY, BTN_TOUCH = 0x2F, 0x39, 0x35, 0x36, 330
@@ -60,7 +62,9 @@ class Server:
             os.mkfifo(self.touch)
         if os.path.exists(self.dump):
             os.unlink(self.dump)
-        self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump)
+        self.state = os.path.join(tmp, "profiles")
+        self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
+                        EINKD_STATE=self.state)
         self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for _ in range(100):
@@ -174,9 +178,13 @@ class Client:
         self.s.send(struct.pack("<IHH6H", MAGIC, DAMAGE, 20, x, y, w, h, refresh, 0))
 
     def focus(self, timeout=2.0):
-        """FOCUS message (status bar) -> (surface id, role, name)"""
-        sid, role, _, name = struct.unpack("<IHH32s", self.expect(FOCUS, timeout))
+        """FOCUS message (status bar, overlay) -> (surface id, role, name); profile in self.last_profile"""
+        sid, role, _, prof, _, name = struct.unpack("<IHHHH32s", self.expect(FOCUS, timeout))
+        self.last_profile = prof
         return sid, role, name.rstrip(b"\0").decode()
+
+    def set_profile(self, profile, flags=0):
+        self.s.send(struct.pack("<IHHHH", MAGIC, SET_PROFILE, 12, profile, flags))
 
     def sleep_ready(self, serial):
         self.s.send(struct.pack("<IHHII", MAGIC, SLEEP_READY, 16, serial, 0))
@@ -440,6 +448,133 @@ def test_term(exe, term, tmp):
     assert "134 cols x 60 rows" in err and "1072x1384+0+64" in err, err
 
 
+def test_profiles_overlay(exe, ctl, tmp):
+    """per-app refresh profiles (stored per name, FL_PROFILE apps decide), overlay and its gestures"""
+    srv = Server(exe, tmp)
+    ctl_env = dict(srv.env)
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=ctl_env, capture_output=True, text=True, timeout=10)
+
+    def app_line(name):
+        return next(l for l in einkctl("list").stdout.splitlines() if " " + name + " " in l)
+
+    def partial_mode(c):
+        time.sleep(1.1)                                       # out of the merge window
+        srv.drain()
+        c.damage(0, 0, 8, 8, RF_PARTIAL)
+        return srv.update().split()[2]
+
+    try:
+        b = Client(srv.sock, STATUSBAR, 0, "bar")
+        b.expect(VISIBLE)
+        assert b.focus()[1] == 0                              # no app yet
+        a = Client(srv.sock, APP, 0, "reader")
+        a.expect(VISIBLE)
+        assert b.focus()[2] == "reader" and b.last_profile == P_DEFAULT
+        srv.drain()
+        default_mode = partial_mode(a)
+
+        # app profile from the overlay/einkctl: applied at once, stored for the name, reported in FOCUS
+        assert einkctl("app-profile", "magazine").returncode == 0
+        assert b.focus()[2] == "reader" and b.last_profile == P_MAGAZINE
+        assert app_line("reader").endswith("profile=magazine")
+        assert "magazine\treader" in open(srv.state).read()
+        mag_mode = partial_mode(a)
+        assert mag_mode != default_mode, (mag_mode, default_mode)
+        a.close()
+        b.focus()
+        a = Client(srv.sock, APP, 0, "reader")                # same name again: stored profile
+        a.expect(VISIBLE)
+        assert b.focus()[2] == "reader" and b.last_profile == P_MAGAZINE
+
+        # an FL_PROFILE app (KOReader): gets PROFILE, decides; temporary vs persistent SET_PROFILE
+        k = Client(srv.sock, APP, FL_PROFILE | FL_FULLSCREEN, "ko")
+        k.expect(VISIBLE)
+        a.expect(HIDDEN)
+        b.expect(HIDDEN)
+        assert b.focus()[2] == "ko" and b.last_profile == P_DEFAULT
+        assert einkctl("app-profile", "comic").returncode == 0
+        assert struct.unpack("<HH", k.expect(PROFILE))[0] == P_COMIC
+        assert app_line("ko").endswith("profile=comic") and "\tko" not in open(srv.state).read()
+        b.focus()
+        k.set_profile(P_VIDEO)                                # per book: only while it runs
+        assert b.focus()[2] == "ko" and b.last_profile == P_VIDEO
+        k.set_profile(P_BACK)
+        assert b.focus()[2] == "ko" and b.last_profile == P_DEFAULT
+        k.set_profile(P_MAGAZINE, PERSIST)                    # app default: stored
+        assert b.focus()[2] == "ko" and b.last_profile == P_MAGAZINE
+        assert "magazine\tko" in open(srv.state).read()
+        assert einkctl("overlay", "open").returncode != 0     # no overlay client yet
+
+        # overlay: gets HIDDEN + FOCUS when it connects
+        ov = Client(srv.sock, OVERLAY, 0, "overlay")
+        ov.expect(HIDDEN)
+        assert ov.focus()[2] == "ko" and ov.last_profile == P_MAGAZINE
+        Client(srv.sock, OVERLAY, refused=True)               # only one
+        ov.fill(0, 0, ov.w, ov.h, 0x40)
+        srv.drain()
+
+        # full-screen app: a tap at the top edge goes to the app (after release), not to the overlay
+        srv.tap(300, 10)
+        evs = k.input()
+        assert (EV_ABS, PX, 300) in evs and (EV_ABS, PY, 10) in evs and (EV_KEY, BTN_TOUCH, 0) in evs, evs
+        ov.quiet()
+        # a swipe down from the top edge opens the overlay at the top of the screen
+        srv.events((EV_ABS, TRACK, 5), (EV_ABS, PX, 500), (EV_ABS, PY, 8), (EV_KEY, BTN_TOUCH, 1), (EV_SYN, 0, 0))
+        srv.events((EV_ABS, PY, 100), (EV_SYN, 0, 0))
+        srv.events((EV_ABS, PY, 220), (EV_SYN, 0, 0))
+        srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
+        assert ov.focus()[2] == "ko"
+        ov.expect(VISIBLE)
+        k.quiet()                                             # the swipe did not reach the app
+        ups = [srv.update()] + srv.drain(0.5)                 # a due delayed clean may come first
+        assert any(u.endswith("area=" + panel(0, 0, W, ov.h)) for u in ups), ups
+        assert srv.screen()[10 * W + 10] == 0x40
+        assert " overlay " in einkctl("list").stdout and "overlay 1072x%d+0+0 visible" % ov.h in einkctl("list").stdout
+        # touch inside: to the overlay in its coordinates; outside: closes it, the app gets nothing
+        srv.tap(200, 300)
+        evs = ov.input()
+        assert (EV_ABS, PX, 200) in evs and (EV_ABS, PY, 300) in evs, evs
+        srv.tap(200, 1200)
+        ov.expect(HIDDEN)
+        k.quiet()
+        assert "mode=0x4" in srv.update()                     # overlay area recomposed with GC16
+        assert srv.screen()[10 * W + 10] == 0xFF
+        # Back closes it (swallowed); damage while closed is not shown
+        assert einkctl("overlay", "open").returncode == 0
+        assert ov.focus()[2] == "ko"
+        ov.expect(VISIBLE)
+        srv.key(KEY_BACK)
+        ov.expect(HIDDEN)
+        k.quiet()
+        srv.drain()
+        ov.damage(refresh=RF_UI)
+        srv.no_update()
+
+        # status bar visible (normal app in front): a tap on the bar opens the overlay below the bar
+        k.close()
+        a.expect(VISIBLE)
+        b.expect(VISIBLE)
+        assert b.focus()[2] == "reader" and ov.focus()[2] == "reader"
+        assert b.last_profile == P_MAGAZINE                   # stored for "reader" earlier
+        srv.drain()
+        srv.tap(500, 30)
+        ov.expect(FOCUS)
+        ov.expect(VISIBLE)
+        b.quiet()
+        ups = [srv.update()] + srv.drain(0.5)
+        assert any(u.endswith("area=" + panel(0, BAR, W, ov.h)) for u in ups), ups
+        # focus change closes it
+        einkctl("home")                                       # no launcher: ENOENT, nothing changes
+        ov.quiet()
+        c = Client(srv.sock, APP, 0, "third")
+        ov.expect(HIDDEN)
+        c.close()
+    finally:
+        srv.stop()
+
+
 def main():
     if not shutil.which("cc"):
         print("einkd self-test SKIPPED (no host cc)")
@@ -458,6 +593,7 @@ def main():
         assert "self-test OK" in subprocess.run([ts], check=True, capture_output=True, text=True).stdout
 
         test_server(exe, ctl, t)
+        test_profiles_overlay(exe, ctl, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

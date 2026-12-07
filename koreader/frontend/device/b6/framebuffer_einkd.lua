@@ -13,7 +13,7 @@ local framebuffer = {
 }
 
 function framebuffer:init()
-    self.conn = einkd.connect(einkd.ROLE_APP, einkd.FL_FULLSCREEN + einkd.FL_SLEEP, "koreader")
+    self.conn = einkd.connect(einkd.ROLE_APP, einkd.FL_FULLSCREEN + einkd.FL_SLEEP + einkd.FL_PROFILE, "koreader")
     local c = self.conn
     self.bb = BB.new(c.w, c.h, BB.TYPE_BB8, c.mem, c.stride, c.stride)
     self.bb:fill(BB.COLOR_WHITE)

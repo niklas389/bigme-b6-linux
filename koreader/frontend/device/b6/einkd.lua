@@ -26,28 +26,33 @@ struct einkd_event { uint32_t sec, usec; uint16_t type, code; int32_t value; };
 struct einkd_input { struct einkd_hdr h; uint16_t count, pad; struct einkd_event ev[32]; };
 struct einkd_sleep { struct einkd_hdr h; uint32_t serial, deadline_ms; };
 struct einkd_ctl_reply { struct einkd_hdr h; int32_t status; char text[1024]; };
+struct einkd_profile { struct einkd_hdr h; uint16_t profile, flags; };
 union einkd_msg {
     struct einkd_hdr h;
     struct einkd_configure configure;
     struct einkd_input input;
     struct einkd_sleep sleep;
     struct einkd_ctl_reply reply;
+    struct einkd_profile profile;
 };
 ]]
 
 assert(ffi.sizeof("struct einkd_hello") == 48 and ffi.sizeof("struct einkd_configure") == 72
     and ffi.sizeof("struct einkd_damage") == 20 and ffi.sizeof("struct einkd_input") == 12 + 16 * 32
-    and ffi.sizeof("struct einkd_sleep") == 16, "einkd: struct sizes differ from einkd_proto.h")
+    and ffi.sizeof("struct einkd_sleep") == 16 and ffi.sizeof("struct einkd_profile") == 12, "einkd: struct sizes differ from einkd_proto.h")
 
 local M = {
     VERSION = 2,
     MAGIC = 0x324b4945, -- "EIK2"
     ROLE_APP = 1, ROLE_LAUNCHER = 2, ROLE_STATUSBAR = 3, ROLE_CONTROL = 4,
-    FL_FULLSCREEN = 1, FL_SLEEP = 2,
+    FL_FULLSCREEN = 1, FL_SLEEP = 2, FL_PROFILE = 4,
     RF_AUTO = 0, RF_FULL = 1, RF_PARTIAL = 2, RF_UI = 3, RF_FAST = 4, RF_A2 = 5,
-    HELLO = 1, DAMAGE = 2, SLEEP_READY = 3,
+    HELLO = 1, DAMAGE = 2, SLEEP_READY = 3, SET_PROFILE = 5,
     CONFIGURE = 0x81, VISIBLE = 0x82, HIDDEN = 0x83, INPUT = 0x84,
-    PREPARE_SLEEP = 0x85, RESUMED = 0x86,
+    PREPARE_SLEEP = 0x85, RESUMED = 0x86, PROFILE = 0x89,
+    -- refresh profiles (einkd.h); PROFILE_BACK drops the temporary (or with PERSIST the stored) one
+    PROFILES = { "default", "magazine", "comic", "video" }, -- index = profile number + 1
+    PROFILE_BACK = 0xFFFF, PERSIST = 1,
     conn = nil,
 }
 
@@ -158,6 +163,21 @@ function M.sleep_ready(conn, serial)
     hdr(s.h, M.SLEEP_READY, "struct einkd_sleep")
     s.serial = serial
     return send(conn, s, "struct einkd_sleep")
+end
+
+--- Own refresh profile: number 0..3 (M.PROFILES) or M.PROFILE_BACK; flags M.PERSIST = store it as
+--- the app's default (einkd keeps it per name), else only for this connection (e.g. one book).
+function M.set_profile(conn, profile, flags)
+    local p = ffi.new("struct einkd_profile")
+    hdr(p.h, M.SET_PROFILE, "struct einkd_profile")
+    p.profile, p.flags = profile, flags or 0
+    return send(conn, p, "struct einkd_profile")
+end
+
+function M.profile_number(name)
+    for i, n in ipairs(M.PROFILES) do
+        if n == name then return i - 1 end
+    end
 end
 
 function M.close(conn)

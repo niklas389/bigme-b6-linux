@@ -6,7 +6,9 @@
   changes (einkd FOCUS); the battery text changes when the fake sysfs capacity changes;
 - launcher: a tap on a tile starts the app's exec line (once); Home brings the launcher back; another
   tap focuses the running app instead of starting it again;
-- the launcher does not wake up while idle (no periodic LVGL refresh timer).
+- the launcher does not wake up while idle (no periodic LVGL refresh timer);
+- overlay: a tap on the status bar opens it; a tap on "Magazine" sets the focused app's profile
+  (einkd LIST) and closes it.
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
@@ -81,7 +83,9 @@ def run(t):
     try:
         procs.append(subprocess.Popen([os.path.join(BIN, "b6-statusbar")], env=env))
         procs.append(subprocess.Popen([os.path.join(BIN, "b6-launcher")], env=env))
-        wait_for(lambda: "launcher" in focused() and " statusbar " in einkctl("list"), what="both clients")
+        procs.append(subprocess.Popen([os.path.join(BIN, "b6-overlay")], env=env))
+        wait_for(lambda: "launcher" in focused() and " statusbar " in einkctl("list") and " overlay " in einkctl("list"),
+                 what="all clients")
         time.sleep(1.0)
         srv.drain()
         scr = srv.screen()
@@ -112,6 +116,20 @@ def run(t):
         write(sysd + "/sys/class/power_supply/battery/capacity", "12\n")
         srv.key(T.KEY_HOME)
         wait_for(lambda: bar_px(900, T.W) != batt, 8, "battery change in the status bar")
+
+        # overlay: tap on the bar opens it below the bar; "Magazine" (right column, first row) sets
+        # the profile of the app in front and closes the overlay
+        srv.tap(40 + 238, BAR + 40 + 170)                  # the "Show" app to the front again
+        wait_for(lambda: "einkctl show" in focused(), what="app in front")
+        srv.tap(500, 30)
+        wait_for(lambda: "overlay 1072x" in einkctl("list") and
+                 next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
+        srv.tap(794, BAR + 96 + 70)
+        wait_for(lambda: focused().endswith("profile=magazine"), what="profile set from the overlay")
+        wait_for(lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith("+0+64"),
+                 what="overlay closed")
+        srv.key(T.KEY_HOME)
+        wait_for(lambda: "launcher" in focused(), what="launcher")
 
         # launcher idle: no wake-ups (statusbar has its 1 s clock timer)
         lpid = procs[1].pid

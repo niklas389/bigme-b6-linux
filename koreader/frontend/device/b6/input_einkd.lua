@@ -3,6 +3,8 @@ Input backend (is_ffi): events from einkd's INPUT messages. einkd grabs the touc
 soft keys and sends the focused app evdev events (touch as MT type B, in surface coordinates).
 PREPARE_SLEEP and RESUMED become the fake keys IntoSS (10000) and OutOfSS (10001), handled by
 device/b6/device.lua (like the Kindle port, where the system owns the power key).
+PROFILE (the user chose a refresh mode in the overlay) becomes the event B6EinkProfile(name),
+handled by plugins/b6einkmode.koplugin (per book or app default).
 
 @module device.b6.input_einkd
 ]]
@@ -53,6 +55,13 @@ function input.translate(t, msg)
         return fake_key(KEY_INTO_SS)
     elseif t == einkd.RESUMED then
         return fake_key(KEY_OUT_OF_SS)
+    elseif t == einkd.PROFILE then
+        local name = einkd.PROFILES[msg.profile.profile + 1]
+        if name then
+            local UIManager = require("ui/uimanager")
+            local Event = require("ui/event")
+            UIManager:nextTick(function() UIManager:broadcastEvent(Event:new("B6EinkProfile", name)) end)
+        end
     end
     return nil -- VISIBLE, HIDDEN: einkd redraws from our surface itself
 end

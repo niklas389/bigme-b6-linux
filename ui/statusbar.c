@@ -95,10 +95,7 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 		char name[33], title[48];
 		memcpy(name, m->focus.name, 32);
 		name[32] = 0;
-		if (m->focus.role == EINKD_ROLE_LAUNCHER) snprintf(title, sizeof title, "Home");
-		else snprintf(title, sizeof title, "%s", name);
-		for (int i = 0; i < napps; i++)
-			if (apps[i].client[0] && !strcmp(apps[i].client, name)) snprintf(title, sizeof title, "%.47s", apps[i].name);
+		apps_title(apps, napps, name, m->focus.role, title, sizeof title);
 		if (strcmp(title, shown.title)) {
 			snprintf(shown.title, sizeof shown.title, "%s", title);
 			set_text(title_l, title);

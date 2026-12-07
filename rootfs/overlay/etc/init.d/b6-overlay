@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# LVGL app on einkd (ui/overlay.c): refresh modes; einkd shows it on a status bar tap or a swipe
+# down from the top edge. Restarted by supervise-daemon if it exits.
+description="Overlay (refresh modes of the app in front)"
+command=/usr/local/bin/b6-overlay
+supervisor=supervise-daemon
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/b6-overlay.log
+error_log=/var/log/b6-overlay.log
+
+depend() {
+	need einkd
+	after einkterm
+}
