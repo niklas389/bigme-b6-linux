@@ -320,3 +320,21 @@ one character per tap.
    update ioctls? (Explicit ioctl works; fb0 path untested.) Number of distinct grey levels per mode: not measured.
 3. What `eink_key` contains; enforcement: verify failure is non-fatal in `eink_pre_process` (strong evidence).
 4. Waveform "decryption" scheme (only needed for a non-stock kernel).
+
+## How Bigme draws the Eink Center dialog (analysis 2026-12-07)
+
+Sources: jadx `com.xrz.settings.eink.EinkCenterDialog`, its layout `dialog_eink_center.xml` and drawables,
+Android logcat `work/device/2026-12-06_android_logcat_modes.txt` (20:24:41–46, a `com.xrz.settings` window of
+type 2003 over the launcher).
+
+- An ordinary Android dialog window: `TYPE_SYSTEM_ALERT` (2003), gravity bottom, closes on a tap outside
+  (certain). No refresh call on open or close; only the "refresh" icon (`FrameworkHelper.forceRefresh`) and the
+  auto-clean switch (`forceGlobalRefresh(4)`) request one (certain).
+- Open and close are each one normal hwcomposer commit: `mode=b2` (Fast = DU, dither 3), full screen (auto clean
+  disables rect commits), dirty ratio 0.52 on open; no GC16 before or after (certain for that log; the app below
+  was the launcher in Default). The cleaning comes from the driver's `clean_a2` (auto clean on).
+  Over a Comic/Magazine app (auto clean off) not observed.
+- Look: white panels with thin gray (#808080) or black outlines and 15 dp rounded corners; a selected tab is
+  filled #00ffff (light gray on the panel) with a black outline; a selected option gets an underline. No large
+  black areas (certain, from the drawables). This keeps DU ghosting low; our overlay marks the selection with a
+  solid black fill, which shows ghosting much more.
