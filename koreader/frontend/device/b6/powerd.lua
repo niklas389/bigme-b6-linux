@@ -1,8 +1,9 @@
 --[[--
 Battery (sysfs, fuelgauged) and frontlight (b6light: cold and warm LED channels of the LM3630A).
 
-KOReader's intensity 0..100 is the total brightness, warmth 0..100 its warm share. The total is
-capped at 190, the highest value Bigme's own settings app uses (docs/hardware.md). The kernel
+KOReader's intensity 0..100 is the level of the stronger channel up to 190, the highest value
+Bigme's own settings app uses per channel (docs/hardware.md); warmth 0..100 moves light from cold to
+warm (0 = cold only, 50 = both at the level, 100 = warm only). Same mapping as ui/light.h. The kernel
 driver cannot be read back; b6light keeps the last values in /run/b6light and the last "on" level in
 /var/lib/b6light/on. The system owns the light (docs/settings-app.md): the overlay, the Settings app,
 a soft key and sleep handling change it too, so KOReader reads the state file again (sync) before it
@@ -31,16 +32,18 @@ local function round(x) return math.floor(x + 0.5) end
 
 --- Split intensity (0..100) and warmth (0..100) into the two channel values (0..LIGHT_MAX).
 function B6PowerD.channels(intensity, warmth)
-    local total = round(intensity * LIGHT_MAX / 100)
-    local warm = round(total * warmth / 100)
-    return total - warm, warm
+    local b = round(intensity * LIGHT_MAX / 100)
+    local cold = warmth <= 50 and b or round(b * (100 - warmth) * 2 / 100)
+    local warm = warmth >= 50 and b or round(b * warmth * 2 / 100)
+    return cold, warm
 end
 
 --- Inverse of channels(): returns intensity, warmth.
 function B6PowerD.fromChannels(cold, warm)
-    local total = cold + warm
-    if total <= 0 then return 0, nil end
-    return math.min(100, round(total * 100 / LIGHT_MAX)), round(warm * 100 / total)
+    local b = math.max(cold, warm)
+    if b <= 0 then return 0, nil end
+    local warmth = cold >= warm and round(warm * 50 / b) or 100 - round(cold * 50 / b)
+    return math.min(100, round(b * 100 / LIGHT_MAX)), warmth
 end
 
 local function readStatus()

@@ -15,8 +15,8 @@
 - overlay quick panel (fake b6light and WiFi service command): "-" while off does nothing, "+" turns
   the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
   "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
-- settings: starts on its top page; Frontlight: On restores the kept level, the brightness slider
-  sets ~50 %, Off; Display: "Comic" becomes einkd's default profile; Soft keys: key
+- settings: starts on its top page; Display and light: On restores the kept level, the brightness
+  slider sets ~50 %, Off; "Comic" becomes einkd's default profile; Soft keys: key
   5's row opens the choice page, "Next page" is stored as 5=next and the page goes back; "Info" opens
   the Info page (Back key returns); "Check for updates"
   runs `apk update` and `apk upgrade --simulate` (fake apk), shows "Install 2 updates", which runs
@@ -193,9 +193,9 @@ def run(t):
         time.sleep(0.8)
         assert rd(light) == "", rd(light)
         srv.tap(465, BAR + 194)                            # +
-        wait_for(lambda: rd(light) == "9 10\n", what="light on at 10 %")
+        wait_for(lambda: rd(light) == "19 19\n", what="light on at 10 %")
         srv.tap(272, BAR + 194)                            # Light: off
-        wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "9 10\n", what="light off, level kept")
+        wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "19 19\n", what="light off, level kept")
         srv.tap(660, BAR + 194)                            # WiFi on
         wait_for(lambda: os.path.exists(wifi_mark), what="wifi started")
         time.sleep(1.5)                                    # the label follows the service state (1 s poll)
@@ -220,23 +220,19 @@ def run(t):
         time.sleep(1.0)
         srv.drain()
         top_px = srv.screen()[(BAR + 160) * T.W + 500]
-        srv.tap(500, BAR + 160)                            # Frontlight (off, the kept level 10 %)
+        srv.tap(500, BAR + 160)                            # Display and light (off, kept level 10 %)
         time.sleep(1.0)
-        srv.tap(800, BAR + 157)                            # On
-        wait_for(lambda: rd(light) == "9 10\n", what="light on from settings")
-        srv.tap(536, BAR + 332)                            # brightness slider, middle: ~50 %
-        wait_for(lambda: 80 <= sum(map(int, rd(light).split() or [0])) <= 110, what="brightness ~50 %")
-        srv.tap(300, BAR + 157)                            # Off
+        srv.tap(800, BAR + 217)                            # On
+        wait_for(lambda: rd(light) == "19 19\n", what="light on from settings")
+        srv.tap(536, BAR + 382)                            # brightness slider, middle: ~50 % (95 95)
+        wait_for(lambda: 160 <= sum(map(int, rd(light).split() or [0])) <= 220, what="brightness ~50 %")
+        srv.tap(300, BAR + 217)                            # Off
         wait_for(lambda: rd(light) == "0 0\n", what="light off from settings")
-        srv.key(T.KEY_BACK)
-        time.sleep(0.8)
-        srv.tap(500, BAR + 278)                            # Display
-        time.sleep(1.0)
-        srv.tap(664, BAR + 217)                            # Comic
+        srv.tap(664, BAR + 717)                            # display mode: Comic
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 394)                            # Soft keys
+        srv.tap(500, BAR + 278)                            # Soft keys
         time.sleep(1.0)
         srv.tap(700, BAR + 580)                            # Key 5 (right)
         time.sleep(1.0)
@@ -246,7 +242,7 @@ def run(t):
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 510)                            # Info
+        srv.tap(500, BAR + 394)                            # Info
         time.sleep(1.0)
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")

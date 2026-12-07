@@ -109,19 +109,23 @@ Each step: host tests, deploy, check on the panel, docs.
    Close (step 3 adds "Settings..."). Verified on the panel 2026-12-07 (Niklas: "Works").
 3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
    (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).
-   **Built 2026-12-07** (host tests; deployed, panel check open):
+   **Verified on the panel 2026-12-07** (Niklas: "Works"; page changes without the full refresh are fine;
+   the merged page and the brighter mapping deployed afterwards, check open):
    - `b6light set C W` (both channels in one call); every level above 0 is also kept as the "on" level in
      `/var/lib/b6light/on` (survives reboots; `status` prints it as `on C W`); `toggle` restores it.
-   - `ui/light.h`: one mapping for all (intensity 0..100 = total up to 190, warmth = warm share; the same
-     as KOReader's powerd).
+   - `ui/light.h`: one mapping for all, the same as KOReader's powerd. First version: intensity = sum of
+     both channels up to 190 → far dimmer than Android (Niklas). Now (strong evidence: Bigme's app uses
+     0..~190 **per channel**, docs/hardware.md): intensity 0..100 = level of the stronger channel up to
+     190; warmth 0 = cold only, 50 = both at that level, 100 = warm only. Bigme's brightness curve
+     (linear or not) is unchecked: Android comparison.
    - KOReader's powerd re-reads `/run/b6light` before it reports or switches the light (`sync`), so its
      dialog shows a level set elsewhere; it sets both channels with `b6light set`.
    - Overlay main page: `[-] [Light N %] [+] [WiFi on/off] [Settings...]` above Advanced / Full refresh /
      Close. −/+ step 10 %; "−" while off does nothing, "+" while off turns on at 10 %; the Light button
      toggles. WiFi starts/stops `b6-wifi` (label follows `/run/openrc/started/b6-wifi`). "Settings..." =
      new einkd request `CTL_LAUNCH` (closes the overlay, launcher starts or focuses the app; `einkctl launch NAME`).
-   - Settings: new top entry "Frontlight": On/Off, Brightness 1..100 % and Warmth 0..100 % sliders (applied
-     on release).
+   - Settings: "Display and light" (merged on Niklas' request): frontlight On/Off, Brightness 1..100 % and
+     Warmth 0..100 % sliders (applied on release), then the default display mode.
    - Experiment (Niklas asked whether the black flashes are needed): Settings page changes no longer force
      a full refresh; they go out in the app's mode (Default: driver auto clean). The overlay keeps its full
      refresh, since it opens over apps in Comic/Magazine where the driver's cleaning is off.

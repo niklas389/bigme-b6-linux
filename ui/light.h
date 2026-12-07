@@ -2,8 +2,9 @@
  * Frontlight for the UI apps (header-only; docs/settings-app.md step 3). The system owns the light:
  * b6light keeps the current channels in /run/b6light and the last "on" level in /var/lib/b6light/on;
  * everyone (overlay, Settings app, KOReader's powerd, soft key, sleep handling) reads and sets it
- * through these. Intensity 0..100 = total of both channels up to 190 (Bigme's maximum), warmth
- * 0..100 = warm share; the same mapping as koreader/frontend/device/b6/powerd.lua.
+ * through these. Intensity 0..100 = level of the stronger channel up to 190 (Bigme's per-channel
+ * maximum, docs/hardware.md); warmth 0..100 moves light from cold to warm: 0 = cold only, 50 = both
+ * at the level, 100 = warm only. The same mapping as koreader/frontend/device/b6/powerd.lua.
  * Env: B6_LIGHT (b6light command), B6LIGHT_STATE (state file; the "on" level then in its name + ".on").
  */
 #ifndef B6_LIGHT_H
@@ -31,10 +32,19 @@ static inline void light_paths(char *state, char *on, size_t n)
 
 static inline void light_to(int cold, int warm, int *intensity, int *warmth)
 {
-	int t = cold + warm;
-	*intensity = t <= 0 ? 0 : (t * 100 + LIGHT_MAX / 2) / LIGHT_MAX;
+	int b = cold > warm ? cold : warm;
+	*intensity = b <= 0 ? 0 : (b * 100 + LIGHT_MAX / 2) / LIGHT_MAX;
 	if (*intensity > 100) *intensity = 100;
-	if (t > 0) *warmth = (warm * 100 + t / 2) / t;
+	if (b <= 0) return;
+	if (cold >= warm) *warmth = (warm * 50 + b / 2) / b;              /* warm = b * 2w/100 */
+	else *warmth = 100 - (cold * 50 + b / 2) / b;                     /* cold = b * 2(100-w)/100 */
+}
+
+static inline void light_channels(int intensity, int warmth, int *cold, int *warm)
+{
+	int b = (intensity * LIGHT_MAX + 50) / 100;
+	*cold = warmth <= 50 ? b : (b * (100 - warmth) * 2 + 50) / 100;
+	*warm = warmth >= 50 ? b : (b * warmth * 2 + 50) / 100;
 }
 
 /* *on: light on now; *intensity, *warmth: the current level, or while off the one "on" restores. */
@@ -62,9 +72,10 @@ static inline void light_set(int intensity, int warmth)
 {
 	if (intensity < 0) intensity = 0;
 	if (intensity > 100) intensity = 100;
-	int total = (intensity * LIGHT_MAX + 50) / 100, warm = (total * warmth + 50) / 100;
+	int cold, warm;
+	light_channels(intensity, warmth, &cold, &warm);
 	char a[64];
-	snprintf(a, sizeof a, "set %d %d", total - warm, warm);
+	snprintf(a, sizeof a, "set %d %d", cold, warm);
 	light_cmd(a);
 }
 

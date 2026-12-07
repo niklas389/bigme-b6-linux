@@ -3,11 +3,12 @@
  *
  * A page stack: the header shows the page title and, below the top page, a Back button (the Back
  * soft key does the same; on the top page it is passed on, nothing happens).
- *   Settings        top page: one button per section (Frontlight, Display, Keys, Info; the others
+ *   Settings        top page: one button per section (Display and light, Keys, Info; the others
  *                   follow the plan)
- *   Frontlight      On/Off, brightness and warmth (0..100 %, applied when the slider is released;
- *                   light.h, the same level as the overlay's quick panel and KOReader)
- *   Display         display mode for apps without their own (einkd CTL_PROFILE, stored by einkd)
+ *   Display and     frontlight On/Off, brightness and warmth (0..100 %, applied when the slider is
+ *   light           released; light.h, the same level as the overlay's quick panel and KOReader),
+ *                   then the display mode for apps without their own (einkd CTL_PROFILE, stored
+ *                   by einkd)
  *   Keys            one row per soft key with its action; a tap opens "Key N": the actions in groups
  *                   System, Apps (the app list), KOReader; a choice is stored (einkd CTL_KEYS,
  *                   /etc/b6-keys.conf) and the page goes back
@@ -54,8 +55,8 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_LIGHT, NPAGES };
-static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display", "Soft keys", "Key", "Frontlight" };
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, NPAGES };
+static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key" };
 static char choice_title[32];
 
 static struct b6lv ui;
@@ -427,7 +428,6 @@ static void slider_released(lv_event_t *e)   /* apply (turns the light on) */
 	light_page_read();
 }
 
-static void open_light(lv_event_t *e) { (void)e; light_page_read(); push(P_LIGHT); }
 
 static lv_obj_t *slider(lv_obj_t *parent, int x, int y, int w, int min, int max)
 {
@@ -476,7 +476,7 @@ static void preset_changed(lv_event_t *e)
 	display_read();
 }
 
-static void open_display(lv_event_t *e) { (void)e; display_read(); push(P_DISPLAY); }
+static void open_display(lv_event_t *e) { (void)e; display_read(); light_page_read(); push(P_DISPLAY); }
 
 /* ---------------- Keys ---------------- */
 
@@ -587,7 +587,7 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_INFO) info_update(NULL);   /* back in front */
-	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_LIGHT) light_page_read();
+	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_DISPLAY) light_page_read();
 }
 
 int main(void)
@@ -623,42 +623,42 @@ int main(void)
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
 	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
-		{ "Frontlight", open_light }, { "Display", open_display }, { "Soft keys", open_keys }, { "Info", open_info },
+		{ "Display and light", open_display }, { "Soft keys", open_keys }, { "Info", open_info },
 	};
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
 		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
 
-	/* Frontlight page */
-	lv_obj_t *pl = pages[P_LIGHT] = page(scr, w, h);
-	lv_obj_move_background(pl);
-	light_m = lv_buttonmatrix_create(pl);
+	/* Display and light page: frontlight (on/off, brightness, warmth), then the default display mode */
+	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);
+	lv_obj_move_background(pd);
+	lv_obj_t *fl = lv_label_create(pd);
+	if (text_f) lv_obj_set_style_text_font(fl, text_f, 0);
+	lv_label_set_text(fl, "Frontlight");
+	lv_obj_set_pos(fl, MARGIN, TOP);
+	light_m = lv_buttonmatrix_create(pd);
 	style_matrix(light_m);
-	lv_obj_set_pos(light_m, MARGIN, TOP);
+	lv_obj_set_pos(light_m, MARGIN, TOP + 60);
 	lv_obj_set_size(light_m, w - 2 * MARGIN, BUTTON_H);
 	lv_buttonmatrix_set_map(light_m, onoff_map);
 	lv_buttonmatrix_set_button_ctrl_all(light_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
 	lv_buttonmatrix_set_one_checked(light_m, true);
 	lv_obj_add_event_cb(light_m, light_onoff, LV_EVENT_VALUE_CHANGED, NULL);
-	bright_l = lv_label_create(pl);
-	warm_l = lv_label_create(pl);
+	bright_l = lv_label_create(pd);
+	warm_l = lv_label_create(pd);
 	if (text_f) { lv_obj_set_style_text_font(bright_l, text_f, 0); lv_obj_set_style_text_font(warm_l, text_f, 0); }
 	lv_label_set_text(bright_l, "");
 	lv_label_set_text(warm_l, "");
-	lv_obj_set_pos(bright_l, MARGIN, TOP + BUTTON_H + 40);
-	bright_s = slider(pl, MARGIN + 30, TOP + BUTTON_H + 110, w - 2 * MARGIN - 60, 1, 100);
-	lv_obj_set_pos(warm_l, MARGIN, TOP + BUTTON_H + 210);
-	warm_s = slider(pl, MARGIN + 30, TOP + BUTTON_H + 280, w - 2 * MARGIN - 60, 0, 100);
-
-	/* Display page */
-	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);
-	lv_obj_move_background(pd);
+	lv_obj_set_pos(bright_l, MARGIN, TOP + 190);
+	bright_s = slider(pd, MARGIN + 30, TOP + 250, w - 2 * MARGIN - 60, 1, 100);
+	lv_obj_set_pos(warm_l, MARGIN, TOP + 330);
+	warm_s = slider(pd, MARGIN + 30, TOP + 390, w - 2 * MARGIN - 60, 0, 100);
 	lv_obj_t *dl = lv_label_create(pd);
 	if (text_f) lv_obj_set_style_text_font(dl, text_f, 0);
 	lv_label_set_text(dl, "Display mode for apps without their own");
-	lv_obj_set_pos(dl, MARGIN, TOP);
+	lv_obj_set_pos(dl, MARGIN, TOP + 500);
 	preset_m = lv_buttonmatrix_create(pd);
 	style_matrix(preset_m);
-	lv_obj_set_pos(preset_m, MARGIN, TOP + 60);
+	lv_obj_set_pos(preset_m, MARGIN, TOP + 560);
 	lv_obj_set_size(preset_m, w - 2 * MARGIN, BUTTON_H);
 	lv_buttonmatrix_set_map(preset_m, preset_map);
 	lv_buttonmatrix_set_button_ctrl_all(preset_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
@@ -670,7 +670,7 @@ int main(void)
 	lv_label_set_long_mode(dn, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_text(dn, "Per app (and per book in KOReader): the Eink Center, opened with a tap on the "
 			      "status bar or the soft key set to it.");
-	lv_obj_set_pos(dn, MARGIN, TOP + 60 + BUTTON_H + 24);
+	lv_obj_set_pos(dn, MARGIN, TOP + 560 + BUTTON_H + 24);
 
 	/* Keys page: one row per soft key (button with its action) */
 	napps = apps_load(apps, APPS_MAX);
