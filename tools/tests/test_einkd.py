@@ -102,6 +102,17 @@ class Server:
             lines.append(line)
         return lines
 
+    follow = False   # profile with gray content (magazine, comic): GC16 is followed by the same rect in HD
+
+    def gc16(self, timeout=3.0):
+        """a GC16 update (+ its follow-up in the content mode, see `follow`); returns the GC16 line"""
+        u = self.update(timeout)
+        assert "mode=0x4 " in u, u
+        if self.follow:
+            v = self.update()
+            assert "mode=0xb1 " in v and v.split("area=")[1] == u.split("area=")[1], (u, v)
+        return u
+
     def no_update(self, wait=0.3):
         line = self._line(wait)
         assert line is None, "unexpected update: " + line
@@ -270,6 +281,7 @@ def test_server(exe, ctl, tmp):
         assert "mode=0xb2" in srv.update()
         assert "mode=0x4" in srv.update(4.0)                  # default: delayed GC16 clean of the dirty area
         switched("comic", "mode=0xb1 dither=4")               # regal without key on the host -> HD
+        srv.follow = True
 
         # status bar: top strip, visible next to a normal app
         b = Client(srv.sock, STATUSBAR, FL_FULLSCREEN, "bar")
@@ -288,7 +300,7 @@ def test_server(exe, ctl, tmp):
         a.expect(HIDDEN)
         b.expect(HIDDEN)
         assert b.focus() == (int(sid), APP, "einkctl show")
-        assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
+        assert srv.gc16().endswith("mode=0x4 dither=0 " + FULL)
         srv.drain()                                           # the app's own damage may come separately
         assert set(srv.screen()) == {0}
         a.damage(refresh=RF_FAST)                             # hidden: nothing is sent
@@ -301,7 +313,7 @@ def test_server(exe, ctl, tmp):
         a.expect(VISIBLE)
         b.expect(VISIBLE)
         assert b.focus() == (a.id, APP, "app-a")
-        assert srv.update().endswith("mode=0x4 dither=0 " + FULL)
+        assert srv.gc16().endswith("mode=0x4 dither=0 " + FULL)
         scr = srv.screen()                                    # recomposed from the kept surfaces
         assert scr[10 * W] == 0x80 and scr[(20 + BAR) * W + 10] == 0 and scr[(10 + BAR) * W + 500] == 0xFF
 
@@ -337,23 +349,23 @@ def test_server(exe, ctl, tmp):
         ln.expect(VISIBLE)
         a.expect(HIDDEN)
         assert b.focus() == (ln.id, LAUNCHER, "launcher")
-        assert "mode=0x4" in srv.update()
+        srv.gc16()
         Client(srv.sock, LAUNCHER, refused=True)              # only one launcher
         einkctl("focus", str(a.id))
         a.expect(VISIBLE)
         ln.expect(HIDDEN)
         assert b.focus() == (a.id, APP, "app-a")
-        assert "mode=0x4" in srv.update()
+        srv.gc16()
         srv.key(KEY_HOME)
         ln.expect(VISIBLE)
         a.expect(HIDDEN)
-        assert "mode=0x4" in srv.update()
+        srv.gc16()
         ln.quiet()                                            # Home itself is not delivered
         assert einkctl("focus", "99", check=False).returncode == 1
         einkctl("focus", str(a.id))
         a.expect(VISIBLE)
         ln.expect(HIDDEN)
-        srv.update()
+        srv.gc16()
 
         # sleep: PREPARE_SLEEP to the focused app (FL_SLEEP), its sleep screen is flushed, then hold
         res = {}
@@ -369,7 +381,7 @@ def test_server(exe, ctl, tmp):
         a.fill(0, 0, W, 100, 0)
         a.damage(0, 0, W, 100, RF_FULL)
         a.sleep_ready(serial)
-        assert srv.update().endswith("area=" + panel(0, BAR, W, 100))
+        assert srv.gc16().endswith("area=" + panel(0, BAR, W, 100))   # + comic's own redraw, then hold
         th.join(10)
         assert res["r"].returncode == 0 and 1.0 < res["t"] < 3.0, res
         a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held

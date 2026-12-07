@@ -212,6 +212,9 @@ in front instead of being global.
   leave an unchanged image as it is, so for Default/Video the GC16 is the visible part. Delayed GC16
   clean only in Default and Video, as Bigme's presets (Magazine/Comic keep their own image).
   Default and Video look alike on a still page; they differ in speed and ghosting while content moves.
+- **Full refresh in Magazine/Comic** (KOReader paints a book's first page and every 6th page "full",
+  "Full refresh" button, focus change, sleep screen): GC16, then the same rect in HD/REGAL, so the page
+  ends in the chosen mode (panel 2026-12-07: a manga's first page stayed GC16 until the next page turn).
 - **Choosing a mode** in the overlay = `CTL_APP_PROFILE`: einkd stores it for the app's name, unless
   the app said `FL_PROFILE` at HELLO; then the app gets `PROFILE` and decides.
 - **KOReader** (`FL_PROFILE`, plugin `koreader/plugins/b6einkmode.koplugin`, linked into the overlay

@@ -181,8 +181,25 @@ static void flush_pending(struct state *st, long long now)
 	st->last_flush = now;
 }
 
+static void panel_request_one(struct state *st, int mode, struct rect r, long long now);
+
+/* Content mode with its own gray rendering (HD, REGAL): a GC16 there is followed by the same rect in
+ * that mode, so a full refresh clears ghosting and the result still looks like the chosen mode
+ * (KOReader paints a book's first page and every 6th with "full"; verified on the panel 2026-12-07). */
+static int gray_content(const struct state *st)
+{
+	int m = PROFILES[st->profile].mode;
+	return m == EINKD_HD || m == EINKD_REGAL;
+}
+
 /* Queue a screen rect in a waveform mode (EINKD_AUTO = the profile's mode). */
 static void panel_request(struct state *st, int mode, struct rect r, long long now)
+{
+	panel_request_one(st, mode, r, now);
+	if (mode == EINKD_GC16 && gray_content(st)) panel_request_one(st, PROFILES[st->profile].mode, r, now);
+}
+
+static void panel_request_one(struct state *st, int mode, struct rect r, long long now)
 {
 	if (mode == EINKD_AUTO) mode = PROFILES[st->profile].mode;
 	if (mode <= EINKD_AUTO || mode >= EINKD_NMODES) return;
@@ -503,9 +520,8 @@ static void profile_switch(struct srv *s, long long now)
 {
 	if (profile_apply(s, now)) {
 		ovl_close(s, now, 0);
-		compose_rect(s, SCREEN, EINKD_GC16, now);
-		flush_pending(&s->p, now);
-		panel_request(&s->p, PROFILES[s->p.profile].mode, SCREEN, now);
+		compose_rect(s, SCREEN, EINKD_GC16, now);              /* HD/REGAL: + the new mode */
+		if (!gray_content(&s->p)) panel_request(&s->p, PROFILES[s->p.profile].mode, SCREEN, now);
 		flush_pending(&s->p, now);
 		if (!s->p.hold) s->p.dirty = EMPTY;
 	}
