@@ -157,7 +157,9 @@ Each step: host tests, deploy, check on the panel, docs.
      unchanged pixels inside a DU/A2 rect, which removed ghosting; changed-only updates lose that.
      Now: einkd sends two DU/A2 areas far apart as two updates instead of their bounding box (merged rect
      > 200 000 px and > 2x the parts); the keyboard shows a black box over the pressed key only (key area
-     from LVGL's button matrix). Host test: ≤ 3 small updates per key. Deployed, check open.
+     from LVGL's button matrix). Host test: ≤ 3 small updates per key. Niklas: "Keyboard works good", but
+     strong ghosting when the password page opens (the page itself was drawn in A2) → opening the
+     keyboard page is now a full refresh as well (deployed, check open).
 
 ## References for the UI design (Niklas, 2026-12-07)
 

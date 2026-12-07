@@ -301,6 +301,7 @@ def run(t):
         ky = lambda r: BAR + 880 + r * 98 + 44
         srv.tap(500, BAR + 452 + 2 * 102 + 45)             # row 3: Cafe
         time.sleep(1.0)
+        assert any("mode=0x4 " in u for u in srv.drain(0.5)), "keyboard page not opened with a full refresh"
         srv.drain()
         for r, c in ((2, 1), (1, 2), (3, 3), (1, 3), (1, 2), (1, 4), (0, 0), (0, 1)):   # s e c r e t 1 2
             srv.tap(kx(c), ky(r))

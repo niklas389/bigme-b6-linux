@@ -117,14 +117,15 @@ static void human(double bytes, char *out, size_t n)
 
 static lv_obj_t *kb;
 
-/* While the on-screen keyboard is shown everything goes out in A2 (fastest, black and white); leaving it, one full refresh clears
- * A2's ghosting (Niklas 2026-12-07: the keyboard felt delayed in the profile's fast mode). */
+/* While the on-screen keyboard is shown, typing goes out in A2 (fastest, black and white). Opening the
+ * page is one full refresh (the page drawn in A2 over the network list ghosted strongly), and so is
+ * leaving it (A2's own ghosting). Niklas 2026-12-07. */
 static void refresh_mode(void)
 {
 	static int was;
 	int on = stack[depth - 1] == P_NET && kb && !lv_obj_is_hidden(kb);
 	ui.refresh = on ? EINKD_RF_A2 : EINKD_RF_UI;
-	if (was && !on) ui.refresh_once = EINKD_RF_FULL;
+	if (was != on) ui.refresh_once = EINKD_RF_FULL;   /* opening it too: A2 over the old page ghosts */
 	was = on;
 }
 
