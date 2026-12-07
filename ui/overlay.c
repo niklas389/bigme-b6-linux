@@ -6,7 +6,7 @@
  * Main page (short; later also frontlight, WiFi):
  *   Display: <app>
  *   [Default][Magazine][Comic][Video][Custom]       preset: applies it and closes the overlay
- *   [Advanced...] [Keys...] [Full refresh] [Close]
+ *   [Advanced...]  [Full refresh]  [Close]
  *
  * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
  *   Display: <app> - Advanced
@@ -22,22 +22,12 @@
  *   Anti-flicker    [Off][On]                       driver: dithering of DU/A2 updates
  *   [Back]                            [Close]
  *
- * Keys page (Niklas 2026-12-07: soft keys configurable; einkd CTL_KEYS, /etc/b6-keys.conf):
- *   Soft keys
- *   Key 1 (left)    [Menu]                          a tap opens the choice page for that key
- *   ...
- *   Key 5 (right)   [Eink Center]
- *   [Back]                            [Close]
- * Choice page: "Soft key N", the actions in three groups (System, Apps from the app list, KOReader
- * dispatcher actions); a tap stores it and returns to the keys page.
- *
  * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
  * page when it is closed.
  * The rows show the app's effective values (einkctl app-policy), read again on every FOCUS (einkd
  * sends it on focus and profile changes). Later this becomes the quick panel (Settings app).
  * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK.
  */
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -79,50 +69,15 @@ static struct row rows[] = {
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
-/* Soft key actions (einkd: docs/user-environment.md), in the choice page's groups. */
-#define NKEYS 5
-struct action { const char *title, *value; };
-static const struct action sys_actions[] = {
-	{ "Menu", "menu" }, { "Home", "home" }, { "Back", "back" }, { "Eink Center", "overlay" },
-	{ "Full refresh", "refresh" }, { "Sleep", "sleep" }, { "Frontlight", "light" },
-	{ "Next page", "next" }, { "Prev. page", "prev" }, { "Nothing", "none" },
-};
-static const struct action ko_actions[] = {      /* KOReader dispatcher ids (frontend/dispatcher.lua) */
-	{ "Contents", "ko:toc" }, { "Bookmarks", "ko:bookmark_browser" }, { "Go to page", "ko:go_to" },
-	{ "Next chapter", "ko:next_chapter" }, { "Prev. chapter", "ko:prev_chapter" },
-	{ "Book map", "ko:book_map" }, { "Search", "ko:fulltext_search" }, { "Night mode", "ko:night_mode" },
-	{ "KOReader menu", "ko:show_menu" }, { "Bottom menu", "ko:show_config_menu" },
-	{ "History", "ko:history" }, { "Frontlight dlg.", "ko:show_frontlight_dialog" },
-};
-#define NSYS (int)(sizeof sys_actions / sizeof sys_actions[0])
-#define NKO (int)(sizeof ko_actions / sizeof ko_actions[0])
-#define CHOICE_COLS 3
-#define CHOICE_H 64
-#define CHOICE_GAP 10
-#define GROUP_H 44      /* group heading */
-
-/* a group of the choice page: a button matrix over n actions */
-struct group {
-	const char *heading;
-	struct action a[APPS_MAX > NKO ? (APPS_MAX > NSYS ? APPS_MAX : NSYS) : (NKO > NSYS ? NKO : NSYS)];
-	int n;
-	const char *map[64];
-	lv_obj_t *m;
-};
-static struct group groups[3];
-static char app_values[APPS_MAX][56], app_titles[APPS_MAX][48];
-
-enum { P_MAIN, P_ADV, P_KEYS, P_CHOICE, NPAGES };
-static lv_obj_t *title_l, *pages[NPAGES], *key_labels[NKEYS];
-static int page_h[NPAGES], cur_page, cur_key;
-static char app_title[64] = "-", keys[NKEYS][64];
+enum { P_MAIN, P_ADV, NPAGES };
+static lv_obj_t *title_l, *pages[NPAGES];
+static int page_h[NPAGES], cur_page;
+static char app_title[64] = "-";
 
 static void show_title(void)
 {
 	char t[96];
-	if (cur_page == P_KEYS) snprintf(t, sizeof t, "Soft keys");
-	else if (cur_page == P_CHOICE) snprintf(t, sizeof t, "Soft key %d", cur_key + 1);
-	else snprintf(t, sizeof t, "Display: %s%s", app_title, cur_page == P_ADV ? " - Advanced" : "");
+	snprintf(t, sizeof t, "Display: %s%s", app_title, cur_page == P_ADV ? " - Advanced" : "");
 	if (strcmp(lv_label_get_text(title_l), t)) lv_label_set_text(title_l, t);
 }
 
@@ -205,57 +160,6 @@ static void close_clicked(lv_event_t *e)
 
 static void advanced_clicked(lv_event_t *e) { (void)e; show_page(P_ADV); }
 static void back_clicked(lv_event_t *e) { (void)e; show_page(P_MAIN); }
-
-/* Title of an action value; the value itself if it is not in a group (set in the file by hand). */
-static const char *action_title(const char *v)
-{
-	for (int g = 0; g < 3; g++)
-		for (int i = 0; i < groups[g].n; i++)
-			if (!strcmp(groups[g].a[i].value, v)) return groups[g].a[i].title;
-	return v;
-}
-
-/* Read the key actions from einkd and show them. */
-static void keys_read(void)
-{
-	struct einkd_ctl_reply r;
-	memset(&r, 0, sizeof r);
-	if (b6lv_ctl_text(EINKD_CTL_KEYS, 0, NULL, &r) != 0) return;
-	r.text[sizeof r.text - 1] = 0;
-	for (char *l = r.text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
-		size_t n = strcspn(l, "\n");
-		if (n > 2 && l[0] >= '1' && l[0] < '1' + NKEYS && l[1] == '=')
-			snprintf(keys[l[0] - '1'], sizeof keys[0], "%.*s", (int)(n - 2), l + 2);
-	}
-	for (int k = 0; k < NKEYS; k++) lv_label_set_text(key_labels[k], action_title(keys[k]));
-}
-
-static void keys_clicked(lv_event_t *e) { (void)e; keys_read(); show_page(P_KEYS); }
-static void keys_back_clicked(lv_event_t *e) { (void)e; show_page(P_KEYS); }
-
-static void key_row_clicked(lv_event_t *e)
-{
-	cur_key = (int)(intptr_t)lv_event_get_user_data(e);
-	for (int g = 0; g < 3; g++) {                         /* the key's action checked */
-		lv_buttonmatrix_clear_button_ctrl_all(groups[g].m, LV_BUTTONMATRIX_CTRL_CHECKED);
-		for (int i = 0; i < groups[g].n; i++)
-			if (!strcmp(groups[g].a[i].value, keys[cur_key]))
-				lv_buttonmatrix_set_button_ctrl(groups[g].m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
-	}
-	show_page(P_CHOICE);
-}
-
-static void choice_changed(lv_event_t *e)
-{
-	struct group *g = lv_event_get_user_data(e);
-	uint32_t i = lv_buttonmatrix_get_selected_button(g->m);
-	if (i == LV_BUTTONMATRIX_BUTTON_NONE || (int)i >= g->n) return;
-	char text[96];
-	snprintf(text, sizeof text, "%d=%s", cur_key + 1, g->a[i].value);
-	b6lv_ctl_text(EINKD_CTL_KEYS, 0, text, NULL);
-	keys_read();
-	show_page(P_KEYS);
-}
 
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
@@ -348,15 +252,14 @@ int main(void)
 	lv_label_set_text(title_l, "Display");
 	lv_obj_set_pos(title_l, MARGIN, 18);
 
-	/* main page: presets, then Advanced / Keys / Full refresh / Close */
+	/* main page: presets, then Advanced / Full refresh / Close */
 	int h = page_h[P_MAIN] = TOP + ROW_H + ROW_GAP + BOTTOM_H + MARGIN;
 	lv_obj_t *pm = pages[P_MAIN] = page(scr, w, h);
 	matrix(pm, &rows[0], MARGIN, TOP, w - 2 * MARGIN, text);
-	int bw = (w - 2 * MARGIN - 3 * ROW_GAP) / 4, by = TOP + ROW_H + ROW_GAP;
+	int bw = (w - 2 * MARGIN - 2 * ROW_GAP) / 3, by = TOP + ROW_H + ROW_GAP;
 	button(pm, "Advanced...", text, MARGIN, by, bw, advanced_clicked);
-	button(pm, "Keys...", text, MARGIN + bw + ROW_GAP, by, bw, keys_clicked);
-	button(pm, "Full refresh", text, MARGIN + 2 * (bw + ROW_GAP), by, bw, refresh_clicked);
-	button(pm, "Close", text, MARGIN + 3 * (bw + ROW_GAP), by, bw, close_clicked);
+	button(pm, "Full refresh", text, MARGIN + bw + ROW_GAP, by, bw, refresh_clicked);
+	button(pm, "Close", text, MARGIN + 2 * (bw + ROW_GAP), by, bw, close_clicked);
 
 	/* advanced page: one row per setting, then Back / Close */
 	page_h[P_ADV] = TOP + (NROWS - 1) * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
@@ -373,80 +276,6 @@ int main(void)
 	button(pa, "Back", text, MARGIN, by2, bw2, back_clicked);
 	button(pa, "Close", text, MARGIN + bw2 + ROW_GAP, by2, bw2, close_clicked);
 
-	/* keys page: one row per soft key (a button with the action), then Back / Close */
-	page_h[P_KEYS] = TOP + NKEYS * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
-	lv_obj_t *pk = pages[P_KEYS] = page(scr, w, page_h[P_KEYS]);
-	static const char *const key_names[NKEYS] = { "Key 1 (left)", "Key 2", "Key 3", "Key 4", "Key 5 (right)" };
-	for (int k = 0; k < NKEYS; k++) {
-		int y = TOP + k * (ROW_H + ROW_GAP);
-		lv_obj_t *l = lv_label_create(pk);
-		if (text) lv_obj_set_style_text_font(l, text, 0);
-		lv_label_set_text(l, key_names[k]);
-		lv_obj_set_pos(l, MARGIN, y + ROW_H / 2 - 18);
-		lv_obj_t *b = lv_button_create(pk);
-		lv_obj_remove_style_all(b);
-		lv_obj_set_pos(b, MARGIN + LABEL_W, y);
-		lv_obj_set_size(b, w - 2 * MARGIN - LABEL_W, ROW_H);
-		style_box(b, LV_PART_MAIN);
-		lv_obj_add_event_cb(b, key_row_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)k);
-		key_labels[k] = lv_label_create(b);
-		if (text) lv_obj_set_style_text_font(key_labels[k], text, 0);
-		lv_label_set_text(key_labels[k], "-");
-		lv_obj_center(key_labels[k]);
-	}
-	int by3 = TOP + NKEYS * (ROW_H + ROW_GAP);
-	button(pk, "Back", text, MARGIN, by3, bw2, back_clicked);
-	button(pk, "Close", text, MARGIN + bw2 + ROW_GAP, by3, bw2, close_clicked);
-
-	/* choice page: System, Apps, KOReader groups, then Back (to the keys page) */
-	groups[0].heading = "System";
-	groups[1].heading = "Apps";
-	groups[2].heading = "KOReader";
-	for (int i = 0; i < NSYS; i++) groups[0].a[groups[0].n++] = sys_actions[i];
-	for (int i = 0; i < napps; i++) {
-		snprintf(app_titles[i], sizeof app_titles[i], "%.47s", apps[i].name);
-		snprintf(app_values[i], sizeof app_values[i], "app:%.47s", apps[i].name);
-		groups[1].a[groups[1].n++] = (struct action){ app_titles[i], app_values[i] };
-	}
-	for (int i = 0; i < NKO; i++) groups[2].a[groups[2].n++] = ko_actions[i];
-	lv_obj_t *pc = pages[P_CHOICE] = page(scr, w, 100);
-	int y = TOP;
-	for (int g = 0; g < 3; g++) {
-		struct group *gr = &groups[g];
-		if (!gr->n) continue;
-		lv_obj_t *l = lv_label_create(pc);
-		if (bold) lv_obj_set_style_text_font(l, bold, 0);
-		lv_label_set_text(l, gr->heading);
-		lv_obj_set_pos(l, MARGIN, y);
-		y += GROUP_H;
-		int m = 0;
-		for (int i = 0; i < gr->n; i++) {
-			if (i && i % CHOICE_COLS == 0) gr->map[m++] = "\n";
-			gr->map[m++] = gr->a[i].title;
-		}
-		int pad = (CHOICE_COLS - gr->n % CHOICE_COLS) % CHOICE_COLS;   /* short last row: hidden fillers */
-		for (int i = 0; i < pad; i++) gr->map[m++] = " ";
-		gr->map[m] = "";
-		int nr = (gr->n + CHOICE_COLS - 1) / CHOICE_COLS, mh = nr * CHOICE_H + (nr - 1) * CHOICE_GAP;
-		gr->m = lv_buttonmatrix_create(pc);
-		lv_obj_remove_style_all(gr->m);
-		lv_obj_set_pos(gr->m, MARGIN, y);
-		lv_obj_set_size(gr->m, w - 2 * MARGIN, mh);
-		lv_obj_set_style_pad_column(gr->m, 10, 0);
-		lv_obj_set_style_pad_row(gr->m, CHOICE_GAP, 0);
-		style_box(gr->m, LV_PART_ITEMS);
-		if (text) lv_obj_set_style_text_font(gr->m, text, LV_PART_ITEMS);
-		lv_buttonmatrix_set_map(gr->m, gr->map);
-		lv_buttonmatrix_set_button_ctrl_all(gr->m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
-		lv_buttonmatrix_set_one_checked(gr->m, true);
-		for (int i = 0; i < pad; i++)
-			lv_buttonmatrix_set_button_ctrl(gr->m, (uint32_t)(gr->n + i), LV_BUTTONMATRIX_CTRL_HIDDEN);
-		lv_obj_add_event_cb(gr->m, choice_changed, LV_EVENT_VALUE_CHANGED, gr);
-		y += mh + ROW_GAP;
-	}
-	button(pc, "Back", text, MARGIN, y, w - 2 * MARGIN, keys_back_clicked);
-	page_h[P_CHOICE] = y + BOTTOM_H + MARGIN;
-	lv_obj_set_height(pc, page_h[P_CHOICE]);
 	show_page(P_MAIN);
 	return b6lv_run(&ui);
 }

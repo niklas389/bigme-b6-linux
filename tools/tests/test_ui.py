@@ -10,9 +10,11 @@
 - overlay: a tap on the status bar opens it on the main page (einkd shows 262 px); "Advanced..."
   shows the settings page (1036 px); "A2" (waveform row) switches the app to Custom with mode extreme
   and keeps the overlay open; "Back" returns to the main page; "Magazine" (preset row) selects the
-  preset and closes it; it reopens on the main page. Keys page: a key's action chosen and stored;
-  a soft key set to app:NAME starts or focuses that app through the launcher.
-- settings: starts on its top page; "Info" opens the Info page (Back key returns); "Check for updates"
+  preset and closes it; it reopens on the main page. A soft key set to app:NAME starts or focuses
+  that app through the launcher.
+- settings: starts on its top page; Display: "Comic" becomes einkd's default profile; Soft keys: key
+  5's row opens the choice page, "Next page" is stored as 5=next and the page goes back; "Info" opens
+  the Info page (Back key returns); "Check for updates"
   runs `apk update` and `apk upgrade --simulate` (fake apk), shows "Install 2 updates", which runs
   `apk upgrade`; no wake-ups while idle.
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
@@ -158,21 +160,6 @@ def run(t):
         srv.tap(800, BAR + 970)                            # Close on the advanced page
         wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x262+" in ovl(), what="closed on main")
 
-        # Keys page: key 5's row opens the choice page; "Next page" stores 5=next, back on the keys page
-        srv.tap(500, 30)
-        wait_for(lambda: ovl().endswith(" visible"), what="overlay open for keys")
-        srv.tap(400, BAR + 198)                            # Keys...
-        wait_for(lambda: " overlay 1072x606+" in ovl(), what="keys page height")
-        time.sleep(0.5)
-        srv.tap(700, BAR + 450)                            # Key 5 (right)
-        wait_for(lambda: " overlay 1072x606+" not in ovl(), what="choice page")
-        time.sleep(0.5)
-        srv.tap(536, BAR + 296)                            # System, 3rd row, middle: Next page
-        wait_for(lambda: "5=next" in einkctl("keys"), what="key 5 = next")
-        wait_for(lambda: " overlay 1072x606+" in ovl(), what="back on the keys page")
-        srv.tap(800, BAR + 540)                            # Close
-        wait_for(lambda: ovl().endswith("+0+64"), what="closed from the keys page")
-
         # a soft key set to app:NAME: the launcher starts or focuses that app
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher before app key")
@@ -196,7 +183,23 @@ def run(t):
         time.sleep(1.0)
         srv.drain()
         top_px = srv.screen()[(BAR + 160) * T.W + 500]
-        srv.tap(500, BAR + 160)                            # Info
+        srv.tap(500, BAR + 160)                            # Display
+        time.sleep(1.0)
+        srv.tap(664, BAR + 217)                            # Comic
+        wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
+        srv.key(T.KEY_BACK)
+        time.sleep(0.8)
+        srv.tap(500, BAR + 278)                            # Soft keys
+        time.sleep(1.0)
+        srv.tap(700, BAR + 580)                            # Key 5 (right)
+        time.sleep(1.0)
+        srv.tap(536, BAR + 376)                            # System, 3rd row, middle: Next page
+        wait_for(lambda: "5=next" in einkctl("keys"), what="key 5 = next")
+        time.sleep(0.8)
+        srv.key(T.KEY_BACK)                                # choice -> keys -> top
+        time.sleep(0.8)
+        srv.drain()
+        srv.tap(500, BAR + 394)                            # Info
         time.sleep(1.0)
         ups = srv.drain(0.5)
         assert any("mode=0x4 " in u for u in ups), ups     # new page: full refresh

@@ -7,7 +7,7 @@ overlay for the things changed often. Status: plan, decided 2026-12-07 (Decision
 
 | Setting | Today | Mechanism |
 |---|---|---|
-| Soft keys | overlay "Keys..." page | einkd `CTL_KEYS`, `/etc/b6-keys.conf` |
+| Soft keys | Settings app, Soft keys (was the overlay's Keys page) | einkd `CTL_KEYS`, `/etc/b6-keys.conf` |
 | Display presets / Custom values | overlay, KOReader menu | einkd `CTL_APP_POLICY`, `/var/lib/einkd/policies` |
 | Frontlight | KOReader only | `b6light` (state `/run/b6light`; driver cannot be read back) |
 | WiFi on/off, network | SSH: `rc-service b6-wifi`, `wpa_passphrase` | service `b6-wifi`, `/etc/wpa_supplicant/wpa_supplicant.conf` (passphrase, 0600) |
@@ -99,7 +99,14 @@ Each step: host tests, deploy, check on the panel, docs.
    `apk update` + `apk upgrade --simulate` (count of `(n/m) …` lines), then "Install N updates" =
    `apk upgrade`; output in a box below. Page changes as full refresh; Back key and button go up one page;
    no wake-ups while idle. On the device `apk upgrade --simulate` with the cached index: nothing to do.
+   Verified on the panel 2026-12-07 (Niklas: "Works").
 2. **Keys + Display**: the keys page moves from the overlay; default preset for new apps (`CTL_PROFILE`).
+   **Built 2026-12-07** (host tests; deployed, panel check open): top page Display / Soft keys / Info.
+   Display: Default/Magazine/Comic/Video for apps without their own; einkd now stores this default in its
+   policy file (line `*<TAB>preset`, read at start, overrides `-p`); `CTL_PROFILE` with arg
+   `EINKD_PROFILE_BACK` queries it (`einkctl profile`). Soft keys: the overlay's pages moved here unchanged
+   (rows per key → choice page in groups); the overlay's main page is back to Advanced / Full refresh /
+   Close (step 3 adds "Settings...").
 3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
    (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).
 4. **WiFi**: `ctrl_interface` in the config, `wpa_cli` scan/connect/forget, passphrase via LVGL keyboard.

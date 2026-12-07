@@ -452,9 +452,20 @@ def test_server(exe, ctl, tmp):
         assert einkctl("bogus", check=False).returncode == 2
         b.close()
         ln.close()
+        # the default profile: query, stored in the policy file, read again at start
+        einkctl("profile", "magazine")
+        assert einkctl("profile").stdout.strip() == "magazine"
+        assert "*\tmagazine\n" in open(srv.state).read()
     finally:
         err = srv.stop()
     assert "profile magazine" in err and "stopped" in err, err
+    srv = Server(exe, tmp)
+    try:
+        r = subprocess.run([ctl, "profile"], env=srv.env, capture_output=True, text=True, timeout=10)
+        assert r.stdout.strip() == "magazine", r
+        subprocess.run([ctl, "profile", "default"], env=srv.env, check=True, capture_output=True, timeout=10)
+    finally:
+        srv.stop()
 
 
 def test_term(exe, term, tmp):

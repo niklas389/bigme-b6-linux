@@ -495,6 +495,7 @@ struct srv {
 	int bar, bar_h, bar_shown; /* status bar client (-1 = none), height, last VISIBLE/HIDDEN sent */
 	int ovl, ovl_h, ovl_open;  /* overlay client (-1 = none), its height, shown */
 	int def_profile;           /* profile of apps without their own (einkd -p, CTL_PROFILE) */
+	int def_stored;            /* def_profile chosen with CTL_PROFILE: kept in the policy file ("*") */
 	const char *state_path;    /* stored per-app profiles */
 	struct { char name[32]; int prof, has_custom; struct policy custom; } saved[PROF_TABLE];
 	int nsaved;
@@ -670,6 +671,10 @@ static void prof_load(struct srv *s)
 		if (cust) *cust++ = 0;
 		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, pr);
 		if (!name[0]) continue;
+		if (!legacy && !strcmp(name, "*")) {      /* default for apps without their own */
+			if (p >= 0 && p < EINKD_NPRESETS) { s->def_profile = p; s->def_stored = 1; }
+			continue;
+		}
 		int k = prof_add(s, name);
 		if (k < 0) break;
 		s->saved[k].prof = p;
@@ -699,6 +704,7 @@ static void prof_write(struct srv *s)
 	FILE *f = fopen(tmp, "w");
 	if (!f) { fprintf(stderr, "einkd: %s: %s\n", tmp, strerror(errno)); return; }
 	fprintf(f, "# einkd: display policy per app (name<TAB>preset<TAB>custom values; docs/eink-center.md)\n");
+	if (s->def_stored) fprintf(f, "*\t%s\n", einkd_profile_names[s->def_profile]);   /* default for other apps */
 	for (int j = 0; j < s->nsaved; j++) {
 		const char *pr = s->saved[j].prof >= 0 ? einkd_profile_names[s->saved[j].prof] : "-";
 		if (s->saved[j].has_custom) {
@@ -1320,11 +1326,14 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	char text[1024];
 	switch (q->op) {
 	case EINKD_CTL_PROFILE:
+		if (q->arg == EINKD_PROFILE_BACK) { ctl_reply(c, 0, einkd_profile_names[s->def_profile]); return; }
 		if (q->arg >= EINKD_NPRESETS) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		s->def_profile = q->arg;
+		s->def_stored = 1;
+		prof_write(s);
 		fprintf(stderr, "einkd: default profile %s\n", einkd_profile_names[s->def_profile]);
 		profile_switch(s, now, 0);
-		ctl_reply(c, 0, NULL);
+		ctl_reply(c, 0, einkd_profile_names[s->def_profile]);
 		return;
 	case EINKD_CTL_APP_PROFILE: {
 		int f = focused(s);

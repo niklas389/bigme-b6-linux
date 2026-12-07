@@ -254,11 +254,11 @@ start an app, frontlight, KOReader actions.
   file browser is in front, not inside an open KOReader menu (strong evidence, KOReader's key routing).
 - **einkterm**: page down/up send ESC [6~ / ESC [5~. Its old Vol± mapping (Down, Ctrl-C) no longer
   arrives with the default actions.
-- **Overlay**: main page button "Keys..." → one row per key with its action → a tap opens the choice page
+- **Settings app** (first in the overlay, moved 2026-12-07): "Soft keys" → one row per key with its action → a tap opens the choice page
   (groups System, Apps from the app list, KOReader); a choice is stored, back on the keys page.
 - Known gap: the `light` action switches the LEDs directly; KOReader's own frontlight state does not learn of
   it (its frontlight dialog may show the old level until changed there).
-- Planned (Niklas 2026-12-07): the keys page moves to the Settings app once it exists.
+- The keys page moved to the Settings app (2026-12-07, `docs/settings-app.md` step 2).
 - Self-tests: `test_einkd.py` (test_keys), `test_ui.py` (Keys page, app key), `test_koreader_b6.py` (keys
   under qemu, b6keys plugin with host Lua), `test_b6light.py` (toggle). Deployed and verified on the panel 2026-12-07 (Niklas: "Works").
 

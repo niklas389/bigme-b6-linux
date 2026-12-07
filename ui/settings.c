@@ -3,7 +3,11 @@
  *
  * A page stack: the header shows the page title and, below the top page, a Back button (the Back
  * soft key does the same; on the top page it is passed on, nothing happens).
- *   Settings        top page: one button per section (step 1: Info; the others follow the plan)
+ *   Settings        top page: one button per section (Display, Keys, Info; the others follow the plan)
+ *   Display         display mode for apps without their own (einkd CTL_PROFILE, stored by einkd)
+ *   Keys            one row per soft key with its action; a tap opens "Key N": the actions in groups
+ *                   System, Apps (the app list), KOReader; a choice is stored (einkd CTL_KEYS,
+ *                   /etc/b6-keys.conf) and the page goes back
  *   Info            battery, storage, network (per interface: state, IPv4, MAC), versions, uptime,
  *                   refreshed every 5 s while shown; "Check for updates" runs `apk update` and
  *                   `apk upgrade --simulate` and shows what would change, "Install updates" runs
@@ -22,6 +26,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +35,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "apps.h"
 #include "b6lv.h"
 #include "einkd.h"
 
@@ -42,8 +48,9 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, NPAGES };
-static const char *const page_titles[NPAGES] = { "Settings", "Info" };
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, NPAGES };
+static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display", "Soft keys", "Key" };
+static char choice_title[32];
 
 static struct b6lv ui;
 static lv_obj_t *pages[NPAGES], *title_l, *back_b;
@@ -94,7 +101,7 @@ static void show(void)
 	int p = stack[depth - 1];
 	for (int k = 0; k < NPAGES; k++) lv_obj_set_hidden(pages[k], k != p);
 	lv_obj_set_hidden(back_b, depth < 2);
-	set_text(title_l, page_titles[p]);
+	set_text(title_l, p == P_CHOICE ? choice_title : page_titles[p]);
 	if (info_t) lv_timer_pause(info_t);
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	lv_obj_invalidate(lv_screen_active());
@@ -371,6 +378,138 @@ static lv_obj_t *page(lv_obj_t *scr, int w, int h)
 
 static void open_info(lv_event_t *e) { (void)e; push(P_INFO); }
 
+/* ---------------- Display ---------------- */
+
+static const char *const preset_map[] = { "Default", "Magazine", "Comic", "Video", "" };
+static const char *const preset_names[] = { "default", "magazine", "comic", "video" };
+static lv_obj_t *preset_m;
+
+static void display_read(void)
+{
+	struct einkd_ctl_reply r;
+	memset(&r, 0, sizeof r);
+	lv_buttonmatrix_clear_button_ctrl_all(preset_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	if (b6lv_ctl(EINKD_CTL_PROFILE, EINKD_PROFILE_BACK, &r) != 0) return;
+	r.text[sizeof r.text - 1] = 0;
+	for (int i = 0; i < 4; i++)
+		if (!strcmp(r.text, preset_names[i])) lv_buttonmatrix_set_button_ctrl(preset_m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+static void preset_changed(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(preset_m);
+	if (i < 4) b6lv_ctl(EINKD_CTL_PROFILE, (int)i, NULL);
+	display_read();
+}
+
+static void open_display(lv_event_t *e) { (void)e; display_read(); push(P_DISPLAY); }
+
+/* ---------------- Keys ---------------- */
+
+#define NKEYS 5
+struct action { const char *title, *value; };
+static const struct action sys_actions[] = {
+	{ "Menu", "menu" }, { "Home", "home" }, { "Back", "back" }, { "Eink Center", "overlay" },
+	{ "Full refresh", "refresh" }, { "Sleep", "sleep" }, { "Frontlight", "light" },
+	{ "Next page", "next" }, { "Prev. page", "prev" }, { "Nothing", "none" },
+};
+static const struct action ko_actions[] = {      /* KOReader dispatcher ids (frontend/dispatcher.lua) */
+	{ "Contents", "ko:toc" }, { "Bookmarks", "ko:bookmark_browser" }, { "Go to page", "ko:go_to" },
+	{ "Next chapter", "ko:next_chapter" }, { "Prev. chapter", "ko:prev_chapter" },
+	{ "Book map", "ko:book_map" }, { "Search", "ko:fulltext_search" }, { "Night mode", "ko:night_mode" },
+	{ "KOReader menu", "ko:show_menu" }, { "Bottom menu", "ko:show_config_menu" },
+	{ "History", "ko:history" }, { "Frontlight dlg.", "ko:show_frontlight_dialog" },
+};
+#define NSYS (int)(sizeof sys_actions / sizeof sys_actions[0])
+#define NKO (int)(sizeof ko_actions / sizeof ko_actions[0])
+#define CHOICE_COLS 3
+#define CHOICE_H 76
+#define CHOICE_GAP 12
+#define GROUP_H 50
+#define KEY_ROW_H 90
+
+struct group {
+	const char *heading;
+	struct action a[APPS_MAX > NKO ? (APPS_MAX > NSYS ? APPS_MAX : NSYS) : (NKO > NSYS ? NKO : NSYS)];
+	int n;
+	const char *map[64];
+	lv_obj_t *m;
+};
+static struct group groups[3];
+static struct app apps[APPS_MAX];
+static int napps, cur_key;
+static char app_values[APPS_MAX][56], app_titles[APPS_MAX][48], keys[NKEYS][64];
+static lv_obj_t *key_labels[NKEYS];
+
+static const char *action_title(const char *v)
+{
+	for (int g = 0; g < 3; g++)
+		for (int i = 0; i < groups[g].n; i++)
+			if (!strcmp(groups[g].a[i].value, v)) return groups[g].a[i].title;
+	return v;
+}
+
+static void keys_read(void)
+{
+	struct einkd_ctl_reply r;
+	memset(&r, 0, sizeof r);
+	if (b6lv_ctl_text(EINKD_CTL_KEYS, 0, NULL, &r) != 0) return;
+	r.text[sizeof r.text - 1] = 0;
+	for (char *l = r.text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+		size_t n = strcspn(l, "\n");
+		if (n > 2 && l[0] >= '1' && l[0] < '1' + NKEYS && l[1] == '=')
+			snprintf(keys[l[0] - '1'], sizeof keys[0], "%.*s", (int)(n - 2), l + 2);
+	}
+	for (int k = 0; k < NKEYS; k++) set_text(key_labels[k], action_title(keys[k]));
+}
+
+static void open_keys(lv_event_t *e) { (void)e; keys_read(); push(P_KEYS); }
+
+static void key_row_clicked(lv_event_t *e)
+{
+	cur_key = (int)(intptr_t)lv_event_get_user_data(e);
+	for (int g = 0; g < 3; g++) {
+		if (!groups[g].m) continue;
+		lv_buttonmatrix_clear_button_ctrl_all(groups[g].m, LV_BUTTONMATRIX_CTRL_CHECKED);
+		for (int i = 0; i < groups[g].n; i++)
+			if (!strcmp(groups[g].a[i].value, keys[cur_key]))
+				lv_buttonmatrix_set_button_ctrl(groups[g].m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
+	}
+	snprintf(choice_title, sizeof choice_title, "Key %d", cur_key + 1);
+	push(P_CHOICE);
+}
+
+static void choice_changed(lv_event_t *e)
+{
+	struct group *g = lv_event_get_user_data(e);
+	uint32_t i = lv_buttonmatrix_get_selected_button(g->m);
+	if (i == LV_BUTTONMATRIX_BUTTON_NONE || (int)i >= g->n) return;
+	char text[96];
+	snprintf(text, sizeof text, "%d=%s", cur_key + 1, g->a[i].value);
+	b6lv_ctl_text(EINKD_CTL_KEYS, 0, text, NULL);
+	keys_read();
+	pop();
+}
+
+static void style_matrix(lv_obj_t *m)
+{
+	lv_obj_remove_style_all(m);
+	lv_obj_set_style_pad_column(m, 10, 0);
+	lv_obj_set_style_pad_row(m, CHOICE_GAP, 0);
+	lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_ITEMS);
+	lv_obj_set_style_bg_color(m, lv_color_white(), LV_PART_ITEMS);
+	lv_obj_set_style_text_color(m, lv_color_black(), LV_PART_ITEMS);
+	lv_obj_set_style_border_width(m, 3, LV_PART_ITEMS);
+	lv_obj_set_style_border_color(m, lv_color_black(), LV_PART_ITEMS);
+	lv_obj_set_style_radius(m, 12, LV_PART_ITEMS);
+	lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_CHECKED);
+	lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_CHECKED);
+	lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_PRESSED);
+	lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_PRESSED);
+	if (text_f) lv_obj_set_style_text_font(m, text_f, LV_PART_ITEMS);
+}
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
@@ -409,7 +548,98 @@ int main(void)
 	/* top page: one button per section */
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
-	button(pt, "Info", MARGIN, TOP, w - 2 * MARGIN, ITEM_H, open_info, NULL, NULL);
+	button(pt, "Display", MARGIN, TOP, w - 2 * MARGIN, ITEM_H, open_display, NULL, NULL);
+	button(pt, "Soft keys", MARGIN, TOP + (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, open_keys, NULL, NULL);
+	button(pt, "Info", MARGIN, TOP + 2 * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, open_info, NULL, NULL);
+
+	/* Display page */
+	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);
+	lv_obj_move_background(pd);
+	lv_obj_t *dl = lv_label_create(pd);
+	if (text_f) lv_obj_set_style_text_font(dl, text_f, 0);
+	lv_label_set_text(dl, "Display mode for apps without their own");
+	lv_obj_set_pos(dl, MARGIN, TOP);
+	preset_m = lv_buttonmatrix_create(pd);
+	style_matrix(preset_m);
+	lv_obj_set_pos(preset_m, MARGIN, TOP + 60);
+	lv_obj_set_size(preset_m, w - 2 * MARGIN, BUTTON_H);
+	lv_buttonmatrix_set_map(preset_m, preset_map);
+	lv_buttonmatrix_set_button_ctrl_all(preset_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+	lv_buttonmatrix_set_one_checked(preset_m, true);
+	lv_obj_add_event_cb(preset_m, preset_changed, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_t *dn = lv_label_create(pd);
+	if (small_f) lv_obj_set_style_text_font(dn, small_f, 0);
+	lv_obj_set_width(dn, w - 2 * MARGIN);
+	lv_label_set_long_mode(dn, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(dn, "Per app (and per book in KOReader): the Eink Center, opened with a tap on the "
+			      "status bar or the soft key set to it.");
+	lv_obj_set_pos(dn, MARGIN, TOP + 60 + BUTTON_H + 24);
+
+	/* Keys page: one row per soft key (button with its action) */
+	napps = apps_load(apps, APPS_MAX);
+	lv_obj_t *pk = pages[P_KEYS] = page(scr, w, h);
+	lv_obj_move_background(pk);
+	static const char *const key_names[NKEYS] = { "Key 1 (left)", "Key 2", "Key 3", "Key 4", "Key 5 (right)" };
+	for (int k = 0; k < NKEYS; k++) {
+		int y = TOP + k * (KEY_ROW_H + ITEM_GAP);
+		lv_obj_t *l = lv_label_create(pk);
+		if (text_f) lv_obj_set_style_text_font(l, text_f, 0);
+		lv_label_set_text(l, key_names[k]);
+		lv_obj_set_pos(l, MARGIN, y + KEY_ROW_H / 2 - 20);
+		button(pk, "-", MARGIN + 260, y, w - 2 * MARGIN - 260, KEY_ROW_H, key_row_clicked, (void *)(intptr_t)k,
+		       &key_labels[k]);
+	}
+	lv_obj_t *kn = lv_label_create(pk);
+	if (small_f) lv_obj_set_style_text_font(kn, small_f, 0);
+	lv_obj_set_width(kn, w - 2 * MARGIN);
+	lv_label_set_long_mode(kn, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(kn, "The keys below the screen, left to right. KOReader actions work while a book or "
+			      "the file browser is in front.");
+	lv_obj_set_pos(kn, MARGIN, TOP + NKEYS * (KEY_ROW_H + ITEM_GAP) + 8);
+
+	/* Choice page: System, Apps, KOReader */
+	groups[0].heading = "System";
+	groups[1].heading = "Apps";
+	groups[2].heading = "KOReader";
+	for (int i = 0; i < NSYS; i++) groups[0].a[groups[0].n++] = sys_actions[i];
+	for (int i = 0; i < napps; i++) {
+		snprintf(app_titles[i], sizeof app_titles[i], "%.47s", apps[i].name);
+		snprintf(app_values[i], sizeof app_values[i], "app:%.47s", apps[i].name);
+		groups[1].a[groups[1].n++] = (struct action){ app_titles[i], app_values[i] };
+	}
+	for (int i = 0; i < NKO; i++) groups[2].a[groups[2].n++] = ko_actions[i];
+	lv_obj_t *pc = pages[P_CHOICE] = page(scr, w, h);
+	lv_obj_move_background(pc);
+	int y = TOP;
+	for (int g = 0; g < 3; g++) {
+		struct group *gr = &groups[g];
+		if (!gr->n) continue;
+		lv_obj_t *l = lv_label_create(pc);
+		if (bold_f) lv_obj_set_style_text_font(l, bold_f, 0);
+		lv_label_set_text(l, gr->heading);
+		lv_obj_set_pos(l, MARGIN, y);
+		y += GROUP_H;
+		int m = 0;
+		for (int i = 0; i < gr->n; i++) {
+			if (i && i % CHOICE_COLS == 0) gr->map[m++] = "\n";
+			gr->map[m++] = gr->a[i].title;
+		}
+		int pad = (CHOICE_COLS - gr->n % CHOICE_COLS) % CHOICE_COLS;   /* short last row: hidden fillers */
+		for (int i = 0; i < pad; i++) gr->map[m++] = " ";
+		gr->map[m] = "";
+		int nr = (gr->n + CHOICE_COLS - 1) / CHOICE_COLS, mh = nr * CHOICE_H + (nr - 1) * CHOICE_GAP;
+		gr->m = lv_buttonmatrix_create(pc);
+		style_matrix(gr->m);
+		lv_obj_set_pos(gr->m, MARGIN, y);
+		lv_obj_set_size(gr->m, w - 2 * MARGIN, mh);
+		lv_buttonmatrix_set_map(gr->m, gr->map);
+		lv_buttonmatrix_set_button_ctrl_all(gr->m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+		lv_buttonmatrix_set_one_checked(gr->m, true);
+		for (int i = 0; i < pad; i++)
+			lv_buttonmatrix_set_button_ctrl(gr->m, (uint32_t)(gr->n + i), LV_BUTTONMATRIX_CTRL_HIDDEN);
+		lv_obj_add_event_cb(gr->m, choice_changed, LV_EVENT_VALUE_CHANGED, gr);
+		y += mh + 20;
+	}
 
 	/* Info page: label/value rows, then updates */
 	lv_obj_t *pi = pages[P_INFO] = page(scr, w, h);

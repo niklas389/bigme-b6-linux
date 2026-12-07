@@ -1,7 +1,8 @@
 /*
  * einkctl: command-line client for einkd (protocol: einkd_proto.h).
  *
- *   einkctl profile default|magazine|comic|video      default for apps without their own profile
+ *   einkctl profile [default|magazine|comic|video]    default for apps without their own profile
+ *                                (stored by einkd); without an argument print it
  *   einkctl app-profile default|magazine|comic|video  profile of the focused app (stored per app)
  *   einkctl overlay open|close   the overlay (refresh modes) over the focused app
  *   einkctl app-policy [key=value ...]
@@ -151,6 +152,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) goto usage;
 	const char *cmd = argv[1];
+	if (!strcmp(cmd, "profile") && argc == 2) return ctl(EINKD_CTL_PROFILE, EINKD_PROFILE_BACK, 1, 2000);
 	if (!strcmp(cmd, "profile") && argc == 3) {
 		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, argv[2]);
 		if (p < 0) goto usage;

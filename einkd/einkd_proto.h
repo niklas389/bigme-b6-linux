@@ -73,7 +73,9 @@ enum einkd_msg_type {
 };
 
 enum einkd_ctl_op {
-	EINKD_CTL_PROFILE = 1,       /* arg = default profile for apps without their own (einkd.h names) */
+	EINKD_CTL_PROFILE = 1,       /* arg = default profile for apps without their own (einkd.h names;
+	                                stored in the policy file); arg EINKD_PROFILE_BACK = query. Reply:
+	                                the default profile's name */
 	EINKD_CTL_CLEAN = 2,         /* full GC16 update of the screen */
 	EINKD_CTL_SLEEP = 3,         /* PREPARE_SLEEP to the focused app, wait, flush; reply when done */
 	EINKD_CTL_RESUME = 4,        /* allow updates again, RESUMED to clients */
