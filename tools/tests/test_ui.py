@@ -18,7 +18,8 @@
 - statusbar USB icon: shown only with the UDC "configured" and the charger online.
 - overlay power page (einkctl overlay power): Reboot to Android runs b6-power only on a second tap in a
   row, Shutdown on one tap; Close/Back; opened plainly afterwards it is on the main page.
-- b6-screen: full screen, focused, one full GC16 with its text; the previous app returns when it exits.
+- b6-screen: full screen, focused, one full GC16 with its text; the previous app returns when it exits;
+  -I PNG: the image scaled to the screen instead of the text (a missing file: the text).
 - settings: starts on its top page; Date and time: Sync now runs b6-clock sync, time zone via region and
   city (paging), /etc/localtime link + /etc/timezone, the status bar clock follows the zone and the 12 h
   setting, set by hand (day +1) runs b6-clock set with the right epoch; Sleep and power: battery graph drawn from a fake history,
@@ -68,6 +69,17 @@ def zones(region):
             if os.path.isfile(f) and open(f, "rb").read(4) == b"TZif":
                 out.append(rel)
     return out
+
+
+def png(path, w, h, px):
+    """Gray 8-bit PNG (stdlib only); px(x, y) -> 0..255."""
+    import struct
+    import zlib
+    raw = b"".join(b"\0" + bytes(px(x, y) for x in range(w)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def write(path, text):
@@ -341,6 +353,28 @@ def run(t):
             sp.terminate()
             sp.wait()
         wait_for(lambda: focused().split()[0] == before, what="previous app after b6-screen")
+
+        # b6-screen -I: the image (100x135, left half black, right half gray 128) scaled to fit; a missing
+        # image file: the text as above
+        img = os.path.join(t, "off.png")
+        png(img, 100, 135, lambda x, y: 0 if x < 50 else 128)
+        for path, want in ((img, "image"), (os.path.join(t, "none.png"), "text")):
+            srv.drain()
+            sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "f011", "-I", path, "Switched off",
+                                   "Hold the power key"], env=env, stderr=subprocess.DEVNULL)
+            try:
+                wait_for(lambda: "screen" in focused(), what="b6-screen -I focused")
+                time.sleep(1.0)
+                scr = srv.screen()
+                row = scr[(T.H // 2) * T.W:(T.H // 2 + 1) * T.W]
+                if want == "image":
+                    assert row[100] == 0 and abs(row[T.W - 100] - 128) < 8, (row[100], row[T.W - 100])
+                else:
+                    assert max(row[:300]) == 255 and min(scr[(T.H // 2) * T.W:(T.H // 2 + 200) * T.W]) == 0
+            finally:
+                sp.terminate()
+                sp.wait()
+            wait_for(lambda: focused().split()[0] == before, what="previous app after b6-screen -I")
 
         # quick panel: light - while off does nothing, + from off (10 %), Light = off; WiFi on, off; Settings... starts the app
         srv.tap(500, 30)

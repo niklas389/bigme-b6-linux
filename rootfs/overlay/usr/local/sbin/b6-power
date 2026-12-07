@@ -1,13 +1,14 @@
 #!/bin/sh
 # b6-power ACTION: the power menu's actions (docs/settings-app.md step 7), run by b6-overlay.
-#   shutdown  "Switched off" screen, then poweroff
+#   shutdown  off screen, then poweroff: the image set in KOReader (/var/lib/b6/off-screen.png, plugin
+#             b6offscreen), else the default (/usr/local/share/b6/off-screen.png), else "Switched off"
 #   reboot    "Restarting" screen, then reboot
 #   fastboot  "Fastboot" screen, then LK fastboot (reboot-bootloader, as the 8 s power key)
 #   android   slot A active (b6slot set-active _a), "Starting Android" screen, then reboot. The way back
 #             is manual until rooting gets its own plan: fastboot set_active b from the computer.
 # The message stays on the panel: einkctl sleep waits for the panel and then holds einkd's updates while
 # the services stop. If the final command fails, everything is undone (slot B again, updates resumed).
-# Test overrides: B6_SCREEN, B6_EINKCTL, B6_SLOT, B6_POWEROFF, B6_REBOOT, B6_FASTBOOT, B6_SETTLE, B6_LOG.
+# Test overrides: B6_OFF_IMAGE, B6_OFF_DEFAULT, B6_SCREEN, B6_EINKCTL, B6_SLOT, B6_POWEROFF, B6_REBOOT, B6_FASTBOOT, B6_SETTLE, B6_LOG.
 SCREEN=${B6_SCREEN:-/usr/local/bin/b6-screen}
 EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
 SLOT=${B6_SLOT:-/usr/local/bin/b6slot}
@@ -15,14 +16,20 @@ POWEROFF=${B6_POWEROFF:-poweroff}
 REBOOT=${B6_REBOOT:-reboot}
 FASTBOOT=${B6_FASTBOOT:-/usr/local/bin/reboot-bootloader}
 SETTLE=${B6_SETTLE:-2}
+OFF_IMAGE=${B6_OFF_IMAGE:-/var/lib/b6/off-screen.png}
+OFF_DEFAULT=${B6_OFF_DEFAULT:-/usr/local/share/b6/off-screen.png}
 SCREEN_PID=
 
 log() {
 	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-power "$*"; fi
 }
 
-show() {    # ICON TITLE TEXT
-	"$SCREEN" -i "$1" "$2" "$3" > /dev/null 2>&1 &
+show() {    # ICON TITLE TEXT [IMAGE]
+	if [ -n "${4:-}" ]; then
+		"$SCREEN" -i "$1" -I "$4" "$2" "$3" > /dev/null 2>&1 &
+	else
+		"$SCREEN" -i "$1" "$2" "$3" > /dev/null 2>&1 &
+	fi
 	SCREEN_PID=$!
 	sleep "$SETTLE"                         # first frame -> einkd's focus GC16
 	"$EINKCTL" sleep > /dev/null 2>&1       # panel done, then no more updates
@@ -38,7 +45,9 @@ failed() {
 case "$1" in
 shutdown)
 	log "shutdown"
-	show f011 "Switched off" "Hold the power key to start"
+	img=
+	for f in "$OFF_IMAGE" "$OFF_DEFAULT"; do [ -s "$f" ] && { img=$f; break; }; done
+	show f011 "Switched off" "Hold the power key to start" "$img"
 	$POWEROFF || failed poweroff ;;
 reboot)
 	log "reboot"

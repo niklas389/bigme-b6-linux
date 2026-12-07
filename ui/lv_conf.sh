@@ -16,6 +16,9 @@ sed \
 	-e 's|^#define LV_TINY_TTF_CACHE_GLYPH_CNT .*|#define LV_TINY_TTF_CACHE_GLYPH_CNT 256|' \
 	-e 's|^#define LV_USE_ASSERT_NULL 0|#define LV_USE_ASSERT_NULL 1|' \
 	-e 's|^#define LV_USE_ASSERT_MALLOC 0|#define LV_USE_ASSERT_MALLOC 1|' \
+	-e 's|^#define LV_USE_LODEPNG 0|#define LV_USE_LODEPNG 1   /* b6-screen -I: the image after Shutdown */|' \
+	-e 's|^#define LV_USE_FS_STDIO 0|#define LV_USE_FS_STDIO 1|' \
+	-e "s|^#define LV_FS_STDIO_LETTER .*|#define LV_FS_STDIO_LETTER 'A'   /* \"A:/path\" */|" \
 	-e 's|^#define LV_BUILD_EXAMPLES 1|#define LV_BUILD_EXAMPLES 0|' \
 	-e 's|^#define LV_BUILD_DEMOS 1|#define LV_BUILD_DEMOS 0|' \
 	"$1"

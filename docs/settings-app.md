@@ -245,5 +245,12 @@ A better visual design of the system apps is planned for later. References:
    - Shutdown verified 2026-12-07 (Niklas, USB unplugged): "Switched off" stays, the reader is off, the
      power key starts it, frontlight restored. Fastboot and Reboot to Android from the menu: not tested
      yet (skipped by Niklas).
+   - Off screen image (2026-12-07, Niklas): Shutdown shows an image instead of the text. Default
+     `/usr/local/share/b6/off-screen.png` (Niklas's sketch; not in git, `rootfs/build.sh` takes it from
+     `work/off-screen.png`), set in KOReader under Settings > Screen > Shutdown screen (plugin
+     `b6offscreen`: any image KOReader opens, scaled to the screen, gray PNG in `/var/lib/b6/off-screen.png`;
+     "Default image" removes it). `b6-screen -I PNG` draws it; an unreadable file falls back to the text.
+   - KOReader follows a time zone change at once (`device/b6/timezone.lua`: TZ = target of the
+     `/etc/localtime` link, checked before every `os.date`/`os.time`), no restart needed.
    - Still open: what LK does on Shutdown with USB power connected (charger screen?), and what does LK do with USB power
      connected (charger screen?); Android boots after set-active; the way back with `fastboot set_active b`.

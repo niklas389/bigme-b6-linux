@@ -17,6 +17,9 @@
    - plugins/b6einkmode (fake ReaderUI, a .cbz book): opening applies "comic" (by file type);
      einkctl app-profile (the overlay) -> PROFILE -> stored in the book's settings and applied, not
      stored by einkd; closing the book returns to the app default.
+   - device/b6/timezone: os.date follows a change of the /etc/localtime link at once;
+   - plugins/b6offscreen: an image (PNG, 100x135) -> gray PNG of the screen size, scaled to fit and
+     centred on white; an unreadable file -> nil and a message, the old image kept.
    Skipped (with the reason) when the package, the sysroot or qemu-aarch64-static is missing.
 
 Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
@@ -265,6 +268,55 @@ def test_lua(t):
         srv.stop()
 
 
+LUA_TZ_OFF = r'''
+require("setupkoenv")
+G_reader_settings = { isTrue = function() return false end, readSetting = function() end }
+local T = require("device/b6/timezone")
+local d = os.getenv("TDIR")
+T.install()
+assert(os.date("!%H", 0) == "00")
+assert(os.date("%z", 0) == "+0100", "Berlin: " .. os.date("%z", 0))
+os.remove(d .. "/localtime"); assert(os.execute("ln -s " .. d .. "/zi/America/New_York " .. d .. "/localtime"))
+assert(os.date("%z", 0) == "-0500", "New York: " .. os.date("%z", 0))
+assert(os.time{ year = 1970, month = 1, day = 1, hour = 0 } == 5 * 3600, "os.time in the new zone")
+
+package.loaded["device"] = { model = "Bigme B6", home_dir = d }
+local P = dofile("plugins/b6offscreen.koplugin/main.lua")
+local out = d .. "/state/off-screen.png"
+assert(P.convert(d .. "/src.png", out, 200, 300))
+local bb = require("ui/renderimage"):renderImageFile(out, false)
+assert(bb:getWidth() == 200 and bb:getHeight() == 300, "size")
+local function px(x, y) return bb:getPixel(x, y):getColor8().a end
+assert(px(100, 5) == 255, "white above: " .. px(100, 5))
+assert(px(20, 150) < 16, "black left: " .. px(20, 150))
+assert(math.abs(px(180, 150) - 128) < 16, "gray right: " .. px(180, 150))
+assert(px(100, 294) == 255, "white below")
+local ok, err = P.convert(d .. "/nothing.png", out, 200, 300)
+assert(ok == nil and err, "unreadable file")
+assert(require("ui/renderimage"):renderImageFile(out, false):getWidth() == 200, "old image kept")
+print("T ok")
+'''
+
+
+def test_lua_tz_offscreen(t):
+    o = os.path.join(t, "kov2")
+    assert overlay(o, KO).returncode == 0
+    for z in ("Europe/Berlin", "America/New_York"):
+        os.makedirs(os.path.join(t, "zi", os.path.dirname(z)), exist_ok=True)
+        shutil.copy(os.path.join("/usr/share/zoneinfo", z), os.path.join(t, "zi", z))
+    os.symlink(os.path.join(t, "zi", "Europe", "Berlin"), os.path.join(t, "localtime"))
+    import test_ui
+    test_ui.png(os.path.join(t, "src.png"), 100, 135, lambda x, y: 0 if x < 50 else 128)
+    script = os.path.join(t, "tz.lua")
+    open(script, "w").write(LUA_TZ_OFF)
+    # KOReader's own libs first: qemu -L falls back to the host's (x86) library for one the sysroot lacks
+    env = dict(os.environ, LD_LIBRARY_PATH="libs:/usr/lib:/lib", TDIR=t, B6_LOCALTIME=os.path.join(t, "localtime"))
+    env.pop("TZ", None)
+    r = subprocess.run(["qemu-aarch64-static", "-L", SYSROOT, "./luajit", script], cwd=o, env=env,
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "T ok" in r.stdout, (r.stdout[-2000:], r.stderr[-2000:])
+
+
 def test_b6keys_plugin(t):
     """plugins/b6keys with host Lua and stubs: B6KeyN runs the file's ko: action of key N."""
     if not shutil.which("lua"):
@@ -316,6 +368,8 @@ def main():
         return
     with tempfile.TemporaryDirectory() as t:
         test_lua(t)
+    with tempfile.TemporaryDirectory() as t:
+        test_lua_tz_offscreen(t)
     print("koreader-b6 self-test OK")
 
 

@@ -67,6 +67,8 @@ function B6:init()
     }
     logger.info("B6: einkd surface", self.screen.conn.surface,
         string.format("%dx%d+%d+%d", self.screen.conn.w, self.screen.conn.h, self.screen.conn.x, self.screen.conn.y))
+    -- the clock follows a time zone set in the Settings app at once (device/b6/timezone.lua)
+    require("device/b6/timezone").install()
     Generic.init(self)
     -- KOReader limits panning to 2 frames/s on e-ink ("Use smaller panning rate"). einkd sends
     -- scrolled frames in A2 (scroll mode, Video), so the full rate (30/s) is the default here; the

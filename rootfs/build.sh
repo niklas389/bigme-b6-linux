@@ -97,6 +97,14 @@ if [ -f "$EINK_KEY" ]; then
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
 fi
+# Default image after Shutdown (b6-power; KOReader's plugin b6offscreen sets another): kept out of git,
+# taken from OFF_SCREEN if that file exists, else Shutdown shows "Switched off" as text.
+OFF_SCREEN=${OFF_SCREEN:-$REPO/work/off-screen.png}
+if [ -f "$OFF_SCREEN" ]; then
+	install -D -m 0644 "$OFF_SCREEN" "$STAGE/usr/local/share/b6/off-screen.png"
+else
+	echo "build.sh: no $OFF_SCREEN, Shutdown shows text" >&2
+fi
 # KOReader port (Lua; KOReader itself comes from the koreader package): docs/user-environment.md
 mkdir -p "$STAGE/usr/local/share/koreader-b6"
 cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$STAGE/usr/local/share/koreader-b6/"

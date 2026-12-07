@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Self-test for rootfs/overlay/usr/local/sbin/b6-power (stubs): each action shows its screen, holds the
+"""Self-test for rootfs/overlay/usr/local/sbin/b6-power (stubs): each action shows its screen (shutdown: the
+custom off image, else the default image, else text), holds the
 panel (einkctl sleep) and then runs its command; android sets slot A active first and does nothing if
 that fails; a failing final command resumes the panel, stops the screen and (android) sets slot B
 again; unknown actions are refused."""
@@ -27,7 +28,8 @@ def main():
                    B6_SLOT=stub("b6slot", '[ -e %s/slot-fail ] && exit 1; exit 0' % t),
                    B6_POWEROFF=stub("poweroff", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
                    B6_REBOOT=stub("reboot", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
-                   B6_FASTBOOT=stub("fastboot", "exit 0"), B6_SETTLE="0.3", B6_LOG=os.path.join(t, "log"))
+                   B6_FASTBOOT=stub("fastboot", "exit 0"), B6_SETTLE="0.3", B6_LOG=os.path.join(t, "log"),
+                   B6_OFF_IMAGE=os.path.join(t, "custom.png"), B6_OFF_DEFAULT=os.path.join(t, "default.png"))
 
         def run(*a):
             if os.path.exists(calls):
@@ -39,6 +41,17 @@ def main():
         rc, c = run("shutdown")
         assert rc == 0 and c == ["screen -i f011 Switched off Hold the power key to start", "einkctl sleep",
                                  "poweroff "], c
+        # off screen: the custom image, else the default, else the text (empty files do not count)
+        for name in ("default.png", "custom.png"):
+            open(os.path.join(t, name), "w").write("png")
+            rc, c = run("shutdown")
+            assert rc == 0 and c[0] == "screen -i f011 -I %s/%s Switched off Hold the power key to start" % (
+                t, name), c
+        open(os.path.join(t, "custom.png"), "w").close()
+        rc, c = run("shutdown")
+        assert c[0].startswith("screen -i f011 -I %s/default.png " % t), c
+        for name in ("default.png", "custom.png"):
+            os.unlink(os.path.join(t, name))
         rc, c = run("reboot")
         assert rc == 0 and c[0].startswith("screen -i f2f9 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
         rc, c = run("fastboot")
