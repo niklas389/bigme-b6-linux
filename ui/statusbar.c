@@ -1,7 +1,7 @@
 /*
  * b6-statusbar: einkd status bar (role statusbar, 1072 x 64 at the top).
  * Left: clock. Middle: title of the focused app (einkd FOCUS; app names from the app list, apps.h).
- * Right: WiFi, USB, charging, battery icon and percent.
+ * Right: WiFi, USB, battery icon (charging: with a bolt) and percent. Design: docs/ui-design.md.
  * Redraws only what changed: clock once a minute, sysfs state checked every 5 s.
  * Clock: 24 or 12 h (CLOCK_FORMAT in /etc/b6-time.conf); time zone = target of /etc/localtime, followed
  * while running (musl reads /etc/localtime only once per process, so a change goes in via TZ).
@@ -14,18 +14,12 @@
 
 #include "apps.h"
 #include "b6lv.h"
-
-#define ICON_WIFI 0xf1eb
-#define ICON_USB 0xf287        /* USB logo (brands font) */
-#define ICON_PLUG 0xf1e6       /* plug: fallback without the brands font */
-#define ICON_BOLT 0xf0e7
-#define ICON_BATTERY 0xf240    /* full; 0xf241..0xf244 = 3/4 .. empty */
+#include "style.h"
 
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
-static uint32_t usb_icon = ICON_PLUG;
-static lv_obj_t *clock_l, *title_l, *wifi_l, *usb_l, *bolt_l, *batt_l, *pct_l;
+static lv_obj_t *clock_l, *title_l, *wifi_l, *usb_l, *batt_l, *pct_l;
 static struct { int minute, cap, charging, wifi, usb; char title[48]; } shown = { -1, -2, -1, -1, -1, "\1" };
 
 static int read_sys(const char *path, char *buf, size_t n)
@@ -41,16 +35,7 @@ static int read_sys(const char *path, char *buf, size_t n)
 	return 0;
 }
 
-static void set_text(lv_obj_t *l, const char *t)
-{
-	if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t);
-}
-
-static void set_icon(lv_obj_t *l, unsigned cp, int on)
-{
-	char b[5];
-	set_text(l, on ? b6lv_utf8(cp, b) : "");
-}
+#define set_text st_set_text
 
 static const char *env_or(const char *k, const char *d)
 {
@@ -125,18 +110,17 @@ static void update_sys(void)
 	int usb = !read_sys("/sys/class/udc/musb-hdrc/state", b, sizeof b) && !strcmp(b, "configured") &&
 		  ((!read_sys("/sys/class/power_supply/mt6370_pmu_charger/online", b, sizeof b) && !strcmp(b, "1")) ||
 		   (!read_sys("/sys/class/power_supply/mtk-master-charger/online", b, sizeof b) && !strcmp(b, "1")));
-	if (cap != shown.cap) {
+	if (cap != shown.cap || charging != shown.charging) {
 		shown.cap = cap;
-		if (cap < 0) { set_text(pct_l, "?"); set_icon(batt_l, ICON_BATTERY + 4, 1); }
-		else {
-			snprintf(b, sizeof b, "%d%%", cap);
-			set_text(pct_l, b);
-			set_icon(batt_l, ICON_BATTERY + (cap >= 88 ? 0 : cap >= 63 ? 1 : cap >= 38 ? 2 : cap >= 13 ? 3 : 4), 1);
-		}
+		shown.charging = charging;
+		if (cap < 0) set_text(pct_l, "?");
+		else { snprintf(b, sizeof b, "%d%%", cap); set_text(pct_l, b); }
+		/* Tabler: battery = empty, battery-1..4 = 1..4 bars */
+		st_set_icon(batt_l, charging ? TI_BATTERY_CHARGING : cap < 0 || cap < 13 ? TI_BATTERY :
+			    TI_BATTERY_1 + (cap >= 88 ? 3 : cap >= 63 ? 2 : cap >= 38 ? 1 : 0));
 	}
-	if (charging != shown.charging) set_icon(bolt_l, ICON_BOLT, shown.charging = charging);
-	if (wifi != shown.wifi) set_icon(wifi_l, ICON_WIFI, shown.wifi = wifi);
-	if (usb != shown.usb) set_icon(usb_l, usb_icon, shown.usb = usb);
+	if (wifi != shown.wifi) st_set_icon(wifi_l, (shown.wifi = wifi) ? TI_WIFI : 0);
+	if (usb != shown.usb) st_set_icon(usb_l, (shown.usb = usb) ? TI_USB : 0);
 }
 
 static void tick(lv_timer_t *t)
@@ -165,14 +149,6 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	}
 }
 
-static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *f)
-{
-	lv_obj_t *l = lv_label_create(parent);
-	lv_label_set_text(l, "");
-	if (f) lv_obj_set_style_text_font(l, f, 0);
-	lv_obj_set_style_text_color(l, lv_color_black(), 0);
-	return l;
-}
 
 int main(void)
 {
@@ -180,22 +156,18 @@ int main(void)
 	ui.on_msg = on_msg;
 	napps = apps_load(apps, APPS_MAX);
 	int h = ui.c.h;
-	lv_font_t *bold = b6lv_font(B6LV_FONT_BOLD, h * 9 / 16);
-	lv_font_t *text = b6lv_font(B6LV_FONT_TEXT, h / 2);
-	lv_font_t *icons = b6lv_font(B6LV_FONT_ICONS, h / 2);
-	lv_font_t *brands = b6lv_font(B6LV_FONT_BRANDS, h / 2);
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_style_border_side(scr, LV_BORDER_SIDE_BOTTOM, 0);
-	lv_obj_set_style_border_width(scr, 3, 0);
+	lv_obj_set_style_border_width(scr, ST_LINE, 0);
 	lv_obj_set_style_border_color(scr, lv_color_black(), 0);
 	lv_obj_set_scrollable(scr, false);
 
-	clock_l = label(scr, bold);
+	clock_l = st_label(scr, ST_BOLD, h * 17 / 32, "");
 	/* content 4 px below the middle: more room to the top screen edge (Niklas 2026-12-07) */
-	lv_obj_align(clock_l, LV_ALIGN_LEFT_MID, 24, 3);
+	lv_obj_align(clock_l, LV_ALIGN_LEFT_MID, ST_MARGIN - 12, 3);
 
-	title_l = label(scr, text);
+	title_l = st_label(scr, ST_TEXT, h * 15 / 32, "");
 	lv_obj_set_width(title_l, 520);
 	lv_label_set_long_mode(title_l, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_style_text_align(title_l, LV_TEXT_ALIGN_CENTER, 0);
@@ -207,13 +179,11 @@ int main(void)
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 18, 0);
-	lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -24, 4);
-	wifi_l = label(row, icons);
-	usb_l = label(row, brands ? brands : icons);
-	usb_icon = brands ? ICON_USB : ICON_PLUG;
-	bolt_l = label(row, icons);
-	batt_l = label(row, icons);
-	pct_l = label(row, text);
+	lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -(ST_MARGIN - 12), 4);
+	wifi_l = st_label(row, ST_ICON_SMALL, h * 5 / 8, "");
+	usb_l = st_label(row, ST_ICON_SMALL, h * 5 / 8, "");
+	batt_l = st_label(row, ST_ICON_SMALL, h * 3 / 4, "");
+	pct_l = st_label(row, ST_TEXT, h * 15 / 32, "");
 
 	update_clock();
 	update_sys();

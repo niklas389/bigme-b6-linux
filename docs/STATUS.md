@@ -135,7 +135,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    (power menu: 1.5 s menu, 8 s fastboot, b6-power, b6slot set-active) verified for menu, Reboot and
    Shutdown; Fastboot / Reboot to Android from the menu not tested yet. Frontlight restored at boot.
    Shutdown image (default + chosen in KOReader) and KOReader following the time zone: built, device test open. Status bar: USB icon = USB logo, shown only with cable
-   power (the UDC state stays "configured" after unplugging). A better visual design of the system apps is planned for later (Niklas).
+   power (the UDC state stays "configured" after unplugging). System app redesign (PocketBook Line style, `docs/ui-design.md`): mockups approved 2026-12-07,
+   deployed to the device; panel check open (gray toggles, refresh), as is the last-book card with KOReader
+   plugin `b6home` (opening, "Continue reading").
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

@@ -152,7 +152,17 @@ class FakeWpa(threading.Thread):
                 return
 
 
-def run(t):
+# layout (ui/launcher.c, ui/overlay.c, ui/settings.c, ui/style.h; docs/ui-design.md), screen coordinates
+TILE1 = (48 + 325 // 2, BAR + 460 + 88)                 # launcher: first app (circle centre)
+OVL_X = (1012, BAR + 60)                                # overlay header: X (close)
+OVL_BACK = (60, BAR + 60)                               # overlay / settings header: back arrow
+OVL_TOGGLE = lambda i: (48 + int(i * 269.33) + 84, BAR + 150 + 64)   # overlay toggles 0..3
+SW = lambda y: (960, BAR + y)                           # settings switch at surface y (centre)
+
+
+def setup(t):
+    """einkd on a fake panel plus the fake system the apps read (battery, WiFi, apps, light, clock,
+    power); shared with tools/ui_shots.py"""
     exe, ctl = os.path.join(t, "einkd"), os.path.join(t, "einkctl")
     T.cc(exe, "einkd.c")
     T.cc(ctl, "einkctl.c")
@@ -192,7 +202,8 @@ def run(t):
                B6_TIME_CONF=os.path.join(t, "b6-time.conf"), B6_CLOCK_CMD=os.path.join(t, "b6-clock"),
                B6_CLOCK_LAST=os.path.join(t, "clock.last"), B6_ZONEINFO=ZONEINFO,
                B6_LOCALTIME=os.path.join(t, "localtime"), B6_TIMEZONE_FILE=os.path.join(t, "timezone"),
-               B6_POWER_CMD=os.path.join(t, "b6-power"))
+               B6_POWER_CMD=os.path.join(t, "b6-power"), B6_LASTBOOK=os.path.join(t, "lastbook"),
+               B6_OPEN_REQUEST=os.path.join(t, "koreader-open"))
     powerlog = os.path.join(t, "power.log")
     write(env["B6_POWER_CMD"], '#!/bin/sh\necho "$*" >> %s\n' % powerlog)
     os.chmod(env["B6_POWER_CMD"], 0o755)
@@ -210,6 +221,11 @@ def run(t):
     wpa.start()
     if os.path.isdir(FONTS):
         env["B6_FONT_DIR"] = FONTS
+    return exe, ctl, sysd, apps, mark, apklog, light, wifi_mark, srv, env, powerlog, clocklog, wpa
+
+
+def run(t):
+    exe, ctl, sysd, apps, mark, apklog, light, wifi_mark, srv, env, powerlog, clocklog, wpa = setup(t)
     procs = []
 
     def einkctl(*a):
@@ -238,7 +254,7 @@ def run(t):
         batt = bar_px(900, T.W)
 
         # tap the first tile: the app starts (exec once) and takes focus
-        srv.tap(40 + 238, BAR + 40 + 170)
+        srv.tap(*TILE1)
         wait_for(lambda: "einkctl show" in focused(), what="app started by the launcher")
         time.sleep(0.5)
         srv.drain()
@@ -249,7 +265,7 @@ def run(t):
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher after Home")
         srv.drain()
-        srv.tap(40 + 238, BAR + 40 + 170)
+        srv.tap(*TILE1)
         wait_for(lambda: "einkctl show" in focused(), what="running app focused")
         assert open(mark).read() == "x\n", "app started twice"
         assert einkctl("list").count("einkctl show") == 1
@@ -273,73 +289,73 @@ def run(t):
 
         # overlay: tap on the bar opens it below the bar; "Magazine" (right column, first row) sets
         # the profile of the app in front and closes the overlay
-        srv.tap(40 + 238, BAR + 40 + 170)                  # the "Show" app to the front again
+        srv.tap(*TILE1)                  # the "Show" app to the front again
         wait_for(lambda: "einkctl show" in focused(), what="app in front")
         srv.tap(500, 30)
         wait_for(lambda: "overlay 1072x" in einkctl("list") and
                  next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
         ovl = lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l)
-        # layout of ui/overlay.c (overlay coordinates): main page presets y 72..143, quick panel y 158..229
-        # (- 24..133, Light 148..396, + 411..520, WiFi 535..783, Settings 798..1047), buttons y 244..323;
-        # advanced page rows from y 72 (86 px apart), Back/Close at y 932..1011
-        wait_for(lambda: " overlay 1072x348+" in ovl(), what="main page height")
+        # layout of ui/overlay.c (overlay coordinates): header 0..119 (X at the right); main page: toggles
+        # y 150..277, light row 368..463 (- 48..143, + 798..893), presets y 548..631, Advanced row 662..781;
+        # advanced page rows from y 150 (94 px apart), segments after x 308; power page toggles y 150..277
+        wait_for(lambda: " overlay 1072x782+" in ovl(), what="main page height")
         srv.drain()
-        srv.tap(190, BAR + 284)                            # Advanced...
-        wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page height")
+        srv.tap(300, BAR + 722)                            # Advanced
+        wait_for(lambda: " overlay 1072x1100+" in ovl(), what="advanced page height")
         time.sleep(0.5)
         ups = srv.drain(0.5)                               # the new page as GC16 (DU left the old one)
         assert any("mode=0x4 " in u for u in ups), ups
-        srv.tap(556, BAR + 108)                            # Waveform: A2
+        srv.tap(575, BAR + 188)                            # Waveform: A2
         wait_for(lambda: focused().endswith("profile=custom"), what="custom from the waveform row")
         assert "mode=extreme" in einkctl("app-policy")
         assert ovl().endswith(" visible"), "overlay closed"
-        srv.tap(300, BAR + 970)                            # Back
-        wait_for(lambda: " overlay 1072x348+" in ovl(), what="back to the main page")
+        srv.tap(*OVL_BACK)                                 # Back
+        wait_for(lambda: " overlay 1072x782+" in ovl(), what="back to the main page")
         time.sleep(0.5)
-        srv.tap(330, BAR + 108)                            # preset Magazine
+        srv.tap(338, BAR + 590)                            # preset Magazine
         wait_for(lambda: focused().endswith("profile=magazine"), what="profile set from the overlay")
         wait_for(lambda: ovl().endswith("+0+64"), what="overlay closed")
         srv.tap(500, 30)                                   # reopen: advanced, close, reopen = main
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open again")
-        srv.tap(190, BAR + 284)
-        wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page again")
+        srv.tap(300, BAR + 722)
+        wait_for(lambda: " overlay 1072x1100+" in ovl(), what="advanced page again")
         time.sleep(0.5)
-        srv.tap(800, BAR + 970)                            # Close on the advanced page
-        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x348+" in ovl(), what="closed on main")
+        srv.tap(*OVL_X)                                    # Close on the advanced page
+        wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x782+" in ovl(), what="closed on main")
 
         # power menu (b6keys at 1.5 s: einkctl overlay power): its own page; Reboot to Android and Fastboot
         # need a second tap (another button in between resets it); Close; reopened plain: main page
         rd = lambda f: open(f).read() if os.path.exists(f) else ""
         assert einkctl("overlay", "power") == ""
-        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x494+" in ovl(), what="power page")
+        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x448+" in ovl(), what="power page")
         time.sleep(0.5)
-        srv.tap(795, BAR + 236)                            # Reboot to Android: first tap
+        srv.tap(*OVL_TOGGLE(3))                            # Reboot to Android: first tap
         time.sleep(0.6)
-        srv.tap(276, BAR + 236)                            # Fastboot: first tap (resets Android)
+        srv.tap(*OVL_TOGGLE(2))                           # Fastboot: first tap (resets Android)
         time.sleep(0.6)
-        srv.tap(795, BAR + 236)                            # Reboot to Android: first tap again
+        srv.tap(*OVL_TOGGLE(3))                            # Reboot to Android: first tap again
         time.sleep(0.8)
         assert rd(powerlog) == "", rd(powerlog)
-        srv.tap(795, BAR + 236)                            # second tap: runs
+        srv.tap(*OVL_TOGGLE(3))                            # second tap: runs
         wait_for(lambda: rd(powerlog) == "android\n", what="b6-power android")
-        srv.tap(536, BAR + 430)                            # Close
+        srv.tap(*OVL_X)                                    # Close
         wait_for(lambda: ovl().endswith("+0+64"), what="power page closed")
         assert einkctl("overlay", "power") == ""
         wait_for(lambda: ovl().endswith(" visible"), what="power page again")
         time.sleep(0.5)
-        srv.tap(276, BAR + 122)                            # Shutdown: one tap
+        srv.tap(*OVL_TOGGLE(0))                            # Shutdown: one tap
         wait_for(lambda: rd(powerlog) == "android\nshutdown\n", what="b6-power shutdown")
         srv.key(T.KEY_BACK)
         wait_for(lambda: ovl().endswith("+0+64"), what="power page closed by Back")
         assert einkctl("overlay", "open") == ""
-        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x348+" in ovl(), what="main page after power")
+        wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x782+" in ovl(), what="main page after power")
         srv.key(T.KEY_BACK)
         wait_for(lambda: ovl().endswith("+0+64"), what="closed")
 
         # b6-screen (b6-power's message): full screen, focused, drawn with one GC16 of the whole panel
         srv.drain()
         before = focused().split()[0]
-        sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "f011", "Switched off", "Hold the power key"],
+        sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "eb0d", "Switched off", "Hold the power key"],
                               env=env)
         try:
             wait_for(lambda: "screen" in focused() and "fullscreen" in focused(), what="b6-screen focused")
@@ -360,7 +376,7 @@ def run(t):
         png(img, 100, 135, lambda x, y: 0 if x < 50 else 128)
         for path, want in ((img, "image"), (os.path.join(t, "none.png"), "text")):
             srv.drain()
-            sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "f011", "-I", path, "Switched off",
+            sp = subprocess.Popen([os.path.join(BIN, "b6-screen"), "-i", "eb0d", "-I", path, "Switched off",
                                    "Hold the power key"], env=env, stderr=subprocess.DEVNULL)
             try:
                 wait_for(lambda: "screen" in focused(), what="b6-screen -I focused")
@@ -380,19 +396,19 @@ def run(t):
         srv.tap(500, 30)
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open for the quick panel")
         time.sleep(0.5)
-        srv.tap(79, BAR + 194)                             # - while off: stays off
+        srv.tap(96, BAR + 416)                             # - while off: stays off
         time.sleep(0.8)
         assert rd(light) == "", rd(light)
-        srv.tap(465, BAR + 194)                            # +
+        srv.tap(846, BAR + 416)                            # +
         wait_for(lambda: rd(light) == "19 19\n", what="light on at 10 %")
-        srv.tap(272, BAR + 194)                            # Light: off
+        srv.tap(*OVL_TOGGLE(0))                            # Light: off
         wait_for(lambda: rd(light) == "0 0\n" and rd(light + ".on") == "19 19\n", what="light off, level kept")
-        srv.tap(660, BAR + 194)                            # WiFi on
+        srv.tap(*OVL_TOGGLE(1))                            # WiFi on
         wait_for(lambda: os.path.exists(wifi_mark), what="wifi started")
         time.sleep(1.5)                                    # the label follows the service state (1 s poll)
-        srv.tap(660, BAR + 194)                            # WiFi off
+        srv.tap(*OVL_TOGGLE(1))                            # WiFi off
         wait_for(lambda: not os.path.exists(wifi_mark), what="wifi stopped")
-        srv.tap(923, BAR + 194)                            # Settings...
+        srv.tap(*OVL_TOGGLE(3))                            # Settings
         wait_for(lambda: "settings" in focused() and ovl().endswith("+0+64"), what="settings from the overlay")
 
         # a soft key set to app:NAME: the launcher starts or focuses that app
@@ -413,14 +429,14 @@ def run(t):
         top_px = srv.screen()[(BAR + 160) * T.W + 500]
         # WiFi (fake control socket): On starts the service and scans; a new network with a password
         # typed on the keyboard is added, selected and stored once connected; a saved one is forgotten
-        srv.tap(500, BAR + 160)                            # WiFi
+        srv.tap(500, BAR + 180)                            # WiFi
         time.sleep(1.0)
-        srv.tap(800, BAR + 157)                            # On
+        srv.tap(*SW(136 + 42))                             # switch on
         wait_for(lambda: os.path.exists(wifi_mark) and "SCAN" in wpa.log, what="wifi on and scan")
         time.sleep(2.5)                                    # list: Home (current), Q"uote, Cafe, Open Net
-        kx = lambda c: 12 + int(c * 105.8) + 48            # keyboard key centres (ui/settings.c layout)
+        kx = lambda c: 24 + int(c * 103.4) + 47            # keyboard key centres (ui/settings.c layout)
         ky = lambda r: BAR + 868 + r * 98 + 44
-        srv.tap(500, BAR + 452 + 2 * 102 + 45)             # row 3: Cafe
+        srv.tap(500, BAR + 476 + 2 * 102 + 45)             # row 3: Cafe
         time.sleep(1.0)
         assert any("mode=0x4 " in u for u in srv.drain(0.5)), "keyboard page not opened with a full refresh"
         srv.drain()
@@ -433,56 +449,56 @@ def run(t):
         assert len(ups) <= 3 * 8 + 4, ups                  # per key: highlight on, text, highlight off
         for u in ups:                                      # a key or two neighbours, or the text field
             y0, _, y1, _ = map(int, re.findall(r"-?\d+", u.split("area=")[1])[:4])
-            assert y1 - y0 + 1 < 350, u                    # never key + text field (~1100 px)
-        srv.tap(300, BAR + 417)                            # Connect
+            assert y1 - y0 + 1 < 350, (u, ups)             # never key + text field (~1100 px)
+        srv.tap(300, BAR + 441)                            # Connect
         wait_for(lambda: "SAVE_CONFIG" in wpa.log, what="new network stored")
         time.sleep(0.5)
         assert any("mode=0x4 " in u for u in srv.drain(0.5)), "no full refresh after the keyboard"
         assert "SET_NETWORK 1 ssid 43616665" in wpa.log and 'SET_NETWORK 1 psk "secret12"' in wpa.log, wpa.log
         assert wpa.log.index("SELECT_NETWORK 1") < wpa.log.index("ENABLE_NETWORK all") < wpa.log.index("SAVE_CONFIG")
         time.sleep(2.5)                                    # back on the list: Cafe (current), Home, ...
-        srv.tap(500, BAR + 452 + 102 + 45)                 # row 2: Home (saved)
+        srv.tap(500, BAR + 476 + 102 + 45)                 # row 2: Home (saved)
         time.sleep(1.0)
-        srv.tap(800, BAR + 237)                            # Forget
+        srv.tap(784, BAR + 261)                            # Forget
         wait_for(lambda: "REMOVE_NETWORK 0" in wpa.log and wpa.log.count("SAVE_CONFIG") == 2, what="forget")
         assert wpa.nets == {1: "Cafe"}, wpa.nets
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
 
-        srv.tap(500, BAR + 278)                            # Display and light (off, kept level 10 %)
+        srv.tap(500, BAR + 300)                            # Display and light (off, kept level 10 %)
         time.sleep(1.0)
-        srv.tap(800, BAR + 217)                            # On
+        srv.tap(*SW(136 + 26 + 34))                        # Frontlight switch: on
         wait_for(lambda: rd(light) == "19 19\n", what="light on from settings")
-        srv.tap(536, BAR + 382)                            # brightness slider, middle: ~50 % (95 95)
+        srv.tap(536, BAR + 406)                            # brightness slider, middle: ~50 % (95 95)
         wait_for(lambda: 160 <= sum(map(int, rd(light).split() or [0])) <= 220, what="brightness ~50 %")
-        srv.tap(300, BAR + 217)                            # Off
+        srv.tap(*SW(136 + 26 + 34))                        # switch: off
         wait_for(lambda: rd(light) == "0 0\n", what="light off from settings")
-        srv.tap(664, BAR + 717)                            # display mode: Comic
+        srv.tap(660, BAR + 741)                            # display mode: Comic
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
         # Sleep and power: the 24 h graph (flat line at 50 %), "Sleep after" 5 -> config + einkd,
         # USB stay awake Off -> config (other lines kept)
-        srv.tap(500, BAR + 394)                            # Sleep and power
+        srv.tap(500, BAR + 420)                            # Sleep and power
         time.sleep(1.5)
         scr = srv.screen()
-        assert any(scr[y * T.W + 600] == 0 for y in range(BAR + 480, BAR + 506)), "no graph line at 50 %"
-        srv.tap(388, BAR + 813)                            # Sleep after: 5
+        assert any(scr[y * T.W + 600] == 0 for y in range(BAR + 504, BAR + 530)), "no graph line at 50 %"
+        srv.tap(395, BAR + 837)                            # Sleep after: 5
         wait_for(lambda: "AUTO_SLEEP=5\n" in open(env["B6_POWER_CONF"]).read(), what="AUTO_SLEEP stored")
         wait_for(lambda: einkctl("idle").strip() == "5", what="einkd idle 5")
-        srv.tap(277, BAR + 995)                            # Stay awake on USB: Off
+        srv.tap(*SW(918 + 10 + 34))                        # Stay awake on USB: switch off
         wait_for(lambda: "USB_STAY_AWAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="USB_STAY_AWAKE stored")
         assert open(env["B6_POWER_CONF"]).read() == "# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
         # Date and time: Sync now; zone Europe -> Amsterdam; America, page 2, first city (status bar
         # clock follows); 12 h (config + status bar); set by hand: day +1, Set -> b6-clock set EPOCH
-        srv.tap(500, BAR + 510)                            # Date and time
+        srv.tap(500, BAR + 540)                            # Date and time
         time.sleep(1.0)
-        srv.tap(898, BAR + 337)                            # Sync now
+        srv.tap(874, BAR + 361)                            # Sync now
         wait_for(lambda: rd(clocklog) == "sync\n", what="b6-clock sync")
-        Y = lambda i: BAR + 112 + i * 100 + 45             # zone list rows
-        srv.tap(500, BAR + 227)                            # Time zone
+        Y = lambda i: BAR + 136 + i * 100 + 45             # zone list rows
+        srv.tap(500, BAR + 251)                            # Time zone
         time.sleep(1.0)
         srv.tap(500, Y(6))                                 # Europe (Berlin current: first page)
         time.sleep(1.0)
@@ -492,26 +508,26 @@ def run(t):
         time.sleep(1.0)
         clock_px = bar_px(0, 250)
         america = sorted(zones("America"))
-        srv.tap(500, BAR + 227)                            # Time zone
+        srv.tap(500, BAR + 251)                            # Time zone
         time.sleep(1.0)
         srv.tap(500, Y(1))                                 # America
         time.sleep(1.0)
-        srv.tap(898, BAR + 112 + 1010 + 45)                # Next
+        srv.tap(874, BAR + 136 + 1010 + 45)                # Next
         time.sleep(1.0)
         srv.tap(500, Y(0))                                 # page 2, row 1
         wait_for(lambda: os.readlink(env["B6_LOCALTIME"]) == os.path.join(ZONEINFO, "America", america[10]),
                  what="zone America/" + america[10])
         wait_for(lambda: bar_px(0, 250) != clock_px, 5, "status bar clock in the new zone")
         clock_px = bar_px(0, 250)
-        srv.tap(792, BAR + 523)                            # Clock format: 12 h
+        srv.tap(783, BAR + 547)                            # Clock format: 12 h
         wait_for(lambda: "CLOCK_FORMAT=12\n" in rd(env["B6_TIME_CONF"]), what="CLOCK_FORMAT stored")
         assert rd(env["B6_TIME_CONF"]) == "CLOCK_FORMAT=12\nNTP_SERVER=pool.ntp.org\n"
         wait_for(lambda: bar_px(0, 250) != clock_px, 5, "status bar clock 12 h")
         tz = ZoneInfo("America/" + america[10])
         before = datetime.datetime.now(tz)
-        srv.tap(120, BAR + 752)                            # Day +
+        srv.tap(144, BAR + 776)                            # Day +
         time.sleep(0.5)
-        srv.tap(174, BAR + 1027)                           # Set
+        srv.tap(198, BAR + 1051)                           # Set
         wait_for(lambda: "set " in rd(clocklog), what="b6-clock set")
         epoch = int(rd(clocklog).split("set ")[1].split()[0])
         got = datetime.datetime.fromtimestamp(epoch, tz)
@@ -522,17 +538,17 @@ def run(t):
         assert (got.hour, got.minute) in [(n.hour, n.minute) for n in near], (got, before)
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 626)                            # Soft keys
+        srv.tap(500, BAR + 660)                            # Soft keys
         time.sleep(1.0)
-        srv.tap(700, BAR + 580)                            # Key 5 (right)
+        srv.tap(700, BAR + 660)                            # Key 5 (right)
         time.sleep(1.0)
-        srv.tap(536, BAR + 376)                            # System, 3rd row, middle: Next page
+        srv.tap(536, BAR + 400)                            # System, 3rd row, middle: Next page
         wait_for(lambda: "5=next" in einkctl("keys"), what="key 5 = next")
         time.sleep(0.8)
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 742)                            # Info
+        srv.tap(500, BAR + 780)                            # Info
         time.sleep(1.0)
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")

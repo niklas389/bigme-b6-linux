@@ -3,7 +3,7 @@
  *
  * One file per app in /usr/share/b6/apps (env B6_APPS), *.app, sorted by file name, lines key=value:
  *   name=KOReader                    shown on the tile and in the status bar
- *   icon=f02d                        Font Awesome code point (hex), optional
+ *   icon=ea39                        Tabler Icons code point (hex, ui/style.h), optional
  *   exec=rc-service koreader start   started with /bin/sh -c when the app is not running
  *   client=koreader                  einkd client name of the running app (focus instead of start)
  */

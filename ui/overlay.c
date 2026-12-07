@@ -3,13 +3,16 @@
  * einkd opens it on a tap on the status bar or a swipe down from the top edge, draws it over the app
  * (below the bar if the bar is visible) and closes it on a touch outside or Back.
  *
+ * Design: docs/ui-design.md (header with the page title and X, round toggles, segmented rows).
+ *
  * Main page (with the quick panel, docs/settings-app.md step 3):
- *   Display: <app>
+ *   DISPLAY: <APP>                                X
+ *   (Light) (WiFi) (Refresh) (Settings)             light on/off (b6light, light.h); WiFi: service
+ *                                                   b6-wifi start/stop; Refresh: full refresh;
+ *                                                   Settings: einkd CTL_LAUNCH "Settings"
+ *   [-] ----o------ [+]  40 %                       light level in steps of 10 (on if off)
  *   [Default][Magazine][Comic][Video][Custom]       preset: applies it and closes the overlay
- *   [-] [Light 40 %] [+]  [WiFi on]  [Settings...]  light: -/+ 10 (on if off), tap = on/off (b6light,
- *                                                   light.h); WiFi: service b6-wifi start/stop;
- *                                                   Settings...: einkd CTL_LAUNCH "Settings"
- *   [Advanced...]  [Full refresh]  [Close]
+ *   Advanced                                   >
  *
  * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
  *   Display: <app> - Advanced
@@ -27,11 +30,9 @@
  *
  * Power page (docs/settings-app.md step 7; einkd sends PAGE when b6keys runs "einkctl overlay power"
  * at 1.5 s of the power key):
- *   Power
- *   [Shutdown]            [Reboot]                  b6-power shutdown|reboot (B6_POWER_CMD)
- *   [Fastboot]            [Reboot to Android]       second tap needed (text below says what happens)
- *   <confirmation / state>
- *   [Close]
+ *   POWER                                         X
+ *   (Shutdown) (Reboot) (Fastboot) (Android)        b6-power shutdown|reboot (B6_POWER_CMD); Fastboot and
+ *   <confirmation / state>                          Android need a second tap (the text says what happens)
  *
  * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
  * page when it is closed.
@@ -49,13 +50,16 @@
 #include "b6lv.h"
 #include "einkd.h"
 #include "light.h"
+#include "style.h"
 
-#define MARGIN 24
-#define TOP 72          /* first row */
-#define ROW_H 72
-#define ROW_GAP 14
-#define LABEL_W 240     /* label column of the setting rows */
-#define BOTTOM_H 80
+#define MARGIN ST_MARGIN
+#define TOP (ST_HEADER_H + 30)   /* first row below the header */
+#define ROW_H 84                 /* segmented rows */
+#define ROW_GAP 22
+#define LABEL_W 260              /* label column of the setting rows */
+#define ADV_ROW_H 76             /* advanced page: 10 rows fit einkd's overlay surface (1100 px, einkd -o) */
+#define ADV_GAP 18
+#define TOGGLE_ROW (ST_TOGGLE + 60)
 
 /* A row: buttons with their values and the policy key ("preset" = the preset row). */
 struct row {
@@ -85,16 +89,18 @@ static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
 enum { P_MAIN, P_ADV, P_POWER, NPAGES };
-static lv_obj_t *title_l, *pages[NPAGES];
+static lv_obj_t *title_l[NPAGES], *pages[NPAGES];
 static int page_h[NPAGES], cur_page;
 static char app_title[64] = "-";
 
 static void show_title(void)
 {
 	char t[96];
-	if (cur_page == P_POWER) snprintf(t, sizeof t, "Power");
-	else snprintf(t, sizeof t, "Display: %s%s", app_title, cur_page == P_ADV ? " - Advanced" : "");
-	if (strcmp(lv_label_get_text(title_l), t)) lv_label_set_text(title_l, t);
+	snprintf(t, sizeof t, "Display: %s", app_title);
+	st_set_title(title_l[P_MAIN], t);
+	snprintf(t, sizeof t, "Advanced: %s", app_title);
+	st_set_title(title_l[P_ADV], t);
+	st_set_title(title_l[P_POWER], "Power");
 }
 
 /* Switch pages: the height first (einkd redraws a strip the page no longer covers), then the page. */
@@ -176,7 +182,7 @@ static void close_clicked(lv_event_t *e)
 
 /* ---------------- quick panel: light, WiFi, Settings ---------------- */
 
-static lv_obj_t *light_l, *wifi_l;
+static lv_obj_t *light_t, *light_l, *light_s, *light_pct, *wifi_t_obj, *wifi_l;
 static lv_timer_t *wifi_t;
 static int wifi_want = -1;                   /* switching: the state asked for, -1 = none */
 
@@ -185,8 +191,11 @@ static void light_show(void)
 	int on, in, wa;
 	char t[32];
 	light_read(&on, &in, &wa);
-	if (on) snprintf(t, sizeof t, "Light %d %%", in); else snprintf(t, sizeof t, "Light off");
-	if (strcmp(lv_label_get_text(light_l), t)) lv_label_set_text(light_l, t);
+	lv_obj_set_state(light_t, LV_STATE_CHECKED, on);
+	st_set_text(light_l, on ? "Light" : "Light off");
+	if (on) snprintf(t, sizeof t, "%d %%", in); else snprintf(t, sizeof t, "off");
+	st_set_text(light_pct, t);
+	if (lv_slider_get_value(light_s) != (on ? in : 0)) lv_slider_set_value(light_s, on ? in : 0, LV_ANIM_OFF);
 }
 
 static void light_step(int d)
@@ -202,6 +211,16 @@ static void light_step(int d)
 
 static void light_minus(lv_event_t *e) { (void)e; light_step(-10); }
 static void light_plus(lv_event_t *e) { (void)e; light_step(10); }
+
+/* slider released: that level, rounded to 10 (0 = off) */
+static void light_slid(lv_event_t *e)
+{
+	(void)e;
+	int on, in, wa, v = (lv_slider_get_value(light_s) + 5) / 10 * 10;
+	light_read(&on, &in, &wa);
+	if (v < 1) light_off(); else light_set(v, wa);
+	light_show();
+}
 
 static void light_toggle(lv_event_t *e)
 {
@@ -224,8 +243,9 @@ static void wifi_show(void)
 {
 	int on = wifi_on();
 	if (wifi_want >= 0 && on == wifi_want) wifi_want = -1;
-	const char *t = wifi_want >= 0 ? (wifi_want ? "WiFi ..." : "WiFi ...") : on ? "WiFi on" : "WiFi off";
-	if (strcmp(lv_label_get_text(wifi_l), t)) lv_label_set_text(wifi_l, t);
+	const char *t = wifi_want >= 0 ? "WiFi ..." : on ? "WiFi" : "WiFi off";
+	st_set_text(wifi_l, t);
+	lv_obj_set_state(wifi_t_obj, LV_STATE_CHECKED, wifi_want >= 0 ? wifi_want : on);
 	if (wifi_want < 0) lv_timer_pause(wifi_t);
 }
 
@@ -313,77 +333,47 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	refresh_values();
 }
 
-static void style_box(lv_obj_t *o, lv_part_t part)
-{
-	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, part);
-	lv_obj_set_style_bg_color(o, lv_color_white(), part);
-	lv_obj_set_style_text_color(o, lv_color_black(), part);
-	lv_obj_set_style_border_width(o, 3, part);
-	lv_obj_set_style_border_color(o, lv_color_black(), part);
-	lv_obj_set_style_radius(o, 12, part);
-	lv_obj_set_style_bg_color(o, lv_color_black(), part | LV_STATE_CHECKED);
-	lv_obj_set_style_text_color(o, lv_color_white(), part | LV_STATE_CHECKED);
-	lv_obj_set_style_bg_color(o, lv_color_black(), part | LV_STATE_PRESSED);
-	lv_obj_set_style_text_color(o, lv_color_white(), part | LV_STATE_PRESSED);
-}
-
-static void matrix(lv_obj_t *parent, struct row *r, int x, int y, int w, const lv_font_t *f)
+static void matrix(lv_obj_t *parent, struct row *r, int x, int y, int w, int h)
 {
 	lv_obj_t *m = r->m = lv_buttonmatrix_create(parent);
-	lv_obj_remove_style_all(m);
+	st_choice(m);
 	lv_obj_set_pos(m, x, y);
-	lv_obj_set_size(m, w, ROW_H);
-	lv_obj_set_style_pad_column(m, 10, 0);
-	style_box(m, LV_PART_ITEMS);
-	if (f) lv_obj_set_style_text_font(m, f, LV_PART_ITEMS);
+	lv_obj_set_size(m, w, h);
 	lv_buttonmatrix_set_map(m, r->map);
 	lv_buttonmatrix_set_button_ctrl_all(m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
 	lv_buttonmatrix_set_one_checked(m, true);
 	lv_obj_add_event_cb(m, row_changed, LV_EVENT_VALUE_CHANGED, r);
 }
 
-static lv_obj_t *page(lv_obj_t *scr, int w, int h)
+/* a page: white, a 3 px line at its lower edge, header with the title, X (close) and back if back_cb */
+static lv_obj_t *page(lv_obj_t *scr, int w, int h, int k, lv_event_cb_t back_cb)
 {
-	lv_obj_t *p = lv_obj_create(scr);
-	lv_obj_remove_style_all(p);
-	lv_obj_set_pos(p, 0, 0);
-	lv_obj_set_size(p, w, h);
-	lv_obj_set_scrollable(p, false);
+	lv_obj_t *p = st_box(scr, 0, 0, w, h);
+	lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(p, lv_color_white(), 0);
 	lv_obj_set_style_border_side(p, LV_BORDER_SIDE_BOTTOM, 0);   /* the page's lower edge */
-	lv_obj_set_style_border_width(p, 4, 0);
+	lv_obj_set_style_border_width(p, ST_BORDER, 0);
 	lv_obj_set_style_border_color(p, lv_color_black(), 0);
+	title_l[k] = st_header(p, w - ST_HEADER_H, "", back_cb, NULL);
+	st_hline(p, w - ST_HEADER_H, ST_HEADER_H - ST_LINE, ST_HEADER_H, ST_LINE);
+	lv_obj_t *x = lv_button_create(p);
+	lv_obj_remove_style_all(x);
+	lv_obj_set_pos(x, w - ST_HEADER_H, 0);
+	lv_obj_set_size(x, ST_HEADER_H, ST_HEADER_H - ST_LINE);
+	st_invert_states(x, LV_PART_MAIN, 0);
+	lv_obj_add_event_cb(x, close_clicked, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *xi = st_icon(x, TI_X, 64);
+	lv_obj_set_style_text_color(xi, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_event_bubble(xi, true);
+	lv_obj_center(xi);
 	return p;
 }
 
-/* a quick panel button (row height); its label into *label */
-static void quick(lv_obj_t *parent, const char *text, const lv_font_t *f, int x, int y, int w, lv_event_cb_t cb,
-		  lv_obj_t **label)
+/* x of toggle i of n spread over the width */
+static int toggle_x(int w, int i, int n)
 {
-	lv_obj_t *b = lv_button_create(parent);
-	lv_obj_remove_style_all(b);
-	lv_obj_set_pos(b, x, y);
-	lv_obj_set_size(b, w, ROW_H);
-	style_box(b, LV_PART_MAIN);
-	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *l = lv_label_create(b);
-	if (f) lv_obj_set_style_text_font(l, f, 0);
-	lv_label_set_text(l, text);
-	lv_obj_center(l);
-	if (label) *label = l;
-}
-
-static void button(lv_obj_t *parent, const char *text, const lv_font_t *f, int x, int y, int w, lv_event_cb_t cb)
-{
-	lv_obj_t *b = lv_button_create(parent);
-	lv_obj_remove_style_all(b);
-	lv_obj_set_pos(b, x, y);
-	lv_obj_set_size(b, w, BOTTOM_H);
-	style_box(b, LV_PART_MAIN);
-	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *l = lv_label_create(b);
-	if (f) lv_obj_set_style_text_font(l, f, 0);
-	lv_label_set_text(l, text);
-	lv_obj_center(l);
+	int item = ST_TOGGLE + 40, gap = (w - 2 * MARGIN - n * item) / (n - 1);
+	return MARGIN + i * (item + gap);
 }
 
 int main(void)
@@ -392,80 +382,66 @@ int main(void)
 	ui.refresh = EINKD_RF_FAST;
 	ui.on_msg = on_msg;
 	napps = apps_load(apps, APPS_MAX);
-	lv_font_t *bold = b6lv_font(B6LV_FONT_BOLD, 34);
-	lv_font_t *text = b6lv_font(B6LV_FONT_TEXT, 30);
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_scrollable(scr, false);
-
 	int w = ui.c.w;
-	title_l = lv_label_create(scr);
-	if (bold) lv_obj_set_style_text_font(title_l, bold, 0);
-	lv_label_set_text(title_l, "Display");
-	lv_obj_set_pos(title_l, MARGIN, 18);
 
-	/* main page: presets, quick panel, then Advanced / Full refresh / Close */
-	int h = page_h[P_MAIN] = TOP + 2 * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
-	lv_obj_t *pm = pages[P_MAIN] = page(scr, w, h);
-	matrix(pm, &rows[0], MARGIN, TOP, w - 2 * MARGIN, text);
-	int qy = TOP + ROW_H + ROW_GAP, sw = 110, qw = (w - 2 * MARGIN - 2 * sw - 4 * ROW_GAP) / 3, x = MARGIN;
-	quick(pm, "-", text, x, qy, sw, light_minus, NULL);
-	x += sw + ROW_GAP;
-	quick(pm, "Light", text, x, qy, qw, light_toggle, &light_l);
-	x += qw + ROW_GAP;
-	quick(pm, "+", text, x, qy, sw, light_plus, NULL);
-	x += sw + ROW_GAP;
-	quick(pm, "WiFi", text, x, qy, qw, wifi_toggle, &wifi_l);
-	x += qw + ROW_GAP;
-	quick(pm, "Settings...", text, x, qy, w - MARGIN - x, settings_clicked, NULL);
+	/* main page: toggles, light level, presets, Advanced */
+	int ly = TOP + TOGGLE_ROW + 30, my = ly + 96 + 40, ay = my + 44 + ROW_H + 30;
+	int h = page_h[P_MAIN] = ay + ST_ROW_H;     /* the row's line and the page edge coincide */
+	lv_obj_t *pm = pages[P_MAIN] = page(scr, w, h, P_MAIN, NULL);
+	light_t = st_toggle(pm, toggle_x(w, 0, 4), TOP, TI_BULB, "Light", light_toggle, NULL, &light_l);
+	wifi_t_obj = st_toggle(pm, toggle_x(w, 1, 4), TOP, TI_WIFI, "WiFi", wifi_toggle, NULL, &wifi_l);
+	st_toggle(pm, toggle_x(w, 2, 4), TOP, TI_REFRESH, "Full refresh", refresh_clicked, NULL, NULL);
+	st_toggle(pm, toggle_x(w, 3, 4), TOP, TI_SETTINGS, "Settings", settings_clicked, NULL, NULL);
+	lv_obj_t *lm = st_button_icon(pm, NULL, TI_SUN_LOW, MARGIN, ly, 96, 96, light_minus, NULL);
+	lv_obj_set_style_border_width(lm, 0, 0);
+	light_s = lv_slider_create(pm);
+	st_slider(light_s);
+	lv_slider_set_range(light_s, 0, 100);
+	lv_obj_set_pos(light_s, MARGIN + 96 + 44, ly + 40);
+	lv_obj_set_size(light_s, w - 2 * MARGIN - 2 * 96 - 88 - 130, 16);
+	lv_obj_add_event_cb(light_s, light_slid, LV_EVENT_RELEASED, NULL);
+	lv_obj_t *lp = st_button_icon(pm, NULL, TI_SUN_HIGH, w - MARGIN - 96 - 130, ly, 96, 96, light_plus, NULL);
+	lv_obj_set_style_border_width(lp, 0, 0);
+	light_pct = st_label(pm, ST_TEXT, ST_SMALL_PX, "");
+	lv_obj_set_width(light_pct, 110);
+	lv_obj_set_style_text_align(light_pct, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_obj_set_pos(light_pct, w - MARGIN - 110, ly + 26);
+	lv_obj_t *ml = st_label(pm, ST_TEXT, ST_NOTE_PX, "Refresh mode for this app");
+	lv_obj_set_style_text_color(ml, ST_GRAY, 0);
+	lv_obj_set_pos(ml, MARGIN, my);
+	matrix(pm, &rows[0], MARGIN, my + 44, w - 2 * MARGIN, ROW_H);
+	st_hline(pm, 0, ay - 1, w, 1);
+	st_row(pm, 0, ay, w, TI_ADJUSTMENTS, "Advanced", advanced_clicked, NULL, NULL);
 	wifi_t = lv_timer_create(wifi_tick, 1000, NULL);
 	lv_timer_pause(wifi_t);
 	light_show();
 	wifi_show();
-	int bw = (w - 2 * MARGIN - 2 * ROW_GAP) / 3, by = TOP + 2 * (ROW_H + ROW_GAP);
-	button(pm, "Advanced...", text, MARGIN, by, bw, advanced_clicked);
-	button(pm, "Full refresh", text, MARGIN + bw + ROW_GAP, by, bw, refresh_clicked);
-	button(pm, "Close", text, MARGIN + 2 * (bw + ROW_GAP), by, bw, close_clicked);
 
-	/* advanced page: one row per setting, then Back / Close */
-	page_h[P_ADV] = TOP + (NROWS - 1) * (ROW_H + ROW_GAP) + BOTTOM_H + MARGIN;
-	lv_obj_t *pa = pages[P_ADV] = page(scr, w, page_h[P_ADV]);
+	/* advanced page: one row per setting */
+	page_h[P_ADV] = TOP + (NROWS - 1) * (ADV_ROW_H + ADV_GAP) + 10;
+	lv_obj_t *pa = pages[P_ADV] = page(scr, w, page_h[P_ADV], P_ADV, back_clicked);
 	for (int k = 1; k < NROWS; k++) {
-		int y = TOP + (k - 1) * (ROW_H + ROW_GAP);
-		lv_obj_t *l = lv_label_create(pa);
-		if (text) lv_obj_set_style_text_font(l, text, 0);
-		lv_label_set_text(l, rows[k].label);
-		lv_obj_set_pos(l, MARGIN, y + ROW_H / 2 - 18);
-		matrix(pa, &rows[k], MARGIN + LABEL_W, y, w - 2 * MARGIN - LABEL_W, text);
+		int y = TOP + (k - 1) * (ADV_ROW_H + ADV_GAP);
+		lv_obj_t *l = st_label(pa, ST_TEXT, ST_SMALL_PX, rows[k].label);
+		lv_obj_set_pos(l, MARGIN, y + ADV_ROW_H / 2 - 22);
+		matrix(pa, &rows[k], MARGIN + LABEL_W, y, w - 2 * MARGIN - LABEL_W, ADV_ROW_H);
 	}
-	int bw2 = (w - 2 * MARGIN - ROW_GAP) / 2, by2 = TOP + (NROWS - 1) * (ROW_H + ROW_GAP);
-	button(pa, "Back", text, MARGIN, by2, bw2, back_clicked);
-	button(pa, "Close", text, MARGIN + bw2 + ROW_GAP, by2, bw2, close_clicked);
 
-	/* power page: 2 x 2 actions, a line for the confirmation, Close */
-	int pbh = 100, pbw = (w - 2 * MARGIN - ROW_GAP) / 2, py = TOP;
-	page_h[P_POWER] = TOP + 2 * (pbh + ROW_GAP) + 90 + BOTTOM_H + MARGIN;
-	lv_obj_t *pp = pages[P_POWER] = page(scr, w, page_h[P_POWER]);
-	static const char *const ptext[] = { "Shutdown", "Reboot", "Fastboot", "Reboot to Android" };
-	for (int k = 0; k < 4; k++) {
-		lv_obj_t *b = lv_button_create(pp);
-		lv_obj_remove_style_all(b);
-		lv_obj_set_pos(b, MARGIN + (k % 2) * (pbw + ROW_GAP), py + (k / 2) * (pbh + ROW_GAP));
-		lv_obj_set_size(b, pbw, pbh);
-		style_box(b, LV_PART_MAIN);
-		lv_obj_add_event_cb(b, power_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)k);
-		lv_obj_t *l = lv_label_create(b);
-		if (bold) lv_obj_set_style_text_font(l, bold, 0);
-		lv_label_set_text(l, ptext[k]);
-		lv_obj_center(l);
-	}
-	power_l = lv_label_create(pp);
-	if (text) lv_obj_set_style_text_font(power_l, text, 0);
+	/* power page: four round actions, a line for the confirmation */
+	page_h[P_POWER] = TOP + TOGGLE_ROW + 110;
+	lv_obj_t *pp = pages[P_POWER] = page(scr, w, page_h[P_POWER], P_POWER, NULL);
+	static const struct { uint32_t icon; const char *t; } pa4[] = {
+		{ TI_POWER, "Shutdown" }, { TI_REFRESH, "Reboot" }, { TI_TOOL, "Fastboot" }, { TI_ANDROID, "Android" },
+	};
+	for (int k = 0; k < 4; k++)
+		st_toggle(pp, toggle_x(w, k, 4), TOP, pa4[k].icon, pa4[k].t, power_clicked, (void *)(intptr_t)k, NULL);
+	power_l = st_label(pp, ST_TEXT, ST_NOTE_PX + 2, "");
 	lv_obj_set_width(power_l, w - 2 * MARGIN);
 	lv_label_set_long_mode(power_l, LV_LABEL_LONG_MODE_WRAP);
-	lv_label_set_text(power_l, "");
-	lv_obj_set_pos(power_l, MARGIN, py + 2 * (pbh + ROW_GAP));
-	button(pp, "Close", text, MARGIN, py + 2 * (pbh + ROW_GAP) + 90, w - 2 * MARGIN, close_clicked);
+	lv_obj_set_pos(power_l, MARGIN, TOP + TOGGLE_ROW + 10);
 
 	show_page(P_MAIN);
 	return b6lv_run(&ui);

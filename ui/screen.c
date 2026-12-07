@@ -4,7 +4,7 @@
  *
  *     b6-screen [-i ICON] [-I IMAGE] TITLE [TEXT]
  *
- * ICON: a Font Awesome code point in hex (default f011, power). IMAGE: a PNG shown alone instead of icon
+ * ICON: a Tabler Icons code point in hex (default eb0d, power; ui/style.h). IMAGE: a PNG shown alone instead of icon
  * and text, scaled to fit the screen (aspect kept, white around it); if it cannot be read, the text is
  * shown (the off screen after Shutdown, Niklas 2026-12-07; set in KOReader, plugins/b6offscreen).
  * einkd's focus refresh waits for the first frame, so the screen goes out as one full refresh (GC16).
@@ -15,10 +15,11 @@
 #include <stdlib.h>
 
 #include "b6lv.h"
+#include "style.h"
 
 int main(int argc, char **argv)
 {
-	unsigned icon = 0xf011;
+	unsigned icon = TI_POWER;
 	const char *image = NULL;
 	int a = 1;
 	while (a + 1 < argc && (!strcmp(argv[a], "-i") || !strcmp(argv[a], "-I"))) {
@@ -33,8 +34,7 @@ int main(int argc, char **argv)
 	struct b6lv ui;
 	if (b6lv_init(&ui, EINKD_ROLE_APP, EINKD_FL_FULLSCREEN, "screen") < 0) return 1;
 	ui.refresh = EINKD_RF_FULL;
-	lv_font_t *icon_f = b6lv_font(B6LV_FONT_ICONS, 160), *title_f = b6lv_font(B6LV_FONT_BOLD, 64),
-		  *text_f = b6lv_font(B6LV_FONT_TEXT, 38);
+	lv_font_t *icon_f = st_font(ST_ICON, 200), *title_f = st_font(ST_BOLD, 60), *text_f = st_font(ST_TEXT, 38);
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_scrollable(scr, false);

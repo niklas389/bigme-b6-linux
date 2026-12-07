@@ -24,7 +24,7 @@ log() {
 	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-power "$*"; fi
 }
 
-show() {    # ICON TITLE TEXT [IMAGE]
+show() {    # ICON (Tabler code point, ui/style.h) TITLE TEXT [IMAGE]
 	if [ -n "${4:-}" ]; then
 		"$SCREEN" -i "$1" -I "$4" "$2" "$3" > /dev/null 2>&1 &
 	else
@@ -47,20 +47,20 @@ shutdown)
 	log "shutdown"
 	img=
 	for f in "$OFF_IMAGE" "$OFF_DEFAULT"; do [ -s "$f" ] && { img=$f; break; }; done
-	show f011 "Switched off" "Hold the power key to start" "$img"
+	show eb0d "Switched off" "Hold the power key to start" "$img"
 	$POWEROFF || failed poweroff ;;
 reboot)
 	log "reboot"
-	show f2f9 "Restarting" ""
+	show eb13 "Restarting" ""
 	$REBOOT || failed reboot ;;
 fastboot)
 	log "reboot to fastboot"
-	show f0ad "Fastboot" "Connect USB to the computer"
+	show eb40 "Fastboot" "Connect USB to the computer"
 	$FASTBOOT || failed fastboot ;;
 android)
 	"$SLOT" set-active _a > /dev/null || { log "slot A not set active"; exit 1; }
 	log "reboot to Android (slot A active)"
-	show f2f9 "Starting Android" "Back to Linux: fastboot set_active b from the computer"
+	show eb13 "Starting Android" "Back to Linux: fastboot set_active b from the computer"
 	$REBOOT || { "$SLOT" set-active _b > /dev/null; failed "reboot to Android"; } ;;
 *)
 	echo "usage: b6-power shutdown|reboot|fastboot|android" >&2

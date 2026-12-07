@@ -62,8 +62,16 @@ function input.translate(t, msg)
             local Event = require("ui/event")
             UIManager:nextTick(function() UIManager:broadcastEvent(Event:new("B6EinkProfile", name)) end)
         end
+    elseif t == einkd.VISIBLE then
+        -- KOReader came to the front (plugins/b6home: a book asked for by the launcher); only once
+        -- KOReader's UI runs (VISIBLE also comes right after the connection is set up)
+        local UIManager = package.loaded["ui/uimanager"]
+        if UIManager then
+            local Event = require("ui/event")
+            UIManager:nextTick(function() UIManager:broadcastEvent(Event:new("B6Visible")) end)
+        end
     end
-    return nil -- VISIBLE, HIDDEN: einkd redraws from our surface itself
+    return nil -- HIDDEN: einkd redraws from our surface itself
 end
 
 --- Poll once. Returns true + events, false + ETIME (timeout or nothing for us), or nil on a

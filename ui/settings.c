@@ -68,11 +68,12 @@
 #include "battlog.h"
 #include "einkd.h"
 #include "light.h"
+#include "style.h"
 #include "tz.h"
 #include "wpa.h"
 
-#define MARGIN 24
-#define HEADER_H 96
+#define MARGIN ST_MARGIN
+#define HEADER_H ST_HEADER_H
 #define TOP (HEADER_H + 16)
 #define ITEM_H 100
 #define ITEM_GAP 16
@@ -88,6 +89,8 @@ static lv_timer_t *wifi_t, *power_t, *time_tm;
 
 static struct b6lv ui;
 static lv_obj_t *pages[NPAGES], *title_l, *back_b;
+static lv_obj_t *top_v[6];           /* top page: values right of the entries */
+static void top_values(void);
 static int stack[8], depth;          /* page stack, stack[depth - 1] shown */
 static lv_obj_t *info_l[16], *info_v[16];
 static int ninfo;
@@ -149,7 +152,9 @@ static void show(void)
 	int p = stack[depth - 1];
 	for (int k = 0; k < NPAGES; k++) lv_obj_set_hidden(pages[k], k != p);
 	lv_obj_set_hidden(back_b, depth < 2);
-	set_text(title_l, p == P_CHOICE ? choice_title : p == P_NET ? net_title : p == P_ZCITY ? zone_title : page_titles[p]);
+	lv_obj_set_x(title_l, depth < 2 ? MARGIN : HEADER_H);
+	st_set_title(title_l, p == P_CHOICE ? choice_title : p == P_NET ? net_title : p == P_ZCITY ? zone_title : page_titles[p]);
+	if (p == P_TOP) top_values();
 	if (info_t) lv_timer_pause(info_t);
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
 	if (wifi_t) lv_timer_pause(wifi_t);
@@ -393,9 +398,9 @@ static void style_button(lv_obj_t *b)
 {
 	lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(b, lv_color_white(), 0);
-	lv_obj_set_style_border_width(b, 3, 0);
+	lv_obj_set_style_border_width(b, ST_BORDER, 0);
 	lv_obj_set_style_border_color(b, lv_color_black(), 0);
-	lv_obj_set_style_radius(b, 12, 0);
+	lv_obj_set_style_radius(b, ST_RADIUS, 0);
 	lv_obj_set_style_text_color(b, lv_color_black(), 0);
 	lv_obj_set_style_bg_color(b, lv_color_black(), LV_STATE_PRESSED);
 	lv_obj_set_style_text_color(b, lv_color_white(), LV_STATE_PRESSED);
@@ -435,14 +440,12 @@ static void open_info(lv_event_t *e) { (void)e; push(P_INFO); }
 /* ---------------- Frontlight ---------------- */
 
 static lv_obj_t *light_m, *bright_s, *warm_s, *bright_l, *warm_l;
-static const char *const onoff_map[] = { "Off", "On", "" };
 
 static void light_page_read(void)
 {
 	int on, in, wa;
 	light_read(&on, &in, &wa);
-	lv_buttonmatrix_clear_button_ctrl_all(light_m, LV_BUTTONMATRIX_CTRL_CHECKED);
-	lv_buttonmatrix_set_button_ctrl(light_m, on ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_obj_set_state(light_m, LV_STATE_CHECKED, on);
 	lv_slider_set_value(bright_s, in < 1 ? 1 : in, LV_ANIM_OFF);
 	lv_slider_set_value(warm_s, wa, LV_ANIM_OFF);
 	char t[48];
@@ -455,9 +458,8 @@ static void light_page_read(void)
 static void light_onoff(lv_event_t *e)
 {
 	(void)e;
-	uint32_t i = lv_buttonmatrix_get_selected_button(light_m);
-	if (i == 0) light_off();
-	else if (i == 1) light_set((int)lv_slider_get_value(bright_s), (int)lv_slider_get_value(warm_s));
+	if (!lv_obj_has_state(light_m, LV_STATE_CHECKED)) light_off();
+	else light_set((int)lv_slider_get_value(bright_s), (int)lv_slider_get_value(warm_s));
 	light_page_read();
 }
 
@@ -481,18 +483,10 @@ static lv_obj_t *slider(lv_obj_t *parent, int x, int y, int w, int min, int max)
 {
 	lv_obj_t *s = lv_slider_create(parent);
 	lv_obj_set_pos(s, x, y);
-	lv_obj_set_size(s, w, 40);
+	st_slider(s);
+	lv_obj_set_pos(s, x, y + 12);
+	lv_obj_set_size(s, w, 16);
 	lv_slider_set_range(s, min, max);
-	lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
-	lv_obj_set_style_border_width(s, 3, LV_PART_MAIN);
-	lv_obj_set_style_border_color(s, lv_color_black(), LV_PART_MAIN);
-	lv_obj_set_style_bg_color(s, lv_color_black(), LV_PART_INDICATOR);
-	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
-	lv_obj_set_style_border_width(s, 4, LV_PART_KNOB);
-	lv_obj_set_style_border_color(s, lv_color_black(), LV_PART_KNOB);
-	lv_obj_set_style_pad_all(s, 14, LV_PART_KNOB);
 	lv_obj_set_ext_click_area(s, 30);
 	lv_obj_add_event_cb(s, slider_moved, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(s, slider_released, LV_EVENT_RELEASED, NULL);
@@ -548,7 +542,6 @@ static const struct action ko_actions[] = {      /* KOReader dispatcher ids (fro
 #define CHOICE_H 76
 #define CHOICE_GAP 12
 #define GROUP_H 50
-#define KEY_ROW_H 90
 
 struct group {
 	const char *heading;
@@ -618,21 +611,9 @@ static void choice_changed(lv_event_t *e)
  * state, even an empty one: lv_obj_style_state_compare). */
 static void style_matrix_ex(lv_obj_t *m, int pressed)
 {
-	lv_obj_remove_style_all(m);
-	lv_obj_set_style_pad_column(m, 10, 0);
+	st_choice_ex(m, pressed);            /* pills (docs/ui-design.md) */
 	lv_obj_set_style_pad_row(m, CHOICE_GAP, 0);
-	lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_ITEMS);
-	lv_obj_set_style_bg_color(m, lv_color_white(), LV_PART_ITEMS);
-	lv_obj_set_style_text_color(m, lv_color_black(), LV_PART_ITEMS);
-	lv_obj_set_style_border_width(m, 3, LV_PART_ITEMS);
-	lv_obj_set_style_border_color(m, lv_color_black(), LV_PART_ITEMS);
-	lv_obj_set_style_radius(m, 12, LV_PART_ITEMS);
-	lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_CHECKED);
-	lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_CHECKED);
-	if (pressed) {
-		lv_obj_set_style_bg_color(m, lv_color_black(), LV_PART_ITEMS | LV_STATE_PRESSED);
-		lv_obj_set_style_text_color(m, lv_color_white(), LV_PART_ITEMS | LV_STATE_PRESSED);
-	}
+	if (!pressed) lv_obj_set_style_radius(m, ST_RADIUS, LV_PART_ITEMS);   /* keyboard: keys, not pills */
 	if (text_f) lv_obj_set_style_text_font(m, text_f, LV_PART_ITEMS);
 }
 
@@ -771,8 +752,7 @@ static void wifi_update(lv_timer_t *timer)
 	(void)timer;
 	int on = wifi_service_on();
 	if (wifi_want >= 0 && on == wifi_want) wifi_want = -1;
-	lv_buttonmatrix_clear_button_ctrl_all(wifi_m, LV_BUTTONMATRIX_CTRL_CHECKED);
-	lv_buttonmatrix_set_button_ctrl(wifi_m, (wifi_want >= 0 ? wifi_want : on) ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_obj_set_state(wifi_m, LV_STATE_CHECKED, wifi_want >= 0 ? wifi_want : on);
 	char st[2048] = "", state[48], ssid[140], ip[48], id[16];
 	int up = on && wpa_available() && wpa_request("STATUS", st, sizeof st) > 0;
 	wpa_field(st, "wpa_state", state, sizeof state);
@@ -833,8 +813,8 @@ static void scan_clicked(lv_event_t *e) { (void)e; wifi_scan(); wifi_update(NULL
 static void wifi_onoff(lv_event_t *e)
 {
 	(void)e;
-	uint32_t i = lv_buttonmatrix_get_selected_button(wifi_m);
-	if (i > 1 || wifi_want >= 0 || (int)i == wifi_service_on()) { wifi_update(NULL); return; }
+	int i = lv_obj_has_state(wifi_m, LV_STATE_CHECKED);
+	if (wifi_want >= 0 || i == wifi_service_on()) { wifi_update(NULL); return; }
 	const char *c = getenv("B6_WIFI_CMD");
 	char cmd[200];
 	wifi_want = (int)i;
@@ -1056,12 +1036,11 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 	/* WiFi page */
 	lv_obj_t *pw = pages[P_WIFI] = page(scr, w, h);
 	lv_obj_move_background(pw);
-	static const char *const map[] = { "Off", "On", "" };
-	wifi_m = lv_buttonmatrix_create(pw);
-	style_matrix(wifi_m);
-	lv_obj_set_pos(wifi_m, MARGIN, TOP);
-	lv_obj_set_size(wifi_m, w - 2 * MARGIN, BUTTON_H);
-	lv_buttonmatrix_set_map(wifi_m, map);
+	lv_obj_t *wl = lv_label_create(pw);
+	if (text_f) lv_obj_set_style_text_font(wl, text_f, 0);
+	lv_label_set_text(wl, "WiFi");
+	lv_obj_set_pos(wl, MARGIN, TOP + 22);
+	wifi_m = st_switch(pw, w - MARGIN - 128, TOP + 8);
 	lv_obj_add_event_cb(wifi_m, wifi_onoff, LV_EVENT_VALUE_CHANGED, NULL);
 	wifi_state_l = lv_label_create(pw);
 	if (text_f) lv_obj_set_style_text_font(wifi_state_l, text_f, 0);
@@ -1282,8 +1261,7 @@ static void power_read(void)
 	for (int i = 0; i < (int)(sizeof sleep_min / sizeof sleep_min[0]); i++)
 		if (sleep_min[i] == m) lv_buttonmatrix_set_button_ctrl(sleep_m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
 	int usb = conf_get("USB_STAY_AWAKE", v, sizeof v) < 0 || !strcmp(v, "yes");
-	lv_buttonmatrix_clear_button_ctrl_all(usb_m, LV_BUTTONMATRIX_CTRL_CHECKED);
-	lv_buttonmatrix_set_button_ctrl(usb_m, usb ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_obj_set_state(usb_m, LV_STATE_CHECKED, usb);
 }
 
 static void sleep_changed(lv_event_t *e)
@@ -1301,8 +1279,7 @@ static void sleep_changed(lv_event_t *e)
 static void usb_changed(lv_event_t *e)
 {
 	(void)e;
-	uint32_t i = lv_buttonmatrix_get_selected_button(usb_m);
-	if (i > 1) return;
+	int i = lv_obj_has_state(usb_m, LV_STATE_CHECKED);
 	if (conf_set("USB_STAY_AWAKE", i ? "yes" : "no") < 0)
 		fprintf(stderr, "b6-settings: %s: %s\n", power_conf(), strerror(errno));
 	power_read();
@@ -1363,15 +1340,10 @@ static void power_page(lv_obj_t *scr, int w, int h)
 	lv_buttonmatrix_set_map(sleep_m, sleep_map);
 	lv_obj_add_event_cb(sleep_m, sleep_changed, LV_EVENT_VALUE_CHANGED, NULL);
 	y += 56 + BUTTON_H + 36;
-	plain_label(pp, text_f, "Stay awake while USB is connected to a computer", MARGIN, y, cw);
-	static const char *const onoff[] = { "Off", "On", "" };
-	usb_m = lv_buttonmatrix_create(pp);
-	style_matrix(usb_m);
-	lv_obj_set_pos(usb_m, MARGIN, y + 56);
-	lv_obj_set_size(usb_m, cw, BUTTON_H);
-	lv_buttonmatrix_set_map(usb_m, onoff);
+	plain_label(pp, text_f, "Stay awake while USB is connected to a computer", MARGIN, y, cw - 170);
+	usb_m = st_switch(pp, MARGIN + cw - 128, y + 10);
 	lv_obj_add_event_cb(usb_m, usb_changed, LV_EVENT_VALUE_CHANGED, NULL);
-	y += 56 + BUTTON_H + 30;
+	y += 110;
 	plain_label(pp, small_f, "A wall charger does not keep the reader awake. WiFi is switched off during sleep "
 				 "(no wake-on-WLAN on this kernel) and on again after it.", MARGIN, y, cw);
 
@@ -1733,15 +1705,36 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_TIME) { fmt_read(); time_update(NULL); }
 }
 
+/* the top page's values: WiFi network, light, auto sleep, time zone */
+static void top_values(void)
+{
+	char b[160], v[32];
+	if (!wifi_service_on()) snprintf(b, sizeof b, "Off");
+	else snprintf(b, sizeof b, "%s", cur_net.ssid[0] && cur_net.current ? cur_net.ssid : "On");
+	set_text(top_v[0], b);
+	int on, in, wa;
+	light_read(&on, &in, &wa);
+	if (on) snprintf(b, sizeof b, "Light %d %%", in); else snprintf(b, sizeof b, "Light off");
+	set_text(top_v[1], b);
+	int m = conf_get("AUTO_SLEEP", v, sizeof v) == 0 ? atoi(v) : 10;
+	if (m > 0) snprintf(b, sizeof b, "Sleep after %d min", m); else snprintf(b, sizeof b, "No auto sleep");
+	set_text(top_v[2], b);
+	char z[TZ_NAME], r[32], c[TZ_NAME], dc[96];
+	tz_current(z, sizeof z);
+	tz_split(z, r, sizeof r, c, sizeof c);
+	tz_display(c, dc, sizeof dc);
+	set_text(top_v[3], !z[0] ? "" : !c[0] ? "UTC" : dc);
+}
+
 int main(void)
 {
 	signal(SIGPIPE, SIG_IGN);
 	if (b6lv_init(&ui, EINKD_ROLE_APP, 0, "settings") < 0) return 1;
 	ui.on_key = on_key;
 	ui.on_msg = on_msg;
-	text_f = b6lv_font(B6LV_FONT_TEXT, 34);
-	bold_f = b6lv_font(B6LV_FONT_BOLD, 40);
-	small_f = b6lv_font(B6LV_FONT_TEXT, 26);
+	text_f = st_font(ST_TEXT, 34);
+	bold_f = st_font(ST_BOLD, ST_TITLE_PX);
+	small_f = st_font(ST_TEXT, ST_NOTE_PX);
 	int w = ui.c.w, h = ui.c.h;
 
 	lv_obj_t *scr = lv_screen_active();
@@ -1749,28 +1742,21 @@ int main(void)
 	lv_obj_set_style_bg_color(scr, lv_color_white(), 0);
 	lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
-	/* header: title, Back, a line below */
-	title_l = lv_label_create(scr);
-	if (bold_f) lv_obj_set_style_text_font(title_l, bold_f, 0);
-	lv_label_set_text(title_l, "");
-	lv_obj_set_pos(title_l, MARGIN, 26);
-	back_b = button(scr, "Back", w - MARGIN - 200, 8, 200, 80, back_clicked, NULL, NULL);
-	lv_obj_t *line = lv_obj_create(scr);
-	lv_obj_remove_style_all(line);
-	lv_obj_set_pos(line, 0, HEADER_H - 4);
-	lv_obj_set_size(line, w, 4);
-	lv_obj_set_style_bg_color(line, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+	/* header (docs/ui-design.md): back arrow (below the top page), upper-case title, a line below */
+	title_l = st_header(scr, w, "", back_clicked, NULL);
+	back_b = lv_obj_get_child(scr, 0);
 
 	/* top page: one button per section */
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
-	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
-		{ "WiFi", open_wifi }, { "Display and light", open_display }, { "Sleep and power", open_power },
-		{ "Date and time", open_time }, { "Soft keys", open_keys }, { "Info", open_info },
+	static const struct { const char *t; lv_event_cb_t cb; uint32_t icon; } top[] = {
+		{ "WiFi", open_wifi, TI_WIFI }, { "Display and light", open_display, TI_SUN },
+		{ "Sleep and power", open_power, TI_BATTERY_1 + 2 }, { "Date and time", open_time, TI_CLOCK },
+		{ "Soft keys", open_keys, TI_KEYBOARD }, { "Info", open_info, TI_INFO },
 	};
+	lv_obj_t *top_b[sizeof top / sizeof top[0]];
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
-		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
+		top_b[i] = st_row(pt, 0, HEADER_H + i * ST_ROW_H, w, top[i].icon, top[i].t, top[i].cb, NULL, &top_v[i]);
 
 	/* Display and light page: frontlight (on/off, brightness, warmth), then the default display mode */
 	lv_obj_t *pd = pages[P_DISPLAY] = page(scr, w, h);
@@ -1778,15 +1764,10 @@ int main(void)
 	lv_obj_t *fl = lv_label_create(pd);
 	if (text_f) lv_obj_set_style_text_font(fl, text_f, 0);
 	lv_label_set_text(fl, "Frontlight");
-	lv_obj_set_pos(fl, MARGIN, TOP);
-	light_m = lv_buttonmatrix_create(pd);
-	style_matrix(light_m);
-	lv_obj_set_pos(light_m, MARGIN, TOP + 60);
-	lv_obj_set_size(light_m, w - 2 * MARGIN, BUTTON_H);
-	lv_buttonmatrix_set_map(light_m, onoff_map);
-	lv_buttonmatrix_set_button_ctrl_all(light_m, LV_BUTTONMATRIX_CTRL_CHECKABLE);
-	lv_buttonmatrix_set_one_checked(light_m, true);
+	lv_obj_set_pos(fl, MARGIN, TOP + 40);
+	light_m = st_switch(pd, w - MARGIN - 128, TOP + 26);
 	lv_obj_add_event_cb(light_m, light_onoff, LV_EVENT_VALUE_CHANGED, NULL);
+	st_hline(pd, MARGIN, TOP + 130, w - 2 * MARGIN, 1);
 	bright_l = lv_label_create(pd);
 	warm_l = lv_label_create(pd);
 	if (text_f) { lv_obj_set_style_text_font(bright_l, text_f, 0); lv_obj_set_style_text_font(warm_l, text_f, 0); }
@@ -1826,13 +1807,9 @@ int main(void)
 	lv_obj_move_background(pk);
 	static const char *const key_names[NKEYS] = { "Key 1 (left)", "Key 2", "Key 3", "Key 4", "Key 5 (right)" };
 	for (int k = 0; k < NKEYS; k++) {
-		int y = TOP + k * (KEY_ROW_H + ITEM_GAP);
-		lv_obj_t *l = lv_label_create(pk);
-		if (text_f) lv_obj_set_style_text_font(l, text_f, 0);
-		lv_label_set_text(l, key_names[k]);
-		lv_obj_set_pos(l, MARGIN, y + KEY_ROW_H / 2 - 20);
-		button(pk, "-", MARGIN + 260, y, w - 2 * MARGIN - 260, KEY_ROW_H, key_row_clicked, (void *)(intptr_t)k,
+		st_row(pk, 0, HEADER_H + k * ST_ROW_H, w, 0, key_names[k], key_row_clicked, (void *)(intptr_t)k,
 		       &key_labels[k]);
+		lv_obj_set_style_text_color(key_labels[k], lv_color_black(), 0);   /* the action: the row's value */
 	}
 	lv_obj_t *kn = lv_label_create(pk);
 	if (small_f) lv_obj_set_style_text_font(kn, small_f, 0);
@@ -1840,7 +1817,7 @@ int main(void)
 	lv_label_set_long_mode(kn, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_text(kn, "The keys below the screen, left to right. KOReader actions work while a book or "
 			      "the file browser is in front.");
-	lv_obj_set_pos(kn, MARGIN, TOP + NKEYS * (KEY_ROW_H + ITEM_GAP) + 8);
+	lv_obj_set_pos(kn, MARGIN, HEADER_H + NKEYS * ST_ROW_H + 24);
 
 	/* Choice page: System, Apps, KOReader */
 	groups[0].heading = "System";
@@ -1941,5 +1918,9 @@ int main(void)
 	lv_timer_pause(job_t);
 	stack[depth++] = P_TOP;
 	show();
+	/* B6_SETTINGS_OPEN=N: start on top entry N (0 = WiFi; tools/ui_shots.py) */
+	const char *op = getenv("B6_SETTINGS_OPEN");
+	if (op && *op >= '0' && atoi(op) < (int)(sizeof top / sizeof top[0]))
+		lv_obj_send_event(top_b[atoi(op)], LV_EVENT_CLICKED, NULL);
 	return b6lv_run(&ui);
 }

@@ -39,25 +39,25 @@ def main():
             return r.returncode, open(calls).read().splitlines() if os.path.exists(calls) else []
 
         rc, c = run("shutdown")
-        assert rc == 0 and c == ["screen -i f011 Switched off Hold the power key to start", "einkctl sleep",
+        assert rc == 0 and c == ["screen -i eb0d Switched off Hold the power key to start", "einkctl sleep",
                                  "poweroff "], c
         # off screen: the custom image, else the default, else the text (empty files do not count)
         for name in ("default.png", "custom.png"):
             open(os.path.join(t, name), "w").write("png")
             rc, c = run("shutdown")
-            assert rc == 0 and c[0] == "screen -i f011 -I %s/%s Switched off Hold the power key to start" % (
+            assert rc == 0 and c[0] == "screen -i eb0d -I %s/%s Switched off Hold the power key to start" % (
                 t, name), c
         open(os.path.join(t, "custom.png"), "w").close()
         rc, c = run("shutdown")
-        assert c[0].startswith("screen -i f011 -I %s/default.png " % t), c
+        assert c[0].startswith("screen -i eb0d -I %s/default.png " % t), c
         for name in ("default.png", "custom.png"):
             os.unlink(os.path.join(t, name))
         rc, c = run("reboot")
-        assert rc == 0 and c[0].startswith("screen -i f2f9 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
+        assert rc == 0 and c[0].startswith("screen -i eb13 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
         rc, c = run("fastboot")
-        assert rc == 0 and c[0].startswith("screen -i f0ad Fastboot") and c[1:] == ["einkctl sleep", "fastboot "], c
+        assert rc == 0 and c[0].startswith("screen -i eb40 Fastboot") and c[1:] == ["einkctl sleep", "fastboot "], c
         rc, c = run("android")
-        assert rc == 0 and c[0] == "b6slot set-active _a" and c[1].startswith("screen -i f2f9 Starting Android") \
+        assert rc == 0 and c[0] == "b6slot set-active _a" and c[1].startswith("screen -i eb13 Starting Android") \
             and c[2:] == ["einkctl sleep", "reboot "], c
         open(os.path.join(t, "slot-fail"), "w").close()
         rc, c = run("android")                         # slot not switched: nothing else happens

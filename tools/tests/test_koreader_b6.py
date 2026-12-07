@@ -19,7 +19,9 @@
      stored by einkd; closing the book returns to the app default.
    - device/b6/timezone: os.date follows a change of the /etc/localtime link at once;
    - plugins/b6offscreen: an image (PNG, 100x135) -> gray PNG of the screen size, scaled to fit and
-     centred on white; an unreadable file -> nil and a message, the old image kept.
+     centred on white; an unreadable file -> nil and a message, the old image kept;
+   - plugins/b6home: last-book state file (one line per field), cover fitted into 240x340 (none: the
+     file removed), the launcher's open request read once.
    Skipped (with the reason) when the package, the sysroot or qemu-aarch64-static is missing.
 
 Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
@@ -78,6 +80,7 @@ local plugin
 package.loaded["ui/uimanager"] = {
     nextTick = function(_, f) f() end,
     broadcastEvent = function(_, ev)
+        if not plugin[ev.handler] then return end   -- e.g. B6Visible: not this plugin's
         plugin[ev.handler](plugin, unpack(ev.args, 1, ev.args.n))
         out("profile", ev.args[1], tostring(store.b6_eink_mode))
     end,
@@ -294,6 +297,23 @@ assert(px(100, 294) == 255, "white below")
 local ok, err = P.convert(d .. "/nothing.png", out, 200, 300)
 assert(ok == nil and err, "unreadable file")
 assert(require("ui/renderimage"):renderImageFile(out, false):getWidth() == 200, "old image kept")
+
+local H = dofile("plugins/b6home.koplugin/main.lua")
+local lb = d .. "/b6/lastbook"
+assert(H.writeState("/books/a.epub", "A\ntitle", "X\nY", 42.7, lb))
+local f = assert(io.open(lb)); local txt = f:read("*a"); f:close()
+assert(txt == "path=/books/a.epub\ntitle=A, title\nauthor=X, Y\npercent=42\n", txt)
+local BB = require("ffi/blitbuffer")
+local src = BB.new(480, 600, BB.TYPE_BB8); src:fill(BB.COLOR_BLACK)
+assert(H.writeCover(src, lb))
+local c = require("ui/renderimage"):renderImageFile(lb .. ".png", false)
+assert(c:getWidth() == 240 and c:getHeight() == 300, "cover " .. c:getWidth() .. "x" .. c:getHeight())
+H.writeCover(nil, lb)
+assert(not io.open(lb .. ".png"), "cover kept without one")
+local rq = d .. "/open"
+assert(H.takeRequest(rq) == nil)
+f = assert(io.open(rq, "w")); f:write("/books/b.epub\n"); f:close()
+assert(H.takeRequest(rq) == "/books/b.epub" and not io.open(rq), "request taken once")
 print("T ok")
 '''
 

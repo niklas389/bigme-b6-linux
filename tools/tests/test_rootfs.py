@@ -3,7 +3,7 @@
 
 1. Shell syntax of build.sh, populate.sh, the overlay scripts and initramfs/init.
 2. Every OpenRC script is an openrc-run script; every service of ours that populate.sh enables
-   exists in the overlay; inittab entry script exists.
+   exists in the overlay; inittab entry script exists; build.sh installs the UI fonts (Tabler, Noto link).
 3. If an image was built (work/alpine-rootfs.img): ext4 without features the 4.19 kernel lacks,
    /sbin/init, our binaries, services and runlevel links present (debugfs, read-only).
 """
@@ -45,6 +45,8 @@ def main():
     assert OURS | NOT_ENABLED == set(os.listdir(initd)), set(os.listdir(initd)) ^ (OURS | NOT_ENABLED)
     assert not NOT_ENABLED & enabled
     assert "/usr/local/sbin/b6-serial" in pop
+    build = open(os.path.join(RF, "build.sh")).read()
+    assert "usr/share/fonts/tabler" in build and "lib/koreader/fonts/noto" in build, "UI fonts not installed"
 
     img = os.path.join(REPO, "work", "alpine-rootfs.img")
     if os.path.exists(img) and shutil.which("dumpe2fs") and shutil.which("debugfs"):

@@ -105,6 +105,17 @@ if [ -f "$OFF_SCREEN" ]; then
 else
 	echo "build.sh: no $OFF_SCREEN, Shutdown shows text" >&2
 fi
+# UI fonts (docs/ui-design.md): Tabler Icons (MIT, fetched by ui/fetch-fonts.sh) and Noto Sans from the
+# koreader package (a link: no second copy)
+TABLER=${TABLER:-$REPO/work/src/fonts/x/usr/share/fonts/tabler}
+if [ -f "$TABLER/tabler-icons-200.ttf" ]; then
+	for f in tabler-icons-200.ttf tabler-icons.ttf LICENSE; do
+		install -D -m 0644 "$TABLER/$f" "$STAGE/usr/share/fonts/tabler/$f"
+	done
+else
+	echo "build.sh: no Tabler Icons in $TABLER (run ui/fetch-fonts.sh), the UI shows no icons" >&2
+fi
+ln -sfn ../../lib/koreader/fonts/noto "$STAGE/usr/share/fonts/noto"
 # KOReader port (Lua; KOReader itself comes from the koreader package): docs/user-environment.md
 mkdir -p "$STAGE/usr/local/share/koreader-b6"
 cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$STAGE/usr/local/share/koreader-b6/"
