@@ -4,10 +4,33 @@ Subject: FunctionFS: reopen the data endpoints after a disconnect
 On the B6 (MediaTek kernel 4.19) endpoint files opened before a USB disconnect return
 ENODEV after the next FUNCTIONFS_ENABLE, so the device never answered again after a
 reconnect. Close them on FUNCTIONFS_DISABLE; the ENABLE handler reopens them (init_eps).
+Keep endpoint descriptors >= 3: a handle <= 0 means "not open" in this code, so an
+endpoint on fd 0 was never closed and its reopen failed with EBUSY.
 
 --- a/src/usb_gadget.c
 +++ b/src/usb_gadget.c
-@@ -844,7 +844,18 @@
+@@ -274,6 +274,20 @@
+ 		goto init_ep_error;
+ 	}
+ 
++	// B6: handles <= 0 count as "not open" here, but fd 0 can be free (closed stdin): an
++	// endpoint on fd 0 was never closed on DISABLE and could not be reopened ("Resource busy").
++	if ( fd < 3 )
++	{
++		int high = fcntl(fd, F_DUPFD, 3);
++		close(fd);
++		fd = high;
++		if ( fd < 0 )
++		{
++			PRINT_ERROR("init_ep : Endpoint %s (%d) : F_DUPFD failed (%m)",ctx->ep_path[index],index);
++			goto init_ep_error;
++		}
++	}
++
+ 	ctx->ep_handles[index] = fd;
+ 
+ 	ctx->ep_config[index]->head = 1;
+@@ -844,7 +858,18 @@
  					pthread_join(ctx->thread, NULL);
  					ctx->thread_not_started = 1;
  				}

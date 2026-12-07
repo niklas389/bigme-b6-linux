@@ -23,9 +23,12 @@ mtp_setup() {
 	mountpoint -q "$FFS" || mount -t functionfs mtp "$FFS" || return 1
 	[ -e "$G/configs/c.1/ffs.mtp" ] || ln -s "$G/functions/ffs.mtp" "$G/configs/c.1/" || return 1
 	# the stock kernel has no POSIX message queues: shim (rootfs/umtp/b6mq.c)
+	# stdin on /dev/null: start-stop-daemon leaves fd 0 closed, the first endpoint then gets fd 0,
+	# and umtprd treats a handle <= 0 as "not open": that endpoint was never closed on a
+	# disconnect and could not be reopened ("Resource busy").
 	pidof umtprd > /dev/null || start-stop-daemon -S -b -m -p /run/umtprd.pid \
 		-1 /var/log/umtprd.log -2 /var/log/umtprd.log \
-		-e LD_PRELOAD=/usr/local/lib/libb6mq.so -x "$(command -v umtprd)"
+		-e LD_PRELOAD=/usr/local/lib/libb6mq.so -x /bin/sh -- -c 'exec umtprd < /dev/null'
 	i=0
 	while [ ! -e "$FFS/ep1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 	[ -e "$FFS/ep1" ] || { echo "$(date '+%F %T') umtprd did not set up $FFS"; return 1; }

@@ -4,7 +4,7 @@
 pkgname=umtprd
 _commit=8f20c6f8d47d1057c9793aa23bd0a678d54084e3
 pkgver=1.8.1_git20261104
-pkgrel=2
+pkgrel=3
 pkgdesc="Lightweight USB Media Transfer Protocol (MTP) responder daemon for GNU/Linux"
 url="https://github.com/viveris/uMTP-Responder/"
 arch="aarch64"
@@ -26,5 +26,5 @@ package() {
 
 sha512sums="
 468bd196b0e6dd2034e1e0358e7b0567775a8956649cdc87ac45ae26a0e6ed85f75636f1cd6f5408d800cba6e2375845cb2857656c501d76a5502d1386316289  $pkgname-$_commit.tar.gz
-95f158ab0ab642b9e759256a1888e1332d319e4d9bee8647859919357891ae74cdde06cfa78075389d5f13c0147653a2cccef04ccc59cfabfdff8667a9e00fb5  reopen-endpoints.patch
+c8111dc741aa9ed969716f4308df0b75308bb4783e7d1f44727157efef8e3064448f9123b3e6985ba6fa672b452e5d799d568c3fda815edf9e4488c92c47431f  reopen-endpoints.patch
 "
