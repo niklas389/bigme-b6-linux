@@ -26,7 +26,7 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (einkd app with on-screen keyboard, runs `/usr/local/sbin/b6-console`), **fuelgauged** (battery gauge, chroot `/opt/android`), **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (einkd app with on-screen keyboard, runs `/usr/local/sbin/b6-console`), **fuelgauged** (battery gauge, chroot `/opt/android`), **b6-wifi** (WiFi, below), **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
@@ -52,6 +52,26 @@ Clock: the device boots with the kernel build date (May 2026), which breaks TLS 
 (apk). `tools/b6net.py` serves RFC 868 time on 172.16.42.2:37; the `b6-time` service
 (`/usr/local/sbin/b6-timesync`) runs busybox `rdate -s` every 15 s until it succeeds, then hourly.
 Timezone Europe/Berlin (`tzdata`, `/etc/localtime`; build option `TIMEZONE`).
+
+## WiFi (2026-12-07)
+
+- `b6-wifi up|down|status` (`/usr/local/sbin`): connsys bring-up in Android's order: `insmod wmt_drv` →
+  `wmt_loader` → `wmt_launcher` (stays running) → `insmod wmt_chrdev_wifi wlan_drv_gen4m` → `echo 1 >
+  /dev/wmtWifi` → `wlan0`. The daemons run in `/opt/android` (`rootfs/android-chroot.sh`) with
+  `LD_PRELOAD=/system/lib64/libb6prop.so`, a file-backed `property_get`/`property_set`
+  (`/opt/android/data/vendor/b6prop`). `/vendor/firmware` → `/opt/android/vendor/firmware` (LK passes
+  `firmware_class.path=/vendor/firmware`). `wlan0` stays registered after `echo 0`; `echo 1` while on is a no-op.
+- Service `b6-wifi` (default runlevel, after fuelgauged and b6net): `b6-wifi up`, then if
+  `/etc/wpa_supplicant/wpa_supplicant.conf` exists `wpa_supplicant` (nl80211) and `udhcpc` (daemon). Stop:
+  both killed, WiFi function off, DNS back to the USB tunnel. The network config holds the passphrase: it is
+  not in the image or the repo (create it on the device: `wpa_passphrase SSID > …`, remove the `#psk=` line,
+  `chmod 600`; add `ctrl_interface=/run/wpa_supplicant` for `wpa_cli`).
+- Routing: WiFi default route metric 309 (udhcpc), USB tunnel 500 → internet over WiFi, SSH over USB keeps
+  working. IPv4 and IPv6 (SLAAC, `use_tempaddr` 2) work.
+- Measured 2026-12-07 (`work/device/2026-12-07_alpine/wifi*.txt`): bring-up 1.7 s; WPA2-PSK, 2.4 GHz ch 6,
+  −65 dBm, link 72 Mbit/s, **30 Mbit/s** sustained HTTPS download; 3 × service stop/start OK. In the first
+  seconds after a start, IPv6 connections timed out once (addresses still settling; guess).
+- Open: behaviour across suspend (wake-on-WLAN, power), switch off in `b6-suspend pre`?
 
 ## Build (`rootfs/build.sh`)
 

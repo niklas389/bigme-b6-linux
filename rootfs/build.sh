@@ -19,7 +19,7 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-512}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant ${EXTRA_PKGS:-}"
 TIMEZONE=${TIMEZONE:-Europe/Berlin}
 
 missing=0

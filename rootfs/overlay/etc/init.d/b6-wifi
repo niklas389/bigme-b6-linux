@@ -1,0 +1,37 @@
+#!/sbin/openrc-run
+# WiFi: connsys bring-up (b6-wifi up), then wpa_supplicant + DHCP (udhcpc) if
+# /etc/wpa_supplicant/wpa_supplicant.conf exists (docs/rootfs.md "WiFi"). The USB tunnel stays for SSH;
+# WiFi gets the lower route metric while it is up.
+description="WiFi (MT6765 connsys)"
+CONF=/etc/wpa_supplicant/wpa_supplicant.conf
+
+depend() {
+	after fuelgauged b6net
+	use logger
+}
+
+start() {
+	ebegin "Starting WiFi"
+	/usr/local/sbin/b6-wifi up > /dev/null || { eend 1 "connsys bring-up failed (b6-wifi status, dmesg)"; return 1; }
+	if [ -r "$CONF" ]; then
+		wpa_supplicant -B -s -D nl80211 -i wlan0 -c "$CONF" -P /run/wpa_supplicant.wlan0.pid || {
+			eend 1 "wpa_supplicant failed"; return 1; }
+		udhcpc -i wlan0 -b -S -p /run/udhcpc.wlan0.pid > /dev/null 2>&1
+	else
+		ewarn "no $CONF: wlan0 is up, not connected"
+	fi
+	eend 0
+}
+
+stop() {
+	ebegin "Stopping WiFi"
+	for p in /run/udhcpc.wlan0.pid /run/wpa_supplicant.wlan0.pid; do
+		[ -r "$p" ] && kill "$(cat "$p")" 2> /dev/null
+		rm -f "$p"
+	done
+	ip -4 addr flush dev wlan0 2> /dev/null
+	/usr/local/sbin/b6-wifi down > /dev/null
+	# DNS back to the USB tunnel's resolver if it is up (b6net)
+	[ -e /sys/class/net/usbnet0 ] && echo "nameserver 172.16.42.2" > /etc/resolv.conf
+	eend 0
+}

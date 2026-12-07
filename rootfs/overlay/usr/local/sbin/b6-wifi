@@ -6,7 +6,7 @@
 #           patch download, stays running) in the Android chroot with the property shim, load the
 #           WiFi modules, power WiFi on (/dev/wmtWifi) and wait for wlan0. Order as Android's
 #           init.wmt_drv.rc, init_connectivity.rc, init.wlan_drv.rc. Safe to run again.
-#   down    wlan0 down, WiFi function off (modules and launcher stay)
+#   down    wlan0 down, WiFi function off (modules and launcher stay; wlan0 stays registered)
 #   status  modules, launcher, properties, interface
 # Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s).
 R=${B6_ANDROID:-/opt/android}
@@ -58,14 +58,14 @@ up() {
 	loaded wmt_chrdev_wifi || insmod "$M/wmt_chrdev_wifi.ko" || die "insmod wmt_chrdev_wifi failed"
 	loaded wlan_drv_gen4m || insmod "$M/wlan_drv_gen4m.ko" || die "insmod wlan_drv_gen4m failed"
 	wait_for /dev/wmtWifi "$T" || die "no /dev/wmtWifi"
-	if [ ! -e /sys/class/net/wlan0 ]; then
-		n=0
-		until echo 1 > /dev/wmtWifi 2>/dev/null; do
-			n=$((n + 1))
-			[ $n -ge 3 ] && die "WiFi power-on failed (see dmesg MTK-WIFI / WMT-CORE)"
-			sleep 1
-		done
-	fi
+	# always: wlan0 stays registered after "0" (power off), and "1" while on is a no-op
+	# ("WIFI is already power on!")
+	n=0
+	until echo 1 > /dev/wmtWifi 2>/dev/null; do
+		n=$((n + 1))
+		[ $n -ge 3 ] && die "WiFi power-on failed (see dmesg MTK-WIFI / WMT-CORE)"
+		sleep 1
+	done
 	wait_for /sys/class/net/wlan0 "$T" || die "no wlan0"
 	ip link set wlan0 up || die "wlan0 up failed"
 	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), firmware $(prop persist.vendor.connsys.wifi_fw_ver)"
