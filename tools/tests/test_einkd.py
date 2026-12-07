@@ -65,6 +65,7 @@ class Server:
         self.state = os.path.join(tmp, "profiles")
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
                         EINKD_STATE=self.state)
+        self._buf = b""
         self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for _ in range(100):
@@ -73,22 +74,37 @@ class Server:
             time.sleep(0.02)
         self.tw = os.open(self.touch, os.O_WRONLY)
 
+    def _line(self, timeout):
+        """next stdout line or None; reads the pipe directly (a buffered reader would hide lines
+        that arrived together from select)"""
+        end = time.time() + timeout
+        while b"\n" not in self._buf:
+            left = end - time.time()
+            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
+                return None
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                return None
+            self._buf += chunk
+        line, self._buf = self._buf.split(b"\n", 1)
+        return line.decode().strip()
+
     def update(self, timeout=3.0):
-        r, _, _ = select.select([self.p.stdout], [], [], timeout)
-        if not r:
+        line = self._line(timeout)
+        if line is None:
             raise AssertionError("einkd printed no update within %.1f s" % timeout)
-        return self.p.stdout.readline().strip()
+        return line
 
     def drain(self, quiet=0.3):
         """read updates until none comes for `quiet` s; returns them"""
         lines = []
-        while select.select([self.p.stdout], [], [], quiet)[0]:
-            lines.append(self.p.stdout.readline().strip())
+        while (line := self._line(quiet)) is not None:
+            lines.append(line)
         return lines
 
     def no_update(self, wait=0.3):
-        r, _, _ = select.select([self.p.stdout], [], [], wait)
-        assert not r, "unexpected update: " + self.p.stdout.readline()
+        line = self._line(wait)
+        assert line is None, "unexpected update: " + line
 
     def screen(self):
         with open(self.dump, "rb") as f:
@@ -236,16 +252,24 @@ def test_server(exe, ctl, tmp):
             time.sleep(0.03)
         assert modes == ["mode=0xb2"] * 4 + ["mode=0xb3"] * 2, modes
         srv.drain(2.5)
-        einkctl("profile", "magazine")                        # redraw of the whole screen in the new mode
-        assert srv.update().endswith("mode=0xb1 dither=4 area=" + panel(0, 0, W, H))
+        full = "area=" + panel(0, 0, W, H)
+
+        def switched(prof, code):                             # GC16 + new mode, whole screen, at once
+            einkctl("profile", prof)
+            assert srv.update().endswith("mode=0x4 dither=0 " + full)
+            assert srv.update().endswith(code + " " + full)
+
+        switched("magazine", "mode=0xb1 dither=4")
         time.sleep(1.1)
         a.damage(0, 0, 8, 8, RF_PARTIAL)
         assert "mode=0xb1 dither=4" in srv.update()
-        einkctl("profile", "default")
-        assert srv.update().endswith("mode=0xb2 dither=3 area=" + panel(0, 0, W, H))
-        assert "mode=0x4" in srv.update(4.0)                  # delayed GC16 clean of the dirty area
-        einkctl("profile", "comic")                           # no delayed clean from here on: exact updates
-        assert "mode=0xb1 dither=4" in srv.update()           # redraw: regal without key on the host -> HD
+        srv.no_update(2.5)                                    # magazine: no delayed clean (Bigme)
+        switched("default", "mode=0xb2 dither=3")
+        srv.no_update(2.5)                                    # the switch itself is not cleaned again
+        a.damage(0, 0, 8, 8, RF_PARTIAL)
+        assert "mode=0xb2" in srv.update()
+        assert "mode=0x4" in srv.update(4.0)                  # default: delayed GC16 clean of the dirty area
+        switched("comic", "mode=0xb1 dither=4")               # regal without key on the host -> HD
 
         # status bar: top strip, visible next to a normal app
         b = Client(srv.sock, STATUSBAR, FL_FULLSCREEN, "bar")
@@ -584,7 +608,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         full = "area=" + panel(0, 0, W, H)
         assert einkctl("app-profile", "video").returncode == 0
         ups = [srv.update()] + srv.drain(0.3)
-        assert ups[-1].endswith("mode=0xb3 dither=3 " + full), ups   # an earlier GC16 may come first
+        assert ups[-2].endswith("mode=0x4 dither=0 " + full) and ups[-1].endswith("mode=0xb3 dither=3 " + full), ups
         assert ov.focus()[2] == "reader" and ov.last_profile == P_VIDEO   # the mode change
         assert einkctl("overlay", "open").returncode == 0
         ov.focus()
@@ -593,8 +617,8 @@ def test_profiles_overlay(exe, ctl, tmp):
         assert einkctl("app-profile", "magazine").returncode == 0
         ov.expect(HIDDEN)
         ups = [srv.update()] + srv.drain(0.3)
-        assert "mode=0xb1" in ups[0] and ups[0].endswith(full), ups
-        assert not any("mode=0x4 " in u for u in ups), ups
+        assert ups[0].endswith("mode=0x4 dither=0 " + full) and ups[1].endswith("mode=0xb1 dither=4 " + full), ups
+        assert len(ups) == 2, ups                             # no separate GC16 of the overlay area
         assert einkctl("app-profile", "magazine").returncode == 0   # unchanged: no redraw
         srv.no_update()
     finally:

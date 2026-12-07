@@ -124,10 +124,11 @@ static const struct { uint32_t code, dither; } MODES[EINKD_NMODES] = {
 	[EINKD_REGAL]   = { 0xb4, 0 },   /* kernel -> GLR16, needs eink_key */
 	[EINKD_GC16]    = { 0x04, 0 },
 };
-/* Profile: mode for content refreshes, delayed GC16 clean after this many ms (0 = off). */
+/* Profile: mode for content refreshes, delayed GC16 clean after this many ms (0 = off; Bigme's
+ * presets: auto clean in Default and Video only, docs/eink-driver.md). */
 static const struct { int mode, clean_ms; } PROFILES[EINKD_NPROFILES] = {
 	[EINKD_PROF_DEFAULT]  = { EINKD_FAST, 2000 },
-	[EINKD_PROF_MAGAZINE] = { EINKD_HD, 2000 },
+	[EINKD_PROF_MAGAZINE] = { EINKD_HD, 0 },      /* no auto clean, as Bigme's preset */
 	[EINKD_PROF_COMIC]    = { EINKD_REGAL, 0 },
 	[EINKD_PROF_VIDEO]    = { EINKD_EXTREME, 3000 },
 };
@@ -494,14 +495,19 @@ static void ovl_close(struct srv *s, long long now, int recompose)
 	if (recompose) compose_rect(s, ovl_rect(s), EINKD_GC16, now);
 }
 
-/* A profile request (user or app): apply it; if the mode changed, close the overlay without its GC16
- * redraw and redraw the whole screen once in the new mode (as Bigme's Android does), so the choice
- * shows at once instead of with the app's next update. */
+/* A profile request (user or app): apply it; if the mode changed, close the overlay and refresh the
+ * whole screen at once: GC16 (always visible, clears the old mode's ghosting), then the content in
+ * the new mode, which is not cleaned again (DU/A2 leave an unchanged image as it is, so the GC16 is
+ * what shows the switch; HD/REGAL redraw their own grays). */
 static void profile_switch(struct srv *s, long long now)
 {
 	if (profile_apply(s, now)) {
 		ovl_close(s, now, 0);
-		compose_rect(s, SCREEN, PROFILES[s->p.profile].mode, now);
+		compose_rect(s, SCREEN, EINKD_GC16, now);
+		flush_pending(&s->p, now);
+		panel_request(&s->p, PROFILES[s->p.profile].mode, SCREEN, now);
+		flush_pending(&s->p, now);
+		if (!s->p.hold) s->p.dirty = EMPTY;
 	}
 	bar_focus(s);
 }

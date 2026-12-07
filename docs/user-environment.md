@@ -206,6 +206,12 @@ in front instead of being global.
   in that edge strip goes to the app after release. While open it is modal: a touch outside or Back
   closes it (the app gets neither); a focus change and sleep close it too. Closing redraws its area
   with GC16. `einkctl overlay open|close`.
+- **A mode change** (overlay, `einkctl`, an app's `SET_PROFILE`) that changes the mode of the app in
+  front refreshes the whole screen at once: GC16, then the content in the new mode, not cleaned again
+  (verified on the panel 2026-12-07: before, the new mode showed only with the next page turn). DU and A2
+  leave an unchanged image as it is, so for Default/Video the GC16 is the visible part. Delayed GC16
+  clean only in Default and Video, as Bigme's presets (Magazine/Comic keep their own image).
+  Default and Video look alike on a still page; they differ in speed and ghosting while content moves.
 - **Choosing a mode** in the overlay = `CTL_APP_PROFILE`: einkd stores it for the app's name, unless
   the app said `FL_PROFILE` at HELLO; then the app gets `PROFILE` and decides.
 - **KOReader** (`FL_PROFILE`, plugin `koreader/plugins/b6einkmode.koplugin`, linked into the overlay
