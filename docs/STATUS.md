@@ -112,6 +112,13 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    anti-flicker (driver debugfs switch) verified on the panel; anti-alias has no driver effect (not built).
    Cleaning changed to Bigme's (driver `clean_a2` instead of einkd's delayed GC16; refresh-every counted as
    Bigme), verified on the panel (no redraws after taps; ghosting unchanged). Next: step 6 (KOReader menu).
+   Overlay opens and switches pages with GC16 (verified on the panel 2026-12-07); Niklas: display behaviour
+   "as good as it gets" for now.
+   **Next Android boot (slot A), record for comparison** (decided 2026-12-07): KOReader page turns and its
+   menus, and the Eink Center dialog over a Comic/Magazine app (auto clean off; not in any log yet). `adb logcat`
+   without root shows the hwcomposer commits (mode, area, clean), enough for most of it; root (Niklas: allowed if
+   necessary) only for driver debugfs/screen reads. Gap: rooting means a patched boot image, and slot A must not
+   be flashed (CLAUDE.md) → decide the way first (e.g. a patched image in `boot_b`, Android booted from B).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
