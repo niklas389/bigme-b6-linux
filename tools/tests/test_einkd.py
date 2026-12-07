@@ -157,7 +157,9 @@ class Server:
 
 
 class Client:
-    def __init__(self, path, role, flags=0, name="test", version=2, refused=False):
+    def __init__(self, path, role, flags=0, name="test", version=2, refused=False, first=True):
+        """first: an app/launcher sends its first frame (a whole-surface damage) right away, as real
+        apps do; einkd's focus GC16 waits for that frame (test_first_frame)"""
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.s.connect(path)
         self.s.send(struct.pack("<IHHHHI32s", MAGIC, HELLO, 48, version, role, flags, name.encode()))
@@ -172,6 +174,8 @@ class Client:
             fd = os.open(self.shm, os.O_RDWR)
             self.mem = mmap.mmap(fd, self.stride * self.h)
             os.close(fd)
+            if first and role in (APP, LAUNCHER):
+                self.damage(0, 0, 0, 0, RF_AUTO)
 
     def recv(self, timeout=2.0):
         self.s.settimeout(timeout)
@@ -830,6 +834,33 @@ def test_policies(exe, ctl, tmp):
         srv.stop()
 
 
+def test_first_frame(exe, tmp):
+    """A new app's focus GC16 waits for its first frame (KOReader's unfinished first frame was shown and
+    stayed as a ghost, 2026-12-07): nothing while it has not drawn, then one GC16 with its content
+    instead of its own update; without a frame the GC16 comes after 2 s."""
+    d = os.path.join(tmp, "first")
+    os.makedirs(d)
+    srv = Server(exe, d)
+    try:
+        srv.drain()
+        a = Client(srv.sock, APP, 0, "slow", first=False)
+        a.expect(VISIBLE)
+        srv.no_update(0.6)
+        a.fill(0, 0, 50, 50, 0)
+        a.damage(0, 0, 50, 50, RF_FAST)
+        line = srv.update()
+        assert "mode=0x4 dither=0" in line and line.endswith(FULL), line
+        assert srv.screen()[(BAR + 10) * W + 10] == 0
+        srv.no_update(0.4)
+        b = Client(srv.sock, APP, 0, "silent", first=False)
+        b.expect(VISIBLE)
+        t0 = time.time()
+        line = srv.update(4.0)
+        assert "mode=0x4 dither=0" in line and 1.6 < time.time() - t0 < 3.0, (line, time.time() - t0)
+    finally:
+        srv.stop()
+
+
 def test_idle(exe, ctl, tmp):
     """Auto sleep: AUTO_SLEEP from the power config (a "minute" is 400 ms here), the command runs after
     that long without input, touch resets the timer, CTL_IDLE queries and sets (0 = off)."""
@@ -996,6 +1027,7 @@ def main():
         test_policies(exe, ctl, t)
         test_keys(exe, ctl, t)
         test_idle(exe, ctl, t)
+        test_first_frame(exe, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

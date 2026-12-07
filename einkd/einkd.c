@@ -500,6 +500,7 @@ struct client {
 	long long dmg[AUTO_N];
 	int dmg_i;
 	int prof_cur, prof_saved;  /* refresh profile: temporary (SET_PROFILE), stored for the name; -1 = none */
+	int drawn;                 /* sent its first damage */
 };
 
 struct slot { int id, x, y; };
@@ -515,8 +516,12 @@ static const char *const key_simple[] = { "none", "menu", "home", "back", "overl
 					   "light", "next", "prev", NULL };
 #define KEY_KO_BASE KEY_MACRO1   /* ko:ID on soft key N reaches the app as KEY_MACRO1 + N - 1 */
 
+#define AWAIT_MS 2000   /* focus refresh of an app that has not drawn yet: wait at most this long */
+
 struct srv {
 	struct state p;
+	int await;                 /* focused app without a first frame: the focus GC16 waits for it (-1 = none) */
+	long long await_until;
 	struct client cl[MAXCL];
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
 	int bar, bar_h, bar_shown; /* status bar client (-1 = none), height, last VISIBLE/HIDDEN sent */
@@ -620,6 +625,15 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 /* Recompose the whole screen (focus or layout change) and queue a clean full update. */
 static void compose_all(struct srv *s, long long now)
 {
+	/* An app that has not drawn yet: its surface holds whatever its first, unfinished frame left
+	 * there. A GC16 of that (KOReader's start: its UI stretched over the screen) stayed as a ghost under
+	 * the app's first real frame in DU (panel 2026-12-07). Keep the screen until that frame comes. */
+	int fa = focused(s);
+	if (fa >= 0 && !s->cl[fa].drawn) {
+		if (s->await != fa) { s->await = fa; s->await_until = now + AWAIT_MS; }
+		return;
+	}
+	s->await = -1;
 	memset(s->p.screen, 0xff, (size_t)EINKD_W * EINKD_H);
 	if (bar_visible(s)) {
 		struct client *b = &s->cl[s->bar];
@@ -1120,6 +1134,7 @@ static void remove_client(struct srv *s, int i, long long now)
 		fprintf(stderr, "einkd: client %u (%s) gone\n", c->id, c->name);
 	close(c->fd);
 	c->fd = -1;
+	if (s->await == i) s->await = -1;
 	if (s->owner == i) s->owner = -1;
 	if (s->sleep_ctl == i) { s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; }
 	else if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) sleep_settle(s, now);
@@ -1258,6 +1273,10 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 {
 	struct client *c = &s->cl[i];
 	if (c->role == EINKD_ROLE_CONTROL || !c->mem) return;
+	if (!c->drawn) {
+		c->drawn = 1;
+		if (s->await == i) { compose_all(s, now); return; }   /* the waiting focus GC16, with this frame */
+	}
 	int refresh = d->refresh < EINKD_RF_N ? d->refresh : EINKD_RF_AUTO;
 	int mode = resolve_mode(s, c, refresh, now), base = mode;
 	if (!is_visible(s, i)) return;          /* content stays in the surface for later */
@@ -1889,6 +1908,7 @@ int main(int argc, char **argv)
 	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;
+	s.await = -1;
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;
 	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1;
@@ -1922,6 +1942,15 @@ int main(int argc, char **argv)
 			sleep_finish(&s, 0);
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;
+		if (s.await >= 0) {
+			if (now >= s.await_until) {
+				s.cl[s.await].drawn = 1;         /* no frame in time: show what is there */
+				compose_all(&s, now);
+				next = now;                      /* queued after tick(): send it in the next pass */
+			} else if (s.await_until < next) {
+				next = s.await_until;
+			}
+		}
 		if (s.idle_min > 0 && !s.asleep && s.sleep_phase == SLEEP_NONE) {
 			long long due = s.last_input + s.idle_min * s.idle_unit;
 			if (now >= due) {

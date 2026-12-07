@@ -204,8 +204,10 @@ def test_lua(t):
         assert first == "surface 1072 1448 0 0", (first, lua.stdout.read() if lua.poll() is not None else "")
         assert line() == "drawn"
         ups = srv.drain(1.0)
-        assert any(T.panel(100, 200, 50, 60) in u for u in ups), ups
-        assert len([u for u in ups if T.panel(100, 200, 50, 60) in u]) == 1, ups
+        # the first frame goes out inside einkd's focus GC16 (it waits for the app's first frame), not
+        # as an update of its own
+        assert any("mode=0x4 " in u and u.endswith(T.FULL) for u in ups), ups
+        assert not any(T.panel(100, 200, 50, 60) in u for u in ups), ups
         scr = srv.screen()
         assert scr[200 * T.W + 100] == 0 and scr[259 * T.W + 149] == 0 and scr[199 * T.W + 100] == 255, (scr[200 * T.W + 100], scr[259 * T.W + 149], scr[199 * T.W + 100], ups)
 
