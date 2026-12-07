@@ -211,32 +211,20 @@ static void info_update(lv_timer_t *t)
 		snprintf(v, sizeof v, "unknown");
 	}
 	info_row(r++, "Storage", v);
-	/* network: every interface but lo, from /sys/class/net (state, MAC) and getifaddrs (IPv4) */
+	/* network: one line per interface with an IPv4 address ("wlan0 192.168.1.26"); the kernel's
+	 * unused stubs (sit0, ip6tnl0, dummy0, p2p0, ...) filled the page (panel 2026-12-07) */
 	v[0] = 0;
-	char p[512];
-	snprintf(p, sizeof p, "%s/sys/class/net", sysroot());
-	DIR *d = opendir(p);
 	struct ifaddrs *ifs = NULL;
 	getifaddrs(&ifs);
-	struct dirent *de;
-	while (d && (de = readdir(d))) {
-		if (de->d_name[0] == '.' || !strcmp(de->d_name, "lo")) continue;
-		char st[32] = "?", mac[32] = "", ip[INET_ADDRSTRLEN] = "", f[300];
-		snprintf(f, sizeof f, "/sys/class/net/%s/operstate", de->d_name);
-		read_line(f, st, sizeof st);
-		snprintf(f, sizeof f, "/sys/class/net/%s/address", de->d_name);
-		read_line(f, mac, sizeof mac);
-		for (struct ifaddrs *x = ifs; x; x = x->ifa_next)
-			if (x->ifa_addr && x->ifa_addr->sa_family == AF_INET && !strcmp(x->ifa_name, de->d_name))
-				inet_ntop(AF_INET, &((struct sockaddr_in *)x->ifa_addr)->sin_addr, ip, sizeof ip);
+	for (struct ifaddrs *x = ifs; x; x = x->ifa_next) {
+		if (!x->ifa_addr || x->ifa_addr->sa_family != AF_INET || !strcmp(x->ifa_name, "lo")) continue;
+		char ip[INET_ADDRSTRLEN];
+		inet_ntop(AF_INET, &((struct sockaddr_in *)x->ifa_addr)->sin_addr, ip, sizeof ip);
 		size_t o = strlen(v);
-		snprintf(v + o, sizeof v - o, "%s%s: %s%s%s%s%s", o ? "\n" : "", de->d_name, st,
-			 ip[0] ? ", " : "", ip, mac[0] && strcmp(mac, "00:00:00:00:00:00") ? ", " : "",
-			 mac[0] && strcmp(mac, "00:00:00:00:00:00") ? mac : "");
+		snprintf(v + o, sizeof v - o, "%s%s  %s", o ? "\n" : "", x->ifa_name, ip);
 	}
-	if (d) closedir(d);
 	if (ifs) freeifaddrs(ifs);
-	info_row(r++, "Network", v[0] ? v : "none");
+	info_row(r++, "Network", v[0] ? v : "not connected");
 	/* versions */
 	struct utsname u;
 	info_row(r++, "Kernel", uname(&u) == 0 ? u.release : "unknown");
