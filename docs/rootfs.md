@@ -67,7 +67,11 @@ without that file the image falls back to the overlay's setting (USB tunnel only
 ## Books over USB: MTP (2026-12-07)
 
 The gadget has a third function, MTP (`ffs.mtp`, FunctionFS), served by our `umtprd` package with
-`/etc/umtprd/umtprd.conf`: one storage "Books" = `/root/Books` (KOReader's home), read/write,
+`/etc/umtprd/umtprd.conf`: storage "Storage" = `/root/Books` (KOReader's home) and, since 2026-12-08,
+"KOReader" = `/root/.config/koreader` (KOReader's data: settings, history, `plugins/`; KOReader loads
+plugins from there as well as from `/usr/lib/koreader/plugins`, which the package replaces on updates;
+b6-usb creates both directories). A changed config needs `rc-service b6-usb restart` (its `stop`
+unbinds the gadget and stops umtprd). Both read/write,
 `sync_when_close`. The laptop sees the device "B6 (bigme-b6-linux)" next to the two serial ports;
 the system keeps running and the directory stays mounted (unlike USB mass storage, which would need
 Linux to give up the filesystem while connected).

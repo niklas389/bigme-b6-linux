@@ -18,7 +18,7 @@ depend() {
 mtp_setup() {
 	G=$1
 	command -v umtprd > /dev/null && [ -r "$MTP_CONF" ] || return 1
-	mkdir -p /root/Books
+	mkdir -p /root/Books /root/.config/koreader/plugins     # the MTP storages (umtprd.conf)
 	mkdir -p "$G/functions/ffs.mtp" "$FFS" || return 1
 	mountpoint -q "$FFS" || mount -t functionfs mtp "$FFS" || return 1
 	[ -e "$G/configs/c.1/ffs.mtp" ] || ln -s "$G/functions/ffs.mtp" "$G/configs/c.1/" || return 1
@@ -43,6 +43,16 @@ mtp_remove() {
 	mountpoint -q "$FFS" && umount "$FFS"
 	rmdir "$G/functions/ffs.mtp" 2> /dev/null
 	echo "$(date '+%F %T') MTP not available: serial ports only"
+}
+
+# unbind (all functions go away on the host) and stop umtprd; start binds again with a fresh umtprd
+# (umtprd.conf is only read at its start: a restart applies a changed config)
+stop() {
+	ebegin "Unbinding the USB gadget"
+	G=/sys/kernel/config/usb_gadget/b6
+	[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC"
+	start-stop-daemon -K -R TERM/2/KILL/2 -p /run/umtprd.pid 2> /dev/null
+	eend 0
 }
 
 start() {

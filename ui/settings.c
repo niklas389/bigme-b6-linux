@@ -645,6 +645,16 @@ struct net {
 	int current;
 };
 static struct net nets[NNET], cur_net;
+
+/* an SSID for display (wpa_ssid_text); four rotating buffers, so one printf can show two */
+static const char *show_ssid(const char *esc)
+{
+	static char b[4][140];
+	static int k;
+	k = (k + 1) % 4;
+	wpa_ssid_text(esc, b[k], sizeof b[k]);
+	return b[k];
+}
 static int nnets;
 static lv_obj_t *wifi_m, *wifi_state_l, *scan_b, *net_rows[NET_ROWS], *net_name_l[NET_ROWS], *net_info_l[NET_ROWS],
 	*net_lock_i[NET_ROWS], *net_bars_i[NET_ROWS];
@@ -738,7 +748,7 @@ static void wifi_rows(void)
 		lv_obj_set_hidden(net_rows[i], !on);
 		if (!on) continue;
 		struct net *n = &nets[i];
-		set_text(net_name_l[i], n->ssid);
+		set_text(net_name_l[i], show_ssid(n->ssid));
 		/* text: state only; security as a lock, signal as bars (Niklas 2026-12-08) */
 		set_text(net_info_l[i], n->current ? "connected" : n->secure == 3 ? sec_text(3) :
 					 n->id >= 0 ? "saved" : "");
@@ -779,14 +789,14 @@ static void wifi_update(lv_timer_t *timer)
 			wpa_ok("ENABLE_NETWORK all");
 			wpa_ok("SAVE_CONFIG");
 			renew_dhcp();
-			snprintf(wifi_msg, sizeof wifi_msg, "Connected to %s", ssid);
+			snprintf(wifi_msg, sizeof wifi_msg, "Connected to %s", show_ssid(ssid));
 			pending = -1;
 			if (stack[depth - 1] == P_NET) pop();
 		} else if (now >= pending_until) {
 			char c[48];
 			if (pending_new) { snprintf(c, sizeof c, "REMOVE_NETWORK %d", pending); wpa_ok(c); }
 			wpa_ok("ENABLE_NETWORK all");
-			snprintf(wifi_msg, sizeof wifi_msg, "Could not connect to %s (wrong password or too far away)", cur_net.ssid);
+			snprintf(wifi_msg, sizeof wifi_msg, "Could not connect to %s (wrong password or too far away)", show_ssid(cur_net.ssid));
 			pending = -1;
 		}
 	}
@@ -795,8 +805,8 @@ static void wifi_update(lv_timer_t *timer)
 	if (wifi_want >= 0) snprintf(t, sizeof t, wifi_want ? "Switching on ..." : "Switching off ...");
 	else if (!on) snprintf(t, sizeof t, "WiFi is off");
 	else if (!up) snprintf(t, sizeof t, "Starting ...");
-	else if (pending >= 0) snprintf(t, sizeof t, "Connecting to %s ...", cur_net.ssid);
-	else if (completed) snprintf(t, sizeof t, "Connected: %s%s%s", ssid, ip[0] ? ", " : ", no address yet", ip);
+	else if (pending >= 0) snprintf(t, sizeof t, "Connecting to %s ...", show_ssid(cur_net.ssid));
+	else if (completed) snprintf(t, sizeof t, "Connected: %s%s%s", show_ssid(ssid), ip[0] ? ", " : ", no address yet", ip);
 	else snprintf(t, sizeof t, "Not connected (%s)", state[0] ? state : "?");
 	if (wifi_msg[0] && pending < 0) { size_t l = strlen(t); snprintf(t + l, sizeof t - l, "\n%s", wifi_msg); }
 	set_text(wifi_state_l, t);
@@ -880,7 +890,7 @@ static void net_clicked(lv_event_t *e)
 	int i = (int)(intptr_t)lv_event_get_user_data(e);
 	if (i >= nnets) return;
 	cur_net = nets[i];
-	snprintf(net_title, sizeof net_title, "%s", cur_net.ssid);
+	snprintf(net_title, sizeof net_title, "%s", show_ssid(cur_net.ssid));
 	wifi_msg[0] = 0;
 	pw_clear();
 	net_page_update();
@@ -962,7 +972,7 @@ static void forget_clicked(lv_event_t *e)
 	snprintf(c, sizeof c, "REMOVE_NETWORK %d", cur_net.id);
 	wpa_ok(c);
 	wpa_ok("SAVE_CONFIG");
-	snprintf(wifi_msg, sizeof wifi_msg, "Forgot %.139s", cur_net.ssid);
+	snprintf(wifi_msg, sizeof wifi_msg, "Forgot %.139s", show_ssid(cur_net.ssid));
 	pop();
 	wifi_update(NULL);
 }
@@ -1732,7 +1742,7 @@ static void top_values(void)
 {
 	char b[160], v[32];
 	if (!wifi_service_on()) snprintf(b, sizeof b, "Off");
-	else snprintf(b, sizeof b, "%s", cur_net.ssid[0] && cur_net.current ? cur_net.ssid : "On");
+	else snprintf(b, sizeof b, "%s", cur_net.ssid[0] && cur_net.current ? show_ssid(cur_net.ssid) : "On");
 	set_text(top_v[0], b);
 	int on, in, wa;
 	light_read(&on, &in, &wa);

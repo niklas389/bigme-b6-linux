@@ -108,6 +108,26 @@ static inline int wpa_ssid_decode(const char *s, unsigned char *out)
 	return n;
 }
 
+/* An SSID as wpa_supplicant prints it (escaped) -> text to show: decoded; control characters as '?';
+ * not valid UTF-8 (or not decodable): the escaped form as it is. */
+static inline void wpa_ssid_text(const char *s, char *out, size_t size)
+{
+	unsigned char raw[32];
+	int n = wpa_ssid_decode(s, raw);
+	int ok = n >= 0;
+	for (int i = 0; ok && i < n; ) {                 /* UTF-8 check */
+		unsigned c = raw[i];
+		int k = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
+		if (k < 0 || (k == 1 && c < 0xc2) || i + k >= n + (k ? 0 : 1)) { ok = 0; break; }
+		for (int j = 1; j <= k; j++) if ((raw[i + j] & 0xc0) != 0x80) ok = 0;
+		i += k + 1;
+	}
+	if (!ok) { snprintf(out, size, "%s", s); return; }
+	size_t o = 0;
+	for (int i = 0; i < n && o + 1 < size; i++) out[o++] = raw[i] < 0x20 || raw[i] == 0x7f ? '?' : (char)raw[i];
+	out[o] = 0;
+}
+
 /* bytes -> lowercase hex (SET_NETWORK ssid takes hex without quotes: any SSID, no quoting issues) */
 static inline void wpa_hex(const unsigned char *b, int n, char *out)
 {

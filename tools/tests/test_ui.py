@@ -598,6 +598,20 @@ def run(t):
     assert "unknown message" not in err, err
 
 
+def ssid_text(t):
+    """ui/wpa.h wpa_ssid_text: wpa_supplicant's escaped SSIDs shown decoded."""
+    src = os.path.join(t, "ssid.c")
+    write(src, '#include <stdio.h>\n#include <string.h>\n#include "wpa.h"\n'
+               'int main(int c, char **v) { char o[140]; wpa_ssid_text(v[1], o, sizeof o); puts(o); return 0; }\n')
+    exe = os.path.join(t, "ssid")
+    subprocess.run(["cc", "-Wall", "-Werror", "-I", os.path.join(REPO, "ui"), "-o", exe, src], check=True)
+    for esc, want in (('Q\\"uote', 'Q"uote'), ("a\\\\b", "a\\b"), ("Caf\\xc3\\xa9", "Café"),
+                      ("tab\\there", "tab?here"), ("bad\\xff", "bad\\xff"), ("cut\\xc3", "cut\\xc3"),
+                      ("Home", "Home")):
+        got = subprocess.run([exe, esc], capture_output=True, text=True).stdout.rstrip("\n")
+        assert got == want, (esc, got, want)
+
+
 def main():
     if not shutil.which("cc"):
         print("ui self-test SKIPPED: no host cc")
@@ -610,6 +624,7 @@ def main():
         sys.stderr.write(r.stdout[-2000:] + r.stderr[-4000:])
         return 1
     with tempfile.TemporaryDirectory(dir="/tmp") as t:      # short paths: socket name limit
+        ssid_text(t)
         run(t)
     print("ui self-test OK" + ("" if os.path.isdir(FONTS) else " (without TTF fonts)"))
     return 0
