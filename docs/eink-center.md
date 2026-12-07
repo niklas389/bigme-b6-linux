@@ -165,6 +165,21 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    1036 px, einkd `-o` default 1100). Contrast softer: slope 1 + c/60. Deployed with Niklas's OK (first
    write to driver state; the driver reads back `anti_flicker=1`, `work/device/2026-12-07-step5-deploy.log`).
    **Verified on the panel 2026-12-07** (Niklas: "Works"; no side-by-side comparison with Android yet).
+
+## Cleaning as Bigme does it (2026-12-07)
+
+Analysis: `docs/eink-driver.md` "How Bigme cleans the screen". Ghosting seen by Niklas: Comic (REGAL) page
+turns leave the previous image on light grays; redraws after taps. Log `work/device/2026-12-07-ghosting-manga.log`:
+Comic page turns are single REGAL updates (Bigme does the same; its contrast 90 may hide it, guess); the redraws
+after taps were einkd's delayed GC16 (e.g. 2 s after a footer update) and KOReader's own `full` requests.
+Changed (Niklas: Bigme's behaviour; KOReader's menu and explicit requests stay honoured):
+- `auto_clean` is now 0/1 = the driver's `clean_a2` switch, written per focused app (env `EINKD_CLEAN_A2`);
+  Default/Video/Custom on. einkd's delayed GC16 is gone. Stored ms values are read as 1. Overlay row "Auto
+  clean" Off/On.
+- `clean_every` counts only updates ≥ 40 % of the screen and ≥ 800 ms apart (Bigme's `countFlushLimit`).
+- Unchanged: KOReader's `full`/`flashui`/`flashpartial` → GC16; mode switch GC16 + mode (Bigme: mode, then
+  GC16 400 ms later).
+Deployed (driver reads back `clean_a2=1`, `work/device/2026-12-07-clean-a2-deploy.log`); panel check open.
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
 
 Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides

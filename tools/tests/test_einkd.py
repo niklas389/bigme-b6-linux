@@ -2,7 +2,7 @@
 """Self-test for einkd/ (display server, protocol v2).
 
 1. Host build of einkd.c with -DEINKD_SELFTEST: rotation, coalescing, mode switch, REGAL fallback,
-   delayed clean, hold/noclean (sleep), profiles, double-buffer invariant.
+   no delayed clean (driver clean_a2 switch per app), hold/noclean (sleep), profiles, double-buffer invariant.
 2. Host einkd (fake panel -F, touch from a FIFO, screen dump) with a Python protocol client:
    surfaces and layout, composition, damage -> waveform, focus and visibility, status bar hidden by
    a full-screen app, touch and key routing, Home/launcher, sleep handshake, einkctl commands.
@@ -63,11 +63,13 @@ class Server:
         if os.path.exists(self.dump):
             os.unlink(self.dump)
         self.state = os.path.join(tmp, "policies")
-        self.af = os.path.join(tmp, "anti_flicker")             # stands in for the driver's debugfs switch
+        self.af = os.path.join(tmp, "anti_flicker")             # stand in for the driver's debugfs switches
+        self.ca = os.path.join(tmp, "clean_a2")
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
-                        EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af)
-        with open(self.af, "w") as f:
-            f.write("0\n")
+                        EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af, EINKD_CLEAN_A2=self.ca)
+        for f in (self.af, self.ca):
+            with open(f, "w") as fh:
+                fh.write("0\n")
         self._buf = b""
         self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -277,8 +279,10 @@ def test_server(exe, ctl, tmp):
         time.sleep(1.1)
         a.damage(0, 0, 8, 8, RF_FAST)                         # video: "fast" requests in A2 as well
         assert "mode=0xb3 " in srv.update()
-        srv.drain(3.5)                                        # video's delayed clean
+        assert open(srv.ca).read() == "1\n"                  # video: the driver's auto clean on
+        srv.no_update(2.5)                                    # no delayed GC16 (Bigme: driver clean_a2)
         switched("magazine", "mode=0xb1 dither=4")
+        assert open(srv.ca).read() == "0\n"
         time.sleep(1.1)
         a.damage(0, 0, 8, 8, RF_PARTIAL)
         assert "mode=0xb1 dither=4" in srv.update()
@@ -286,8 +290,8 @@ def test_server(exe, ctl, tmp):
         switched("default", "mode=0xb2 dither=3")
         srv.no_update(2.5)                                    # the switch itself is not cleaned again
         a.damage(0, 0, 8, 8, RF_PARTIAL)
-        assert "mode=0xb2" in srv.update()
-        assert "mode=0x4" in srv.update(4.0)                  # default: delayed GC16 clean of the dirty area
+        assert "mode=0xb2" in srv.update() and open(srv.ca).read() == "1\n"
+        srv.no_update(2.5)                                    # default: no delayed GC16 either
         switched("comic", "mode=0xb1 dither=4")               # regal without key on the host -> HD
         srv.follow = True
 
@@ -716,17 +720,23 @@ def test_policies(exe, ctl, tmp):
         assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.8)
-        # step 2: full refresh every N content updates
+        # step 2: full refresh every N updates, counted as Bigme (>= 40 % of the screen, >= 0.8 s apart)
         assert einkctl("app-policy", "scroll=0", "clean_every=2").returncode == 0
         srv.drain(1.0)
-        a.damage(0, 0, 20, 20, RF_PARTIAL)
+        a.damage(0, 0, 20, 20, RF_PARTIAL)                         # small (a menu): not counted
+        assert "mode=0xb1 " in srv.update()
+        time.sleep(0.9)
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # page-sized: 1
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.3)
-        a.damage(30, 30, 20, 20, RF_PARTIAL)
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # 0.3 s later: not counted
+        assert "mode=0xb1 " in srv.update()
+        srv.no_update(0.3)
+        time.sleep(0.4)
+        a.damage(0, 0, W, 700, RF_PARTIAL)                         # 2: clean of the dirty union
         assert "mode=0xb1 " in srv.update()
         u = srv.update()
-        # dirty union: both + the swiped-page rect of the scroll test (no clean since: custom hd)
-        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 250)), u
+        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, W, 700)), u
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.5)
         assert einkctl("app-policy", "clean_every=0").returncode == 0
@@ -775,12 +785,12 @@ def test_policies(exe, ctl, tmp):
         k.set_profile(P_VIDEO)                                      # first Custom values: copy of video
         assert einkctl("app-policy", "scroll=1").stdout == "custom\n"
         assert struct.unpack("<HH", k.expect(PROFILE))[0] == 4
-        assert einkctl("app-policy").stdout.startswith("app=ko preset=custom mode=extreme auto_clean=3000 clean_every=0 scroll=1")
+        assert einkctl("app-policy").stdout.startswith("app=ko preset=custom mode=extreme auto_clean=1 clean_every=0 scroll=1")
         assert einkctl("app-policy", "mode=regal").stdout == "custom\n"
         assert struct.unpack("<HH", k.expect(PROFILE))[0] == 4
         assert "ko\t-\tmode=regal" in open(srv.state).read()      # no stored preset: the app keeps it
         k.set_profile(P_DEFAULT)                                    # e.g. another book
-        assert einkctl("app-policy").stdout.startswith("app=ko preset=default mode=fast auto_clean=2000")
+        assert einkctl("app-policy").stdout.startswith("app=ko preset=default mode=fast auto_clean=1")
         k.set_profile(4)                                            # a book with Custom
         assert einkctl("app-policy").stdout.startswith("app=ko preset=custom mode=regal")
         k.close()

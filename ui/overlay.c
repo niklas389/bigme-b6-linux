@@ -11,7 +11,7 @@
  * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
  *   Display: <app> - Advanced
  *   Waveform        [Fast][A2][HD][Regal]           settings: the app's Custom values; a change
- *   Auto refresh    [Off][1 s][2 s][5 s]            selects Custom and keeps the overlay open
+ *   Auto clean      [Off][On]                       selects Custom and keeps the overlay open
  *   Refresh every   [Off][3][6][12]                 (full refresh after N updates)
  *   Scroll in A2    [Off][On]
  *   Contrast        [-30][0][+20][+40][+60]         image settings (einkd's table, step 4b)
@@ -54,7 +54,7 @@ static struct row rows[] = {
 	{ NULL, "preset", { "Default", "Magazine", "Comic", "Video", "Custom", "" },
 	  { "default", "magazine", "comic", "video", "custom" }, NULL },      /* main page */
 	{ "Waveform", "mode", { "Fast", "A2", "HD", "Regal", "" }, { "fast", "extreme", "hd", "regal" }, NULL },
-	{ "Auto refresh", "auto_clean", { "Off", "1 s", "2 s", "5 s", "" }, { "0", "1000", "2000", "5000" }, NULL },
+	{ "Auto clean", "auto_clean", { "Off", "On", "" }, { "0", "1" }, NULL },   /* driver clean_a2 (Fast/A2) */
 	{ "Refresh every", "clean_every", { "Off", "3", "6", "12", "" }, { "0", "3", "6", "12" }, NULL },
 	{ "Scroll in A2", "scroll", { "Off", "On", "" }, { "0", "1" }, NULL },
 	{ "Contrast", "contrast", { "-30", "0", "+20", "+40", "+60", "" }, { "-30", "0", "20", "40", "60" }, NULL },

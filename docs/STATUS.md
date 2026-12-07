@@ -110,7 +110,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    einkd, overlay rows Contrast/Brightness/Dark level/Bleach) verified on the panel; the setting rows moved
    to an "Advanced" sub page of the overlay (verified on the panel). Step 5: text enhance (einkd) and
    anti-flicker (driver debugfs switch) verified on the panel; anti-alias has no driver effect (not built).
-   Next: step 6 (KOReader menu) or the menu/overlay ghosting.
+   Cleaning changed to Bigme's (driver `clean_a2` instead of einkd's delayed GC16; refresh-every counted as
+   Bigme), panel check open. Next: step 6 (KOReader menu).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

@@ -133,7 +133,7 @@ static const struct { uint32_t code, dither; } MODES[EINKD_NMODES] = {
  * (Bigme's slider ranges are not known yet). */
 struct policy {
 	int mode;          /* content waveform: EINKD_FAST, EINKD_EXTREME, EINKD_HD, EINKD_REGAL */
-	int auto_clean;    /* delayed GC16 clean after this many ms, 0 = off */
+	int auto_clean;    /* driver auto clean (clean_a2: cleans DU/A2 updates itself), as Bigme's auto clean */
 	int clean_every;   /* GC16 after this many content updates, 0 = off (step 2) */
 	int scroll;        /* extreme while a finger moves (step 2) */
 	int contrast, brightness, dark, bleach, text_enhance;   /* image settings (steps 4, 5) */
@@ -142,7 +142,7 @@ struct policy {
 
 static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[] = {
 #define PK(k, lo, hi) { #k, offsetof(struct policy, k), lo, hi }
-	PK(mode, EINKD_FAST, EINKD_REGAL), PK(auto_clean, 0, 60000), PK(clean_every, 0, 1000), PK(scroll, 0, 1),
+	PK(mode, EINKD_FAST, EINKD_REGAL), PK(auto_clean, 0, 1), PK(clean_every, 0, 1000), PK(scroll, 0, 1),
 	PK(contrast, -100, 100), PK(brightness, -100, 100), PK(dark, 0, 100), PK(bleach, 0, 100),
 	PK(text_enhance, 0, 100), PK(anti_alias, 0, 1), PK(anti_flicker, 0, 1),
 #undef PK
@@ -153,11 +153,11 @@ static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[]
  * Default/Video as Bigme sets them; colour enhance is left out (gray apps). Custom starts as Default.
  * Scroll mode on in all of them (Niklas 2026-12-07: A2 while scrolling, then the chosen mode). */
 static const struct policy PRESETS[EINKD_NPROFILES] = {
-	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
 	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1 },
 	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1 },   /* Bigme's contrast 90: scale unknown */
-	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 3000, .scroll = 1, .anti_flicker = 1 },
-	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
 };
 
 static int *policy_field(struct policy *p, int k) { return (int *)((char *)p + POLICY_KEYS[k].off); }
@@ -203,6 +203,7 @@ __attribute__((unused)) static int policy_parse(struct policy *p, const char *te
 			if (x < EINKD_FAST || x > EINKD_REGAL) { snprintf(err, errn, "mode: fast, extreme, hd or regal"); return -1; }
 		} else {
 			x = strtol(v, &e, 10);
+			if (!*e && k == 1 && x > 1) x = 1;   /* auto_clean was a delay in ms until 2026-12-07 */
 			if (*e || x < POLICY_KEYS[k].min || x > POLICY_KEYS[k].max) {
 				snprintf(err, errn, "%s: %d..%d", t, POLICY_KEYS[k].min, POLICY_KEYS[k].max);
 				return -1;
@@ -230,6 +231,7 @@ struct state {
 	int since_clean;           /* content updates since the last GC16 covering the dirty rect */
 	int pend_follow;           /* pend is the redraw after a GC16 (gray_content): not dirty, not counted */
 	int clean_due;             /* pol.clean_every reached: GC16 of the dirty rect when idle */
+	long long last_count;      /* last update counted for clean_every */
 	int scrolling;             /* pol.scroll: a finger moves on the app (content in EXTREME) */
 	long long scroll_end;      /* ... released at this time; EXTREME until SCROLL_TAIL_MS later */
 	struct rect scrolled;      /* drawn in EXTREME because of scrolling: GC16 after the tail */
@@ -275,7 +277,13 @@ static void flush_pending(struct state *st, long long now)
 		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
 	} else if (!st->pend_follow) {
 		st->dirty = rect_union(st->dirty, st->pend);
-		if (st->pol.clean_every && ++st->since_clean >= st->pol.clean_every) st->clean_due = 1;
+		/* counted as Bigme does (CommitPolicy::countFlushLimit): >= 40 % of the screen, >= 800 ms apart;
+		 * menus, the footer and fast series do not count */
+		long long a = (long long)(st->pend.x1 - st->pend.x0 + 1) * (st->pend.y1 - st->pend.y0 + 1);
+		if (st->pol.clean_every && a * 10 >= (long long)EINKD_W * EINKD_H * 4 && now - st->last_count >= 800) {
+			st->last_count = now;
+			if (++st->since_clean >= st->pol.clean_every) st->clean_due = 1;
+		}
 	}
 	st->pend_follow = 0;
 	st->pend = EMPTY;
@@ -376,8 +384,7 @@ static long long tick(struct state *st, long long now)
 		st->since_clean = st->clean_due = 0;
 	}
 	/* scroll mode: after the finger is lifted and the app's last frames, the area once in the app's
-	 * mode (nothing to do in EXTREME; GC16 first in Magazine/Comic); Default's delayed clean follows as after
-	 * any update */
+	 * mode (nothing to do in EXTREME; GC16 first in Magazine/Comic) */
 	if (!rect_empty(st->scrolled) && !st->scrolling) {
 		if (now >= st->scroll_end + SCROLL_TAIL_MS) {
 			struct rect d = st->scrolled;
@@ -396,17 +403,8 @@ static long long tick(struct state *st, long long now)
 			return st->scroll_end + SCROLL_TAIL_MS;
 		}
 	}
-	int clean_ms = st->pol.auto_clean;
-	if (clean_ms && !st->noclean && !rect_empty(st->dirty)) {
-		if (now - st->last_flush >= clean_ms) {
-			st->pend_mode = EINKD_GC16;
-			st->pend = st->dirty;
-			flush_pending(st, now);
-			st->dirty = EMPTY;
-		} else {
-			return st->last_flush + clean_ms;
-		}
-	}
+	/* no delayed GC16: Bigme's auto clean is the driver's clean_a2 (docs/eink-driver.md "How Bigme
+	 * cleans the screen"), set per app in profile_apply */
 	return LLONG_MAX;
 }
 
@@ -490,6 +488,8 @@ struct srv {
 	int sharpen;               /* text_enhance of the focused app (0 = off), applied in blit */
 	const char *af_path;       /* driver anti-flicker switch (NULL = none); af_cur: last written, -1 */
 	int af_cur;
+	const char *ca_path;       /* driver auto clean switch clean_a2 (NULL = none); ca_cur as af_cur */
+	int ca_cur;
 	uint32_t next_id;
 	const char *shm_dir;
 	/* sleep */
@@ -725,18 +725,22 @@ static struct policy eff_policy(struct srv *s, int i, int *prof)
 }
 
 /* Make the panel policy the focused app's; returns 1 if it changed. */
-/* Driver anti-flicker (dithering of the 1-bit updates DU/A2, docs/eink-center.md step 5): the stock
- * debugfs switch, as Bigme's hwcomposer writes it; only on a change. */
-static void af_write(struct srv *s, int on)
+/* A driver debugfs switch (0/1), written only on a change (*cur: last written, -1 = unknown):
+ * anti_flicker (dithering of the 1-bit updates DU/A2, as Bigme's hwcomposer writes it) and clean_a2
+ * (the driver's auto clean of DU/A2 updates, as Bigme's nativeSetAutoCleanEnable writes it). */
+static void dbg_switch(const char *path, int *cur, int on)
 {
 	on = !!on;
-	if (!s->af_path || on == s->af_cur) return;
-	int fd = open(s->af_path, O_WRONLY | O_CLOEXEC);
+	if (!path || on == *cur) return;
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0 || write(fd, on ? "1\n" : "0\n", 2) != 2)
-		fprintf(stderr, "einkd: anti_flicker %s: %s\n", s->af_path, strerror(errno));
-	else s->af_cur = on;
+		fprintf(stderr, "einkd: %s: %s\n", path, strerror(errno));
+	else *cur = on;
 	if (fd >= 0) close(fd);
 }
+
+static void af_write(struct srv *s, int on) { dbg_switch(s->af_path, &s->af_cur, on); }
+static void ca_write(struct srv *s, int on) { dbg_switch(s->ca_path, &s->ca_cur, on); }
 
 static int profile_apply(struct srv *s, long long now)
 {
@@ -748,6 +752,7 @@ static int profile_apply(struct srv *s, long long now)
 	s->lut_on = policy_lut(&pol, s->lut);
 	s->sharpen = pol.text_enhance;
 	af_write(s, pol.anti_flicker);
+	ca_write(s, pol.auto_clean);
 	if (p == EINKD_PROF_CUSTOM) {
 		char t[256];
 		policy_format(&pol, t, sizeof t);
@@ -1615,6 +1620,10 @@ int main(int argc, char **argv)
 		    : fake ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker";
 	s.af_cur = -1;
 	af_write(&s, s.p.pol.anti_flicker);
+	s.ca_path = getenv("EINKD_CLEAN_A2") ? (*getenv("EINKD_CLEAN_A2") ? getenv("EINKD_CLEAN_A2") : NULL)
+		    : fake ? NULL : "/sys/kernel/debug/eink_debug/clean_a2";
+	s.ca_cur = -1;
+	ca_write(&s, s.p.pol.auto_clean);
 	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;
@@ -1777,15 +1786,9 @@ int main(void)
 	tick(&st, 2500);
 	assert(sent.code == 0xb4 && sent.dither == 0);
 
-	/* delayed clean (default profile, 2000 ms): GC16 over the dirty union, then nothing more */
+	/* no delayed GC16 (Bigme's auto clean is the driver's clean_a2) */
 	sent.n = 0;
-	long long next = tick(&st, 2600);
-	assert(next == 2500 + 2000);
-	tick(&st, 4500);
-	assert(sent.n == 1 && sent.code == 0x04);
-	p = to_panel((struct rect){ 0, 0, 109, 209 });
-	assert(sent.p.x0 == p.x0 && sent.p.x1 == p.x1 && sent.p.y0 == p.y0 && sent.p.y1 == p.y1);
-	assert(tick(&st, 9000) == LLONG_MAX && sent.n == 1);
+	assert(tick(&st, 2600) == LLONG_MAX && tick(&st, 9000) == LLONG_MAX && sent.n == 0);
 
 	/* hold (asleep): requests queue up, nothing is sent; after release one update */
 	sent.n = 0;
@@ -1797,38 +1800,36 @@ int main(void)
 	tick(&st, 20001);
 	assert(sent.n == 1 && sent.code == 0x04);
 
-	/* noclean: no delayed clean while going to sleep */
-	sent.n = 0;
-	req(&st, EINKD_FAST, 0, 0, 5, 5, 21000);
-	tick(&st, 21100);
-	st.noclean = 1;
-	assert(tick(&st, 30000) == LLONG_MAX && sent.n == 1);
-	st.noclean = 0;
-
 	/* comic profile: no delayed clean */
 	state_profile(&st, EINKD_PROF_COMIC, NULL);
 	req(&st, EINKD_AUTO, 0, 0, 5, 5, 40000);
 	tick(&st, 40100);
 	assert(sent.code == 0xb4 && tick(&st, 50000) == LLONG_MAX);
 
-	/* clean_every 3 (magazine values): the 3rd content update is followed by GC16 of the dirty union,
-	 * then the mode again (HD has its own grays) */
+	/* clean_every 3 (magazine values), counted as Bigme: only updates >= 40 % of the screen and
+	 * >= 800 ms apart; the 3rd is followed by GC16 of the dirty union, then the mode again */
 	struct policy pol = PRESETS[EINKD_PROF_MAGAZINE];
 	pol.clean_every = 3;
 	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
 	t = 41000;
+	req(&st, EINKD_AUTO, 0, 0, 500, 500, t);             /* 17 %: a menu, not counted */
+	tick(&st, t + 50);
+	assert(st.since_clean == 0);
+	t += 1000;
 	for (int i = 0; i < 2; i++) {
 		sent.n = 0;
-		req(&st, EINKD_AUTO, 10 * i, 0, 5, 5, t);
+		req(&st, EINKD_AUTO, 0, 0, EINKD_W, EINKD_H, t);
 		tick(&st, t + 50);
-		assert(sent.n == 1 && sent.code == 0xb1);
+		assert(sent.n == 1 && sent.code == 0xb1 && st.since_clean == i + 1);
+		req(&st, EINKD_AUTO, 0, 0, EINKD_W, EINKD_H, t + 300);   /* < 800 ms later: not counted */
+		tick(&st, t + 350);
+		assert(st.since_clean == i + 1);
 		t += 1000;
 	}
 	sent.n = 0;
-	req(&st, EINKD_AUTO, 100, 100, 5, 5, t);
+	req(&st, EINKD_AUTO, 0, 0, EINKD_W, 700, t);         /* 48 % */
 	tick(&st, t + 50);                        /* 3rd update, then the clean in the same tick */
 	assert(sent.n == 3 && sent.code == 0xb1 && st.since_clean == 0 && rect_empty(st.dirty));
-	assert(sent.p.x0 == to_panel((struct rect){ 0, 0, 104, 104 }).x0);
 	assert(tick(&st, t + 5000) == LLONG_MAX);
 
 	/* image settings: identity at 0, black/white points, contrast around 128, brightness keeps ends */
