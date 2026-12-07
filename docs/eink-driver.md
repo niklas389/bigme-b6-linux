@@ -313,6 +313,30 @@ Touch: `fts_ts_b6` reports X 0..1072, Y 0..1448 (EVIOCGABS) = canvas pixels 1:1 
 ≥ 0 (the first version counted each report: 7 characters per tap). Verified by Niklas 2026-12-06: typing works,
 one character per tap.
 
+## Ghosting and stray images (2026-12-07)
+
+Logs: `work/device/2026-12-07-einkd-zones-v.log`, `-restart-dmesg-full.log`, `-reboot-koreader.log`,
+`-cleana2-ab.log`. Photos (gitignored, project folder).
+
+- **Many small updates in a row:** a GC16 request in a gray content mode (REGAL/HD) queued its follow-up
+  right behind it; the mode switch flushed every rect alone. One Settings list page = ~12 GC16 + 12
+  REGAL updates, each a black flash (certain, einkd log). Fixed in einkd: GC16 rects merge, one
+  follow-up for their union. A grey block with part of a button, shifted ~300 px, appeared in a strip
+  no update ever covered (certain from the log): the driver drew it itself; with the merged updates it
+  is gone (panel, Niklas 2026-12-07). Cause inside the driver unknown (guess: many queued updates).
+- **Stretched copies of KOReader's UI after its start:** einkd's focus GC16 showed the new app's surface
+  before its first frame; KOReader's unfinished frame (stretched ~1.35x across, ≈ 1448/1072: laid out for
+  the other orientation, guess) stayed as a ghost under the first real frame in DU. Fixed: the focus
+  GC16 waits for the app's first damage (at most 2 s). Verified on the panel.
+- **M4U translation faults** (`port=DISP_RDMA0, mva=0x0`) come during e-ink updates, about one per app
+  switch, also right after a fresh boot and with `clean_a2` on or off (certain, A/B log). Our dma-bufs
+  are not among the mapped areas (copied in the ioctl). Not linked to any visible fault: after both
+  fixes the panel is clean with the faults still there (strong evidence). Unknown whether Android shows
+  them too.
+- `anti_flicker` and `clean_a2` (both on in Default) are not the cause: with both fixes the panel is clean
+  with them on (panel 2026-12-07). Bigme's hwcomposer still sends only full-screen commits while auto
+  clean is on; einkd sends partial rects. No visible problem from that so far.
+
 ## Open questions
 
 1. ~~`eink_update_config` layout and ioctl numbers~~ recovered and **verified on the panel** 2026-12-06 (Y8).
