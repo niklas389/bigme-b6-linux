@@ -1160,7 +1160,7 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 
 static const char *const sleep_map[] = { "Off", "2", "5", "10", "15", "30", "60", "" };
 static const int sleep_min[] = { 0, 2, 5, 10, 15, 30, 60 };
-static lv_obj_t *batt_l, *use_l, *charge_l, *graph, *sleep_m, *usb_m;
+static lv_obj_t *batt_l, *awake_l, *asleep_l, *charge_l, *graph, *sleep_m, *usb_m;
 static lv_chart_series_t *graph_s;
 
 static const char *power_conf(void)
@@ -1230,7 +1230,7 @@ static void power_update(lv_timer_t *timer)
 	(void)timer;
 	static struct batt_rec r[BATT_MAX];
 	static int32_t pts[GRAPH_PTS];
-	char p[256], cap[16] = "?", st[48] = "", t[200], a[32], b[32];
+	char p[256], cap[16] = "?", st[48] = "", t[200], a[32];
 	snprintf(p, sizeof p, "%s/sys/class/power_supply/battery/capacity", sysroot());
 	read_line(p, cap, sizeof cap);
 	snprintf(p, sizeof p, "%s/sys/class/power_supply/battery/status", sysroot());
@@ -1244,10 +1244,13 @@ static void power_update(lv_timer_t *timer)
 	long now = (long)time(NULL);
 	struct batt_usage u;
 	batt_usage(r, n, now, 86400, &u);
-	if (u.awake_ph >= 0) snprintf(a, sizeof a, "%.1f %%", u.awake_ph); else snprintf(a, sizeof a, "not enough data");
-	if (u.asleep_ph >= 0) snprintf(b, sizeof b, "%.1f %%", u.asleep_ph); else snprintf(b, sizeof b, "not enough data");
-	snprintf(t, sizeof t, "Use per hour (last 24 h): awake %s, asleep %s", a, b);
-	set_text(use_l, t);
+	/* one line each: together they wrapped into the next line (Niklas 2026-12-07) */
+	if (u.awake_ph >= 0) snprintf(t, sizeof t, "Awake: %.1f %% per hour (last 24 h)", u.awake_ph);
+	else snprintf(t, sizeof t, "Awake: not enough data yet");
+	set_text(awake_l, t);
+	if (u.asleep_ph >= 0) snprintf(t, sizeof t, "Asleep: %.1f %% per hour (last 24 h)", u.asleep_ph);
+	else snprintf(t, sizeof t, "Asleep: not enough data yet");
+	set_text(asleep_l, t);
 	if (u.charging_now) snprintf(t, sizeof t, "On the charger");
 	else if (u.last_charge) { batt_ago(now - u.last_charge, a, sizeof a); snprintf(t, sizeof t, "Last charged %s ago", a); }
 	else snprintf(t, sizeof t, "Last charge: not in the history yet");
@@ -1312,10 +1315,11 @@ static void power_page(lv_obj_t *scr, int w, int h)
 	lv_obj_move_background(pp);
 	int cw = w - 2 * MARGIN;
 	batt_l = plain_label(pp, bold_f, "", MARGIN, TOP, cw);
-	use_l = plain_label(pp, text_f, "", MARGIN, TOP + 60, cw);
-	charge_l = plain_label(pp, text_f, "", MARGIN, TOP + 110, cw);
+	awake_l = plain_label(pp, text_f, "", MARGIN, TOP + 60, 0);
+	asleep_l = plain_label(pp, text_f, "", MARGIN, TOP + 108, 0);
+	charge_l = plain_label(pp, text_f, "", MARGIN, TOP + 156, 0);
 	/* 24 h graph: battery % as a black line, 0/25/50/75/100 % lines */
-	int gy = TOP + 180, gh = 300, lw = 110;
+	int gy = TOP + 230, gh = 300, lw = 110;
 	graph = lv_chart_create(pp);
 	lv_obj_remove_style_all(graph);
 	lv_obj_set_pos(graph, MARGIN + lw, gy);

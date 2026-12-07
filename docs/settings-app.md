@@ -191,7 +191,10 @@ A better visual design of the system apps is planned for later. References:
    - USB to a computer vs a wall charger: `usb_type` of the charger power supplies, `[SDP]`/`[CDP]` =
      computer, `[DCP]` = wall charger (BC1.2), unknown = computer (as before). `USB_STAY_AWAKE` applies
      only to a computer now (power key, auto sleep, wake handling). Seen: `mtk_charger_type/usb_type`
-     `[SDP]` after the laptop (strong evidence); a wall charger showing `[DCP]`: not checked yet.
+     `[SDP]` after the laptop (strong evidence); plugged into the laptop 2026-12-07: `mt6370_pmu_charger` and
+     `mtk_charger_type` both `[SDP]`, `usb-host` = computer (certain, `work/device/2026-12-07-usb-laptop.log`).
+     A wall charger showing `[DCP]`: not checked yet.
+   - Panel check: page works; the use line wrapped over "Last charged" → one line each for awake and asleep.
    - WiFi during sleep: no setting; it stays off during sleep (no wake-on-WLAN; WiFi left on aborts
      every suspend, 2026-12-07). Shown as a note on the page.
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).

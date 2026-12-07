@@ -351,11 +351,11 @@ def run(t):
         srv.tap(500, BAR + 394)                            # Sleep and power
         time.sleep(1.5)
         scr = srv.screen()
-        assert any(scr[y * T.W + 600] == 0 for y in range(BAR + 430, BAR + 456)), "no graph line at 50 %"
-        srv.tap(388, BAR + 763)                            # Sleep after: 5
+        assert any(scr[y * T.W + 600] == 0 for y in range(BAR + 480, BAR + 506)), "no graph line at 50 %"
+        srv.tap(388, BAR + 813)                            # Sleep after: 5
         wait_for(lambda: "AUTO_SLEEP=5\n" in open(env["B6_POWER_CONF"]).read(), what="AUTO_SLEEP stored")
         wait_for(lambda: einkctl("idle").strip() == "5", what="einkd idle 5")
-        srv.tap(277, BAR + 945)                            # Stay awake on USB: Off
+        srv.tap(277, BAR + 995)                            # Stay awake on USB: Off
         wait_for(lambda: "USB_STAY_AWAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="USB_STAY_AWAKE stored")
         assert open(env["B6_POWER_CONF"]).read() == "# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
         srv.key(T.KEY_BACK)
