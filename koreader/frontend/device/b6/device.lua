@@ -65,6 +65,12 @@ function B6:init()
     logger.info("B6: einkd surface", self.screen.conn.surface,
         string.format("%dx%d+%d+%d", self.screen.conn.w, self.screen.conn.h, self.screen.conn.x, self.screen.conn.y))
     Generic.init(self)
+    -- KOReader limits panning to 2 frames/s on e-ink ("Use smaller panning rate"). einkd sends
+    -- scrolled frames in A2 (scroll mode, Video), so the full rate (30/s) is the default here; the
+    -- KOReader setting still overrides it (measured 2026-12-07: 2 -> ~25 frames/s while dragging).
+    if not G_reader_settings:has("low_pan_rate") then
+        self.screen.low_pan_rate = false
+    end
 end
 
 function B6:supportsScreensaver() return true end
