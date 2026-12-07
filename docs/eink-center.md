@@ -179,7 +179,9 @@ Changed (Niklas: Bigme's behaviour; KOReader's menu and explicit requests stay h
 - `clean_every` counts only updates ≥ 40 % of the screen and ≥ 800 ms apart (Bigme's `countFlushLimit`).
 - Unchanged: KOReader's `full`/`flashui`/`flashpartial` → GC16; mode switch GC16 + mode (Bigme: mode, then
   GC16 400 ms later).
-Deployed (driver reads back `clean_a2=1`, `work/device/2026-12-07-clean-a2-deploy.log`); panel check open.
+Deployed (driver reads back `clean_a2=1`, `work/device/2026-12-07-clean-a2-deploy.log`).
+**Panel 2026-12-07** (Niklas): redraws after taps without a change are gone; ghosting about the same as before.
+Open: whether a Comic contrast default (Bigme: 90 on an unknown scale) explains Android's cleaner look.
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
 
 Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides
