@@ -141,6 +141,7 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    has only the presets and Advanced… / Full refresh / Close (262 px); the setting rows are on an
    "Advanced" sub page (864 px, Back / Close). einkd shows only the current page's height
    (`CTL_OVERLAY_HEIGHT`; the surface stays einkd `-o` 960 px); the overlay reopens on the main page.
+   **Verified on the panel 2026-12-07** (Niklas: works as intended).
 5. **Text enhance, anti-alias, anti-flicker:** after 4a; each tried on the panel with a test pattern and a
    book page, compared with Android (open question 2).
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
