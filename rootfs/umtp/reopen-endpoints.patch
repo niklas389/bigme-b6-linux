@@ -1,0 +1,29 @@
+From: bigme-b6-linux
+Subject: FunctionFS: reopen the data endpoints after a disconnect
+
+On the B6 (MediaTek kernel 4.19) endpoint files opened before a USB disconnect return
+ENODEV after the next FUNCTIONFS_ENABLE, so the device never answered again after a
+reconnect. Close them on FUNCTIONFS_DISABLE; the ENABLE handler reopens them (init_eps).
+
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -844,7 +844,18 @@
+ 					pthread_join(ctx->thread, NULL);
+ 					ctx->thread_not_started = 1;
+ 				}
+-				// But don't close the endpoints !
++				// B6 (MediaTek 4.19 FunctionFS): endpoint files opened before a disconnect only
++				// return ENODEV after the next ENABLE. Close them; ENABLE reopens them (init_eps).
++				{
++					int ep, fd;
++					for (ep = EP_DESCRIPTOR_IN; ep <= EP_DESCRIPTOR_INT_IN; ep++)
++					{
++						fd = ctx->ep_handles[ep];
++						ctx->ep_handles[ep] = -1;
++						if (fd > 0)
++							close(fd);
++					}
++				}
+ 				ctx->stop = 0;
+ 
+ 				// Drop the file system db

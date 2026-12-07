@@ -21,11 +21,22 @@ trap cleanup EXIT
 
 apk --root "$R" --arch aarch64 --initdb --keys-dir "$KEYS" --no-interactive \
 	-X "$MIRROR/$BRANCH/main" -X "$MIRROR/$BRANCH/community" add $PKGS
+printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/repositories"
+# Our packages (rootfs/build.sh B6_APKS): local repositories, tag @b6, our key
+if [ -n "${B6_PKGS:-}" ]; then
+	cp -a "$STAGE/var/lib/b6-apk" "$R/var/lib/"
+	cp "$STAGE"/etc/apk/keys/*.rsa.pub "$R/etc/apk/keys/"
+	for d in "$R"/var/lib/b6-apk/*; do
+		echo "@b6 /var/lib/b6-apk/${d##*/}" >> "$R/etc/apk/repositories"
+	done
+	apk --root "$R" --arch aarch64 --no-interactive \
+		--repositories-file /dev/null $(for d in "$R"/var/lib/b6-apk/*; do printf -- '-X @b6 %s ' "$d"; done) \
+		-X "$MIRROR/$BRANCH/main" -X "$MIRROR/$BRANCH/community" add $B6_PKGS
+fi
 cleanup
 trap - EXIT
 rm -f "$R/dev/null" "$R/usr/bin/qemu-aarch64-static"
 
-printf '%s\n' "$MIRROR/$BRANCH/main" "$MIRROR/$BRANCH/community" > "$R/etc/apk/repositories"
 cp -a "$STAGE/." "$R/"
 chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/etc/conf.d" "$R/usr/share/einkd"
 [ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"

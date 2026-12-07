@@ -40,6 +40,8 @@ The gadget is 2 × ACM: `ttyGS0` = shell (host `/dev/serial/by-id/usb-Bigme_bigm
 The host script adds NAT (firewalld runtime changes, else nftables), relays DNS from 172.16.42.2:53 to
 the host's first IPv4 nameserver and undoes everything on Ctrl-C.
 
+DNS via the tunnel only when WiFi has no address: b6net leaves `/etc/resolv.conf` to WiFi's
+udhcpc otherwise. Before 2026-12-07 a b6-usb restart (it restarts b6net) took DNS away from WiFi.
 Verified 2026-12-06 (certain): ping both ways ~1.5 ms, internet ping ~8 ms, DNS, HTTPS download of the
 4 MB minirootfs in ~0.5 s (checksum ok), `apk update` + `apk add dropbear dropbear-openrc` on the device.
 dropbear listens on 172.16.42.1:22 only (`/etc/conf.d/dropbear`); password login (debug), root password
@@ -61,7 +63,7 @@ without that file the image falls back to the overlay's setting (USB tunnel only
 
 ## Books over USB: MTP (2026-12-07)
 
-The gadget has a third function, MTP (`ffs.mtp`, FunctionFS), served by Alpine's `umtprd` with
+The gadget has a third function, MTP (`ffs.mtp`, FunctionFS), served by our `umtprd` package with
 `/etc/umtprd/umtprd.conf`: one storage "Books" = `/root/Books` (KOReader's home), read/write,
 `sync_when_close`. The laptop sees the device "B6 (bigme-b6-linux)" next to the two serial ports;
 the system keeps running and the directory stays mounted (unlike USB mass storage, which would need
@@ -74,6 +76,21 @@ Linux to give up the filesystem while connected).
 - b6-usb starts umtprd before binding (FunctionFS needs the descriptors first) and waits up to 5 s for
   the endpoint files; otherwise it removes the function and binds with the serial ports only
   (log `/var/log/b6-usb.log`).
+- **Our package `umtprd@b6`** (`rootfs/umtp/APKBUILD`, `tools/abuild-chroot.sh rootfs/umtp work/umtpbuild`):
+  upstream master at a pinned commit instead of Alpine's 1.8.1, for two reasons:
+  1. After any USB reconnect, 1.8.1 never answered again (certain: reproduced with a software
+     disconnect, `echo disconnect > /sys/class/udc/musb-hdrc/soft_connect`). Debug trace: the
+     DISABLE/ENABLE events arrive in order, a new I/O thread starts, but the endpoint files
+     opened before the disconnect return `ENODEV` on every read (strace). Upstream keeps them open on
+     purpose. `reopen-endpoints.patch` closes them on DISABLE, and ENABLE reopens them. Verified: two
+     reconnects, then listing and copying work. The cause is probably MediaTek's f_fs/musb (which
+     also forbids a second open of an endpoint file); no source to confirm (guess).
+  2. Upstream added path traversal checks after 1.8.1 (`build_full_path`); umtprd runs as root.
+  The device and the image install it from the local repository `/var/lib/b6-apk/umtprd` with
+  the tag `@b6` (`/etc/apk/repositories`); the key `work/abuild-key` (gitignored, shared by all our
+  packages) is in `/etc/apk/keys`. Rebuild: `tools/abuild-chroot.sh`, copy the repository, `apk add -u umtprd@b6`.
+- Upstream master installs a SIGTERM handler that did not end the process once; b6-usb stops it
+  with TERM, then KILL after 2 s. umtprd's output: `/var/log/umtprd.log`.
 - Verified 2026-12-07 (certain): KDE (Dolphin, `kioclient`) lists, copies both ways, deletes. Plasma's
   MTP service claims the interface, so `mtp-detect` / `mtp-files` report "device is busy" while it
   runs. libmtp calls the VID/PID unknown (generic PTP class match works). Not tested: Windows, macOS,
@@ -110,6 +127,10 @@ Linux to give up the filesystem while connected).
   about 1 s after the wake, same address (`wifi13_suspend.txt`). No wake on network traffic in sleep.
 
 ## Build (`rootfs/build.sh`)
+
+Our own packages (`B6_APKS`, default umtprd): local repositories built with `tools/abuild-chroot.sh`
+are copied to `/var/lib/b6-apk/<name>` and installed with the tag `@b6`; missing ones are skipped
+with a message.
 
 Host packages: `apk-tools`, `qemu-user-static`, `qemu-user-static-binfmt` (plus the usual
 cross toolchain, e2fsprogs, gpg). No root: the package scripts run in a user namespace

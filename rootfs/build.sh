@@ -20,7 +20,10 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-512}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant umtprd ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant ${EXTRA_PKGS:-}"
+# Our own packages (tools/abuild-chroot.sh, signed with work/abuild-key), installed with the tag @b6
+# from local repositories copied to /var/lib/b6-apk/<name>: "name:repo-dir:package"
+B6_APKS=${B6_APKS:-"umtprd:$REPO/work/umtpbuild/repo/build:umtprd"}
 TIMEZONE=${TIMEZONE:-Europe/Berlin}
 
 missing=0
@@ -105,9 +108,24 @@ else
 	echo "no work/super system+vendor: image without fuelgauged (battery capacity stays -1)"
 fi
 
+# Local repositories for @b6 packages
+B6_PKGS=""
+for e in $B6_APKS; do
+	name=${e%%:*} rest=${e#*:}
+	dir=${rest%:*} pkg=${rest##*:}
+	if [ -f "$dir/aarch64/APKINDEX.tar.gz" ] && ls "$REPO"/work/abuild-key/*.rsa.pub > /dev/null 2>&1; then
+		mkdir -p "$STAGE/var/lib/b6-apk/$name" "$STAGE/etc/apk/keys"
+		cp -r "$dir/aarch64" "$STAGE/var/lib/b6-apk/$name/"
+		cp "$REPO"/work/abuild-key/*.rsa.pub "$STAGE/etc/apk/keys/"
+		B6_PKGS="$B6_PKGS $pkg@b6"
+	else
+		echo "no local repository $dir (tools/abuild-chroot.sh): image without $pkg"
+	fi
+done
+
 # 3. Install packages, configure, make the ext4 image (inside a user namespace)
 # binfmt may be registered without the F flag: then the interpreter must exist inside the chroot
-QEMU=$(command -v qemu-aarch64-static) unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
+QEMU=$(command -v qemu-aarch64-static) B6_PKGS="$B6_PKGS" unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
 	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" "$TIMEZONE" $PKGS
 gzip -1 -c "$OUT" > "$OUT.gz"
 ls -l "$OUT" "$OUT.gz"

@@ -26,6 +26,8 @@ start_post() {
 	ip addr add 172.16.42.1 peer 172.16.42.2 dev usbnet0 2>/dev/null
 	ip link set usbnet0 up mtu 1500 &&
 	ip route add default via 172.16.42.2 dev usbnet0 metric 500 2>/dev/null
-	echo "nameserver 172.16.42.2" > /etc/resolv.conf
+	# DNS through the host only without WiFi (b6-wifi's udhcpc writes resolv.conf; a b6-usb
+	# restart restarts this service and must not take DNS away from WiFi)
+	ip -4 addr show dev wlan0 2>/dev/null | grep -q inet || echo "nameserver 172.16.42.2" > /etc/resolv.conf
 	return 0
 }

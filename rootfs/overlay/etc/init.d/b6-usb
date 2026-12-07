@@ -24,6 +24,7 @@ mtp_setup() {
 	[ -e "$G/configs/c.1/ffs.mtp" ] || ln -s "$G/functions/ffs.mtp" "$G/configs/c.1/" || return 1
 	# the stock kernel has no POSIX message queues: shim (rootfs/umtp/b6mq.c)
 	pidof umtprd > /dev/null || start-stop-daemon -S -b -m -p /run/umtprd.pid \
+		-1 /var/log/umtprd.log -2 /var/log/umtprd.log \
 		-e LD_PRELOAD=/usr/local/lib/libb6mq.so -x "$(command -v umtprd)"
 	i=0
 	while [ ! -e "$FFS/ep1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
@@ -34,7 +35,7 @@ mtp_setup() {
 
 mtp_remove() {
 	G=$1
-	start-stop-daemon -K -p /run/umtprd.pid 2> /dev/null
+	start-stop-daemon -K -R TERM/2/KILL/2 -p /run/umtprd.pid 2> /dev/null
 	rm -f "$G/configs/c.1/ffs.mtp"
 	mountpoint -q "$FFS" && umount "$FFS"
 	rmdir "$G/functions/ffs.mtp" 2> /dev/null
