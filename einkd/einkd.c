@@ -150,13 +150,14 @@ static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[]
 #define NPOLICY_KEYS (int)(sizeof POLICY_KEYS / sizeof POLICY_KEYS[0])
 
 /* Bigme's presets (docs/eink-driver.md "Eink Center"): contrast 90 for Comic and anti-flicker for
- * Default/Video as Bigme sets them; colour enhance is left out (gray apps). Custom starts as Default. */
+ * Default/Video as Bigme sets them; colour enhance is left out (gray apps). Custom starts as Default.
+ * Scroll mode on in all of them (Niklas 2026-12-07: A2 while scrolling, then the chosen mode). */
 static const struct policy PRESETS[EINKD_NPROFILES] = {
-	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 2000, .anti_flicker = 1 },
-	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD },
-	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .contrast = 90 },
-	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 3000, .anti_flicker = 1 },
-	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 2000, .anti_flicker = 1 },
+	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1 },
+	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1, .contrast = 90 },
+	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 3000, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 2000, .scroll = 1, .anti_flicker = 1 },
 };
 
 static int *policy_field(struct policy *p, int k) { return (int *)((char *)p + POLICY_KEYS[k].off); }
@@ -351,14 +352,17 @@ static long long tick(struct state *st, long long now)
 		st->dirty = EMPTY;
 		st->since_clean = st->clean_due = 0;
 	}
-	/* scroll mode: after the finger is lifted and the app's last frames, one clean of the area */
+	/* scroll mode: after the finger is lifted and the app's last frames, the area once in the app's
+	 * mode (nothing to do in EXTREME); Default's delayed clean follows as after any update */
 	if (!rect_empty(st->scrolled) && !st->scrolling) {
 		if (now >= st->scroll_end + SCROLL_TAIL_MS) {
 			struct rect d = st->scrolled;
 			st->scrolled = EMPTY;
-			panel_request(st, EINKD_GC16, d, now);
-			flush_pending(st, now);
-			if (rect_contains(d, st->dirty)) st->dirty = EMPTY;
+			if (st->pol.mode != EINKD_EXTREME) {
+				panel_request(st, st->pol.mode, d, now);
+				st->pend_follow = 1;     /* a redraw, not an app update (the A2 frames made it dirty) */
+				flush_pending(st, now);
+			}
 		} else {
 			return st->scroll_end + SCROLL_TAIL_MS;
 		}
@@ -385,11 +389,15 @@ static void state_profile(struct state *st, int prof, const struct policy *pol)
 	if (!st->pol.scroll) st->scrolling = 0;
 }
 
-/* Mode for content (PARTIAL, UI, AUTO) of the focused app: EXTREME while scrolling and shortly after. */
-static int scroll_mode(struct state *st, int mode, long long now)
+/* Mode for an update of the focused app (refresh class PARTIAL, UI, AUTO or FAST): EXTREME while a
+ * finger scrolls it; after release only for "fast" frames for SCROLL_TAIL_MS (the app's last scrolled
+ * frames; a swiped page turn arrives after release as a normal update and keeps the app's mode). */
+static int scroll_mode(struct state *st, int mode, int refresh, long long now)
 {
-	if (!st->pol.scroll || !(st->scrolling || now < st->scroll_end + SCROLL_TAIL_MS)) return mode;
-	return EINKD_EXTREME;
+	if (!st->pol.scroll) return mode;
+	if (st->scrolling) return EINKD_EXTREME;
+	if (refresh == EINKD_RF_FAST && now < st->scroll_end + SCROLL_TAIL_MS) return EINKD_EXTREME;
+	return mode;
 }
 
 static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *b1)
@@ -968,7 +976,7 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 	/* scroll mode: content and "fast" (KOReader pans with fast) go out in A2; explicit FULL/A2 kept */
 	if (i == focused(s) && (refresh == EINKD_RF_PARTIAL || refresh == EINKD_RF_UI || refresh == EINKD_RF_AUTO ||
 				refresh == EINKD_RF_FAST))
-		mode = scroll_mode(&s->p, mode, now);
+		mode = scroll_mode(&s->p, mode, refresh, now);
 	struct rect r = d->w == 0 && d->h_ == 0 ? (struct rect){ 0, 0, c->w - 1, c->h - 1 }
 		: (struct rect){ d->x, d->y, d->x + d->w - 1, d->y + d->h_ - 1 };
 	struct rect sr = blit(s, c, r);
@@ -1724,30 +1732,37 @@ int main(void)
 	assert(sent.p.x0 == to_panel((struct rect){ 0, 0, 104, 104 }).x0);
 	assert(tick(&st, t + 5000) == LLONG_MAX);
 
-	/* scroll (default values + scroll): content in EXTREME while scrolling and SCROLL_TAIL_MS after
-	 * release, then one GC16 of that area */
+	/* scroll: content and fast frames in EXTREME while scrolling; after release only fast frames for
+	 * SCROLL_TAIL_MS, then the area once in the app's mode (fast here), not counted as an app update */
 	pol = PRESETS[EINKD_PROF_DEFAULT];
-	pol.scroll = 1;
 	pol.auto_clean = 0;
 	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
 	t = 45000;
-	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_FAST);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_PARTIAL, t) == EINKD_FAST);
 	st.scrolling = 1;
-	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_EXTREME);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_PARTIAL, t) == EINKD_EXTREME);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_FAST, t) == EINKD_EXTREME);
 	st.scrolled = (struct rect){ 0, 0, 99, 99 };
 	assert(tick(&st, t) == LLONG_MAX);        /* finger still down: nothing */
 	st.scrolling = 0;
 	st.scroll_end = t + 100;
-	assert(scroll_mode(&st, EINKD_FAST, t + 300) == EINKD_EXTREME);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_FAST, t + 300) == EINKD_EXTREME);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_PARTIAL, t + 300) == EINKD_FAST);   /* swiped page */
 	assert(tick(&st, t + 300) == t + 100 + SCROLL_TAIL_MS);
 	sent.n = 0;
+	st.since_clean = 0;
 	tick(&st, t + 100 + SCROLL_TAIL_MS);
-	assert(sent.n == 1 && sent.code == 0x04 && rect_empty(st.scrolled));
-	assert(scroll_mode(&st, EINKD_FAST, t + 100 + SCROLL_TAIL_MS) == EINKD_FAST);
+	assert(sent.n == 1 && sent.code == 0xb2 && rect_empty(st.scrolled) && st.since_clean == 0);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_FAST, t + 100 + SCROLL_TAIL_MS) == EINKD_FAST);
+	state_profile(&st, EINKD_PROF_VIDEO, NULL);   /* video: no redraw after scrolling */
+	st.scrolled = (struct rect){ 0, 0, 99, 99 };
+	sent.n = 0;
+	tick(&st, t + 10000);
+	assert(sent.n == 0 && rect_empty(st.scrolled));
 	pol.scroll = 0;                           /* without the policy flag: never */
 	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
 	st.scrolling = 1;
-	assert(scroll_mode(&st, EINKD_FAST, t) == EINKD_FAST && st.scrolling == 1);
+	assert(scroll_mode(&st, EINKD_FAST, EINKD_RF_PARTIAL, t) == EINKD_FAST && st.scrolling == 1);
 	state_profile(&st, EINKD_PROF_CUSTOM, &pol);
 	assert(st.scrolling == 0);
 

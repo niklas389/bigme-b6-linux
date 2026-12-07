@@ -94,6 +94,10 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    ioctl ≤ 6 ms (timed verbose log, `work/device/2026-12-07-scroll-fastpan.log`). The remaining limit
    is the panel's waveform time (DU in Default; A2 in Video untested). Android's Video mode scrolls at
    almost LCD speed (Niklas), so the panel can go faster.
+   Changed 2026-12-07 (Niklas): scroll on in **all presets**; while a finger moves, PARTIAL/UI/AUTO/FAST
+   frames of the app go out in A2; after release only `fast` frames for 500 ms (a swiped page turn
+   arrives as a normal update and keeps the app's mode); then the scrolled area once in the app's mode
+   (no GC16; nothing in Video). In Video, `fast` requests are A2 in general.
 3. **Overlay "Custom…" page:** mode choice, auto clean, every-N, scroll; then the sliders of step 4/5.
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,

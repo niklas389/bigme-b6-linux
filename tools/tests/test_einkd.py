@@ -671,7 +671,7 @@ def test_policies(exe, ctl, tmp):
         r = einkctl("app-policy").stdout
         assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=-20 " in r, r
         st = open(srv.state).read()
-        assert "reader\tcustom\tmode=hd auto_clean=0 clean_every=0 scroll=0 contrast=-20 " in st, st
+        assert "reader\tcustom\tmode=hd auto_clean=0 clean_every=0 scroll=1 contrast=-20 " in st, st
         assert "other app\tvideo\n" in st, st                     # migrated entry kept
         assert "profile=custom" in einkctl("list").stdout
         # a preset again: the Custom values stay stored for later
@@ -685,9 +685,9 @@ def test_policies(exe, ctl, tmp):
             assert r.returncode == 1 and r.stderr, (bad, r)
         assert einkctl("profile", "custom").returncode == 1            # default must be a preset
 
-        # step 2: scroll mode. Finger moving on the app: its content in A2; 500 ms after release one
-        # GC16 (+ HD redraw: custom mode hd) of the scrolled area
-        assert einkctl("app-policy", "scroll=1").returncode == 0
+        # step 2: scroll mode (on in all presets). Finger moving on the app: its content in A2; after
+        # release "fast" frames stay A2 for 500 ms, then the scrolled area once in the app's mode (hd)
+        assert "scroll=1" in einkctl("app-policy").stdout
         srv.drain(1.0)
         srv.events((EV_ABS, TRACK, 3), (EV_ABS, PX, 500), (EV_ABS, PY, 800), (EV_KEY, BTN_TOUCH, 1), (EV_SYN, 0, 0))
         a.damage(0, 0, 50, 50, RF_PARTIAL)
@@ -704,11 +704,13 @@ def test_policies(exe, ctl, tmp):
         assert "mode=0x4 " in srv.update() and "mode=0xb1 " in srv.update()
         srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
         t0 = time.time()
-        a.damage(0, 0, 50, 50, RF_UI)                               # the app's last frame: still A2
+        a.damage(0, 0, 50, 50, RF_FAST)                             # the app's last scrolled frame: A2
         assert "mode=0xb3 " in srv.update()
-        u = srv.update(2.0)
-        assert "mode=0x4 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
+        time.sleep(0.05)
+        a.damage(0, 200, 50, 50, RF_PARTIAL)                        # e.g. a swiped page: the app's mode
         assert "mode=0xb1 " in srv.update()
+        u = srv.update(2.0)                                         # the redraw, no flash
+        assert "mode=0xb1 " in u and u.endswith("area=" + panel(0, BAR, 50, 50)) and time.time() - t0 > 0.4, u
         srv.no_update(0.8)
         # step 2: full refresh every N content updates
         assert einkctl("app-policy", "scroll=0", "clean_every=2").returncode == 0
