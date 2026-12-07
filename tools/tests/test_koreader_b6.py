@@ -89,6 +89,17 @@ while os.time() < deadline do
     if ok then
         for _, e in ipairs(evs) do
             out("ev", e.type, e.code, e.value)
+            if e.type == 1 and e.code == 659 and e.value == 0 then
+                -- Custom settings menu (Eink Center step 6): titles show the values in effect; a
+                -- choice sets KOReader's Custom value in einkd
+                local items = {}
+                plugin:addToMainMenu(items)
+                local sub = items.b6_eink_mode.sub_item_table
+                local custom = sub[#sub]
+                out("menu", custom.text_func(), custom.sub_item_table[5].text_func())
+                custom.sub_item_table[5].sub_item_table[3].callback()      -- Contrast +20
+                out("custom set")
+            end
             if e.type == 1 and e.code == 10000 then
                 einkd.sleep_ready(einkd.conn, input.sleep_serial)
                 out("sleep_ready")
@@ -214,6 +225,13 @@ def test_lua(t):
         assert "ev 1 109 1" in until("ev 1 109 0")
         srv.key(T.KEY_VOLDOWN)                                  # key 4 = ko:toc -> B6Key4
         assert "ev 1 659 1" in until("ev 1 659 0")
+        # the Lua side then uses the Custom settings menu (magazine in effect: contrast 0)
+        assert line() == "menu Custom settings Contrast: 0"
+        seen = until("custom set")
+        pol = subprocess.run([ctl, "app-policy"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
+        assert " preset=custom " in pol and " contrast=20 " in pol, pol
+        until("profile custom custom")                          # einkd PROFILE -> stored for the book
+        wait_profile("custom")
 
         t0 = time.time()
         r = subprocess.run([ctl, "sleep"], env=srv.env, capture_output=True, text=True, timeout=10)

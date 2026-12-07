@@ -26,6 +26,7 @@ struct einkd_event { uint32_t sec, usec; uint16_t type, code; int32_t value; };
 struct einkd_input { struct einkd_hdr h; uint16_t count, pad; struct einkd_event ev[32]; };
 struct einkd_sleep { struct einkd_hdr h; uint32_t serial, deadline_ms; };
 struct einkd_ctl_reply { struct einkd_hdr h; int32_t status; char text[1024]; };
+struct einkd_ctl_text { struct einkd_hdr h; uint16_t op, arg; char text[256]; };
 struct einkd_profile { struct einkd_hdr h; uint16_t profile, flags; };
 union einkd_msg {
     struct einkd_hdr h;
@@ -49,7 +50,8 @@ local M = {
     RF_AUTO = 0, RF_FULL = 1, RF_PARTIAL = 2, RF_UI = 3, RF_FAST = 4, RF_A2 = 5,
     HELLO = 1, DAMAGE = 2, SLEEP_READY = 3, SET_PROFILE = 5,
     CONFIGURE = 0x81, VISIBLE = 0x82, HIDDEN = 0x83, INPUT = 0x84,
-    PREPARE_SLEEP = 0x85, RESUMED = 0x86, PROFILE = 0x89,
+    PREPARE_SLEEP = 0x85, RESUMED = 0x86, CTL_REPLY = 0x87, PROFILE = 0x89,
+    CTL = 4, CTL_APP_POLICY = 10,
     -- refresh profiles (einkd.h); PROFILE_BACK drops the temporary (or with PERSIST the stored) one
     -- presets + custom (the app's own values, set with `einkctl app-policy`; docs/eink-center.md)
     PROFILES = { "default", "magazine", "comic", "video", "custom" }, -- index = profile number + 1
@@ -173,6 +175,42 @@ function M.set_profile(conn, profile, flags)
     hdr(p.h, M.SET_PROFILE, "struct einkd_profile")
     p.profile, p.flags = profile, flags or 0
     return send(conn, p, "struct einkd_profile")
+end
+
+--- One control request on its own connection (role control; einkd_proto.h CTL_*). text: optional
+--- (at most 255 bytes). Returns status (0 = ok, else errno) and the reply text, or nil + error.
+function M.control(op, arg, text, timeout_ms)
+    local fd = C.socket(C.AF_UNIX, bit.bor(C.SOCK_SEQPACKET, C.SOCK_CLOEXEC), 0)
+    if fd < 0 then return nil, "socket() failed" end
+    local addr = ffi.new("struct sockaddr_un")
+    addr.sun_family = C.AF_UNIX
+    ffi.copy(addr.sun_path, sock_path())
+    local conn = { fd = fd, buf = ffi.new("union einkd_msg") }
+    local function fail(why) C.close(fd); return nil, why end
+    if C.connect(fd, ffi.cast("struct sockaddr *", addr), ffi.sizeof(addr)) ~= 0 then
+        return fail("cannot connect to " .. sock_path())
+    end
+    local hello = ffi.new("struct einkd_hello")
+    hdr(hello.h, M.HELLO, "struct einkd_hello")
+    hello.version, hello.role = M.VERSION, M.ROLE_CONTROL
+    ffi.copy(hello.name, "koreader-ctl")
+    if not send(conn, hello, "struct einkd_hello") then return fail("HELLO failed") end
+    local q = ffi.new("struct einkd_ctl_text")
+    hdr(q.h, M.CTL, "struct einkd_ctl_text")
+    q.op, q.arg = op, arg or 0
+    local len = 12
+    if text and #text > 0 then
+        if #text > 255 then return fail("text too long") end
+        ffi.copy(q.text, text)
+        len = 12 + #text + 1
+    end
+    q.h.len = len
+    if C.send(fd, q, len, 0) ~= len then return fail("send failed") end
+    local t, msg = M.recv(conn, timeout_ms or 3000)
+    if t ~= M.CTL_REPLY then return fail("no reply (" .. tostring(msg or t) .. ")") end
+    local status, reply = msg.reply.status, ffi.string(msg.reply.text)
+    C.close(fd)
+    return status, reply
 end
 
 function M.profile_number(name)

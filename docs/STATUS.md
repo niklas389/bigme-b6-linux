@@ -122,8 +122,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    **Image rebuild 2026-12-07:** `rootfs/build.sh` failed with apk-tools 3 (tagged `@b6` repositories);
    fixed, the image (`work/alpine-rootfs.img`) now matches the device's programs, configs and KOReader
    port (checked file by file; WiFi credentials are not in it by design). Not flashed: the device is current.
-   **Soft keys configurable** (2026-12-07, `docs/user-environment.md` "Soft keys"): deployed, panel check open.
-   Next: Eink Center step 6 (KOReader menu "Display: Custom").
+   **Soft keys configurable** (2026-12-07, `docs/user-environment.md` "Soft keys"): verified on the panel;
+   the keys page moves to the Settings app later. Eink Center step 6 (KOReader menu "Custom settings")
+   built and deployed, panel check open.
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
