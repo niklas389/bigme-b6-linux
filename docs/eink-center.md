@@ -109,7 +109,9 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    compact rows: presets (Default … Video, Custom; tap = apply + close) and the app's values (Waveform
    Fast/A2/HD/Regal, Auto refresh Off/1/2/5 s, Refresh every Off/3/6/12, Scroll in A2 Off/On; tap =
    Custom value, the overlay stays open: `CTL_APP_POLICY` with `EINKD_POLICY_KEEP_OVERLAY`). A switch
-   refreshes the screen only when the waveform changes. Panel check open.
+   refreshes the screen only when the waveform changes. **Verified on the panel 2026-12-07** (Niklas: rows
+   usable, settings keep the overlay open and select Custom, "Refresh every 3" flashes every 3rd page,
+   no ghosting around images after scrolling in Magazine/Comic).
 4. **Contrast / brightness / dark level / bleach:**
    a. read-only: disassemble the driver's handlers for `contrast`, `brightness`, `saturation`,
       `anti_flicker`, `anti_alias`, `global_dither` and the update path that fills offsets 28–36; decide
