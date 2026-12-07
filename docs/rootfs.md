@@ -86,7 +86,8 @@ Linux to give up the filesystem while connected).
      keeps endpoint descriptors >= 3: umtprd treats a handle <= 0 as "not open", and fd 0 was free
      (closed stdin, and umtprd closes it again internally). An endpoint on fd 0 was never
      closed, so its reopen failed with EBUSY (seen at the first real replug). b6-usb also starts it with
-     stdin on /dev/null. Verified: three software reconnects, then listing works. The cause is probably MediaTek's f_fs/musb (which
+     stdin on /dev/null. Verified: three software reconnects, then listing works; physical replug, Dolphin
+     shows the files (2026-12-07, certain). The cause is probably MediaTek's f_fs/musb (which
      also forbids a second open of an endpoint file); no source to confirm (guess).
   2. Upstream added path traversal checks after 1.8.1 (`build_full_path`); umtprd runs as root.
   The device and the image install it from the local repository `/var/lib/b6-apk/umtprd` with
