@@ -2,6 +2,14 @@
 
 Last update: 2026-12-07 (local Claude Code session; device on USB, dumps in `dumps/`).
 
+## V1 (2026-12-08, git tag `v1`)
+
+Niklas: "capture the current state as V1". Images in `work/releases/v1/` (not in git: eink_key, stock
+kernel): `alpine-rootfs.img(.gz)` built from the tag (checked against the device: same programs,
+services, configs, KOReader port), `boot_b.live.img` (read from the device) and `boot_b.img` (rebuilt:
+same kernel/DTB/cmdline/handover, newer rescue console). Restore steps in its README.md; gap: the
+command used to write p50 the first time is not recorded.
+
 ## Verified
 
 - Partition dump analysed (boot, dtbo, lk, vcom, waveform, super layout) → `docs/partitions.md`, `docs/hardware.md`
