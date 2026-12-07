@@ -20,7 +20,7 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-512}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant umtprd ${EXTRA_PKGS:-}"
 TIMEZONE=${TIMEZONE:-Europe/Berlin}
 
 missing=0
@@ -67,6 +67,10 @@ for p in eink-test evdump b6keys b6slot b6net b6light; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
 done
+# POSIX message queue shim for umtprd (kernel without CONFIG_POSIX_MQUEUE)
+mkdir -p "$STAGE/usr/local/lib"
+"$CC" -O2 -Wall -Wextra -Werror -fPIC -shared -nostdlib -ffreestanding -fvisibility=hidden \
+	-o "$STAGE/usr/local/lib/libb6mq.so" "$HERE/umtp/b6mq.c"
 ${AS:-aarch64-linux-gnu-as} -o "$WORK/rb.o" "$REPO/initramfs/reboot-bootloader.S"
 ${LD:-aarch64-linux-gnu-ld} -static -o "$STAGE/usr/local/bin/reboot-bootloader" "$WORK/rb.o"
 FONT=${FONT:-/usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz}

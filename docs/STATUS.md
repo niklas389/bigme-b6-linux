@@ -14,6 +14,9 @@ Last update: 2026-12-07 (local Claude Code session; device on USB, dumps in `dum
 - mtkclient reads work from the looping state (preloader mode, no buttons); `boot1`/`boot2` dumped
 - Cold-boot loop characterised from the host: preloader-only enumeration, fixed ~30 s
   cycle with two resets, never reaches fastboot/adb → `docs/bootloader.md`
+- Books over USB as an MTP device (umtprd + FunctionFS, message-queue shim; Dolphin copy both ways,
+  2026-12-07) → `docs/rootfs.md` "Books over USB"
+- Overnight suspend: 6 h 41 min, 95 % → 94 %, 9 gauge/SPM wake-ups each re-slept (2026-12-07)
 
 ## Not yet verified (needs the device)
 

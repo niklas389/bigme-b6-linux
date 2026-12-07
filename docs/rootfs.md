@@ -26,7 +26,7 @@ First boot found two bugs, fixed on the device and in `rootfs/overlay` (image in
 |---|---|
 | sysinit | devfs (keeps the moved /dev), dmesg, sysfs, **mdevd** + mdevd-init (netlink uevents — the kernel's hotplug helper is forced to an Android path, `CONFIG_STATIC_USERMODEHELPER`) |
 | boot | bootmisc, hostname, sysctl, syslog, seedrng, **b6keys** (power 3 s → fastboot), **b6-resize** (first boot: grow ext4 to the partition) |
-| default | **b6-usb** (configfs gadget 2 × ACM), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (einkd app with on-screen keyboard, runs `/usr/local/sbin/b6-console`), **fuelgauged** (battery gauge, chroot `/opt/android`), **b6-wifi** (WiFi, below), **b6slot** (`after *`: mark the slot successful) |
+| default | **b6-usb** (configfs gadget 2 × ACM + MTP), **b6net** (USB IP tunnel), **b6-time** (clock from the host), **dropbear**, **einkd**, **einkterm** (einkd app with on-screen keyboard, runs `/usr/local/sbin/b6-console`), **fuelgauged** (battery gauge, chroot `/opt/android`), **b6-wifi** (WiFi, below), **b6slot** (`after *`: mark the slot successful) |
 | inittab | `::respawn:/usr/local/sbin/b6-serial` — root shell on ttyGS0 (tty size set inside) |
 
 Shells on the panel and on USB serial are root shells without login (as in the RAM system).
@@ -58,6 +58,26 @@ Timezone Europe/Berlin (`tzdata`, `/etc/localtime`; build option `TIMEZONE`).
 dropbear accepts **keys only** (`-s`) on all interfaces (USB tunnel 172.16.42.1 and WiFi). `rootfs/build.sh`
 installs `work/ssh/authorized_keys` (public keys, gitignored) as `/root/.ssh/authorized_keys` and sets `-s`;
 without that file the image falls back to the overlay's setting (USB tunnel only, password login).
+
+## Books over USB: MTP (2026-12-07)
+
+The gadget has a third function, MTP (`ffs.mtp`, FunctionFS), served by Alpine's `umtprd` with
+`/etc/umtprd/umtprd.conf`: one storage "Books" = `/root/Books` (KOReader's home), read/write,
+`sync_when_close`. The laptop sees the device "B6 (bigme-b6-linux)" next to the two serial ports;
+the system keeps running and the directory stays mounted (unlike USB mass storage, which would need
+Linux to give up the filesystem while connected).
+
+- The kernel has no POSIX message queues (`# CONFIG_POSIX_MQUEUE is not set`); umtprd exits at
+  `mq_open` (ENOSYS, certain). `rootfs/umtp/b6mq.c` (`/usr/local/lib/libb6mq.so`, `LD_PRELOAD`)
+  replaces `mq_*` with a FIFO `/run/b6mq.<name>`: umtprd uses the queue as a single-instance lock and
+  for `umtprd -cmd:...`. Test: `tools/tests/test_b6mq.py`.
+- b6-usb starts umtprd before binding (FunctionFS needs the descriptors first) and waits up to 5 s for
+  the endpoint files; otherwise it removes the function and binds with the serial ports only
+  (log `/var/log/b6-usb.log`).
+- Verified 2026-12-07 (certain): KDE (Dolphin, `kioclient`) lists, copies both ways, deletes. Plasma's
+  MTP service claims the interface, so `mtp-detect` / `mtp-files` report "device is busy" while it
+  runs. libmtp calls the VID/PID unknown (generic PTP class match works). Not tested: Windows, macOS,
+  GNOME, large files, unplug during a transfer.
 
 ## WiFi (2026-12-07)
 
