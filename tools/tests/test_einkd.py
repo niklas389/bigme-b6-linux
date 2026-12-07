@@ -63,8 +63,11 @@ class Server:
         if os.path.exists(self.dump):
             os.unlink(self.dump)
         self.state = os.path.join(tmp, "policies")
+        self.af = os.path.join(tmp, "anti_flicker")             # stands in for the driver's debugfs switch
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
-                        EINKD_STATE=self.state)
+                        EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af)
+        with open(self.af, "w") as f:
+            f.write("0\n")
         self._buf = b""
         self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -744,6 +747,25 @@ def test_policies(exe, ctl, tmp):
         assert "mode=0xb1 " in srv.update() and px() > 0xb0
         assert einkctl("app-policy", "brightness=0").returncode == 0
         assert "mode=0xb1 " in srv.update() and px() == 0x80
+        srv.no_update(0.3)
+        # step 5: text enhance sharpens edges (the rect grows by 1 px: neighbours), flat areas stay
+        a.fill(0, 0, 50, 50, 0xff)
+        a.fill(10, 10, 4, 4, 0x80)
+        a.damage(10, 10, 4, 4, RF_PARTIAL)
+        assert srv.update().endswith("area=" + panel(10, BAR + 10, 4, 4))
+        assert einkctl("app-policy", "text_enhance=100").returncode == 0
+        assert "mode=0xb1 " in srv.update()
+        scr = srv.screen()
+        assert scr[(BAR + 10) * W + 10] < 0x80 and scr[(BAR + 11) * W + 11] == 0x80, "edge darker, inside flat"
+        assert scr[(BAR + 9) * W + 10] == 0xff, "light side clamps at white"
+        a.damage(10, 10, 4, 4, RF_PARTIAL)
+        assert srv.update().endswith("area=" + panel(9, BAR + 9, 6, 6))
+        # anti-flicker: written to the driver switch on change, the screen redrawn in the mode
+        assert open(srv.af).read() == "0\n"
+        assert einkctl("app-policy", "text_enhance=0", "anti_flicker=1").returncode == 0
+        assert "mode=0xb1 " in srv.update() and open(srv.af).read() == "1\n"
+        assert einkctl("app-policy", "anti_flicker=0").returncode == 0
+        assert "mode=0xb1 " in srv.update() and open(srv.af).read() == "0\n"
         srv.no_update(0.3)
         a.close()
 

@@ -24,7 +24,7 @@
  *       presets and Custom values are stored in $EINKD_STATE (default /var/lib/einkd/policies;
  *       the older /var/lib/einkd/profiles is read once if it is missing)
  *   -b  status bar height in pixels (default 64)
- *   -o  overlay height in pixels (default 960)
+ *   -o  overlay height in pixels (default 1100)
  *   -i  touch input device (default: the evdev device named fts_ts_b6); -I: no input
  *   -n  no full GC16 update at start
  *   -v  log every update to stderr
@@ -290,12 +290,12 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
 /* Image settings as a lookup table over the 256 gray levels (0 = black), applied to the focused app in
  * blit (step 4b; the driver's contrast/brightness only work on RGB layers: docs/eink-center.md):
  * dark 0..100 = black point 0..150 and bleach 0..100 = white point 255..105 (linear stretch between
- * them), contrast -100..100 = slope 0..4 around 128 (x1 at 0), brightness -100..100 = v + k*v*(255-v)/255
+ * them), contrast -100..100 = slope 0..2.67 around 128 (x1 at 0, x2 at +60), brightness -100..100 = v + k*v*(255-v)/255
  * with k = brightness/100 (black and white stay, mid gray +-64). Returns 0 for the identity. */
 static int policy_lut(const struct policy *p, uint8_t lut[256])
 {
 	int bp = p->dark * 150 / 100, wp = 255 - p->bleach * 150 / 100;
-	int slope = p->contrast >= 0 ? 100 + 3 * p->contrast : 100 + p->contrast;   /* percent */
+	int slope = p->contrast >= 0 ? 100 + 5 * p->contrast / 3 : 100 + p->contrast;   /* percent */
 	int ident = 1;
 	if (wp <= bp) wp = bp + 1;
 	for (int v = 0; v < 256; v++) {
@@ -487,6 +487,9 @@ struct srv {
 	int g_x, g_y, g_dy, back_swallow;   /* system gesture (bar tap, edge swipe), Back closing the overlay */
 	uint8_t lut[256];          /* image settings of the focused app (policy_lut); lut_on: not identity */
 	int lut_on;
+	int sharpen;               /* text_enhance of the focused app (0 = off), applied in blit */
+	const char *af_path;       /* driver anti-flicker switch (NULL = none); af_cur: last written, -1 */
+	int af_cur;
 	uint32_t next_id;
 	const char *shm_dir;
 	/* sleep */
@@ -539,14 +542,26 @@ static int is_visible(struct srv *s, int i)
 /* Copy a surface rect (surface coordinates, clipped) into the screen; returns the screen rect. */
 static struct rect blit(struct srv *s, struct client *c, struct rect r)
 {
+	int app = focused(s) >= 0 && c == &s->cl[focused(s)];
+	int a = app ? s->sharpen : 0, lut = app && s->lut_on;
+	if (a) r = (struct rect){ r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1 };   /* pixels depend on neighbours */
 	r = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
 	if (rect_empty(r) || !c->mem) return EMPTY;
-	int lut = s->lut_on && focused(s) >= 0 && c == &s->cl[focused(s)];
 	size_t n = (size_t)(r.x1 - r.x0 + 1);
 	for (int y = r.y0; y <= r.y1; y++) {
 		uint8_t *d = s->p.screen + (size_t)(c->y + y) * EINKD_W + c->x + r.x0;
-		const uint8_t *src = c->mem + (size_t)y * c->w + r.x0;
-		if (!lut) memcpy(d, src, n);
+		const uint8_t *row = c->mem + (size_t)y * c->w, *src = row + r.x0;
+		if (a) {
+			/* text enhance: 4-neighbour unsharp mask, amount text_enhance/100 (edges clamped) */
+			const uint8_t *up = c->mem + (size_t)(y > 0 ? y - 1 : y) * c->w;
+			const uint8_t *dn = c->mem + (size_t)(y < c->h - 1 ? y + 1 : y) * c->w;
+			for (int x = r.x0; x <= r.x1; x++) {
+				int v = row[x], l = row[x > 0 ? x - 1 : x], rr = row[x < c->w - 1 ? x + 1 : x];
+				v += (4 * v - l - rr - up[x] - dn[x]) * a / 400;
+				v = v < 0 ? 0 : v > 255 ? 255 : v;
+				d[x - r.x0] = lut ? s->lut[v] : (uint8_t)v;
+			}
+		} else if (!lut) memcpy(d, src, n);
 		else for (size_t i = 0; i < n; i++) d[i] = s->lut[src[i]];
 	}
 	return (struct rect){ c->x + r.x0, c->y + r.y0, c->x + r.x1, c->y + r.y1 };
@@ -710,6 +725,19 @@ static struct policy eff_policy(struct srv *s, int i, int *prof)
 }
 
 /* Make the panel policy the focused app's; returns 1 if it changed. */
+/* Driver anti-flicker (dithering of the 1-bit updates DU/A2, docs/eink-center.md step 5): the stock
+ * debugfs switch, as Bigme's hwcomposer writes it; only on a change. */
+static void af_write(struct srv *s, int on)
+{
+	on = !!on;
+	if (!s->af_path || on == s->af_cur) return;
+	int fd = open(s->af_path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0 || write(fd, on ? "1\n" : "0\n", 2) != 2)
+		fprintf(stderr, "einkd: anti_flicker %s: %s\n", s->af_path, strerror(errno));
+	else s->af_cur = on;
+	if (fd >= 0) close(fd);
+}
+
 static int profile_apply(struct srv *s, long long now)
 {
 	int p;
@@ -718,6 +746,8 @@ static int profile_apply(struct srv *s, long long now)
 	flush_pending(&s->p, now);
 	state_profile(&s->p, p, &pol);
 	s->lut_on = policy_lut(&pol, s->lut);
+	s->sharpen = pol.text_enhance;
+	af_write(s, pol.anti_flicker);
 	if (p == EINKD_PROF_CUSTOM) {
 		char t[256];
 		policy_format(&pol, t, sizeof t);
@@ -774,14 +804,15 @@ static void ovl_close(struct srv *s, long long now, int recompose)
  * screen is only refreshed when the waveform changes (other values show in later updates). */
 static void profile_switch(struct srv *s, long long now, int keep)
 {
-	int old_mode = s->p.pol.mode, old_on = s->lut_on;
+	int old_mode = s->p.pol.mode, old_on = s->lut_on, old_sh = s->sharpen, old_af = s->p.pol.anti_flicker;
 	uint8_t old_lut[256];
 	memcpy(old_lut, s->lut, sizeof old_lut);
 	if (!profile_apply(s, now)) {
 		bar_focus(s);
 		return;
 	}
-	if (s->p.pol.mode == old_mode && (s->lut_on != old_on || (s->lut_on && memcmp(old_lut, s->lut, sizeof old_lut)))) {
+	if (s->p.pol.mode == old_mode && (s->lut_on != old_on || (s->lut_on && memcmp(old_lut, s->lut, sizeof old_lut)) ||
+					  s->sharpen != old_sh || s->p.pol.anti_flicker != old_af)) {
 		/* only the image settings changed: the screen again in the app's mode, the overlay stays */
 		compose_rect(s, SCREEN, s->p.pol.mode, now);
 		flush_pending(&s->p, now);
@@ -1539,7 +1570,7 @@ static int listen_socket(const char *path)
 
 int main(int argc, char **argv)
 {
-	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 960, c;
+	int profile = EINKD_PROF_DEFAULT, no_init = 0, verbose = 0, fake = 0, no_input = 0, bar_h = 64, ovl_h = 1100, c;
 	const char *input = NULL;
 	while ((c = getopt(argc, argv, "p:b:o:i:InvF")) != -1) {
 		switch (c) {
@@ -1576,9 +1607,14 @@ int main(int argc, char **argv)
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
-	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 960;
+	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 1100;
 	s.def_profile = profile;
 	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
+	/* EINKD_ANTI_FLICKER: other file (tests) or "" = never; default the driver's switch (not with -F) */
+	s.af_path = getenv("EINKD_ANTI_FLICKER") ? (*getenv("EINKD_ANTI_FLICKER") ? getenv("EINKD_ANTI_FLICKER") : NULL)
+		    : fake ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker";
+	s.af_cur = -1;
+	af_write(&s, s.p.pol.anti_flicker);
 	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;
@@ -1804,8 +1840,8 @@ int main(void)
 		assert(policy_lut(&q, l) && l[150] == 0 && l[255] == 255 && l[200] > 100);
 		q.dark = 0; q.bleach = 100;                       /* white point 105 */
 		assert(policy_lut(&q, l) && l[105] == 255 && l[0] == 0);
-		q.bleach = 0; q.contrast = 50;                    /* slope 2.5 */
-		assert(policy_lut(&q, l) && l[128] == 128 && l[100] < 70 && l[160] > 200);
+		q.bleach = 0; q.contrast = 60;                    /* slope 2 */
+		assert(policy_lut(&q, l) && l[128] == 128 && l[100] == 72 && l[160] == 192);
 		q.contrast = -100;                                /* flat */
 		policy_lut(&q, l);
 		assert(l[0] == 128 && l[255] == 128);

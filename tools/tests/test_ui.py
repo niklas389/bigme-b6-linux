@@ -8,7 +8,7 @@
   tap focuses the running app instead of starting it again;
 - the launcher does not wake up while idle (no periodic LVGL refresh timer);
 - overlay: a tap on the status bar opens it on the main page (einkd shows 262 px); "Advanced..."
-  shows the settings page (864 px); "A2" (waveform row) switches the app to Custom with mode extreme
+  shows the settings page (1036 px); "A2" (waveform row) switches the app to Custom with mode extreme
   and keeps the overlay open; "Back" returns to the main page; "Magazine" (preset row) selects the
   preset and closes it; it reopens on the main page.
 Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awesome-free), else LVGL's
@@ -128,16 +128,16 @@ def run(t):
                  next(l for l in einkctl("list").splitlines() if " overlay " in l).endswith(" visible"), what="overlay open")
         ovl = lambda: next(l for l in einkctl("list").splitlines() if " overlay " in l)
         # layout of ui/overlay.c (overlay coordinates): main page presets y 72..143, buttons y 158..237;
-        # advanced page rows from y 72 (86 px apart), Back/Close at y 760..839
+        # advanced page rows from y 72 (86 px apart), Back/Close at y 932..1011
         wait_for(lambda: " overlay 1072x262+" in ovl(), what="main page height")
         srv.tap(190, BAR + 198)                            # Advanced...
-        wait_for(lambda: " overlay 1072x864+" in ovl(), what="advanced page height")
+        wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page height")
         time.sleep(0.5)
         srv.tap(556, BAR + 108)                            # Waveform: A2
         wait_for(lambda: focused().endswith("profile=custom"), what="custom from the waveform row")
         assert "mode=extreme" in einkctl("app-policy")
         assert ovl().endswith(" visible"), "overlay closed"
-        srv.tap(300, BAR + 800)                            # Back
+        srv.tap(300, BAR + 970)                            # Back
         wait_for(lambda: " overlay 1072x262+" in ovl(), what="back to the main page")
         time.sleep(0.5)
         srv.tap(330, BAR + 108)                            # preset Magazine
@@ -146,9 +146,9 @@ def run(t):
         srv.tap(500, 30)                                   # reopen: advanced, close, reopen = main
         wait_for(lambda: ovl().endswith(" visible"), what="overlay open again")
         srv.tap(190, BAR + 198)
-        wait_for(lambda: " overlay 1072x864+" in ovl(), what="advanced page again")
+        wait_for(lambda: " overlay 1072x1036+" in ovl(), what="advanced page again")
         time.sleep(0.5)
-        srv.tap(800, BAR + 800)                            # Close on the advanced page
+        srv.tap(800, BAR + 970)                            # Close on the advanced page
         wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x262+" in ovl(), what="closed on main")
         srv.key(T.KEY_HOME)
         wait_for(lambda: "launcher" in focused(), what="launcher")

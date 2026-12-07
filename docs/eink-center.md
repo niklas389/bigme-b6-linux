@@ -137,6 +137,8 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    and Bleach Off/20/40/60. Comic's Bigme contrast 90 is no longer in the preset (its scale is unknown;
    90 on ours would be a 3.7× slope). Cost per full screen not measured (guess: a few ms on the A53).
    Panel 2026-12-07 (Niklas): the settings work; +60 contrast is very strong.
+   Changed 2026-12-07 (Niklas): softer contrast, slope 1 + c/60 for c > 0 (+60 = ×2, +100 = ×2.67;
+   was 1 + 3c/100).
    Changed 2026-12-07 (Niklas: the quick menu will grow with frontlight, WiFi): the overlay's main page
    has only the presets and Advanced… / Full refresh / Close (262 px); the setting rows are on an
    "Advanced" sub page (864 px, Back / Close). einkd shows only the current page's height
@@ -144,6 +146,24 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
    **Verified on the panel 2026-12-07** (Niklas: works as intended).
 5. **Text enhance, anti-alias, anti-flicker:** after 4a; each tried on the panel with a test pattern and a
    book page, compared with Android (open question 2).
+   **Read-only analysis 2026-12-07** (disassembly, as 4a):
+   - `anti_flicker`: debugfs write = `kstrtoint` into a global (< 128). Read by `dither_process`
+     (non-zero → flag to the dithering threads, `dithering_Y8_to_Y1`, i.e. the 1-bit DU/A2 path; forced
+     on for OED panels) and by `__queue_image` (flag byte in the queued job). Image data only (strong
+     evidence). Bigme's `hwcomposer.mt6765.so` writes the same file (`mtk_set_anti_flicker`, string
+     `/sys/kernel/debug/eink_debug/anti_flicker`) and recommits the frame (certain, strings).
+   - `anti_alias`: debugfs write stores a 0/1 byte (only if the panel supports it: yes here). In the
+     whole kernel text only its own setter/getter access that byte, so it changes nothing on the panel
+     (strong evidence). Android writes it from `libXrzFramework_runtime.so` (`nativeSetAntialiasEnable`);
+     where Bigme's visible effect comes from is unknown. Not implemented.
+   - `global_dither`: non-zero replaces every update's dither type (`get_default_dither_type`); einkd
+     chooses dither per update, so not used.
+   **Built 2026-12-07** (host tests): `anti_flicker` per app: einkd writes the driver switch on a change
+   of the focused app's value (env `EINKD_ANTI_FLICKER`, not in `-F` test mode) and redraws in the app's
+   mode. `text_enhance` 0..100: 4-neighbour unsharp mask (amount /100) in `blit` before the table, the
+   rect one pixel wider. Overlay Advanced rows Text enhance Off/20/40/60, Anti-flicker Off/On (page
+   1036 px, einkd `-o` default 1100). Contrast softer: slope 1 + c/60. Deploy waits for Niklas's OK (first
+   write to driver state).
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
 
 Order rationale: 1–3 need no new hardware knowledge and give the visible Custom preset early; 4a decides

@@ -18,6 +18,8 @@
  *   Brightness      [-40][-20][0][+20][+40]
  *   Dark level      [Off][20][40][60]               black point
  *   Bleach          [Off][20][40][60]               white point (lighter background)
+ *   Text enhance    [Off][20][40][60]               sharpening (einkd, step 5)
+ *   Anti-flicker    [Off][On]                       driver: dithering of DU/A2 updates
  *   [Back]                            [Close]
  *
  * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
@@ -59,6 +61,8 @@ static struct row rows[] = {
 	{ "Brightness", "brightness", { "-40", "-20", "0", "+20", "+40", "" }, { "-40", "-20", "0", "20", "40" }, NULL },
 	{ "Dark level", "dark", { "Off", "20", "40", "60", "" }, { "0", "20", "40", "60" }, NULL },
 	{ "Bleach", "bleach", { "Off", "20", "40", "60", "" }, { "0", "20", "40", "60" }, NULL },
+	{ "Text enhance", "text_enhance", { "Off", "20", "40", "60", "" }, { "0", "20", "40", "60" }, NULL },
+	{ "Anti-flicker", "anti_flicker", { "Off", "On", "" }, { "0", "1" }, NULL },
 };
 #define NROWS (int)(sizeof rows / sizeof rows[0])
 
