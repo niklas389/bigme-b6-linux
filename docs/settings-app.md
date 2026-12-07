@@ -205,7 +205,8 @@ A better visual design of the system apps is planned for later. References:
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).
    Decisions (Niklas 2026-12-07): server pool.ntp.org; zone by region, then city; manual setting with
    +/-; status bar 24 h by default with a 12/24 h setting.
-   **Built 2026-12-07** (host tests; deploy and panel check open):
+   **Built and deployed 2026-12-07**; first NTP sync on the device within seconds of starting `b6-ntp`,
+   RTC equal to the clock (certain, `work/device/2026-12-07-step6-deploy.log`); panel check open:
    - `b6-clock` (`sync`, `loop`, `set EPOCH`, `host`, `last`) and service `b6-ntp` (`b6-clock loop`):
      `ntpd -n -q -p NTP_SERVER` once while `wlan0` is up, every `INTERVAL` (3600 s), after a failure
      every `RETRY` (60 s). After every set the RTC is written (`hwclock -w -u`): the kernel reads the RTC

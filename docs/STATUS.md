@@ -130,7 +130,7 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    in the overlay, KOReader follows the system light level) verified; brighter per-channel mapping verified; step 4
    (WiFi page, on-screen keyboard) verified; step 5 (Sleep and power: battery history and graph, auto
    sleep after 10 min, USB to a computer vs wall charger) verified on the panel, auto sleep fired on its own. Step 6 (Date and time: NTP over WiFi, time zone,
-   12/24 h, set by hand) built, deploy and panel check open. Status bar: USB icon = USB logo, shown only with cable
+   12/24 h, set by hand) deployed, NTP sync works on the device; panel check open. Status bar: USB icon = USB logo, shown only with cable
    power (the UDC state stays "configured" after unplugging). A better visual design of the system apps is planned for later (Niklas).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
