@@ -124,7 +124,7 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    port (checked file by file; WiFi credentials are not in it by design). Not flashed: the device is current.
    **Soft keys configurable** (2026-12-07, `docs/user-environment.md` "Soft keys"): verified on the panel;
    the keys page moves to the Settings app later. Eink Center step 6 (KOReader menu "Custom settings")
-   built and deployed, panel check open.
+   verified on the panel: the Eink Center plan is done (Android comparison at the next Android boot).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

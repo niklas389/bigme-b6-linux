@@ -187,7 +187,7 @@ page and the main page's labels showed through the overlay's black buttons. Caus
 app's mode and its page switches went out in DU. Fixed: open = GC16 of the overlay area, page switch = full
 refresh (overlay renders at once with `RF_FULL`); button taps stay DU.
 6. **KOReader:** "Display: Custom" in the plugin menu (per book: preset only; Custom values per app).
-   **Built 2026-12-07** (host/qemu test, deployed; panel check open): Settings > Screen > E-ink refresh mode >
+   **Built and verified on the panel 2026-12-07** (Niklas: "That works"): Settings > Screen > E-ink refresh mode >
    "Custom settings" (also in the file browser): the Advanced rows (waveform, auto clean, refresh every,
    scroll, contrast, brightness, dark level, bleach, text enhance, anti-flicker) as sub-menus showing the
    values in effect. A choice sends `CTL_APP_POLICY key=value` on a short control connection
