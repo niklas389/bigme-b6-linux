@@ -1,0 +1,104 @@
+# Settings app and quick panel (plan, 2026-12-07)
+
+Goal: one place for system settings that today need SSH or a config file, and a short quick panel in the
+overlay for the things changed often. Status: plan, decided 2026-12-07 (Decisions, Implementation order).
+
+## What exists and where it is set today
+
+| Setting | Today | Mechanism |
+|---|---|---|
+| Soft keys | overlay "Keys..." page | einkd `CTL_KEYS`, `/etc/b6-keys.conf` |
+| Display presets / Custom values | overlay, KOReader menu | einkd `CTL_APP_POLICY`, `/var/lib/einkd/policies` |
+| Frontlight | KOReader only | `b6light` (state `/run/b6light`; driver cannot be read back) |
+| WiFi on/off, network | SSH: `rc-service b6-wifi`, `wpa_passphrase` | service `b6-wifi`, `/etc/wpa_supplicant/wpa_supplicant.conf` (passphrase, 0600) |
+| Sleep on USB, WiFi in sleep | SSH: edit `/etc/b6-power.conf` | read by `b6-power-key`, `b6-suspend` |
+| Clock | automatic from the host over USB only (`b6-timesync`, RFC 868) | no NTP over WiFi yet |
+| Time zone | image build (`TIMEZONE`, Europe/Berlin) | `/etc/localtime` |
+| Battery, storage, versions, IP | status bar shows battery %, WiFi, USB | sysfs, `df`, `ip` |
+
+Gaps found while collecting this (not decided, listed for the questions below):
+- **No automatic sleep.** The device sleeps only on a power-key press. Bigme sleeps after an idle time.
+  einkd sees all input, so it could run the idle timer and start the same `b6-power-key` path.
+- **No clock over WiFi.** Away from the laptop the clock is only right until the next cold boot (the RTC
+  keeps it across sleep; guess for cold boot). busybox `ntpd` over WiFi would fix it.
+- **Frontlight has two owners.** KOReader keeps its own level; the soft-key action and a quick panel
+  slider would write `b6light` behind its back (known gap of the soft keys).
+
+## Architecture (proposal)
+
+- **`b6-settings`**: an LVGL app like the launcher (role app, launcher tile "Settings", per-app display
+  policy like any app). Pages as a list on the left edge or a page stack with Back: Display, Keys, WiFi,
+  Frontlight, Sleep and power, Date and time, About.
+- **Applying settings**: the app runs as root like the other UI programs (as today; no privilege split).
+  It uses the existing interfaces only: einkd control requests, `b6light`, `rc-service`, `wpa_cli`, and
+  rewrites small config files atomically (write + rename). No direct hardware access.
+- **Quick panel**: the overlay's main page grows by one row: frontlight (− / level / +, on/off), WiFi
+  on/off, and a "Settings..." button that opens the app. The overlay's Keys page moves to the app.
+- **Text input** (WiFi passphrase): LVGL's keyboard widget in the app, drawn with the fast waveform. The
+  passphrase goes only to `wpa_supplicant` (via `wpa_cli`, stored by wpa_supplicant in its 0600 config);
+  never logged, never shown after entry.
+- **WiFi**: `ctrl_interface=/run/wpa_supplicant` in the config; `wpa_cli scan / scan_results /
+  add_network / save_config`; known networks listed with signal strength; forget a network.
+- **Frontlight owner**: `b6light` state is the single truth; KOReader's powerd reads it back when its
+  frontlight dialog opens (to check in its code), quick panel and soft key use the same tool.
+- **Tests**: as the other UI apps (`tools/tests/test_ui.py` against a host einkd, fake sysfs, fake
+  `wpa_cli`/`b6light` via env overrides); no device-changing command in tests.
+
+
+## Decisions (Niklas, 2026-12-07)
+
+- Pages: About/Info (with **system updates**), Keys, Display, Frontlight, WiFi (scan, connect), **Sleep and
+  power** (with battery, charging and **usage**), Date and time.
+- Add **auto sleep after idle** (einkd idle timer → the power-key sleep path) and **clock over WiFi** (NTP).
+- Quick panel: frontlight (−/+, on/off), WiFi on/off, "Settings...".
+- Frontlight: **the system owns it**; KOReader's dialog reads the system level and writes through `b6light`.
+- **Power-key long press → menu**: Shutdown, Reboot, Recovery (today's 3 s action: LK fastboot), Reboot to
+  Android **once** (the next start is Linux again).
+
+## Issues found with these decisions
+
+1. **"Reboot to Android once" cannot be done from Linux alone** (strong evidence). Linux boots from slot B,
+   Android from slot A; LK picks the slot from the A/B data in `para` (`b6slot`). Setting A active works,
+   but Android marks its slot successful on every boot (boot-control HAL), so LK keeps booting A
+   afterwards. Making it one-shot needs something on the Android side that sets B active again:
+   (a) root Android (Magisk) and a boot script that sets slot B active — rooting means a patched boot
+   image, and slot A must not be flashed (CLAUDE.md), so this needs its own plan; (b) leave Android
+   stock: "Reboot to Android" stays until the way back is taken by hand (fastboot `set_active b` from the
+   laptop, or a key at power-on if LK has one for slot choice: unknown); (c) a "Back to Linux" app on
+   Android: cannot write `para` without root (certain).
+2. **System updates cover only Alpine packages today.** `apk upgrade` updates Alpine and our two `@b6`
+   packages (from a local repository in the image, so never newer). Our own programs (einkd, UI apps,
+   scripts, KOReader port) are copied files, not packages: updating them needs them packaged and a
+   repository to fetch from (a server, or the laptop over the USB tunnel).
+3. **Shutdown is untested** on this kernel: whether `poweroff` switches the PMIC off cleanly, and what LK
+   does when USB power is connected (charger mode?). To be checked once, with Niklas at the device.
+4. **Long press and the rescue path.** b6keys' 3 s action (fastboot) works without einkd and the UI. If a
+   long press opens a menu instead, the rescue path should stay: e.g. menu at ~1.5 s, fastboot directly at
+   ~8 s (below the PMIC's ~10 s hard reset). Values to decide.
+5. **Battery usage** needs history: a small logger (battery %, charging, awake/asleep, at each sleep/wake and
+   every few minutes) under `/var/lib`, read by the Sleep and power page (drain per hour awake and asleep).
+
+## Follow-up decisions (Niklas, 2026-12-07)
+
+- Reboot to Android: a plain switch to slot A; the way back stays manual (fastboot `set_active b`) until
+  rooting gets its own plan. Check whether LK offers a slot choice at power-on.
+- Updates: the Info page runs `apk upgrade` (Alpine and the `@b6` packages); packaging our own programs and
+  an update source are planned separately.
+- Power key: menu after 1.5 s; holding on to 8 s reboots straight to fastboot (no UI needed).
+
+## Implementation order
+
+Each step: host tests, deploy, check on the panel, docs.
+
+1. **Skeleton + Info**: `b6-settings` (launcher tile), page stack with Back; Info page: battery, storage,
+   IP/MAC, versions (kernel, Alpine, our build); "Update system" runs `apk upgrade` with its output shown.
+2. **Keys + Display**: the keys page moves from the overlay; default preset for new apps (`CTL_PROFILE`).
+3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
+   (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).
+4. **WiFi**: `ctrl_interface` in the config, `wpa_cli` scan/connect/forget, passphrase via LVGL keyboard.
+5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
+   sleep after idle (einkd idle timer, setting in minutes).
+6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).
+7. **Power menu**: b6keys long press 1.5 s → menu (Shutdown, Reboot, Recovery, Reboot to Android), 8 s →
+   fastboot directly. Shutdown and the Android switch (A/B data in `para`, as `b6slot`) are tested once
+   with Niklas at the device; device-changing commands as approved there.

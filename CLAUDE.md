@@ -83,5 +83,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/rootfs.md` | Alpine root filesystem: boot handover, services, build |
 | `docs/user-environment.md` | KOReader port, einkd as display server, status bar, apps (analysis, open decisions) |
 | `docs/eink-center.md` | plan: Bigme Eink Center functions (per-app policies, image settings) |
+| `docs/settings-app.md` | plan: Settings app, quick panel, power-key menu, auto sleep, NTP |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |

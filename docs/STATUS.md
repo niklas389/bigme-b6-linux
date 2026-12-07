@@ -125,6 +125,7 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    **Soft keys configurable** (2026-12-07, `docs/user-environment.md` "Soft keys"): verified on the panel;
    the keys page moves to the Settings app later. Eink Center step 6 (KOReader menu "Custom settings")
    verified on the panel: the Eink Center plan is done (Android comparison at the next Android boot).
+   **Settings app**: plan decided 2026-12-07 (`docs/settings-app.md`, 7 steps); next: step 1 (skeleton + Info).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas
