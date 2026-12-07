@@ -31,6 +31,7 @@ chown -R 0:0 "$R/usr/local" "$R/etc/init.d" "$R/etc/conf.d" "$R/usr/share/einkd"
 [ -d "$R/vendor" ] && chown -R 0:0 "$R/vendor"
 [ -d "$R/opt/android" ] && chown -R 0:0 "$R/opt/android"
 mkdir -p "$R/root" && chmod 700 "$R/root"
+[ -d "$R/root/.ssh" ] && chown -R 0:0 "$R/root/.ssh" && chmod 700 "$R/root/.ssh"
 [ -e "$R/usr/share/zoneinfo/$TIMEZONE" ] || { echo "populate: unknown timezone $TIMEZONE" >&2; exit 1; }
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" "$R/etc/localtime"
 echo "$TIMEZONE" > "$R/etc/timezone"

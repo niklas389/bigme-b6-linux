@@ -4,7 +4,8 @@
 #
 # Usage: rootfs/build.sh [out.img]          (default work/alpine-rootfs.img, plus .img.gz)
 # Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 512; grown on the device at first boot),
-#        EXTRA_PKGS, TIMEZONE (default Europe/Berlin), FONT, EINK_KEY (as initramfs/build.sh)
+#        EXTRA_PKGS, TIMEZONE (default Europe/Berlin), FONT, EINK_KEY (as initramfs/build.sh),
+#        AUTH_KEYS (default work/ssh/authorized_keys: SSH key login only)
 # Needs: apk-tools, qemu-user-static + qemu-user-static-binfmt, util-linux unshare with
 #        /etc/subuid + /etc/subgid ranges, e2fsprogs, gpg, curl, aarch64-linux-gnu-gcc/-as/-ld.
 #
@@ -79,6 +80,16 @@ if [ -f "$EINK_KEY" ]; then
 	mkdir -p "$STAGE/vendor/system"
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
+fi
+# SSH keys (public only, gitignored): with work/ssh/authorized_keys the image allows key login only,
+# on all interfaces; without it: USB tunnel only, password login (rootfs/overlay/etc/conf.d/dropbear).
+AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
+if [ -s "$AUTH_KEYS" ]; then
+	install -d -m 0700 "$STAGE/root/.ssh"
+	install -m 0600 "$AUTH_KEYS" "$STAGE/root/.ssh/authorized_keys"
+	printf '%s\n' "# SSH: key login only (-s), all interfaces; keys in /root/.ssh/authorized_keys (rootfs/build.sh)" \
+		'DROPBEAR_OPTS="-s"' > "$STAGE/etc/conf.d/dropbear"
+	echo "ssh: $(grep -c . "$AUTH_KEYS") authorized key(s), key login only"
 fi
 # Android chroot (fuelgauged, connsys/WiFi daemons, modules, firmware) from the super dump (rootfs/android-chroot.sh)
 if [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then

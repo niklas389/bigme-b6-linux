@@ -53,6 +53,12 @@ Clock: the device boots with the kernel build date (May 2026), which breaks TLS 
 (`/usr/local/sbin/b6-timesync`) runs busybox `rdate -s` every 15 s until it succeeds, then hourly.
 Timezone Europe/Berlin (`tzdata`, `/etc/localtime`; build option `TIMEZONE`).
 
+## SSH (2026-12-07)
+
+dropbear accepts **keys only** (`-s`) on all interfaces (USB tunnel 172.16.42.1 and WiFi). `rootfs/build.sh`
+installs `work/ssh/authorized_keys` (public keys, gitignored) as `/root/.ssh/authorized_keys` and sets `-s`;
+without that file the image falls back to the overlay's setting (USB tunnel only, password login).
+
 ## WiFi (2026-12-07)
 
 - `b6-wifi up|down|status` (`/usr/local/sbin`): connsys bring-up in Android's order: `insmod wmt_drv` →
