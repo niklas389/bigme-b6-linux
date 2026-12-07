@@ -92,6 +92,7 @@ contact by the change from −1 (certain, `input_touch.txt`).
 | Frontlight ioctls (driver `drivers/misc/mediatek/lm3630a/lm3630a.c`): open `/dev/lm3630a` O_WRONLY, `ioctl(fd, cmd, &int)`: **0x7901** cold, **0x7902** warm (Bigme app values 0..~190, 0 = off), **0x7905** screen state; no read-back. `initramfs/b6light.c`; cold, warm and both lit, off again | `system/lib64/libXrzebook_jni.so` disassembly (`nativeSetColdLight`/`WarmLight`/`ScreenState`), dmesg, seen on the device 2026-12-06 | certain |
 | Framebuffer: `/dev/fb0` = `mtkfb`, mode `1448x1072`, virtual 1472x3264, 32 bpp; ICN6211 probes OK (`icn6211 init ok`); debugfs `/sys/kernel/debug/eink_debug/` (read-only: `global_mode`, `panel_type`, `machine_waveform`, `frame_data`, `sys_update`, …; rw: `print_level`, `save_level`) | same | certain |
 | USB device controller name `musb-hdrc` | adb `/sys/class/udc` | certain |
+| `/sys/class/udc/musb-hdrc/state` stays `configured` after unplugging the cable; `power_supply/mt6370_pmu_charger/online` (and `mtk-master-charger`) is 1 plugged into the laptop, 0 unplugged. The status bar's USB icon needs both | Linux 2026-12-07 (`work/device/2026-12-07-usb-unplugged.log`), 2026-12-06 power log | strong evidence |
 
 ## Battery and suspend, measured from Alpine (2026-12-06, `work/device/2026-12-06_alpine1/power_readonly.txt`)
 

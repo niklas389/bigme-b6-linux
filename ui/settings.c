@@ -3,8 +3,14 @@
  *
  * A page stack: the header shows the page title and, below the top page, a Back button (the Back
  * soft key does the same; on the top page it is passed on, nothing happens).
- *   Settings        top page: one button per section (Display and light, Keys, Info; the others
- *                   follow the plan)
+ *   Settings        top page: one button per section (WiFi, Display and light, Keys, Info; the
+ *                   others follow the plan)
+ *   WiFi            Off/On (service b6-wifi, as the overlay's quick panel), the connection (network,
+ *                   IPv4), Scan, the networks in range and the saved ones (current first, then by
+ *                   signal); a tap opens the network's page: saved: Connect / Forget; new: password
+ *                   (on-screen keyboard; WPA2/WPA3 passphrase 8..63 characters) and Connect. A new
+ *                   network is stored only once the connection is up (else removed again); after a
+ *                   connection the DHCP client renews (SIGUSR1). wpa_supplicant control socket (wpa.h).
  *   Display and     frontlight On/Off, brightness and warmth (0..100 %, applied when the slider is
  *   light           released; light.h, the same level as the overlay's quick panel and KOReader),
  *                   then the display mode for apps without their own (einkd CTL_PROFILE, stored
@@ -21,7 +27,8 @@
  * whether that is clean enough without the full refresh the overlay uses (2026-12-07).
  * Env: B6_SYS (prefix for /sys and /etc files, tests), B6_APK (apk command, default "apk"),
  *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK, B6_LIGHT,
- *      B6LIGHT_STATE (light.h).
+ *      B6LIGHT_STATE (light.h), B6_WIFI_CMD (default "rc-service b6-wifi"), B6_WPA_CTRL (wpa.h),
+ *      B6_UDHCPC_PID (default /run/udhcpc.wlan0.pid).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -39,12 +46,14 @@
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "apps.h"
 #include "b6lv.h"
 #include "einkd.h"
 #include "light.h"
+#include "wpa.h"
 
 #define MARGIN 24
 #define HEADER_H 96
@@ -55,9 +64,10 @@
 #define UPDATE_Y 700     /* Info: update buttons; output below */
 #define OUT_MAX 6000     /* output text kept (bytes, the end) */
 
-enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, NPAGES };
-static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key" };
-static char choice_title[32];
+enum { P_TOP, P_INFO, P_DISPLAY, P_KEYS, P_CHOICE, P_WIFI, P_NET, NPAGES };
+static const char *const page_titles[NPAGES] = { "Settings", "Info", "Display and light", "Soft keys", "Key", "WiFi", "" };
+static char choice_title[32], net_title[160];
+static lv_timer_t *wifi_t;
 
 static struct b6lv ui;
 static lv_obj_t *pages[NPAGES], *title_l, *back_b;
@@ -108,9 +118,11 @@ static void show(void)
 	int p = stack[depth - 1];
 	for (int k = 0; k < NPAGES; k++) lv_obj_set_hidden(pages[k], k != p);
 	lv_obj_set_hidden(back_b, depth < 2);
-	set_text(title_l, p == P_CHOICE ? choice_title : page_titles[p]);
+	set_text(title_l, p == P_CHOICE ? choice_title : p == P_NET ? net_title : page_titles[p]);
 	if (info_t) lv_timer_pause(info_t);
 	if (p == P_INFO && info_t) { lv_timer_resume(info_t); lv_timer_ready(info_t); }
+	if (wifi_t) lv_timer_pause(wifi_t);
+	if ((p == P_WIFI || p == P_NET) && wifi_t) { lv_timer_resume(wifi_t); lv_timer_ready(wifi_t); }
 	lv_obj_invalidate(lv_screen_active());
 }
 
@@ -583,11 +595,495 @@ static void style_matrix(lv_obj_t *m)
 	if (text_f) lv_obj_set_style_text_font(m, text_f, LV_PART_ITEMS);
 }
 
+/* ---------------- WiFi ---------------- */
+
+#define NNET 24
+#define NET_ROWS 8
+#define NET_ROW_H 90
+#define CONNECT_S 25             /* a connection attempt gives up after this */
+
+struct net {
+	char ssid[140];          /* as wpa_supplicant prints it (escaped) */
+	int dbm;                 /* 0 = not in range */
+	int secure;              /* 0 open, 1 WPA-PSK (or PSK+SAE), 2 SAE only, 3 other (EAP, WEP: unsupported) */
+	int id;                  /* saved network id, -1 = not saved */
+	int current;
+};
+static struct net nets[NNET], cur_net;
+static int nnets;
+static lv_obj_t *wifi_m, *wifi_state_l, *scan_b, *net_rows[NET_ROWS], *net_name_l[NET_ROWS], *net_info_l[NET_ROWS];
+static lv_obj_t *net_info, *net_msg, *connect_b, *forget_b, *pw_l, *pw_ta, *pw_show_b, *kb;
+static int wifi_want = -1;       /* service switching: the state asked for */
+static int pending = -1, pending_new;  /* connection attempt: network id, added by us */
+static time_t pending_until, scan_until;
+static char wifi_msg[256];
+
+static int wifi_service_on(void)
+{
+	char p[256];
+	snprintf(p, sizeof p, "%s/run/openrc/started/b6-wifi", sysroot());
+	return access(p, F_OK) == 0;
+}
+
+static const char *sec_text(int s) { return s == 0 ? "open" : s == 3 ? "unsupported security" : "secured"; }
+
+static int net_cmp(const void *a, const void *b)
+{
+	const struct net *x = a, *y = b;
+	if (x->current != y->current) return y->current - x->current;
+	if (!x->dbm != !y->dbm) return !x->dbm - !y->dbm;          /* in range first */
+	if (x->dbm != y->dbm) return y->dbm - x->dbm;
+	return strcmp(x->ssid, y->ssid);
+}
+
+static struct net *net_find(const char *ssid)
+{
+	for (int i = 0; i < nnets; i++) if (!strcmp(nets[i].ssid, ssid)) return &nets[i];
+	if (nnets >= NNET) return NULL;
+	struct net *n = &nets[nnets++];
+	memset(n, 0, sizeof *n);
+	snprintf(n->ssid, sizeof n->ssid, "%s", ssid);
+	n->id = -1;
+	n->secure = -1;
+	return n;
+}
+
+/* the networks: saved (LIST_NETWORKS) and in range (SCAN_RESULTS), merged by SSID */
+static void nets_read(int cur_id)
+{
+	static char r[16384];
+	nnets = 0;
+	if (wpa_request("LIST_NETWORKS", r, sizeof r) > 0) {
+		/* network id / ssid / bssid / flags */
+		for (char *l = strchr(r, '\n'); l && *++l; l = strchr(l, '\n')) {
+			char *f[4] = { l, NULL, NULL, NULL };
+			char *e = strchr(l, '\n');
+			if (e) *e = 0;
+			for (int k = 1; k < 4 && f[k - 1]; k++) { f[k] = strchr(f[k - 1], '\t'); if (f[k]) *f[k]++ = 0; }
+			if (f[1] && *f[1]) {
+				struct net *n = net_find(f[1]);
+				if (n) { n->id = atoi(f[0]); n->current = n->id == cur_id || (f[3] && strstr(f[3], "[CURRENT]")); }
+			}
+			if (!e) break;
+			*e = '\n';
+			l = e;
+		}
+	}
+	if (wpa_request("SCAN_RESULTS", r, sizeof r) > 0) {
+		/* bssid / frequency / signal level / flags / ssid */
+		for (char *l = strchr(r, '\n'); l && *++l; ) {
+			char *e = strchr(l, '\n');
+			if (e) *e = 0;
+			char *f[5] = { l };
+			int k = 1;
+			for (; k < 5 && f[k - 1]; k++) { f[k] = strchr(f[k - 1], '\t'); if (f[k]) *f[k]++ = 0; }
+			if (k == 5 && f[4] && *f[4] && strncmp(f[4], "\\x00", 4)) {     /* hidden networks left out */
+				struct net *n = net_find(f[4]);
+				int dbm = atoi(f[2]);
+				if (n && (!n->dbm || dbm > n->dbm)) {
+					n->dbm = dbm ? dbm : -99;
+					const char *fl = f[3];
+					int psk = strstr(fl, "PSK") != NULL, sae = strstr(fl, "SAE") != NULL;
+					n->secure = psk ? 1 : sae ? 2 : (strstr(fl, "EAP") || strstr(fl, "WEP")) ? 3 :
+						    (strstr(fl, "WPA") ? 3 : 0);
+				}
+			}
+			if (!e) break;
+			l = e;
+		}
+	}
+	qsort(nets, (size_t)nnets, sizeof nets[0], net_cmp);
+}
+
+static void wifi_rows(void)
+{
+	for (int i = 0; i < NET_ROWS; i++) {
+		int on = i < nnets;
+		lv_obj_set_hidden(net_rows[i], !on);
+		if (!on) continue;
+		struct net *n = &nets[i];
+		char t[96];
+		set_text(net_name_l[i], n->ssid);
+		snprintf(t, sizeof t, "%s%s%s%s", n->current ? "connected · " : n->id >= 0 ? "saved · " : "",
+			 n->secure >= 0 ? sec_text(n->secure) : "", n->secure >= 0 ? " · " : "", "");
+		size_t l = strlen(t);
+		if (n->dbm) snprintf(t + l, sizeof t - l, "%d %%", wpa_quality(n->dbm));
+		else snprintf(t + l, sizeof t - l, "not in range");
+		set_text(net_info_l[i], t);
+	}
+}
+
+static void renew_dhcp(void)
+{
+	const char *p = getenv("B6_UDHCPC_PID");
+	char b[32];
+	if (read_line(p && *p ? p : "/run/udhcpc.wlan0.pid", b, sizeof b) == 0 && atoi(b) > 1) kill(atoi(b), SIGUSR1);
+}
+
+static void net_page_update(void);
+
+/* STATUS, the lists and a connection attempt in progress; every 2 s while a WiFi page is shown */
+static void wifi_update(lv_timer_t *timer)
+{
+	(void)timer;
+	int on = wifi_service_on();
+	if (wifi_want >= 0 && on == wifi_want) wifi_want = -1;
+	lv_buttonmatrix_clear_button_ctrl_all(wifi_m, LV_BUTTONMATRIX_CTRL_CHECKED);
+	lv_buttonmatrix_set_button_ctrl(wifi_m, (wifi_want >= 0 ? wifi_want : on) ? 1 : 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	char st[2048] = "", state[48], ssid[140], ip[48], id[16];
+	int up = on && wpa_available() && wpa_request("STATUS", st, sizeof st) > 0;
+	wpa_field(st, "wpa_state", state, sizeof state);
+	wpa_field(st, "ssid", ssid, sizeof ssid);
+	wpa_field(st, "ip_address", ip, sizeof ip);
+	wpa_field(st, "id", id, sizeof id);
+	int completed = !strcmp(state, "COMPLETED");
+	time_t now = time(NULL);
+
+	if (pending >= 0 && up) {
+		if (completed && id[0] && atoi(id) == pending) {
+			wpa_ok("ENABLE_NETWORK all");
+			wpa_ok("SAVE_CONFIG");
+			renew_dhcp();
+			snprintf(wifi_msg, sizeof wifi_msg, "Connected to %s", ssid);
+			pending = -1;
+			if (stack[depth - 1] == P_NET) pop();
+		} else if (now >= pending_until) {
+			char c[48];
+			if (pending_new) { snprintf(c, sizeof c, "REMOVE_NETWORK %d", pending); wpa_ok(c); }
+			wpa_ok("ENABLE_NETWORK all");
+			snprintf(wifi_msg, sizeof wifi_msg, "Could not connect to %s (wrong password or too far away)", cur_net.ssid);
+			pending = -1;
+		}
+	}
+
+	char t[600];
+	if (wifi_want >= 0) snprintf(t, sizeof t, wifi_want ? "Switching on ..." : "Switching off ...");
+	else if (!on) snprintf(t, sizeof t, "WiFi is off");
+	else if (!up) snprintf(t, sizeof t, "Starting ...");
+	else if (pending >= 0) snprintf(t, sizeof t, "Connecting to %s ...", cur_net.ssid);
+	else if (completed) snprintf(t, sizeof t, "Connected: %s%s%s", ssid, ip[0] ? ", " : ", no address yet", ip);
+	else snprintf(t, sizeof t, "Not connected (%s)", state[0] ? state : "?");
+	if (wifi_msg[0] && pending < 0) { size_t l = strlen(t); snprintf(t + l, sizeof t - l, "\n%s", wifi_msg); }
+	set_text(wifi_state_l, t);
+
+	static int was_up;
+	if (up && !was_up) { char r[64]; if (wpa_request("SCAN", r, sizeof r) > 0) scan_until = now + 5; }
+	was_up = up;
+	if (up) {
+		nets_read(completed && id[0] ? atoi(id) : -1);
+		if (scan_until && now >= scan_until) scan_until = 0;
+	} else nnets = 0;
+	set_text(lv_obj_get_child(scan_b, 0), scan_until ? "Scanning ..." : "Scan");
+	if (up) lv_obj_remove_state(scan_b, LV_STATE_DISABLED); else lv_obj_add_state(scan_b, LV_STATE_DISABLED);
+	wifi_rows();
+	if (stack[depth - 1] == P_NET) net_page_update();
+}
+
+static void wifi_scan(void)
+{
+	char r[64];
+	if (wpa_request("SCAN", r, sizeof r) > 0) scan_until = time(NULL) + 5;
+}
+
+static void scan_clicked(lv_event_t *e) { (void)e; wifi_scan(); wifi_update(NULL); }
+
+static void wifi_onoff(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(wifi_m);
+	if (i > 1 || wifi_want >= 0 || (int)i == wifi_service_on()) { wifi_update(NULL); return; }
+	const char *c = getenv("B6_WIFI_CMD");
+	char cmd[200];
+	wifi_want = (int)i;
+	wifi_msg[0] = 0;
+	snprintf(cmd, sizeof cmd, "%s %s", c && *c ? c : "rc-service b6-wifi", wifi_want ? "start" : "stop");
+	b6lv_spawn(cmd);
+	wifi_update(NULL);
+}
+
+static void open_wifi(lv_event_t *e)
+{
+	(void)e;
+	wifi_msg[0] = 0;
+	if (wifi_service_on() && wpa_available()) wifi_scan();
+	push(P_WIFI);
+}
+
+/* network page */
+
+static void pw_clear(void) { if (pw_ta) lv_textarea_set_text(pw_ta, ""); }
+
+static void net_page_update(void)
+{
+	char t[200];
+	int saved = cur_net.id >= 0;
+	snprintf(t, sizeof t, "%s%s%s", saved ? "Saved · " : "", cur_net.secure >= 0 ? sec_text(cur_net.secure) : "",
+		 cur_net.secure >= 0 ? " · " : "");
+	size_t l = strlen(t);
+	if (cur_net.dbm) snprintf(t + l, sizeof t - l, "signal %d %%", wpa_quality(cur_net.dbm));
+	else snprintf(t + l, sizeof t - l, "not in range");
+	set_text(net_info, t);
+	int need_pw = !saved && cur_net.secure >= 1 && cur_net.secure <= 2;
+	lv_obj_set_hidden(pw_l, !need_pw);
+	lv_obj_set_hidden(pw_ta, !need_pw);
+	lv_obj_set_hidden(pw_show_b, !need_pw);
+	lv_obj_set_hidden(kb, !need_pw);
+	lv_obj_set_hidden(forget_b, !saved);
+	int y = need_pw ? TOP + 260 : TOP + 80;
+	lv_obj_set_y(connect_b, y);
+	lv_obj_set_y(forget_b, y);
+	lv_obj_set_y(net_msg, y + BUTTON_H + 24);
+	if (cur_net.secure == 3) lv_obj_add_state(connect_b, LV_STATE_DISABLED);
+	else lv_obj_remove_state(connect_b, LV_STATE_DISABLED);
+	set_text(net_msg, pending >= 0 ? "Connecting ..." : cur_net.secure == 3 ?
+		 "This network's security (enterprise or WEP) is not supported here." : wifi_msg);
+}
+
+static void net_clicked(lv_event_t *e)
+{
+	int i = (int)(intptr_t)lv_event_get_user_data(e);
+	if (i >= nnets) return;
+	cur_net = nets[i];
+	snprintf(net_title, sizeof net_title, "%s", cur_net.ssid);
+	wifi_msg[0] = 0;
+	pw_clear();
+	net_page_update();
+	push(P_NET);
+}
+
+static void connect_clicked(lv_event_t *e)
+{
+	(void)e;
+	char c[200], r[64];
+	if (pending >= 0) return;
+	wifi_msg[0] = 0;
+	int id = cur_net.id;
+	pending_new = 0;
+	if (id < 0) {
+		const char *pw = lv_textarea_get_text(pw_ta);
+		int need_pw = cur_net.secure == 1 || cur_net.secure == 2;
+		size_t pl = strlen(pw);
+		if (need_pw && (pl < 8 || pl > 63)) {
+			snprintf(wifi_msg, sizeof wifi_msg, "The password has 8 to 63 characters.");
+			net_page_update();
+			return;
+		}
+		unsigned char raw[32];
+		char hex[65];
+		int n = wpa_ssid_decode(cur_net.ssid, raw);
+		if (n <= 0 || wpa_request("ADD_NETWORK", r, sizeof r) <= 0 || r[0] < '0' || r[0] > '9') {
+			snprintf(wifi_msg, sizeof wifi_msg, "wpa_supplicant did not add the network.");
+			net_page_update();
+			return;
+		}
+		id = atoi(r);
+		pending_new = 1;
+		wpa_hex(raw, n, hex);
+		snprintf(c, sizeof c, "SET_NETWORK %d ssid %s", id, hex);
+		int ok = wpa_ok(c) == 0;
+		if (need_pw) {
+			static char pc[128];                 /* the passphrase: only in this request */
+			snprintf(pc, sizeof pc, "SET_NETWORK %d psk \"%s\"", id, pw);
+			ok = ok && wpa_ok(pc) == 0;
+			memset(pc, 0, sizeof pc);
+			if (cur_net.secure == 2) {
+				snprintf(c, sizeof c, "SET_NETWORK %d key_mgmt SAE", id);
+				ok = ok && wpa_ok(c) == 0;
+				snprintf(c, sizeof c, "SET_NETWORK %d ieee80211w 2", id);
+				ok = ok && wpa_ok(c) == 0;
+			}
+		} else {
+			snprintf(c, sizeof c, "SET_NETWORK %d key_mgmt NONE", id);
+			ok = ok && wpa_ok(c) == 0;
+		}
+		pw_clear();
+		if (!ok) {
+			snprintf(c, sizeof c, "REMOVE_NETWORK %d", id);
+			wpa_ok(c);
+			snprintf(wifi_msg, sizeof wifi_msg, "wpa_supplicant refused the settings.");
+			net_page_update();
+			return;
+		}
+	}
+	snprintf(c, sizeof c, "SELECT_NETWORK %d", id);
+	if (wpa_ok(c) < 0) {
+		snprintf(wifi_msg, sizeof wifi_msg, "wpa_supplicant did not switch.");
+		net_page_update();
+		return;
+	}
+	pending = id;
+	pending_until = time(NULL) + CONNECT_S;
+	cur_net.id = id;
+	net_page_update();
+	wifi_update(NULL);
+}
+
+static void forget_clicked(lv_event_t *e)
+{
+	(void)e;
+	char c[48];
+	if (cur_net.id < 0) return;
+	snprintf(c, sizeof c, "REMOVE_NETWORK %d", cur_net.id);
+	wpa_ok(c);
+	wpa_ok("SAVE_CONFIG");
+	snprintf(wifi_msg, sizeof wifi_msg, "Forgot %.139s", cur_net.ssid);
+	pop();
+	wifi_update(NULL);
+}
+
+static void pw_show_clicked(lv_event_t *e)
+{
+	(void)e;
+	int show = lv_textarea_get_password_mode(pw_ta);
+	lv_textarea_set_password_mode(pw_ta, !show);
+	set_text(lv_obj_get_child(pw_show_b, 0), show ? "Hide" : "Show");
+}
+
+/* on-screen keyboard: own maps (text only; LVGL's use symbol glyphs our fonts lack) */
+static const char *const kb_lower[] = {
+	"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+	"q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+	"a", "s", "d", "f", "g", "h", "j", "k", "l", "Del", "\n",
+	"ABC", "z", "x", "c", "v", "b", "n", "m", ".", "-", "\n",
+	"#+=", "space", "@", "_", "" };
+static const char *const kb_upper[] = {
+	"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+	"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+	"A", "S", "D", "F", "G", "H", "J", "K", "L", "Del", "\n",
+	"abc", "Z", "X", "C", "V", "B", "N", "M", ",", "-", "\n",
+	"#+=", "space", "@", "_", "" };
+static const char *const kb_sym[] = {
+	"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+	"!", "\"", "#", "$", "%", "&", "'", "(", ")", "*", "\n",
+	"+", ",", "/", ":", ";", "<", "=", ">", "?", "Del", "\n",
+	"abc", "[", "\\", "]", "^", "`", "{", "|", "}", "~", "\n",
+	"ABC", "space", "@", "_", "" };
+static const lv_buttonmatrix_ctrl_t kb_ctrl[] = {
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	2, 6, 1, 1 };
+
+static void kb_set(const char *const *map)
+{
+	lv_buttonmatrix_set_map(kb, map);
+	lv_buttonmatrix_set_ctrl_map(kb, kb_ctrl);
+}
+
+static void kb_clicked(lv_event_t *e)
+{
+	(void)e;
+	uint32_t i = lv_buttonmatrix_get_selected_button(kb);
+	if (i == LV_BUTTONMATRIX_BUTTON_NONE) return;
+	const char *t = lv_buttonmatrix_get_button_text(kb, i);
+	if (!t) return;
+	if (!strcmp(t, "Del")) lv_textarea_delete_char(pw_ta);
+	else if (!strcmp(t, "ABC")) kb_set(kb_upper);
+	else if (!strcmp(t, "abc")) kb_set(kb_lower);
+	else if (!strcmp(t, "#+=")) kb_set(kb_sym);
+	else if (!strcmp(t, "space")) lv_textarea_add_text(pw_ta, " ");
+	else lv_textarea_add_text(pw_ta, t);
+}
+
+static void wifi_pages(lv_obj_t *scr, int w, int h)
+{
+	/* WiFi page */
+	lv_obj_t *pw = pages[P_WIFI] = page(scr, w, h);
+	lv_obj_move_background(pw);
+	static const char *const map[] = { "Off", "On", "" };
+	wifi_m = lv_buttonmatrix_create(pw);
+	style_matrix(wifi_m);
+	lv_obj_set_pos(wifi_m, MARGIN, TOP);
+	lv_obj_set_size(wifi_m, w - 2 * MARGIN, BUTTON_H);
+	lv_buttonmatrix_set_map(wifi_m, map);
+	lv_obj_add_event_cb(wifi_m, wifi_onoff, LV_EVENT_VALUE_CHANGED, NULL);
+	wifi_state_l = lv_label_create(pw);
+	if (text_f) lv_obj_set_style_text_font(wifi_state_l, text_f, 0);
+	lv_obj_set_width(wifi_state_l, w - 2 * MARGIN);
+	lv_label_set_long_mode(wifi_state_l, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(wifi_state_l, "");
+	lv_obj_set_pos(wifi_state_l, MARGIN, TOP + BUTTON_H + 20);
+	lv_obj_t *nl = lv_label_create(pw);
+	if (bold_f) lv_obj_set_style_text_font(nl, bold_f, 0);
+	lv_label_set_text(nl, "Networks");
+	lv_obj_set_pos(nl, MARGIN, TOP + 250);
+	scan_b = button(pw, "Scan", w - MARGIN - 300, TOP + 230, 300, BUTTON_H, scan_clicked, NULL, NULL);
+	for (int i = 0; i < NET_ROWS; i++) {
+		int y = TOP + 340 + i * (NET_ROW_H + 12);
+		net_rows[i] = button(pw, "", MARGIN, y, w - 2 * MARGIN, NET_ROW_H, net_clicked, (void *)(intptr_t)i,
+				     &net_name_l[i]);
+		lv_obj_align(net_name_l[i], LV_ALIGN_LEFT_MID, 20, 0);
+		lv_label_set_long_mode(net_name_l[i], LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_width(net_name_l[i], (w - 2 * MARGIN) / 2);
+		net_info_l[i] = lv_label_create(net_rows[i]);
+		if (small_f) lv_obj_set_style_text_font(net_info_l[i], small_f, 0);
+		lv_label_set_text(net_info_l[i], "");
+		lv_obj_align(net_info_l[i], LV_ALIGN_RIGHT_MID, -20, 0);
+		lv_obj_set_hidden(net_rows[i], true);
+	}
+
+	/* network page */
+	lv_obj_t *pn = pages[P_NET] = page(scr, w, h);
+	lv_obj_move_background(pn);
+	net_info = lv_label_create(pn);
+	if (text_f) lv_obj_set_style_text_font(net_info, text_f, 0);
+	lv_label_set_text(net_info, "");
+	lv_obj_set_pos(net_info, MARGIN, TOP);
+	pw_l = lv_label_create(pn);
+	if (text_f) lv_obj_set_style_text_font(pw_l, text_f, 0);
+	lv_label_set_text(pw_l, "Password");
+	lv_obj_set_pos(pw_l, MARGIN, TOP + 70);
+	pw_ta = lv_textarea_create(pn);
+	lv_obj_remove_style_all(pw_ta);
+	lv_obj_set_pos(pw_ta, MARGIN, TOP + 130);
+	lv_obj_set_size(pw_ta, w - 2 * MARGIN - 220, BUTTON_H);
+	lv_textarea_set_one_line(pw_ta, true);
+	lv_textarea_set_password_mode(pw_ta, true);
+	lv_textarea_set_password_bullet(pw_ta, "*");
+	lv_textarea_set_password_show_time(pw_ta, 0);
+	lv_textarea_set_max_length(pw_ta, 63);
+	if (text_f) lv_obj_set_style_text_font(pw_ta, text_f, 0);
+	lv_obj_set_style_border_width(pw_ta, 3, 0);
+	lv_obj_set_style_border_color(pw_ta, lv_color_black(), 0);
+	lv_obj_set_style_radius(pw_ta, 12, 0);
+	lv_obj_set_style_pad_hor(pw_ta, 16, 0);
+	lv_obj_set_style_pad_top(pw_ta, 22, 0);
+	lv_obj_set_style_text_color(pw_ta, lv_color_black(), 0);
+	/* cursor: a fixed bar, no blinking (every blink would be a panel update) */
+	lv_obj_set_style_border_side(pw_ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+	lv_obj_set_style_border_width(pw_ta, 3, LV_PART_CURSOR);
+	lv_obj_set_style_border_color(pw_ta, lv_color_black(), LV_PART_CURSOR);
+	lv_obj_set_style_anim_duration(pw_ta, 0, LV_PART_CURSOR);
+	lv_obj_add_state(pw_ta, LV_STATE_FOCUSED);
+	pw_show_b = button(pn, "Show", w - MARGIN - 200, TOP + 130, 200, BUTTON_H, pw_show_clicked, NULL, NULL);
+	int bw = (w - 2 * MARGIN - 16) / 2;
+	connect_b = button(pn, "Connect", MARGIN, TOP + 80, bw, BUTTON_H, connect_clicked, NULL, NULL);
+	forget_b = button(pn, "Forget", MARGIN + bw + 16, TOP + 80, bw, BUTTON_H, forget_clicked, NULL, NULL);
+	net_msg = lv_label_create(pn);
+	if (text_f) lv_obj_set_style_text_font(net_msg, text_f, 0);
+	lv_obj_set_width(net_msg, w - 2 * MARGIN);
+	lv_label_set_long_mode(net_msg, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(net_msg, "");
+	lv_obj_set_pos(net_msg, MARGIN, TOP + 200);
+	kb = lv_buttonmatrix_create(pn);
+	style_matrix(kb);
+	lv_obj_set_style_pad_row(kb, 10, 0);
+	lv_obj_set_pos(kb, MARGIN / 2, h - 5 * 96 - MARGIN);
+	lv_obj_set_size(kb, w - MARGIN, 5 * 96);
+	kb_set(kb_lower);
+	lv_obj_add_event_cb(kb, kb_clicked, LV_EVENT_VALUE_CHANGED, NULL);
+
+	wifi_t = lv_timer_create(wifi_update, 2000, NULL);
+	lv_timer_pause(wifi_t);
+}
+
 static void on_msg(struct b6lv *u, const union einkd_msg *m)
 {
 	(void)u;
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_INFO) info_update(NULL);   /* back in front */
 	if (m->h.type == EINKD_VISIBLE && stack[depth - 1] == P_DISPLAY) light_page_read();
+	if (m->h.type == EINKD_VISIBLE && (stack[depth - 1] == P_WIFI || stack[depth - 1] == P_NET)) wifi_update(NULL);
 }
 
 int main(void)
@@ -623,7 +1119,8 @@ int main(void)
 	lv_obj_t *pt = pages[P_TOP] = page(scr, w, h);
 	lv_obj_move_background(pt);
 	static const struct { const char *t; lv_event_cb_t cb; } top[] = {
-		{ "Display and light", open_display }, { "Soft keys", open_keys }, { "Info", open_info },
+		{ "WiFi", open_wifi }, { "Display and light", open_display }, { "Soft keys", open_keys },
+		{ "Info", open_info },
 	};
 	for (int i = 0; i < (int)(sizeof top / sizeof top[0]); i++)
 		button(pt, top[i].t, MARGIN, TOP + i * (ITEM_H + ITEM_GAP), w - 2 * MARGIN, ITEM_H, top[i].cb, NULL, NULL);
@@ -671,6 +1168,8 @@ int main(void)
 	lv_label_set_text(dn, "Per app (and per book in KOReader): the Eink Center, opened with a tap on the "
 			      "status bar or the soft key set to it.");
 	lv_obj_set_pos(dn, MARGIN, TOP + 560 + BUTTON_H + 24);
+
+	wifi_pages(scr, w, h);
 
 	/* Keys page: one row per soft key (button with its action) */
 	napps = apps_load(apps, APPS_MAX);

@@ -15,7 +15,10 @@
 - overlay quick panel (fake b6light and WiFi service command): "-" while off does nothing, "+" turns
   the light on at 10 %, "Light" turns it off and keeps the level; WiFi starts and stops the service;
   "Settings..." starts the Settings app through the launcher (einkd CTL_LAUNCH).
-- settings: starts on its top page; Display and light: On restores the kept level, the brightness
+- statusbar USB icon: shown only with the UDC "configured" and the charger online.
+- settings: starts on its top page; WiFi (fake wpa_supplicant control socket): On starts the
+  service and scans, a new network with a password typed on the on-screen keyboard is added,
+  selected and stored once connected, a saved network is forgotten; Display and light: On restores the kept level, the brightness
   slider sets ~50 %, Off; "Comic" becomes einkd's default profile; Soft keys: key
   5's row opens the choice page, "Next page" is stored as 5=next and the page goes back; "Info" opens
   the Info page (Back key returns); "Check for updates"
@@ -25,6 +28,8 @@ Fonts: work/src/fonts/x/usr/share/fonts if present (Alpine font-dejavu, font-awe
 built-in font. Skipped without a host cc or when the LVGL download fails.
 """
 import os
+import threading
+import socket
 import shutil
 import subprocess
 import sys
@@ -62,6 +67,55 @@ def wait_for(cond, timeout=10.0, what="condition"):
     raise AssertionError("timeout waiting for " + what)
 
 
+class FakeWpa(threading.Thread):
+    """wpa_supplicant's control socket: a saved network "Home" (connected), four in range."""
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.path, self.log = path, []
+        self.nets = {0: "Home"}
+        self.cur, self.next_id = 0, 1
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.sock.bind(path)
+
+    def reply(self, cmd):
+        self.log.append(cmd)
+        if cmd == "STATUS":
+            if self.cur is None:
+                return "wpa_state=SCANNING\n"
+            return "wpa_state=COMPLETED\nid=%d\nssid=%s\nip_address=192.168.1.5\n" % (self.cur, self.nets[self.cur])
+        if cmd == "LIST_NETWORKS":
+            return "network id / ssid / bssid / flags\n" + "".join(
+                "%d\t%s\tany\t%s\n" % (i, n, "[CURRENT]" if i == self.cur else "") for i, n in self.nets.items())
+        if cmd == "SCAN_RESULTS":
+            return ("bssid / frequency / signal level / flags / ssid\n"
+                    "aa:00:00:00:00:01\t2412\t-55\t[WPA2-PSK-CCMP][ESS]\tHome\n"
+                    "aa:00:00:00:00:02\t2437\t-70\t[WPA2-PSK-CCMP][ESS]\tCafe\n"
+                    "aa:00:00:00:00:03\t5180\t-80\t[ESS]\tOpen Net\n"
+                    "aa:00:00:00:00:04\t5200\t-60\t[WPA2-PSK-CCMP][ESS]\tQ\\\"uote\n"
+                    "aa:00:00:00:00:05\t5200\t-40\t[WPA2-PSK-CCMP][ESS]\t\\x00\\x00\n")
+        if cmd == "ADD_NETWORK":
+            self.next_id += 1
+            return "%d\n" % (self.next_id - 1)
+        w = cmd.split(" ", 3)
+        if w[0] == "SET_NETWORK" and w[2] == "ssid":
+            self.nets[int(w[1])] = bytes.fromhex(w[3]).decode()
+        if w[0] == "SELECT_NETWORK":
+            self.cur = int(w[1])
+        if w[0] == "REMOVE_NETWORK":
+            self.nets.pop(int(w[1]), None)
+            if self.cur == int(w[1]):
+                self.cur = None
+        return "OK\n"
+
+    def run(self):
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(4096)
+                self.sock.sendto(self.reply(data.decode()).encode(), addr)
+            except OSError:
+                return
+
+
 def run(t):
     exe, ctl = os.path.join(t, "einkd"), os.path.join(t, "einkctl")
     T.cc(exe, "einkd.c")
@@ -96,7 +150,10 @@ def run(t):
         os.chmod(f, 0o755)
     srv = T.Server(exe, t)
     env = dict(srv.env, B6_SYS=sysd, B6_APPS=apps, B6_LAUNCH_LOG=os.path.join(t, "apps.log"), B6_APK=fake,
-               B6_ROOT_FS=t, B6_LIGHT=fake_light, B6LIGHT_STATE=light, B6_WIFI_CMD=fake_wifi)
+               B6_ROOT_FS=t, B6_LIGHT=fake_light, B6LIGHT_STATE=light, B6_WIFI_CMD=fake_wifi,
+               B6_WPA_CTRL=os.path.join(t, "wpa"), B6_UDHCPC_PID=os.path.join(t, "none.pid"))
+    wpa = FakeWpa(env["B6_WPA_CTRL"])
+    wpa.start()
     if os.path.isdir(FONTS):
         env["B6_FONT_DIR"] = FONTS
     procs = []
@@ -147,6 +204,18 @@ def run(t):
         write(sysd + "/sys/class/power_supply/battery/capacity", "12\n")
         srv.key(T.KEY_HOME)
         wait_for(lambda: bar_px(900, T.W) != batt, 8, "battery change in the status bar")
+
+        # USB icon: only with the gadget configured and cable power (the UDC state stays "configured"
+        # after unplugging on the device)
+        time.sleep(1.5)
+        right = bar_px(600, T.W)
+        write(sysd + "/sys/class/udc/musb-hdrc/state", "configured\n")
+        time.sleep(7)                                      # > the 5 s poll
+        assert bar_px(600, T.W) == right, "USB icon without cable power"
+        write(sysd + "/sys/class/power_supply/mt6370_pmu_charger/online", "1\n")
+        wait_for(lambda: bar_px(600, T.W) != right, 8, "USB icon")
+        write(sysd + "/sys/class/power_supply/mt6370_pmu_charger/online", "0\n")
+        wait_for(lambda: bar_px(600, T.W) == right, 8, "USB icon gone after unplugging")
 
         # overlay: tap on the bar opens it below the bar; "Magazine" (right column, first row) sets
         # the profile of the app in front and closes the overlay
@@ -220,7 +289,34 @@ def run(t):
         time.sleep(1.0)
         srv.drain()
         top_px = srv.screen()[(BAR + 160) * T.W + 500]
-        srv.tap(500, BAR + 160)                            # Display and light (off, kept level 10 %)
+        # WiFi (fake control socket): On starts the service and scans; a new network with a password
+        # typed on the keyboard is added, selected and stored once connected; a saved one is forgotten
+        srv.tap(500, BAR + 160)                            # WiFi
+        time.sleep(1.0)
+        srv.tap(800, BAR + 157)                            # On
+        wait_for(lambda: os.path.exists(wifi_mark) and "SCAN" in wpa.log, what="wifi on and scan")
+        time.sleep(2.5)                                    # list: Home (current), Q"uote, Cafe, Open Net
+        kx = lambda c: 12 + int(c * 105.8) + 48            # keyboard key centres (ui/settings.c layout)
+        ky = lambda r: BAR + 880 + r * 98 + 44
+        srv.tap(500, BAR + 452 + 2 * 102 + 45)             # row 3: Cafe
+        time.sleep(1.0)
+        for r, c in ((2, 1), (1, 2), (3, 3), (1, 3), (1, 2), (1, 4), (0, 0), (0, 1)):   # s e c r e t 1 2
+            srv.tap(kx(c), ky(r))
+            time.sleep(0.15)
+        srv.tap(300, BAR + 417)                            # Connect
+        wait_for(lambda: "SAVE_CONFIG" in wpa.log, what="new network stored")
+        assert "SET_NETWORK 1 ssid 43616665" in wpa.log and 'SET_NETWORK 1 psk "secret12"' in wpa.log, wpa.log
+        assert wpa.log.index("SELECT_NETWORK 1") < wpa.log.index("ENABLE_NETWORK all") < wpa.log.index("SAVE_CONFIG")
+        time.sleep(2.5)                                    # back on the list: Cafe (current), Home, ...
+        srv.tap(500, BAR + 452 + 102 + 45)                 # row 2: Home (saved)
+        time.sleep(1.0)
+        srv.tap(800, BAR + 237)                            # Forget
+        wait_for(lambda: "REMOVE_NETWORK 0" in wpa.log and wpa.log.count("SAVE_CONFIG") == 2, what="forget")
+        assert wpa.nets == {1: "Cafe"}, wpa.nets
+        srv.key(T.KEY_BACK)
+        time.sleep(0.8)
+
+        srv.tap(500, BAR + 278)                            # Display and light (off, kept level 10 %)
         time.sleep(1.0)
         srv.tap(800, BAR + 217)                            # On
         wait_for(lambda: rd(light) == "19 19\n", what="light on from settings")
@@ -232,7 +328,7 @@ def run(t):
         wait_for(lambda: einkctl("profile").strip() == "comic", what="default profile comic")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
-        srv.tap(500, BAR + 278)                            # Soft keys
+        srv.tap(500, BAR + 394)                            # Soft keys
         time.sleep(1.0)
         srv.tap(700, BAR + 580)                            # Key 5 (right)
         time.sleep(1.0)
@@ -242,7 +338,7 @@ def run(t):
         srv.key(T.KEY_BACK)                                # choice -> keys -> top
         time.sleep(0.8)
         srv.drain()
-        srv.tap(500, BAR + 394)                            # Info
+        srv.tap(500, BAR + 510)                            # Info
         time.sleep(1.0)
         srv.tap(250, BAR + 745)                            # Check for updates
         wait_for(lambda: os.path.exists(apklog) and "upgrade --simulate" in open(apklog).read(), what="apk check")

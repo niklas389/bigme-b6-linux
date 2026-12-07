@@ -1,6 +1,7 @@
 #!/sbin/openrc-run
-# WiFi: connsys bring-up (b6-wifi up), then wpa_supplicant + DHCP (udhcpc) if
-# /etc/wpa_supplicant/wpa_supplicant.conf exists (docs/rootfs.md "WiFi"). The USB tunnel stays for SSH;
+# WiFi: connsys bring-up (b6-wifi up), then wpa_supplicant + DHCP (udhcpc) (docs/rootfs.md "WiFi").
+# Without /etc/wpa_supplicant/wpa_supplicant.conf an empty one is created (control socket for the
+# Settings app, update_config=1 so networks added there are stored; 0600). The USB tunnel stays for SSH;
 # WiFi gets the lower route metric while it is up.
 description="WiFi (MT6765 connsys)"
 CONF=/etc/wpa_supplicant/wpa_supplicant.conf
@@ -13,13 +14,13 @@ depend() {
 start() {
 	ebegin "Starting WiFi"
 	/usr/local/sbin/b6-wifi up > /dev/null || { eend 1 "connsys bring-up failed (b6-wifi status, dmesg)"; return 1; }
-	if [ -r "$CONF" ]; then
-		wpa_supplicant -B -s -D nl80211 -i wlan0 -c "$CONF" -P /run/wpa_supplicant.wlan0.pid || {
-			eend 1 "wpa_supplicant failed"; return 1; }
-		udhcpc -i wlan0 -b -S -p /run/udhcpc.wlan0.pid > /dev/null 2>&1
-	else
-		ewarn "no $CONF: wlan0 is up, not connected"
+	if [ ! -e "$CONF" ]; then
+		mkdir -p "${CONF%/*}"
+		(umask 077; printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n' > "$CONF")
 	fi
+	wpa_supplicant -B -s -D nl80211 -i wlan0 -c "$CONF" -P /run/wpa_supplicant.wlan0.pid || {
+		eend 1 "wpa_supplicant failed"; return 1; }
+	udhcpc -i wlan0 -b -S -p /run/udhcpc.wlan0.pid > /dev/null 2>&1
 	eend 0
 }
 

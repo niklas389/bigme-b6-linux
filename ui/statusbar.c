@@ -12,13 +12,15 @@
 #include "b6lv.h"
 
 #define ICON_WIFI 0xf1eb
-#define ICON_USB 0xf1e6        /* plug */
+#define ICON_USB 0xf287        /* USB logo (brands font) */
+#define ICON_PLUG 0xf1e6       /* plug: fallback without the brands font */
 #define ICON_BOLT 0xf0e7
 #define ICON_BATTERY 0xf240    /* full; 0xf241..0xf244 = 3/4 .. empty */
 
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps;
+static uint32_t usb_icon = ICON_PLUG;
 static lv_obj_t *clock_l, *title_l, *wifi_l, *usb_l, *bolt_l, *batt_l, *pct_l;
 static struct { int minute, cap, charging, wifi, usb; char title[48]; } shown = { -1, -2, -1, -1, -1, "\1" };
 
@@ -65,7 +67,12 @@ static void update_sys(void)
 	int cap = read_sys("/sys/class/power_supply/battery/capacity", b, sizeof b) ? -1 : atoi(b);
 	int charging = !read_sys("/sys/class/power_supply/battery/status", b, sizeof b) && !strcmp(b, "Charging");
 	int wifi = !read_sys("/sys/class/net/wlan0/operstate", b, sizeof b) && !strcmp(b, "up");
-	int usb = !read_sys("/sys/class/udc/musb-hdrc/state", b, sizeof b) && !strcmp(b, "configured");
+	/* USB host connection: the gadget is configured and the cable has power. The UDC state alone
+	 * stays "configured" after unplugging on this kernel (2026-12-07); the charger's online flag
+	 * follows the cable (1 plugged into the laptop, 0 unplugged: work/device logs). */
+	int usb = !read_sys("/sys/class/udc/musb-hdrc/state", b, sizeof b) && !strcmp(b, "configured") &&
+		  ((!read_sys("/sys/class/power_supply/mt6370_pmu_charger/online", b, sizeof b) && !strcmp(b, "1")) ||
+		   (!read_sys("/sys/class/power_supply/mtk-master-charger/online", b, sizeof b) && !strcmp(b, "1")));
 	if (cap != shown.cap) {
 		shown.cap = cap;
 		if (cap < 0) { set_text(pct_l, "?"); set_icon(batt_l, ICON_BATTERY + 4, 1); }
@@ -77,7 +84,7 @@ static void update_sys(void)
 	}
 	if (charging != shown.charging) set_icon(bolt_l, ICON_BOLT, shown.charging = charging);
 	if (wifi != shown.wifi) set_icon(wifi_l, ICON_WIFI, shown.wifi = wifi);
-	if (usb != shown.usb) set_icon(usb_l, ICON_USB, shown.usb = usb);
+	if (usb != shown.usb) set_icon(usb_l, usb_icon, shown.usb = usb);
 }
 
 static void tick(lv_timer_t *t)
@@ -124,6 +131,7 @@ int main(void)
 	lv_font_t *bold = b6lv_font(B6LV_FONT_BOLD, h * 9 / 16);
 	lv_font_t *text = b6lv_font(B6LV_FONT_TEXT, h / 2);
 	lv_font_t *icons = b6lv_font(B6LV_FONT_ICONS, h / 2);
+	lv_font_t *brands = b6lv_font(B6LV_FONT_BRANDS, h / 2);
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_style_border_side(scr, LV_BORDER_SIDE_BOTTOM, 0);
@@ -148,7 +156,8 @@ int main(void)
 	lv_obj_set_style_pad_column(row, 18, 0);
 	lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -24, 0);
 	wifi_l = label(row, icons);
-	usb_l = label(row, icons);
+	usb_l = label(row, brands ? brands : icons);
+	usb_icon = brands ? ICON_USB : ICON_PLUG;
 	bolt_l = label(row, icons);
 	batt_l = label(row, icons);
 	pct_l = label(row, text);

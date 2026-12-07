@@ -108,11 +108,11 @@ Linux to give up the filesystem while connected).
   `LD_PRELOAD=/system/lib64/libb6prop.so`, a file-backed `property_get`/`property_set`
   (`/opt/android/data/vendor/b6prop`). `/vendor/firmware` → `/opt/android/vendor/firmware` (LK passes
   `firmware_class.path=/vendor/firmware`). `wlan0` stays registered after `echo 0`; `echo 1` while on is a no-op.
-- Service `b6-wifi` (default runlevel, after fuelgauged and b6net): `b6-wifi up`, then if
-  `/etc/wpa_supplicant/wpa_supplicant.conf` exists `wpa_supplicant` (nl80211) and `udhcpc` (daemon). Stop:
-  both killed, WiFi function off, DNS back to the USB tunnel. The network config holds the passphrase: it is
-  not in the image or the repo (create it on the device: `wpa_passphrase SSID > …`, remove the `#psk=` line,
-  `chmod 600`; add `ctrl_interface=/run/wpa_supplicant` for `wpa_cli`).
+- Service `b6-wifi` (default runlevel, after fuelgauged and b6net): `b6-wifi up`, then `wpa_supplicant`
+  (nl80211) and `udhcpc` (daemon). Without `/etc/wpa_supplicant/wpa_supplicant.conf` it creates an empty
+  one (0600: `ctrl_interface=/run/wpa_supplicant`, `update_config=1`). Stop: both killed, WiFi function off,
+  DNS back to the USB tunnel. Networks are added in Settings → WiFi (`docs/settings-app.md` step 4);
+  wpa_supplicant stores them with the passphrase in that config, which is not in the image or the repo.
 - Routing: WiFi default route metric 309 (udhcpc), USB tunnel 500 → internet over WiFi, SSH over USB keeps
   working. IPv4 and IPv6 (SLAAC, `use_tempaddr` 2) work.
 - Measured 2026-12-07 (`work/device/2026-12-07_alpine/wifi*.txt`): bring-up 1.7 s; WPA2-PSK, 2.4 GHz ch 6,

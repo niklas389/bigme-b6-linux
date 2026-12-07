@@ -130,6 +130,22 @@ Each step: host tests, deploy, check on the panel, docs.
      a full refresh; they go out in the app's mode (Default: driver auto clean). The overlay keeps its full
      refresh, since it opens over apps in Comic/Magazine where the driver's cleaning is off.
 4. **WiFi**: `ctrl_interface` in the config, `wpa_cli` scan/connect/forget, passphrase via LVGL keyboard.
+   **Built 2026-12-07** (host test with a fake control socket; deployed, panel check open):
+   - Top entry "WiFi" (first). Page: Off/On (service `b6-wifi`), connection line (network, IPv4, last
+     message), Scan (also automatic when the page opens or WiFi comes up), up to 8 networks: saved and in
+     range merged by SSID, current first, then by signal (`connected/saved · secured/open · N %`); hidden
+     networks left out.
+   - Network page: saved → Connect / Forget; new and secured → password field (masked, "Show" toggles)
+     and an own on-screen keyboard (text-only key maps: LVGL's use symbol glyphs our fonts lack; digits
+     row, abc/ABC/#+=, Del, space); open → Connect. Enterprise/WEP: not supported (shown).
+   - Talks to wpa_supplicant's control socket directly (`ui/wpa.h`), not via `wpa_cli`: the passphrase is
+     never in a process argument or log. New network: ADD_NETWORK, ssid as hex, psk (or key_mgmt NONE;
+     SAE-only: key_mgmt SAE + ieee80211w 2), SELECT_NETWORK; once connected ENABLE_NETWORK all +
+     SAVE_CONFIG and a DHCP renew (SIGUSR1 to udhcpc); after 25 s without a connection a new network is
+     removed again and the others re-enabled. Forget: REMOVE_NETWORK + SAVE_CONFIG.
+   - The device's config already carries `ctrl_interface` and `update_config=1` (wpa_supplicant 2.12.1
+     has rewritten it before: its own `dik` keys). `b6-wifi` now creates an empty config if none exists.
+   - Not tested on the device yet: WPA3-only networks, a network switch with the DHCP renew.
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).

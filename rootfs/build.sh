@@ -20,7 +20,7 @@ MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-1024}
 RELEASE_KEY_FPR=0482D84022F52DF1C4E7CD43293ACD0907D9495A   # Natanael Copa, Alpine releases
-PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant font-dejavu font-awesome-free ${EXTRA_PKGS:-}"
+PKGS="alpine-base mdevd mdevd-openrc mdev-conf e2fsprogs e2fsprogs-extra dropbear dropbear-openrc tzdata iw wpa_supplicant font-dejavu font-awesome-free font-awesome-brands ${EXTRA_PKGS:-}"
 # Our own packages (tools/abuild-chroot.sh, signed with work/abuild-key), installed with the tag @b6
 # from local repositories copied to /var/lib/b6-apk/<name>: "name:repo-dir:package"
 B6_APKS=${B6_APKS:-"umtprd:$REPO/work/umtpbuild/repo/build:umtprd koreader:$REPO/work/kobuild/repo/build:koreader"}

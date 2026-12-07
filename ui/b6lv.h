@@ -16,11 +16,12 @@
 #include "einkd_client.h"
 #include "lvgl.h"
 
-/* Font files on the device (Alpine font-dejavu, font-awesome-free); env B6_FONT_DIR overrides the
+/* Font files on the device (Alpine font-dejavu, font-awesome-free, font-awesome-brands); env B6_FONT_DIR overrides the
  * directory for tests. */
 #define B6LV_FONT_TEXT "dejavu/DejaVuSans.ttf"
 #define B6LV_FONT_BOLD "dejavu/DejaVuSans-Bold.ttf"
 #define B6LV_FONT_ICONS "font-awesome/Font Awesome 7 Free-Solid-900.otf"
+#define B6LV_FONT_BRANDS "font-awesome/Font Awesome 7 Brands-Regular-400.otf"   /* font-awesome-brands */
 
 struct b6lv {
 	struct einkd_conn c;
