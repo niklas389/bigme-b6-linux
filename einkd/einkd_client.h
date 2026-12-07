@@ -125,15 +125,23 @@ static inline int einkd_sleep_ready(struct einkd_conn *c, uint32_t serial)
 
 /* Control request; waits for the reply (up to timeout_ms). Returns the reply status (0 = ok),
  * -1 on transport error. */
-static inline int einkd_ctl(struct einkd_conn *c, int op, int arg, struct einkd_ctl_reply *reply,
-			    int timeout_ms)
+/* CTL with optional text (NULL = none); waits for CTL_REPLY. Returns its status or -1. */
+static inline int einkd_ctl_text(struct einkd_conn *c, int op, int arg, const char *text,
+				 struct einkd_ctl_reply *reply, int timeout_ms)
 {
-	struct einkd_ctl q;
+	struct einkd_ctl_text q;
 	memset(&q, 0, sizeof q);
-	einkd_hdr_init(&q.h, EINKD_CTL, sizeof q);
+	size_t len = sizeof(struct einkd_ctl);
+	if (text) {
+		size_t n = strlen(text);
+		if (n >= sizeof q.text) { errno = E2BIG; return -1; }
+		memcpy(q.text, text, n);
+		len += n + 1;
+	}
+	einkd_hdr_init(&q.h, EINKD_CTL, len);
 	q.op = (uint16_t)op;
 	q.arg = (uint16_t)arg;
-	if (send(c->fd, &q, sizeof q, 0) != (ssize_t)sizeof q) return -1;
+	if (send(c->fd, &q, len, 0) != (ssize_t)len) return -1;
 	for (;;) {
 		struct pollfd p = { c->fd, POLLIN, 0 };
 		int r = poll(&p, 1, timeout_ms);
@@ -147,6 +155,12 @@ static inline int einkd_ctl(struct einkd_conn *c, int op, int arg, struct einkd_
 			return m.reply.status;
 		}
 	}
+}
+
+static inline int einkd_ctl(struct einkd_conn *c, int op, int arg, struct einkd_ctl_reply *reply,
+			    int timeout_ms)
+{
+	return einkd_ctl_text(c, op, arg, NULL, reply, timeout_ms);
 }
 
 static inline void einkd_close(struct einkd_conn *c)

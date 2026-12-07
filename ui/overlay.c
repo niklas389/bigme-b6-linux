@@ -2,7 +2,7 @@
  * b6-overlay: einkd overlay (role overlay) with the refresh modes of the focused app.
  * einkd opens it on a tap on the status bar or a swipe down from the top edge, draws it over the
  * app (below the bar if the bar is visible) and closes it on a touch outside or Back.
- * Four modes (einkd profiles) for the app in front, the current one inverted; "Full refresh";
+ * Four modes (einkd presets) for the app in front, the current one inverted (none with Custom); "Full refresh";
  * "Close". A mode tap sets the app's profile (einkd stores it per app; KOReader decides per book)
  * and closes the overlay. Later this becomes the quick panel (frontlight, WiFi: Settings app).
  * Env: B6_APPS, B6_FONT_DIR, EINKD_SOCK.
@@ -16,7 +16,7 @@
 #define MARGIN 32
 #define GAP 24
 
-static const struct { const char *name, *desc; } MODES[EINKD_NPROFILES] = {
+static const struct { const char *name, *desc; } MODES[EINKD_NPRESETS] = {
 	[EINKD_PROF_DEFAULT] = { "Default", "fast, for text" },
 	[EINKD_PROF_MAGAZINE] = { "Magazine", "HD, finer gray" },
 	[EINKD_PROF_COMIC] = { "Comic", "REGAL, least ghosting" },
@@ -26,13 +26,13 @@ static const struct { const char *name, *desc; } MODES[EINKD_NPROFILES] = {
 static struct b6lv ui;
 static struct app apps[APPS_MAX];
 static int napps, current = -1;
-static lv_obj_t *title_l, *mode_b[EINKD_NPROFILES];
+static lv_obj_t *title_l, *mode_b[EINKD_NPRESETS];
 
 static void show_current(int p)
 {
 	if (p == current) return;
 	current = p;
-	for (int i = 0; i < EINKD_NPROFILES; i++) lv_obj_set_state(mode_b[i], LV_STATE_CHECKED, i == p);
+	for (int i = 0; i < EINKD_NPRESETS; i++) lv_obj_set_state(mode_b[i], LV_STATE_CHECKED, i == p);
 }
 
 static void close_overlay(void) { b6lv_ctl(EINKD_CTL_OVERLAY, 0, NULL); }
@@ -66,9 +66,10 @@ static void on_msg(struct b6lv *u, const union einkd_msg *m)
 	memcpy(name, m->focus.name, 32);
 	name[32] = 0;
 	apps_title(apps, napps, name, m->focus.role, t, sizeof t);
-	snprintf(title, sizeof title, "Display mode: %s", m->focus.surface ? t : "-");
+	snprintf(title, sizeof title, "Display mode: %s%s", m->focus.surface ? t : "-",
+		 m->focus.profile == EINKD_PROF_CUSTOM ? " (Custom)" : "");
 	if (strcmp(lv_label_get_text(title_l), title)) lv_label_set_text(title_l, title);
-	show_current(m->focus.profile < EINKD_NPROFILES ? m->focus.profile : -1);
+	show_current(m->focus.profile < EINKD_NPRESETS ? m->focus.profile : -1);   /* Custom: none */
 }
 
 static lv_obj_t *button(lv_obj_t *parent, int w, int h)
@@ -122,7 +123,7 @@ int main(void)
 
 	int top = MARGIN + 64, bw = (w - 2 * MARGIN - GAP) / 2;
 	int bottom_h = 100, mh = (h - top - bottom_h - 2 * GAP - MARGIN - 4) / 2;
-	for (int i = 0; i < EINKD_NPROFILES; i++) {
+	for (int i = 0; i < EINKD_NPRESETS; i++) {
 		lv_obj_t *b = mode_b[i] = button(scr, bw, mh);
 		lv_obj_set_pos(b, MARGIN + (i % 2) * (bw + GAP), top + (i / 2) * (mh + GAP));
 		lv_obj_add_event_cb(b, mode_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);

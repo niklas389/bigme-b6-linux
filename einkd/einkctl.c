@@ -4,6 +4,9 @@
  *   einkctl profile default|magazine|comic|video      default for apps without their own profile
  *   einkctl app-profile default|magazine|comic|video  profile of the focused app (stored per app)
  *   einkctl overlay open|close   the overlay (refresh modes) over the focused app
+ *   einkctl app-policy [key=value ...]
+ *                                focused app's display policy: without arguments print it, else change
+ *                                its Custom values (selects Custom) or preset=NAME (docs/eink-center.md)
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -23,7 +26,7 @@
 #include "einkd.h"
 #include "einkd_client.h"
 
-static int ctl(int op, int arg, int print, int timeout_ms)
+static int ctl_full(int op, int arg, const char *text, int print, int timeout_ms)
 {
 	struct einkd_conn c;
 	if (einkd_connect(&c, EINKD_ROLE_CONTROL, 0, "einkctl") < 0) {
@@ -32,14 +35,22 @@ static int ctl(int op, int arg, int print, int timeout_ms)
 	}
 	struct einkd_ctl_reply r;
 	memset(&r, 0, sizeof r);
-	int st = einkd_ctl(&c, op, arg, &r, timeout_ms);
+	int st = einkd_ctl_text(&c, op, arg, text, &r, timeout_ms);
 	einkd_close(&c);
 	if (st < 0) { perror("einkctl: einkd"); return 1; }
 	r.text[sizeof r.text - 1] = 0;
 	if (st) { fprintf(stderr, "einkctl: %s (%s)\n", r.text[0] ? r.text : "failed", strerror(st)); return 1; }
-	if (print && r.text[0]) fputs(r.text, stdout);
+	if (print && r.text[0]) {
+		fputs(r.text, stdout);
+		if (r.text[strlen(r.text) - 1] != '\n') fputc('\n', stdout);
+	}
 	return 0;
 }
+
+static int ctl(int op, int arg, int print, int timeout_ms) { return ctl_full(op, arg, NULL, print, timeout_ms); }
+
+/* text "" = no text (report) */
+static int ctl_text(int op, const char *text, int timeout_ms) { return ctl_full(op, 0, *text ? text : NULL, 1, timeout_ms); }
 
 /* Read one PGM header token, skipping whitespace and comments. */
 static long pgm_num(FILE *f)
@@ -149,6 +160,16 @@ int main(int argc, char **argv)
 		if (p < 0) goto usage;
 		return ctl(EINKD_CTL_APP_PROFILE, p, 0, 2000);
 	}
+	if (!strcmp(cmd, "app-policy")) {
+		char text[EINKD_CTL_TEXT_MAX] = "";
+		size_t o = 0;
+		for (int k = 2; k < argc; k++) {
+			int w = snprintf(text + o, sizeof text - o, "%s%s", k > 2 ? " " : "", argv[k]);
+			if (w < 0 || (size_t)w >= sizeof text - o) goto usage;
+			o += (size_t)w;
+		}
+		return ctl_text(EINKD_CTL_APP_POLICY, text, 2000);
+	}
 	if (!strcmp(cmd, "overlay") && argc == 3 && (!strcmp(argv[2], "open") || !strcmp(argv[2], "close")))
 		return ctl(EINKD_CTL_OVERLAY, !strcmp(argv[2], "open"), 0, 2000);
 	if (!strcmp(cmd, "focus") && argc == 3) {
@@ -172,6 +193,7 @@ usage:
 	fprintf(stderr,
 		"usage: einkctl profile|app-profile default|magazine|comic|video\n"
 		"       einkctl overlay open|close\n"
+		"       einkctl app-policy [preset=NAME] [key=value ...]\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

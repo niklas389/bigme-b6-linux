@@ -103,7 +103,8 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    bar tap, mode change = GC16 + redraw in the new mode at once; `docs/user-environment.md` "LVGL apps",
    "Refresh modes"). Open: ghosting of Video (A2) vs Default (DU) with moving content; edge-swipe and
    per-book restore not explicitly confirmed. **Eink Center plan** (2026-12-07): `docs/eink-center.md`
-   (per-app policies, Custom preset, contrast etc.; open questions for Niklas there).
+   (per-app policies, Custom preset, contrast etc.; open questions for Niklas there). Step 1 (policy model,
+   `einkctl app-policy`) done 2026-12-07; next: step 2 (refresh controls).
 6. Parallel, low priority: mainline headless boot (see `docs/porting-options.md`).
 
 ## Open questions for Niklas

@@ -51,7 +51,8 @@ local M = {
     CONFIGURE = 0x81, VISIBLE = 0x82, HIDDEN = 0x83, INPUT = 0x84,
     PREPARE_SLEEP = 0x85, RESUMED = 0x86, PROFILE = 0x89,
     -- refresh profiles (einkd.h); PROFILE_BACK drops the temporary (or with PERSIST the stored) one
-    PROFILES = { "default", "magazine", "comic", "video" }, -- index = profile number + 1
+    -- presets + custom (the app's own values, set with `einkctl app-policy`; docs/eink-center.md)
+    PROFILES = { "default", "magazine", "comic", "video", "custom" }, -- index = profile number + 1
     PROFILE_BACK = 0xFFFF, PERSIST = 1,
     conn = nil,
 }

@@ -70,6 +70,14 @@ Each step: host self-test first (`tools/tests/test_einkd.py`, `test_ui.py`), the
 
 1. **Policy model** in einkd: struct, presets with Bigme's values, storage + migration, `CTL_APP_POLICY`,
    `einkctl app-policy`. No visible change (the four presets behave as now).
+   **Done 2026-12-07** (host tests; deployed, KOReader's stored preset migrated). As built: profile 4 =
+   `custom` = the app's own values (per app also for KOReader, Niklas 2026-12-07; KOReader can pick
+   Custom per book). State `/var/lib/einkd/policies`: `name<TAB>preset|-[<TAB>key=value …]`; the old
+   `profiles` file is read while the new one does not exist. `einkctl app-policy` prints the focused app's
+   effective values; `einkctl app-policy key=value …` changes its Custom values and selects Custom;
+   `preset=NAME` selects a preset. CTL messages may carry text (`struct einkd_ctl_text`). Only `mode` and
+   `auto_clean` take effect so far. Overlay: four preset buttons; with Custom none is highlighted and the
+   title says "(Custom)".
 2. **Refresh controls:** auto clean per app, full refresh every N updates, scroll mode per app (touch
    movement switches to Extreme while a finger moves; back to the app's mode on release + one clean).
    Panel check: ghosting in Video vs Default with moving content (open item from 2026-12-07).

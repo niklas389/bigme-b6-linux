@@ -8,6 +8,7 @@ system overlay comes here (event B6EinkProfile) instead of being stored by einkd
 Opening a book applies its own mode, else the mode for its file type (setting b6_eink_by_type;
 comic archives default to "comic"), else the app default. Closing it returns to the app default.
 Menu: Settings > Screen > E-ink refresh mode (book, defaults by file type).
+"Custom" selects KOReader's Custom values, which are per app (einkd stores them; einkctl app-policy).
 
 @module koplugin.b6einkmode
 ]]
@@ -27,6 +28,7 @@ local LABELS = {
     magazine = _("Magazine (HD, finer gray)"),
     comic = _("Comic (REGAL, least ghosting)"),
     video = _("Video (fastest, black and white)"),
+    custom = _("Custom (KOReader's own display settings)"),
 }
 local TYPE_DEFAULTS = { cbz = "comic", cbr = "comic", cb7 = "comic", cbt = "comic" }
 local TYPES = { "epub", "pdf", "djvu", "cbz", "cbr", "cb7", "cbt", "fb2", "mobi", "txt" }

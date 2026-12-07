@@ -16,10 +16,13 @@ enum { EINKD_AUTO = 0, EINKD_FAST, EINKD_EXTREME, EINKD_HD, EINKD_REGAL, EINKD_G
 static const char *const einkd_mode_names[EINKD_NMODES] = {
 	"auto", "fast", "extreme", "hd", "regal", "gc16" };
 
-/* Profiles after Bigme's presets: Default = fast, Magazine = hd, Comic = regal, Video = extreme. */
-enum { EINKD_PROF_DEFAULT = 0, EINKD_PROF_MAGAZINE, EINKD_PROF_COMIC, EINKD_PROF_VIDEO, EINKD_NPROFILES };
+/* Profiles = Bigme's presets (Default = fast, Magazine = hd, Comic = regal, Video = extreme) plus
+ * Custom: the app's own policy values (docs/eink-center.md). The first EINKD_NPRESETS are fixed. */
+enum { EINKD_PROF_DEFAULT = 0, EINKD_PROF_MAGAZINE, EINKD_PROF_COMIC, EINKD_PROF_VIDEO, EINKD_PROF_CUSTOM,
+       EINKD_NPROFILES };
+#define EINKD_NPRESETS 4
 static const char *const einkd_profile_names[EINKD_NPROFILES] = {
-	"default", "magazine", "comic", "video" };
+	"default", "magazine", "comic", "video", "custom" };
 
 static const char *const einkd_refresh_names[EINKD_RF_N] = {
 	"auto", "full", "partial", "ui", "fast", "a2" };

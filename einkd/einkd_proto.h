@@ -27,7 +27,8 @@
  * Overlay (role OVERLAY, one client): a surface einkd draws over the focused app while it is open
  * (VISIBLE/HIDDEN). einkd opens it on a tap on the status bar or a swipe down from the top edge
  * (only while an overlay client exists); a touch outside or the Back key closes it.
- * Control clients (role CONTROL, no surface) send CTL and get CTL_REPLY.
+ * Control clients (role CONTROL, no surface) send CTL and get CTL_REPLY. A CTL may carry text after
+ * op/arg (struct einkd_ctl_text, same type; CTL_APP_POLICY).
  */
 #ifndef EINKD_PROTO_H
 #define EINKD_PROTO_H
@@ -82,6 +83,10 @@ enum einkd_ctl_op {
 	EINKD_CTL_APP_PROFILE = 8,   /* arg = profile for the focused app (stored per name; FL_PROFILE apps
 	                                get PROFILE and decide themselves) */
 	EINKD_CTL_OVERLAY = 9,       /* arg 1 = open the overlay, 0 = close it */
+	EINKD_CTL_APP_POLICY = 10,   /* focused app's display policy. No text: reply "app=NAME preset=P
+	                                key=value ..." (effective values). Text "key=value ...": change the
+	                                app's Custom values (stored per name) and select Custom; "preset=P"
+	                                alone selects a preset (as CTL_APP_PROFILE). docs/eink-center.md */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
@@ -145,6 +150,13 @@ struct einkd_ctl {
 	uint16_t op, arg;
 };
 
+#define EINKD_CTL_TEXT_MAX 256
+struct einkd_ctl_text {                  /* CTL with text; len = 12 + text length incl. the NUL */
+	struct einkd_hdr h;
+	uint16_t op, arg;
+	char text[EINKD_CTL_TEXT_MAX];
+};
+
 struct einkd_ctl_reply {
 	struct einkd_hdr h;
 	int32_t status;                      /* 0 = ok, else errno */
@@ -159,6 +171,7 @@ union einkd_msg {
 	struct einkd_input input;
 	struct einkd_sleep sleep;
 	struct einkd_ctl ctl;
+	struct einkd_ctl_text ctl_text;
 	struct einkd_ctl_reply reply;
 	struct einkd_focus focus;
 	struct einkd_profile profile;

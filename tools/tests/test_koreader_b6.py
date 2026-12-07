@@ -202,7 +202,7 @@ def test_lua(t):
         subprocess.run([ctl, "app-profile", "magazine"], env=srv.env, check=True, capture_output=True, timeout=10)
         assert line() == "profile magazine magazine"            # stored for the book
         wait_profile("magazine")
-        state = os.path.join(t, "profiles")
+        state = os.path.join(t, "policies")
         assert not os.path.exists(state) or "koreader" not in open(state).read(), "einkd stored KOReader's choice"
 
         srv.tap(300, 400)

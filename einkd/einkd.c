@@ -21,7 +21,8 @@
  *
  * Usage: einkd [-p profile] [-b bar_height] [-o overlay_height] [-i input | -I] [-n] [-v] [-F]
  *   -p  default profile for apps without their own (default, magazine, comic, video); per-app
- *       profiles are stored in $EINKD_STATE (default /var/lib/einkd/profiles)
+ *       presets and Custom values are stored in $EINKD_STATE (default /var/lib/einkd/policies;
+ *       the older /var/lib/einkd/profiles is read once if it is missing)
  *   -b  status bar height in pixels (default 64)
  *   -o  overlay height in pixels (default 560)
  *   -i  touch input device (default: the evdev device named fts_ts_b6); -I: no input
@@ -40,6 +41,7 @@
 #include <linux/input.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
@@ -124,14 +126,90 @@ static const struct { uint32_t code, dither; } MODES[EINKD_NMODES] = {
 	[EINKD_REGAL]   = { 0xb4, 0 },   /* kernel -> GLR16, needs eink_key */
 	[EINKD_GC16]    = { 0x04, 0 },
 };
-/* Profile: mode for content refreshes, delayed GC16 clean after this many ms (0 = off; Bigme's
- * presets: auto clean in Default and Video only, docs/eink-driver.md). */
-static const struct { int mode, clean_ms; } PROFILES[EINKD_NPROFILES] = {
-	[EINKD_PROF_DEFAULT]  = { EINKD_FAST, 2000 },
-	[EINKD_PROF_MAGAZINE] = { EINKD_HD, 0 },      /* no auto clean, as Bigme's preset */
-	[EINKD_PROF_COMIC]    = { EINKD_REGAL, 0 },
-	[EINKD_PROF_VIDEO]    = { EINKD_EXTREME, 3000 },
+/* Display policy of an app (docs/eink-center.md). Step 1: mode and auto_clean take effect; the other
+ * values are stored and validated, applied by later steps. Ranges of the image settings are ours
+ * (Bigme's slider ranges are not known yet). */
+struct policy {
+	int mode;          /* content waveform: EINKD_FAST, EINKD_EXTREME, EINKD_HD, EINKD_REGAL */
+	int auto_clean;    /* delayed GC16 clean after this many ms, 0 = off */
+	int clean_every;   /* GC16 after this many content updates, 0 = off (step 2) */
+	int scroll;        /* extreme while a finger moves (step 2) */
+	int contrast, brightness, dark, bleach, text_enhance;   /* image settings (steps 4, 5) */
+	int anti_alias, anti_flicker;                           /* driver switches (step 5) */
 };
+
+static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[] = {
+#define PK(k, lo, hi) { #k, offsetof(struct policy, k), lo, hi }
+	PK(mode, EINKD_FAST, EINKD_REGAL), PK(auto_clean, 0, 60000), PK(clean_every, 0, 1000), PK(scroll, 0, 1),
+	PK(contrast, -100, 100), PK(brightness, -100, 100), PK(dark, 0, 100), PK(bleach, 0, 100),
+	PK(text_enhance, 0, 100), PK(anti_alias, 0, 1), PK(anti_flicker, 0, 1),
+#undef PK
+};
+#define NPOLICY_KEYS (int)(sizeof POLICY_KEYS / sizeof POLICY_KEYS[0])
+
+/* Bigme's presets (docs/eink-driver.md "Eink Center"): contrast 90 for Comic and anti-flicker for
+ * Default/Video as Bigme sets them; colour enhance is left out (gray apps). Custom starts as Default. */
+static const struct policy PRESETS[EINKD_NPROFILES] = {
+	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 2000, .anti_flicker = 1 },
+	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD },
+	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .contrast = 90 },
+	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 3000, .anti_flicker = 1 },
+	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 2000, .anti_flicker = 1 },
+};
+
+static int *policy_field(struct policy *p, int k) { return (int *)((char *)p + POLICY_KEYS[k].off); }
+
+/* "mode=hd auto_clean=0 ..." (all keys). */
+__attribute__((unused)) static void policy_format(const struct policy *p, char *out, size_t n)
+{
+	size_t o = 0;
+	out[0] = 0;
+	for (int k = 0; k < NPOLICY_KEYS && o < n; k++) {
+		int v = *policy_field((struct policy *)p, k);
+		int w = k == 0 ? snprintf(out + o, n - o, "mode=%s", einkd_mode_names[v])
+			       : snprintf(out + o, n - o, " %s=%d", POLICY_KEYS[k].key, v);
+		if (w < 0) break;
+		o += (size_t)w;
+	}
+}
+
+/* Apply "key=value ..." to *p. preset=NAME is returned in *preset (-1 if absent). Returns the number
+ * of policy keys (other than preset), or -1 + err. */
+__attribute__((unused)) static int policy_parse(struct policy *p, const char *text, int *preset, char *err, size_t errn)
+{
+	char buf[EINKD_CTL_TEXT_MAX];
+	snprintf(buf, sizeof buf, "%s", text);
+	*preset = -1;
+	int nkeys = 0;
+	for (char *save, *t = strtok_r(buf, " \t", &save); t; t = strtok_r(NULL, " \t", &save)) {
+		char *v = strchr(t, '=');
+		if (!v || v == t || !v[1]) { snprintf(err, errn, "expected key=value: %.40s", t); return -1; }
+		*v++ = 0;
+		if (!strcmp(t, "preset")) {
+			*preset = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, v);
+			if (*preset < 0) { snprintf(err, errn, "unknown preset %.40s", v); return -1; }
+			continue;
+		}
+		int k = 0;
+		while (k < NPOLICY_KEYS && strcmp(POLICY_KEYS[k].key, t)) k++;
+		if (k == NPOLICY_KEYS) { snprintf(err, errn, "unknown key %.40s", t); return -1; }
+		long x;
+		char *e;
+		if (k == 0) {
+			x = einkd_lookup(einkd_mode_names, EINKD_NMODES, v);
+			if (x < EINKD_FAST || x > EINKD_REGAL) { snprintf(err, errn, "mode: fast, extreme, hd or regal"); return -1; }
+		} else {
+			x = strtol(v, &e, 10);
+			if (*e || x < POLICY_KEYS[k].min || x > POLICY_KEYS[k].max) {
+				snprintf(err, errn, "%s: %d..%d", t, POLICY_KEYS[k].min, POLICY_KEYS[k].max);
+				return -1;
+			}
+		}
+		*policy_field(p, k) = (int)x;
+		nkeys++;
+	}
+	return nkeys;
+}
 
 typedef int (*send_fn)(void *ctx, int buf, uint32_t code, uint32_t dither, struct rect panel);
 
@@ -145,6 +223,7 @@ struct state {
 	long long pend_first, pend_last, last_flush;
 	struct rect dirty;         /* screen rect drawn in non-GC16 modes since the last clean */
 	int profile, regal_ok, verbose;
+	struct policy pol;         /* policy of the focused app (profile = its preset, or custom) */
 	int hold;                  /* asleep: queue, but send nothing */
 	int noclean;               /* no delayed clean (going to sleep) */
 	send_fn send;
@@ -188,7 +267,7 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
  * (KOReader paints a book's first page and every 6th with "full"; verified on the panel 2026-12-07). */
 static int gray_content(const struct state *st)
 {
-	int m = PROFILES[st->profile].mode;
+	int m = st->pol.mode;
 	return m == EINKD_HD || m == EINKD_REGAL;
 }
 
@@ -196,12 +275,12 @@ static int gray_content(const struct state *st)
 static void panel_request(struct state *st, int mode, struct rect r, long long now)
 {
 	panel_request_one(st, mode, r, now);
-	if (mode == EINKD_GC16 && gray_content(st)) panel_request_one(st, PROFILES[st->profile].mode, r, now);
+	if (mode == EINKD_GC16 && gray_content(st)) panel_request_one(st, st->pol.mode, r, now);
 }
 
 static void panel_request_one(struct state *st, int mode, struct rect r, long long now)
 {
-	if (mode == EINKD_AUTO) mode = PROFILES[st->profile].mode;
+	if (mode == EINKD_AUTO) mode = st->pol.mode;
 	if (mode <= EINKD_AUTO || mode >= EINKD_NMODES) return;
 	r = rect_clip(r, SCREEN);
 	if (rect_empty(r)) return;
@@ -238,7 +317,7 @@ static long long tick(struct state *st, long long now)
 			return a < b ? a : b;
 		}
 	}
-	int clean_ms = PROFILES[st->profile].clean_ms;
+	int clean_ms = st->pol.auto_clean;
 	if (clean_ms && !st->noclean && !rect_empty(st->dirty)) {
 		if (now - st->last_flush >= clean_ms) {
 			st->pend_mode = EINKD_GC16;
@@ -252,6 +331,12 @@ static long long tick(struct state *st, long long now)
 	return LLONG_MAX;
 }
 
+static void state_profile(struct state *st, int prof, const struct policy *pol)
+{
+	st->profile = prof;
+	st->pol = pol ? *pol : PRESETS[prof];
+}
+
 static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *b1)
 {
 	memset(st, 0, sizeof *st);
@@ -259,6 +344,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 	st->buf[0] = b0;
 	st->buf[1] = b1;
 	st->last_sent = st->pend = st->dirty = EMPTY;
+	st->pol = PRESETS[EINKD_PROF_DEFAULT];
 	copy_rotated(b0, screen, SCREEN);
 	copy_rotated(b1, screen, SCREEN);
 }
@@ -304,7 +390,7 @@ struct srv {
 	int ovl, ovl_h, ovl_open;  /* overlay client (-1 = none), its height, shown */
 	int def_profile;           /* profile of apps without their own (einkd -p, CTL_PROFILE) */
 	const char *state_path;    /* stored per-app profiles */
-	struct { char name[32]; int prof; } saved[PROF_TABLE];
+	struct { char name[32]; int prof, has_custom; struct policy custom; } saved[PROF_TABLE];
 	int nsaved;
 	int g_x, g_y, g_dy, back_swallow;   /* system gesture (bar tap, edge swipe), Back closing the overlay */
 	uint32_t next_id;
@@ -415,44 +501,98 @@ static int prof_find(struct srv *s, const char *name)
 	return -1;
 }
 
+static int prof_add(struct srv *s, const char *name)
+{
+	int k = prof_find(s, name);
+	if (k >= 0 || s->nsaved >= PROF_TABLE) return k;
+	k = s->nsaved++;
+	memset(&s->saved[k], 0, sizeof s->saved[k]);
+	snprintf(s->saved[k].name, sizeof s->saved[0].name, "%s", name);
+	s->saved[k].prof = -1;
+	s->saved[k].custom = PRESETS[EINKD_PROF_CUSTOM];
+	return k;
+}
+
+/* State file: "NAME<TAB>PRESET[<TAB>custom policy]" per app (PRESET "-" = none). Without it, the
+ * file "profiles" next to it (format until 2026-12-07: "PROFILE<TAB>NAME") is read. */
 static void prof_load(struct srv *s)
 {
+	char line[512], old[300];
+	int legacy = 0;
 	FILE *f = fopen(s->state_path, "r");
-	char line[96];
+	if (!f) {
+		snprintf(old, sizeof old, "%s", s->state_path);
+		char *sl = strrchr(old, '/');
+		snprintf(sl ? sl + 1 : old, sizeof old - (size_t)(sl ? sl + 1 - old : 0), "profiles");
+		if (strcmp(old, s->state_path) && (f = fopen(old, "r"))) legacy = 1;
+	}
 	if (!f) return;
-	while (s->nsaved < PROF_TABLE && fgets(line, sizeof line, f)) {
+	while (fgets(line, sizeof line, f)) {
 		line[strcspn(line, "\n")] = 0;
-		char *tab = strchr(line, '\t');
-		if (!tab) continue;
-		*tab = 0;
-		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, line);
-		if (p < 0 || !tab[1]) continue;
-		snprintf(s->saved[s->nsaved].name, sizeof s->saved[0].name, "%s", tab + 1);
-		s->saved[s->nsaved++].prof = p;
+		if (line[0] == '#') continue;
+		char *a = strchr(line, '\t');
+		if (!a) continue;
+		*a++ = 0;
+		char *name = legacy ? a : line, *pr = legacy ? line : a, *cust = legacy ? NULL : strchr(a, '\t');
+		if (cust) *cust++ = 0;
+		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, pr);
+		if (!name[0]) continue;
+		int k = prof_add(s, name);
+		if (k < 0) break;
+		s->saved[k].prof = p;
+		int dummy;
+		char err[80];
+		if (cust && *cust) {
+			struct policy c = PRESETS[EINKD_PROF_CUSTOM];
+			if (policy_parse(&c, cust, &dummy, err, sizeof err) >= 0) {
+				s->saved[k].custom = c;
+				s->saved[k].has_custom = 1;
+			} else {
+				fprintf(stderr, "einkd: %s: custom policy ignored: %s\n", name, err);
+			}
+		}
+		if (s->saved[k].prof < 0 && !s->saved[k].has_custom) s->saved[k] = s->saved[--s->nsaved];
 	}
 	fclose(f);
 }
 
-/* Store (prof >= 0) or forget (prof < 0) the profile for an app name; written at once. */
-static void prof_store(struct srv *s, const char *name, int prof)
+static void prof_write(struct srv *s)
 {
-	int k = prof_find(s, name);
-	if (prof < 0 && k >= 0) s->saved[k] = s->saved[--s->nsaved];
-	else if (prof >= 0 && k >= 0) s->saved[k].prof = prof;
-	else if (prof >= 0 && s->nsaved < PROF_TABLE) {
-		snprintf(s->saved[s->nsaved].name, sizeof s->saved[0].name, "%s", name);
-		s->saved[s->nsaved++].prof = prof;
-	}
-	char tmp[300], dir[256];
+	char tmp[300], dir[256], pol[256];
 	snprintf(dir, sizeof dir, "%s", s->state_path);
 	char *sl = strrchr(dir, '/');
 	if (sl && sl != dir) { *sl = 0; mkdir(dir, 0755); }
 	snprintf(tmp, sizeof tmp, "%s.tmp", s->state_path);
 	FILE *f = fopen(tmp, "w");
 	if (!f) { fprintf(stderr, "einkd: %s: %s\n", tmp, strerror(errno)); return; }
-	fprintf(f, "# einkd: refresh profile per app (profile<TAB>client name)\n");
-	for (int j = 0; j < s->nsaved; j++) fprintf(f, "%s\t%s\n", einkd_profile_names[s->saved[j].prof], s->saved[j].name);
+	fprintf(f, "# einkd: display policy per app (name<TAB>preset<TAB>custom values; docs/eink-center.md)\n");
+	for (int j = 0; j < s->nsaved; j++) {
+		const char *pr = s->saved[j].prof >= 0 ? einkd_profile_names[s->saved[j].prof] : "-";
+		if (s->saved[j].has_custom) {
+			policy_format(&s->saved[j].custom, pol, sizeof pol);
+			fprintf(f, "%s\t%s\t%s\n", s->saved[j].name, pr, pol);
+		} else {
+			fprintf(f, "%s\t%s\n", s->saved[j].name, pr);
+		}
+	}
 	if (fclose(f) == 0) rename(tmp, s->state_path);
+}
+
+/* Stored preset of an app (-1 = none). */
+static void prof_store(struct srv *s, const char *name, int prof)
+{
+	int k = prof >= 0 ? prof_add(s, name) : prof_find(s, name);
+	if (k < 0) return;
+	s->saved[k].prof = prof;
+	if (prof < 0 && !s->saved[k].has_custom) s->saved[k] = s->saved[--s->nsaved];
+	prof_write(s);
+}
+
+/* The app's Custom values: stored, else the Custom preset. */
+static struct policy custom_of(struct srv *s, const char *name)
+{
+	int k = prof_find(s, name);
+	return k >= 0 && s->saved[k].has_custom ? s->saved[k].custom : PRESETS[EINKD_PROF_CUSTOM];
 }
 
 static int eff_profile(struct srv *s, int i)
@@ -462,15 +602,29 @@ static int eff_profile(struct srv *s, int i)
 	return c->prof_cur >= 0 ? c->prof_cur : c->prof_saved >= 0 ? c->prof_saved : s->def_profile;
 }
 
-/* The panel uses the profile of the focused app. */
-/* Make the panel profile the focused app's; returns 1 if it changed. */
+/* Policy of client i (-1 = none): its preset's, or its Custom values. */
+static struct policy eff_policy(struct srv *s, int i, int *prof)
+{
+	*prof = eff_profile(s, i);
+	if (*prof != EINKD_PROF_CUSTOM) return PRESETS[*prof];
+	return i >= 0 ? custom_of(s, s->cl[i].name) : PRESETS[EINKD_PROF_CUSTOM];
+}
+
+/* Make the panel policy the focused app's; returns 1 if it changed. */
 static int profile_apply(struct srv *s, long long now)
 {
-	int p = eff_profile(s, focused(s));
-	if (p == s->p.profile) return 0;
+	int p;
+	struct policy pol = eff_policy(s, focused(s), &p);
+	if (p == s->p.profile && !memcmp(&pol, &s->p.pol, sizeof pol)) return 0;
 	flush_pending(&s->p, now);
-	s->p.profile = p;
-	fprintf(stderr, "einkd: profile %s\n", einkd_profile_names[p]);
+	state_profile(&s->p, p, &pol);
+	if (p == EINKD_PROF_CUSTOM) {
+		char t[256];
+		policy_format(&pol, t, sizeof t);
+		fprintf(stderr, "einkd: profile custom %s\n", t);
+	} else {
+		fprintf(stderr, "einkd: profile %s\n", einkd_profile_names[p]);
+	}
 	return 1;
 }
 
@@ -521,7 +675,7 @@ static void profile_switch(struct srv *s, long long now)
 	if (profile_apply(s, now)) {
 		ovl_close(s, now, 0);
 		compose_rect(s, SCREEN, EINKD_GC16, now);              /* HD/REGAL: + the new mode */
-		if (!gray_content(&s->p)) panel_request(&s->p, PROFILES[s->p.profile].mode, SCREEN, now);
+		if (!gray_content(&s->p)) panel_request(&s->p, s->p.pol.mode, SCREEN, now);
 		flush_pending(&s->p, now);
 		if (!s->p.hold) s->p.dirty = EMPTY;
 	}
@@ -536,7 +690,7 @@ static void ovl_open(struct srv *s, long long now)
 	focus_info(s, TO_OVL);
 	s->ovl_open = 1;
 	send_simple(o, EINKD_VISIBLE);
-	compose_rect(s, ovl_rect(s), PROFILES[s->p.profile].mode, now);
+	compose_rect(s, ovl_rect(s), s->p.pol.mode, now);
 }
 
 static void focus_changed(struct srv *s, int old, long long now)
@@ -732,7 +886,7 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 /* Refresh class -> waveform mode */
 static int resolve_mode(struct srv *s, struct client *c, int refresh, long long now)
 {
-	int content = PROFILES[s->p.profile].mode;
+	int content = s->p.pol.mode;
 	switch (refresh) {
 	case EINKD_RF_FULL: return EINKD_GC16;
 	case EINKD_RF_PARTIAL:
@@ -781,13 +935,65 @@ static void list_clients(struct srv *s, char *out, size_t n)
 			    s->asleep ? ", asleep" : "");
 }
 
-static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long now)
+/* The user chose profile prof for app f (overlay, einkctl): FL_PROFILE apps get PROFILE and keep it
+ * themselves (KOReader per book), for the others einkd stores it. Applied at once. */
+static void app_choose(struct srv *s, int f, int prof, long long now)
+{
+	struct client *a = &s->cl[f];
+	a->prof_cur = prof;
+	if (a->flags & EINKD_FL_PROFILE) {
+		struct einkd_profile m;
+		memset(&m, 0, sizeof m);
+		einkd_hdr_init(&m.h, EINKD_PROFILE, sizeof m);
+		m.profile = (uint16_t)prof;
+		send_msg(a, &m, sizeof m);
+	} else {
+		a->prof_cur = -1;
+		a->prof_saved = prof;
+		prof_store(s, a->name, prof);
+	}
+	profile_switch(s, now);
+}
+
+/* CTL_APP_POLICY: no text = report, else change the focused app's Custom values / preset. */
+static void app_policy(struct srv *s, struct client *c, const char *text, long long now)
+{
+	int f = focused(s);
+	if (f < 0) { ctl_reply(c, ENOENT, "no app"); return; }
+	struct client *a = &s->cl[f];
+	char out[512], err[96];
+	if (!text || !*text) {
+		int prof;
+		struct policy pol = eff_policy(s, f, &prof);
+		int o = snprintf(out, sizeof out, "app=%s preset=%s ", a->name, einkd_profile_names[prof]);
+		policy_format(&pol, out + o, sizeof out - (size_t)o);
+		ctl_reply(c, 0, out);
+		return;
+	}
+	struct policy cu = custom_of(s, a->name);
+	int preset, nkeys = policy_parse(&cu, text, &preset, err, sizeof err);
+	if (nkeys < 0) { ctl_reply(c, EINVAL, err); return; }
+	if (nkeys > 0) {                  /* policy keys: the app's Custom values change, Custom is selected */
+		int k = prof_add(s, a->name);
+		if (k < 0) { ctl_reply(c, ENOSPC, "policy table full"); return; }
+		s->saved[k].custom = cu;
+		s->saved[k].has_custom = 1;
+		prof_write(s);
+		if (preset < 0) preset = EINKD_PROF_CUSTOM;
+	}
+	if (preset >= 0) app_choose(s, f, preset, now);
+	else profile_switch(s, now);
+	eff_policy(s, f, &preset);
+	ctl_reply(c, 0, einkd_profile_names[preset]);
+}
+
+static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *ctext, long long now)
 {
 	struct client *c = &s->cl[i];
 	char text[1024];
 	switch (q->op) {
 	case EINKD_CTL_PROFILE:
-		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
+		if (q->arg >= EINKD_NPRESETS) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		s->def_profile = q->arg;
 		fprintf(stderr, "einkd: default profile %s\n", einkd_profile_names[s->def_profile]);
 		profile_switch(s, now);
@@ -797,23 +1003,13 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, long long no
 		int f = focused(s);
 		if (q->arg >= EINKD_NPROFILES) { ctl_reply(c, EINVAL, "bad profile"); return; }
 		if (f < 0) { ctl_reply(c, ENOENT, "no app"); return; }
-		struct client *a = &s->cl[f];
-		a->prof_cur = q->arg;
-		if (a->flags & EINKD_FL_PROFILE) {          /* the app decides what to keep (e.g. per book) */
-			struct einkd_profile m;
-			memset(&m, 0, sizeof m);
-			einkd_hdr_init(&m.h, EINKD_PROFILE, sizeof m);
-			m.profile = q->arg;
-			send_msg(a, &m, sizeof m);
-		} else {
-			a->prof_cur = -1;
-			a->prof_saved = q->arg;
-			prof_store(s, a->name, q->arg);
-		}
-		profile_switch(s, now);
+		app_choose(s, f, q->arg, now);
 		ctl_reply(c, 0, NULL);
 		return;
 	}
+	case EINKD_CTL_APP_POLICY:
+		app_policy(s, c, ctext, now);
+		return;
 	case EINKD_CTL_OVERLAY:
 		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
 		if (q->arg) ovl_open(s, now); else ovl_close(s, now, 1);
@@ -910,7 +1106,14 @@ static void on_message(struct srv *s, int i, const union einkd_msg *m, ssize_t n
 			sleep_settle(s, now);
 		break;
 	case EINKD_CTL:
-		if (n >= (ssize_t)sizeof m->ctl) on_ctl(s, i, &m->ctl, now);
+		if (n >= (ssize_t)sizeof m->ctl) {
+			char text[EINKD_CTL_TEXT_MAX] = "";
+			size_t tl = (size_t)n - sizeof m->ctl;   /* text after op/arg, NUL-terminated here */
+			if (tl > sizeof text - 1) tl = sizeof text - 1;
+			memcpy(text, m->ctl_text.text, tl);
+			text[tl] = 0;
+			on_ctl(s, i, &m->ctl, text, now);
+		}
 		break;
 	case EINKD_SET_PROFILE:
 		if (n >= (ssize_t)sizeof m->profile && (c->role == EINKD_ROLE_APP || c->role == EINKD_ROLE_LAUNCHER))
@@ -1218,7 +1421,7 @@ int main(int argc, char **argv)
 	state_init(&s.p, screen, hw.map[0], hw.map[1]);
 	s.p.send = hw_send;
 	s.p.ctx = &hw;
-	s.p.profile = profile;
+	state_profile(&s.p, profile, NULL);
 	s.p.verbose = verbose;
 	s.p.regal_ok = access(REGAL_KEY, R_OK) == 0;
 	s.bar = -1;
@@ -1226,7 +1429,7 @@ int main(int argc, char **argv)
 	s.ovl = -1;
 	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 560;
 	s.def_profile = profile;
-	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/profiles";
+	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
 	prof_load(&s);
 	s.sleep_ctl = -1;
 	s.owner = -1;
@@ -1417,13 +1620,13 @@ int main(void)
 	st.noclean = 0;
 
 	/* comic profile: no delayed clean */
-	st.profile = EINKD_PROF_COMIC;
+	state_profile(&st, EINKD_PROF_COMIC, NULL);
 	req(&st, EINKD_AUTO, 0, 0, 5, 5, 40000);
 	tick(&st, 40100);
 	assert(sent.code == 0xb4 && tick(&st, 50000) == LLONG_MAX);
 
 	/* double buffering: after any sequence, the last buffer equals the rotated screen */
-	st.profile = EINKD_PROF_VIDEO;
+	state_profile(&st, EINKD_PROF_VIDEO, NULL);
 	srand(1);
 	long long t = 60000;
 	for (int i = 0; i < 300; i++) {

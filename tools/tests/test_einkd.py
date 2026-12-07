@@ -62,7 +62,7 @@ class Server:
             os.mkfifo(self.touch)
         if os.path.exists(self.dump):
             os.unlink(self.dump)
-        self.state = os.path.join(tmp, "profiles")
+        self.state = os.path.join(tmp, "policies")
         self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
                         EINKD_STATE=self.state)
         self._buf = b""
@@ -519,7 +519,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         assert einkctl("app-profile", "magazine").returncode == 0
         assert b.focus()[2] == "reader" and b.last_profile == P_MAGAZINE
         assert app_line("reader").endswith("profile=magazine")
-        assert "magazine\treader" in open(srv.state).read()
+        assert "reader\tmagazine\n" in open(srv.state).read()
         mag_mode = partial_mode(a)
         assert mag_mode != default_mode, (mag_mode, default_mode)
         a.close()
@@ -536,7 +536,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         assert b.focus()[2] == "ko" and b.last_profile == P_DEFAULT
         assert einkctl("app-profile", "comic").returncode == 0
         assert struct.unpack("<HH", k.expect(PROFILE))[0] == P_COMIC
-        assert app_line("ko").endswith("profile=comic") and "\tko" not in open(srv.state).read()
+        assert app_line("ko").endswith("profile=comic") and "\nko\t" not in open(srv.state).read()
         b.focus()
         k.set_profile(P_VIDEO)                                # per book: only while it runs
         assert b.focus()[2] == "ko" and b.last_profile == P_VIDEO
@@ -544,7 +544,7 @@ def test_profiles_overlay(exe, ctl, tmp):
         assert b.focus()[2] == "ko" and b.last_profile == P_DEFAULT
         k.set_profile(P_MAGAZINE, PERSIST)                    # app default: stored
         assert b.focus()[2] == "ko" and b.last_profile == P_MAGAZINE
-        assert "magazine\tko" in open(srv.state).read()
+        assert "ko\tmagazine\n" in open(srv.state).read()
         assert einkctl("overlay", "open").returncode != 0     # no overlay client yet
 
         # overlay: gets HIDDEN + FOCUS when it connects
@@ -637,6 +637,76 @@ def test_profiles_overlay(exe, ctl, tmp):
         srv.stop()
 
 
+def test_policies(exe, ctl, tmp):
+    """per-app display policy (docs/eink-center.md step 1): presets with Bigme's values, Custom values
+    per app name, storage + migration from the old profiles file, FL_PROFILE apps"""
+    d = os.path.join(tmp, "pol")
+    os.makedirs(d)
+    with open(os.path.join(d, "profiles"), "w") as f:              # format until 2026-12-07
+        f.write("# old\ncomic\treader\nvideo\tother app\n")
+    srv = Server(exe, d)
+    env = dict(srv.env)
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=env, capture_output=True, text=True, timeout=10)
+
+    try:
+        a = Client(srv.sock, APP, 0, "reader")
+        a.expect(VISIBLE)
+        r = einkctl("app-policy")
+        assert r.returncode == 0 and r.stdout.startswith("app=reader preset=comic mode=regal auto_clean=0 "), r
+        assert " contrast=90 " in r.stdout and r.stdout.endswith("anti_flicker=0\n"), r.stdout
+        srv.drain(1.0)
+
+        # Custom values: stored per app, select Custom, applied at once (GC16 + redraw), kept on reconnect
+        r = einkctl("app-policy", "mode=hd", "auto_clean=0", "contrast=-20")
+        assert r.returncode == 0 and r.stdout == "custom\n", r
+        ups = [srv.update(), srv.update()]
+        assert "mode=0x4 " in ups[0] and "mode=0xb1 " in ups[1], ups
+        r = einkctl("app-policy").stdout
+        assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=-20 " in r, r
+        st = open(srv.state).read()
+        assert "reader\tcustom\tmode=hd auto_clean=0 clean_every=0 scroll=0 contrast=-20 " in st, st
+        assert "other app\tvideo\n" in st, st                     # migrated entry kept
+        assert "profile=custom" in einkctl("list").stdout
+        # a preset again: the Custom values stay stored for later
+        assert einkctl("app-policy", "preset=magazine").stdout == "magazine\n"
+        assert "reader\tmagazine\tmode=hd" in open(srv.state).read()
+        assert einkctl("app-profile", "custom").returncode == 0
+        assert einkctl("app-policy").stdout.startswith("app=reader preset=custom mode=hd")
+        # bad input: nothing changes
+        for bad in (["mode=gc16"], ["contrast=101"], ["nokey=1"], ["mode"], ["preset=foo"]):
+            r = einkctl("app-policy", *bad)
+            assert r.returncode == 1 and r.stderr, (bad, r)
+        assert einkctl("profile", "custom").returncode == 1            # default must be a preset
+        a.close()
+
+        # FL_PROFILE app: Custom values are per app, the choice goes to the app (PROFILE custom)
+        k = Client(srv.sock, APP, FL_PROFILE, "ko")
+        k.expect(VISIBLE)
+        assert einkctl("app-policy", "mode=regal").stdout == "custom\n"
+        assert struct.unpack("<HH", k.expect(PROFILE))[0] == 4
+        assert "ko\t-\tmode=regal" in open(srv.state).read()      # no stored preset: the app keeps it
+        k.set_profile(P_DEFAULT)                                    # e.g. another book
+        assert einkctl("app-policy").stdout.startswith("app=ko preset=default mode=fast auto_clean=2000")
+        k.set_profile(4)                                            # a book with Custom
+        assert einkctl("app-policy").stdout.startswith("app=ko preset=custom mode=regal")
+        k.close()
+    finally:
+        srv.stop()
+
+    # restart: the new file is read, the old one no longer matters
+    os.unlink(os.path.join(d, "profiles"))
+    srv = Server(exe, d)
+    try:
+        a = Client(srv.sock, APP, 0, "reader")
+        a.expect(VISIBLE)
+        r = subprocess.run([ctl, "app-policy"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
+        assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=-20 " in r, r
+    finally:
+        srv.stop()
+
+
 def main():
     if not shutil.which("cc"):
         print("einkd self-test SKIPPED (no host cc)")
@@ -656,6 +726,7 @@ def main():
 
         test_server(exe, ctl, t)
         test_profiles_overlay(exe, ctl, t)
+        test_policies(exe, ctl, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):
