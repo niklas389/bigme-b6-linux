@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for rootfs/overlay/usr/local/sbin/b6-power (stubs): each action shows its screen (shutdown: the
 custom off image, else the default image, else text), holds the
-panel (einkctl sleep) and then runs its command; android sets slot A active first and does nothing if
-that fails; a failing final command resumes the panel, stops the screen and (android) sets slot B
-again; unknown actions are refused."""
+panel (einkctl sleep) and then runs its command; a failing final command resumes the panel and stops
+the screen; unknown actions (android: retired 2026-12-08) are refused."""
 import os
 import subprocess
 import sys
@@ -56,20 +55,14 @@ def main():
         assert rc == 0 and c[0].startswith("screen -i eb13 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
         rc, c = run("fastboot")
         assert rc == 0 and c[0].startswith("screen -i eb40 Fastboot") and c[1:] == ["einkctl sleep", "fastboot "], c
-        rc, c = run("android")
-        assert rc == 0 and c[0] == "b6slot set-active _a" and c[1].startswith("screen -i eb13 Starting Android") \
-            and c[2:] == ["einkctl sleep", "reboot "], c
-        open(os.path.join(t, "slot-fail"), "w").close()
-        rc, c = run("android")                         # slot not switched: nothing else happens
-        assert rc == 1 and c == ["b6slot set-active _a"], c
-        os.unlink(os.path.join(t, "slot-fail"))
         open(os.path.join(t, "cmd-fail"), "w").close()
-        rc, c = run("android")                         # reboot fails: slot B again, panel resumed
-        assert rc == 1 and c[-3:] == ["reboot ", "b6slot set-active _b", "einkctl resume"], c
+        rc, c = run("reboot")                          # reboot fails: panel resumed
+        assert rc == 1 and c[-2:] == ["reboot ", "einkctl resume"], c
         rc, c = run("shutdown")
         assert rc == 1 and c[-2:] == ["poweroff ", "einkctl resume"], c
-        rc, c = run("bogus")
-        assert rc == 2 and c == []
+        for bad in ("bogus", "android"):
+            rc, c = run(bad)
+            assert rc == 2 and c == [], (bad, c)
     print("b6-power self-test OK")
 
 

@@ -31,8 +31,9 @@
  * Power page (docs/settings-app.md step 7; einkd sends PAGE when b6keys runs "einkctl overlay power"
  * at 1.5 s of the power key):
  *   POWER                                         X
- *   (Shutdown) (Reboot) (Fastboot) (Android)        b6-power shutdown|reboot (B6_POWER_CMD); Fastboot and
- *   <confirmation / state>                          Android need a second tap (the text says what happens)
+ *   (Shutdown) (Reboot) (Fastboot)                  b6-power shutdown|reboot|fastboot (B6_POWER_CMD); Fastboot
+ *   <confirmation / state>                          needs a second tap (the text says what happens). Android
+ *                                                   was retired 2026-12-08 (slot A = test slot)
  *
  * einkd shows only the current page's height (CTL_OVERLAY_HEIGHT); the overlay returns to the main
  * page when it is closed.
@@ -299,11 +300,11 @@ static void settings_clicked(lv_event_t *e) { (void)e; b6lv_ctl_text(EINKD_CTL_L
 static void advanced_clicked(lv_event_t *e) { (void)e; show_page(P_ADV); }
 
 /* ---- power page ---- */
-static const char *const power_actions[] = { "shutdown", "reboot", "fastboot", "android" };
-static const char *const power_confirm[] = {
+#define NPOWER 3
+static const char *const power_actions[NPOWER] = { "shutdown", "reboot", "fastboot" };
+static const char *const power_confirm[NPOWER] = {
 	NULL, NULL,
 	"Tap Fastboot again: the reader restarts into the bootloader (fastboot, USB to the computer).",
-	"Tap again: Android starts. Back to Linux only from the computer: fastboot set_active b.",
 };
 static lv_obj_t *power_l;
 static int power_pending = -1, power_busy;
@@ -484,14 +485,14 @@ int main(void)
 		matrix(pa, &rows[k], MARGIN + LABEL_W, y, w - 2 * MARGIN - LABEL_W, ADV_ROW_H);
 	}
 
-	/* power page: four round actions, a line for the confirmation */
+	/* power page: three round actions, a line for the confirmation */
 	page_h[P_POWER] = TOP + TOGGLE_ROW + 110;
 	lv_obj_t *pp = pages[P_POWER] = page(scr, w, page_h[P_POWER], P_POWER, NULL);
 	static const struct { uint32_t icon; const char *t; } pa4[] = {
-		{ TI_POWER, "Shutdown" }, { TI_REFRESH, "Reboot" }, { TI_TOOL, "Fastboot" }, { TI_ANDROID, "Android" },
+		{ TI_POWER, "Shutdown" }, { TI_REFRESH, "Reboot" }, { TI_TOOL, "Fastboot" },
 	};
-	for (int k = 0; k < 4; k++)
-		st_toggle(pp, toggle_x(w, k, 4), TOP, pa4[k].icon, pa4[k].t, power_clicked, (void *)(intptr_t)k, NULL);
+	for (int k = 0; k < NPOWER; k++)
+		st_toggle(pp, toggle_x(w, k, NPOWER), TOP, pa4[k].icon, pa4[k].t, power_clicked, (void *)(intptr_t)k, NULL);
 	power_l = st_label(pp, ST_TEXT, ST_NOTE_PX + 2, "");
 	lv_obj_set_width(power_l, w - 2 * MARGIN);
 	lv_label_set_long_mode(power_l, LV_LABEL_LONG_MODE_WRAP);

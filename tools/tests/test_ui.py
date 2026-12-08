@@ -326,28 +326,25 @@ def run(t):
         srv.tap(*OVL_X)                                    # Close on the advanced page
         wait_for(lambda: ovl().endswith("+0+64") and " overlay 1072x978+" in ovl(), what="closed on main")
 
-        # power menu (b6keys at 1.5 s: einkctl overlay power): its own page; Reboot to Android and Fastboot
-        # need a second tap (another button in between resets it); Close; reopened plain: main page
+        # power menu (b6keys at 1.5 s: einkctl overlay power): its own page, three actions; Fastboot needs
+        # a second tap (closing the page resets it); Close; reopened plain: main page
         rd = lambda f: open(f).read() if os.path.exists(f) else ""
         assert einkctl("overlay", "power") == ""
         wait_for(lambda: ovl().endswith(" visible") and " overlay 1072x448+" in ovl(), what="power page")
         time.sleep(0.5)
-        srv.tap(*OVL_TOGGLE(3))                            # Reboot to Android: first tap
-        time.sleep(0.6)
-        srv.tap(*OVL_TOGGLE(2))                           # Fastboot: first tap (resets Android)
-        time.sleep(0.6)
-        srv.tap(*OVL_TOGGLE(3))                            # Reboot to Android: first tap again
+        PT = lambda i: (48 + i * 404 + 84, BAR + 150 + 64)   # power page toggles 0..2 (three in a row)
+        srv.tap(*PT(2))                                    # Fastboot: first tap
         time.sleep(0.8)
         assert rd(powerlog) == "", rd(powerlog)
-        srv.tap(*OVL_TOGGLE(3))                            # second tap: runs
-        wait_for(lambda: rd(powerlog) == "android\n", what="b6-power android")
+        srv.tap(*PT(2))                                    # second tap: runs
+        wait_for(lambda: rd(powerlog) == "fastboot\n", what="b6-power fastboot")
         srv.tap(*OVL_X)                                    # Close
         wait_for(lambda: ovl().endswith("+0+64"), what="power page closed")
         assert einkctl("overlay", "power") == ""
         wait_for(lambda: ovl().endswith(" visible"), what="power page again")
         time.sleep(0.5)
-        srv.tap(*OVL_TOGGLE(0))                            # Shutdown: one tap
-        wait_for(lambda: rd(powerlog) == "android\nshutdown\n", what="b6-power shutdown")
+        srv.tap(*PT(0))                                    # Shutdown: one tap
+        wait_for(lambda: rd(powerlog) == "fastboot\nshutdown\n", what="b6-power shutdown")
         srv.key(T.KEY_BACK)
         wait_for(lambda: ovl().endswith("+0+64"), what="power page closed by Back")
         assert einkctl("overlay", "open") == ""
