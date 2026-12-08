@@ -14,3 +14,11 @@ __pycache__/
 .claude/settings.local.json
 # mtkclient session state (contains MEID / SoC ID)
 .state
+# kernel module build output (kmod/build.sh)
+kmod/**/*.ko
+kmod/**/*.o
+kmod/**/*.mod.c
+kmod/**/.*.cmd
+kmod/**/.tmp_versions/
+kmod/**/modules.order
+kmod/**/Module.symvers

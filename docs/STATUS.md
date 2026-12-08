@@ -13,6 +13,10 @@ command used to write p50 the first time is not recorded.
 **After V1 (2026-12-08):** assessment and decisions in `docs/porting-options.md` ("Assessment after V1"):
 stay on Alpine; GPL source request drafted (`docs/gpl-request.md`, to be sent by Niklas); slot A (Android)
 to be retired and used as the mainline test slot (plan there, not started).
+E-ink reverse engineering (same section, "Without the GPL source"): waveform format, mode mapping, output path,
+TPS65185 sequence written up in `docs/eink-driver.md`. Read-only trace module `kmod/b6trace` built
+(2026-12-08), not yet loaded; next: load with Niklas's approval and compare against the spec
+(`tools/b6trace_check.py`).
 
 ## Verified
 

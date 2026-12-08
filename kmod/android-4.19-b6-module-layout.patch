@@ -1,0 +1,22 @@
+--- a/include/linux/module.h	2026-12-08 02:31:47.190631792 +0100
++++ b/include/linux/module.h	2026-12-08 02:31:47.201805897 +0100
+@@ -475,6 +475,9 @@
+ 	struct list_head target_list;
+ 
+ 	/* Destruction function. */
++	/* B6 stock kernel (MediaTek): 0x50 bytes of vendor fields before exit (layout of the vendor .ko files:
++	 * size 0x3c0, name 0x18, init 0x170, exit 0x368); only name/init/exit are set in a module */
++	unsigned long b6_vendor_pad[10];
+ 	void (*exit)(void);
+ 
+ 	atomic_t refcnt;
+@@ -492,8 +495,7 @@
+ #endif
+ 	ANDROID_KABI_RESERVE(1);
+ 	ANDROID_KABI_RESERVE(2);
+-	ANDROID_KABI_RESERVE(3);
+-	ANDROID_KABI_RESERVE(4);
++	/* B6: ANDROID_KABI_RESERVE(3), (4) not present (total size 0x3c0) */
+ } ____cacheline_aligned __randomize_layout;
+ #ifndef MODULE_ARCH_INIT
+ #define MODULE_ARCH_INIT {}

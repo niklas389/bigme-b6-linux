@@ -264,7 +264,46 @@ same work for B and C, so it is not lost if the source arrives later or the targ
    the stock kernel (own read-only module: modules load unsigned) before any own code powers the panel.
    This raises the odds for "e-ink image on mainline" (earlier 35–45 %) to roughly 55–65 % (guess); the
    SoC-level gaps (suspend, WiFi, gauge) are unchanged.
+   **Trace module built 2026-12-08, not yet loaded** (see "Trace module" below).
 3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
    register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
 Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.
+
+### Trace module `kmod/b6trace` (2026-12-08)
+
+Read-only kprobe module for the stock kernel. It changes no driver state, only records:
+
+| Probe | Records |
+|---|---|
+| `papyrus_hw_setreg`, kretprobe `papyrus_hw_getreg`, `papyrus_hw_power_req` | TPS65185 register traffic |
+| `set_eink_power_state`, `pinctrl_select_state` | power state, pin states (name) |
+| `write_rdma` / `write_rdma_idle_frame` | frame number + copy of the frame buffer (`frame % 10`, idle = 11) |
+
+Output: debugfs `b6trace/events` (text), `b6trace/frames` (32-byte header `B6FR` + buffer), `b6trace/ctl`
+(`arm N` = capture the next N frames, `disarm`, `clear`). Parameter `max_frames` (default 64, ~90 MB vmalloc).
+
+Build: `kmod/build.sh` (prerequisites in its header). Findings while building (certain unless marked):
+- vermagic `4.19.191 SMP preempt mod_unload modversions aarch64`. CRCs: `tools/ksymvers.py` reads the image's
+  PREL32 `__ksymtab` (12533 exports) and the `__kcrctab` directly behind it. All 547 CRCs the vendor modules
+  import match.
+- **Vanilla 4.19.191 headers do not fit**: `struct module` is 0x340 bytes there, 0x3c0 in all vendor modules
+  (init reloc 0x170, exit 0x368). The Android common tree (tag `ASB-2021-06-05_4.19-stable`, 4.19.193,
+  SUBLEVEL set to 191) plus `kmod/android-4.19-b6-module-layout.patch` (0x50 bytes of vendor fields before
+  `exit`, no KABI reserves 3/4) gives the exact layout. The padding position is inferred from the two
+  relocation offsets (strong evidence; only name/init/exit are set by a module, so fields in between are never
+  written by us). `tools/ko_layout.py` checks it on every build.
+- Offsets of `struct kprobe`/`kretprobe`/`kretprobe_instance` used by the module agree with the stock
+  `register_kretprobe` / `pre_handler_kretprobe` disassembly. `struct file_operations` agrees with the vendor
+  `gps_drv.ko` relocations. `pinctrl_state.name` at +16 agrees with `pinctrl_lookup_state` (all certain).
+
+Analysis: `tools/b6trace_check.py frames --events events [--pgm dir]` checks each frame against the spec:
+- byte 2 against the control template computed from the DT timing (`init_eink_ctrl_data_std`);
+- byte 0 must be zero;
+- drive values only inside the data window, no value 3;
+- idle frames all zero.
+
+Procedure (each load approved by Niklas): copy the `.ko` to the device, `insmod b6trace.ko`, `echo arm 40 >
+ctl`, trigger one GC16 and one DU update, copy `events`/`frames` to `work/device/`, `rmmod`. Risk: a bug in
+a probe handler can oops the kernel. A watchdog reset re-arms the dm-verity loop. Recovery: right-most soft
+key at power-on or `01 00 00 00` to `para`+0x1000 (`docs/boot-flow.md`).
