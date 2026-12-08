@@ -57,8 +57,20 @@ def main():
         print("FAIL node at 0x68 is not the own B6 driver")
         ok = False
     cfg = open(os.path.join(ROOT, "mainline", "b6.config")).read()
-    if re.search(r"^CONFIG_B6_EPD_PMIC_POWER=y", cfg, re.M) or "# CONFIG_B6_EPD_PMIC_POWER is not set" not in cfg:
-        print("FAIL rails-on interface (CONFIG_B6_EPD_PMIC_POWER) not explicitly off")
+    power = re.search(r"^CONFIG_B6_EPD_PMIC_POWER=y", cfg, re.M)
+    if not power and "# CONFIG_B6_EPD_PMIC_POWER is not set" not in cfg:
+        print("FAIL rails-on interface (CONFIG_B6_EPD_PMIC_POWER) neither on nor explicitly off")
+        ok = False
+    # rails-on interface only together with the R10 safety net (docs/m4-display-safety.md)
+    need = ["CONFIG_WATCHDOG_NOWAYOUT=y", "CONFIG_WATCHDOG_PRETIMEOUT_DEFAULT_GOV_PANIC=y",
+            "CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=1", "CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y",
+            "CONFIG_BOOTPARAM_HUNG_TASK_PANIC=1", "CONFIG_PANIC_ON_OOPS=y"]
+    missing = [n for n in need if not re.search("^" + re.escape(n) + "$", cfg, re.M)]
+    dtsi = open(os.path.join(ROOT, "mainline", "dts", "mt6765.dtsi")).read()
+    if "mediatek,start-at-boot;" not in dtsi:
+        missing.append("DT mediatek,start-at-boot")
+    if power and missing:
+        print("FAIL rails-on interface without the R10 safety net: " + ", ".join(missing))
         ok = False
     print("icn6211 table self-test %s (%d pairs)" % ("OK" if ok else "FAILED", len(dts)))
     return 0 if ok else 1

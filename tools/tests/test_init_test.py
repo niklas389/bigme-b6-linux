@@ -2,7 +2,8 @@
 """Static self-test for mainline/init-test.c (the test init runs only on the device; the build compiles it):
 watchdog pinger (R10, docs/m4-display-safety.md): started first in main(), opens /dev/watchdog, pings with
 WDIOC_KEEPALIVE every 10 s (< half the 31 s timeout), never writes the magic close 'V' (which would stop the
-watchdog) and never disables it (WDIOC_SETOPTIONS); frames bind for M4-2."""
+watchdog) and never disables it (WDIOC_SETOPTIONS); kernel side: patch 0014 (start at probe), DT node, nowayout and
+pretimeout panic governor in b6.config; frames bind for M4-2."""
 import os
 import re
 import sys
@@ -31,6 +32,22 @@ def main():
     mn = code[code.find("int main(void)"):]
     check("started before the first report", 0 <= mn.find("wdt_pinger();") < mn.find('report("at init")'))
     check("frames bound into the chroot", '"/alpine/run/b6frames"' in code)
+    root = os.path.join(os.path.dirname(SRC), "..")
+    patch = open(os.path.join(root, "mainline", "patches", "0014-watchdog-mtk_wdt-start-at-boot.patch")).read()
+    check("patch 0014 starts the watchdog in probe and marks it running",
+          '"mediatek,start-at-boot"' in patch and "+\t\tif (!mtk_wdt_start(wdt_dev)) {" in patch
+          and "+\t\t\tset_bit(WDOG_HW_RUNNING, &wdt_dev->status);" in patch)
+    dtsi = open(os.path.join(root, "mainline", "dts", "mt6765.dtsi")).read()
+    node = dtsi[dtsi.find("watchdog: toprgu@10007000 {"):]
+    node = node[:node.find("};")]
+    check("DT watchdog: start-at-boot and stock SPI 139", "mediatek,start-at-boot;" in node
+          and "GIC_SPI 139 " in node)
+    cfg = open(os.path.join(root, "mainline", "b6.config")).read()
+    check("nowayout, pretimeout panic governor, handle boot",
+          all(re.search("^%s$" % re.escape(x), cfg, re.M) for x in (
+              "CONFIG_WATCHDOG_NOWAYOUT=y", "CONFIG_WATCHDOG_PRETIMEOUT_GOV_PANIC=y",
+              "CONFIG_WATCHDOG_PRETIMEOUT_DEFAULT_GOV_PANIC=y"))
+          and not re.search(r"^CONFIG_WATCHDOG_OPEN_TIMEOUT=[1-9]", cfg, re.M))
     print("FAILED" if fails else "all passed")
     return 1 if fails else 0
 

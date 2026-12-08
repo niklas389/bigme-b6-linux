@@ -367,6 +367,45 @@ watchdog (`b6wdping`, opens `/dev/watchdog`, WDIOC_KEEPALIVE every 10 s; `tools/
   boots, not new. LK logs an AVB key mismatch for `boot_a` (our test key; orange state, boot continues).
 - For every later trial that may hang: pre-arm `para`+0x1000 = 1 first, then no key press is needed.
 
+## Watchdog design review (2026-12-08, after M4-3b)
+
+M4-3b proved the hardware path (TOPRGU reset after a stopped pinger) with a minimal setup. Review against the
+upstream watchdog model (`drivers/watchdog/watchdog_dev.c`, `mtk_wdt.c`, 7.3.8 source) — certain unless marked:
+
+| Point | M4-3b setup | Problem | Fix (image after 379696d) |
+|---|---|---|---|
+| Start | user space opens `/dev/watchdog` at ~0.75 s | kernel boot until then not covered (hang in a late probe or before init: no reset). `WATCHDOG_HANDLE_BOOT_ENABLED` and `open_timeout` act only on a watchdog that is already running, and LK stops it | patch 0014: DT `mediatek,start-at-boot` → `mtk_wdt` starts it in probe (~0.46 s) and sets `WDOG_HW_RUNNING`; the core feeds it until user space opens. `open_timeout` stays 0 (no reset if user space never opens; avoids a new reset → seccfg path) |
+| Stop | `nowayout` off | a magic close `V` or `WDIOS_DISABLECARD` (e.g. busybox `watchdog` on SIGTERM) stops it silently | `CONFIG_WATCHDOG_NOWAYOUT=y`: cannot be stopped once started |
+| Pinger exits | — | (correction: the init comment said the kernel takes over after a close without `V`; wrong: `watchdog_release` leaves `WDOG_ACTIVE` set, pings once, no worker → reset after the timeout) | comment fixed; with nowayout the same for every close |
+| Software rail drop before the reset (R3) | none: the reset comes with no kernel code running; GPIO reset defaults unknown (F19), LK drops the rails only ~4 s after its start | — | stock TOPRGU interrupt (SPI 139) in DT → `mtk_wdt` dual mode (pretimeout IRQ at 16 s, reset at ~32 s) + panic governor → panic → panic notifier drops VCOM_CTRL/PWRUP/WAKEUP, pstore log. Stock DT gives SPI 139 with flags 0 (its working peripherals: 0x8), so the stock kernel probably does not use it and ATF may own it as FIQ (guess); then no IRQ arrives and the hardware reset at ~32 s remains |
+| What the pings prove | a forked child of init | proves kernel scheduling + one process, not the health of the e-ink client | correct for panel safety: user-space stalls are bounded by the PMIC driver's own window (R2, hard-IRQ hrtimer); the watchdog's job is the kernel. For the product system: PID 1 / the service manager holds the watchdog (decision later) |
+
+Result: from `mtk_wdt` probe on, any kernel hang ends in a reset ≤ 32 s; with a working pretimeout IRQ, a hang
+with live interrupts ends in a panic with rails dropped at ~16 s. Not covered: the first ~0.46 s of kernel boot
+(rails off: LK dropped them, the PMIC driver probes later and keeps them off).
+
+## M4-3c / M4-3d plan (2026-12-08): empty update and watchdog v2, one trial
+
+Image: `CONFIG_B6_EPD_PMIC_POWER=y` (`test_icn6211_table.py` allows it only with nowayout, pretimeout panic,
+lockup/hung-task/oops panic and DT start-at-boot), watchdog changes above, client `initramfs/b6empty.c`
+(`tools/tests/test_b6empty.py`): idle modeset → dry run with rails off (idle → 10 × template → 2 × idle page
+flips, each ≤ 25 ms, mean 10–14 ms, else stop) → PMIC STATUS off → ON(window 500 ms) → the same flips → OFF
+directly after → STATUS off, not tripped → buffers unchanged → idle 1 s → CRTC off.
+
+0. From V1: `para`+0x1000 = `01 00 00 00` (LK consumes it on a watchdog reset).
+1. Write `boot_a`, trial boot slot A.
+2. Watchdog checks (rails off): "mtk-wdt …: started at boot"; `wdt_bark` in `/proc/interrupts` with a count of 0
+   (no storm; a wrong polarity would panic at once → the trial ends on V1, nothing powered); sysfs `nowayout` 1,
+   `pretimeout` 15, `pretimeout_governor` panic; pinger active.
+3. **M4-3c, Niklas watching the panel**: `b6empty /run/b6frames/template.raw 10`. Expected: dry run 12/12 flips,
+   mean ~11.8 ms; ON ~30 ms (PG after ~13 polls, stock ~26 ms); 12/12 flips; on-time ~0.2 s; status off;
+   dmesg "rails on: PG after N polls, T C, window 500 ms"; **no visible change on the panel**. Afterwards
+   registers (ENABLE 0x6f → STANDBY) and pins (VCOM_CTRL 0).
+   Stop criteria: any visible change, flicker or a message other than expected → no further rails-on step.
+4. **M4-3d**: `kill -STOP` the pinger. Expected (a) ~16 s: "watchdog0: pretimeout event" → panic → "b6-epd-pmic:
+   panic: …" → reboot after 10 s; or (b) no IRQ → hardware reset at ~32 s. Both meet R10; (a) also covers R3 in
+   software. Back on V1: pstore, LK log (boot reason), `para` flag.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

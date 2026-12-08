@@ -75,6 +75,8 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6i2cget"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6kms" "$REPO/initramfs/b6kms.c"
 "${CROSS}strip" "$R/bin/b6kms"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6empty" "$REPO/initramfs/b6empty.c"
+"${CROSS}strip" "$R/bin/b6empty"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6peek" "$REPO/initramfs/b6peek.c"
 "${CROSS}strip" "$R/bin/b6peek"
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)

@@ -9,10 +9,10 @@
  * it exits. If no USB host configures the gadget within 120 s, it reboots as in M1 (back to slot B).
  * The shell runs chrooted in the Alpine partition, mounted read-only with "noload" at /alpine (/dev, /proc, /sys
  * bound in, tmpfs on /tmp and /run): Alpine tools without touching the V1 system. Falls back to busybox.
- * M4-3 (R10): LK hands over with the hardware watchdog stopped, so init starts it right away: a child named
- * "b6wdping" opens /dev/watchdog (starts mtk-wdt, 31 s) and pings every 10 s. A hang of user space or the whole
- * kernel stops the pings and the watchdog resets the SoC. Test: `kill -STOP` the pinger (keeps the file open;
- * killing it would close the file without the magic 'V', and the kernel would take over the pinging).
+ * M4-3 (R10): the kernel starts the watchdog at probe (patch 0014) and feeds it until a child of init named
+ * "b6wdping" opens /dev/watchdog and takes over (ping every 10 s, timeout 31 s, nowayout). If the pinger stops,
+ * exits or is killed (close without effect: nowayout), or the kernel hangs, the pretimeout IRQ at ~16 s panics
+ * (panic notifiers drop the EPD rails) and the hardware resets at ~32 s at the latest. Test: `kill -STOP`.
  * Static, libc only.
  */
 #include <dirent.h>

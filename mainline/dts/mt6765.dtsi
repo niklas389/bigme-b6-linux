@@ -96,10 +96,15 @@
 	/*
 	 * At the root under the stock name: LK looks up /toprgu@10007000 and sets its DFD properties there
 	 * (lk_a strings); the mainline driver (mtk_wdt) ignores them.
+	 * LK hands over with the watchdog stopped (M4-3a): mediatek,start-at-boot (patch 0014) starts it in probe.
+	 * Interrupt = stock SPI 139 (0x8b, stock DT); level low through sysirq as on other MediaTek SoCs (guess for
+	 * the polarity): pretimeout (dual mode, IRQ at timeout / 2) -> panic governor -> panic notifiers.
 	 */
 	watchdog: toprgu@10007000 {
 		compatible = "mediatek,mt6765-wdt", "mediatek,mt6589-wdt";
 		reg = <0 0x10007000 0 0x1000>;
+		interrupts = <GIC_SPI 139 IRQ_TYPE_LEVEL_LOW>;
+		mediatek,start-at-boot;
 		#reset-cells = <1>;
 		mediatek,rg_dfd_timeout = <0xa0>;
 	};
