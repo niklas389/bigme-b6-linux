@@ -1112,6 +1112,15 @@ marks chained updates. Static tests: `test_mtk_eink.py` (chain conditions, order
 watching; `dmesg | grep b6eink` for chained updates, `underruns 0`, PMIC INT1/INT2 clean; sleep right after typing
 (drain).
 
+## E4 trial (2026-12-09, boot_a 2ded8b60…, kernel #41, `work/device/e4/`) — passed
+
+Typing in einkterm and KOReader page turns (Niklas: "maybe a bit better, text itself looks good"; KOReader
+unchanged: quick DU + clean). 120 updates, **71 chained** (no power cycle), 49 power ons, 0 failures, 0 underruns,
+intervals 12.126–12.135 ms, PMIC INT1 0x00 / INT2 0x01, no window trip, no extend refusal. Power on 35.8 ms
+(`on_us`, PG after 9 polls). Full-screen GL16 generation 107 ms (3 threads). Sleep (`einkctl sleep`): sleep screen
+GC16, CRTC disabled, rails off; resume: full GC16; KOReader intact afterwards (Niklas did not watch the transition).
+Not exercised: a chain cap of 8, an extend refusal, requeue after a failed update (static tests only).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
