@@ -65,7 +65,7 @@ discharge).
 Bring-up: (1) read-only: latch + read current, CAR, AUXADC VBAT/temp, compare with the MT6370 ADC; (2) SOC from
 OCV at boot; (3) coulomb counting over a charge/discharge; (4) persistence and low-battery behaviour.
 
-## Implementation (2026-12-09, not yet on the device)
+## Implementation (2026-12-09)
 
 | Part | File |
 |---|---|
@@ -83,3 +83,13 @@ aging, a rest-time OCV re-anchor, kernel low-battery power off.
 
 Read-only check on mainline before the driver (2026-12-09, regmap debugfs, `work/device/e4/fg-regs.txt`):
 FGADC_CON0 0x0129 (FG_ON), current -46 LSB (-14 mA, charger "full"), counter readable. Certain.
+
+## Trial FG1 (2026-12-09, boot_a 08cdc661…, kernel #43, `work/device/fg1/`)
+
+Probe: `start: 95.00 % from 4338000 uV at -11944 uA, 28.9 C; capacity 2162400 uAh`; `battery` power supply with
+status from the MT6370 charger (Full -> capacity 100). Voltage 4.336 V vs MT6370 VBAT 4.290 V (46 mV apart,
+different measurement points; to watch); temperature 28.9 C vs TPS65185 29 C. Unplug test (logger every 2 s):
+plugged + Full: -45..-57 mA (charger terminated, system partly from the battery); unplugged: Discharging,
+-167..-243 mA, 4.27-4.28 V; replugged: Charging +224 mA, Full after ~2 s. Current sign and status certain.
+Observations: idle draw on battery ~175 mA on mainline (no idle/suspend work yet; guess: CPU idle states);
+coulomb count not yet validated (needs a long discharge; capacity 2162 mAh vs stock `charge_full` 2946 mAh open).
