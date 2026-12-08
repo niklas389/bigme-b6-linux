@@ -214,6 +214,10 @@ against what mainline writes at probe:
 4. Slot A boots once (no visible output: the panel keeps the last image), init logs, offers the USB shell
    (host: new `ttyACMx`, product "B6 mainline test"), or reboots after 120 s without a host; LK falls back to
    slot B. If nothing happens within ~2 min: long power press, power on (slot B).
+   The USB cable must be connected at boot: MUSB has no VBUS detection in our DT, a cable plugged in later is
+   not seen (M4-0). Cold boot: unplug USB first (otherwise off-mode charging), power off from V1 over WiFi, then a
+   **short** power press (1–2 s); the screen stays unchanged for ~6 s before the logo, holding longer triggers
+   the long-press reset. Without USB the init logs to ramoops and returns to V1 after 120 s.
 5. In slot B: save `/sys/fs/pstore/console-ramoops-0` and the LK log of that boot (`expdb`,
    `tools/logstore_extract.py`) to `work/device/`.
 

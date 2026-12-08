@@ -292,8 +292,29 @@ static void udc_state(const char *udc, char *out, size_t len)
 	}
 }
 
+/* EPD PMIC control pins and frontlight enable, read-only (docs/m4-display-safety.md, M4-0) */
+static void epd_pins(void)
+{
+	FILE *f = fopen("/sys/kernel/debug/pinctrl/10005000.pinctrl-pinctrl_paris/pins", "r");
+	char line[256];
+	if (!f) {
+		say("epd pins: (pinctrl debugfs missing)\n");
+		return;
+	}
+	while (fgets(line, sizeof line, f)) {
+		int pin;
+		if (sscanf(line, "pin %d ", &pin) == 1 &&
+		    (pin == 19 || pin == 20 || pin == 25 || pin == 43 || pin == 45)) {
+			line[strcspn(line, "\n")] = 0;
+			say("epd pins: %s\n", line);
+		}
+	}
+	fclose(f);
+}
+
 static void report(const char *when)
 {
+	epd_pins();
 	struct utsname u;
 	say("---- %s ----\n", when);
 	if (!uname(&u))

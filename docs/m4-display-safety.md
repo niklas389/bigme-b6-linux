@@ -18,13 +18,15 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 | # | Finding | Confidence |
 |---|---|---|
 | F1 | LK drives the panel itself (boot logo, off-mode charging screen): TPS65185 power on (VADJ 0x03, UPSEQ 0xe1/0x00, DWNSEQ 0x1e/0x00, ENABLE 0xaf), DSI scanout, then **ENABLE 0x6f (STANDBY)** — in all 6 stored LK boots that touched the panel, the last panel event before the kernel handoff is a power-down (2 × on, 2 × off each). | certain |
-| F2 | LK skips the panel on `boot_reason(4)` boots (4 of 10 stored logs: software reboot / watchdog bypass). After a reset that happens **while the rails are on**, nothing in LK powers them down. | certain (log); consequence strong evidence |
+| F2 | LK cycles the panel on **every** boot, software reboots (`BOOT_REASON: 4`) included: VCOM set, logo update, power-down before the jump (M4-0 run 1 log). (The first reading "LK skips the panel on reboot" was wrong: those ~1300-line logs are preloader-only, ending at `[BLDR] jump to 0x48000000`.) After a reset with the rails on, LK switches them to STANDBY at its first power-down, ~3.9 s after LK start. | certain |
 | F3 | LK's register dump after power on: VCOM1/VCOM2 = 0x1c/0x01 → 0x11c × 10 mV = **2.84 V (−2840 mV)** = `vcom` partition; REVID 0x66; PG 0xfa; ENABLE reads 0x3f after writing 0xaf (ACTIVE bit self-clears). | certain |
 | F4 | Control pins (overlay pin states, pinmux = GPIO << 8): **GPIO19 PWRUP**, **GPIO45 WAKEUP**, **GPIO43 VCOM_CTRL**, GPIO25 ("tps65185int" states, output). Stock idle: GPIO19 out low, GPIO45 out **high** (chip awake in STANDBY, temperature read every 10 s), GPIO43 out low, GPIO25 in mode 3 (not GPIO; the int states are unused at idle). GPIO20 = frontlight enable (LM3630A), next to PWRUP. | certain |
 | F5 | Mainline so far: i2c1 (ICN6211, TPS65185, SYV776A) not described; no node references GPIO19/25/43/45; the overlay's TPS65185 pin states land on the real `pio` but are unreferenced (never applied); pinctrl-paris and EINT init do not change GPIO outputs. Mainline boots therefore leave the panel power exactly as LK left it (STANDBY). | strong evidence (code + DT); pin levels under mainline not yet read |
 | F6 | Mainline has **no MT6765 display support** (no mmsys routing, no OVL/RDMA/DSI/MIPI-TX compatibles); only the `mm` clock driver. | certain |
 | F7 | `chipone,icn6211` supports I²C configuration but computes its registers from the mode; the stock board uses a fixed table (`docs/eink-driver.md`, 432 × 1089, PLL, 0x5c/0x56/0x6b/0x69/0x10/0x11/0xb6/0x51/0x09 values). Equality is not given. | certain (code); mismatch strong evidence |
 | F8 | Upstream `regulator/tps65185.c`: writes only VCOM2 bit 0 and VCOM1 (never PROG = EEPROM); probe sets WAKEUP high, PWRUP low, VCOM_CTRL low (= stock idle), enables the TMST interrupt; power on via PWRUP pin or ACTIVE bit, power off via STANDBY bit; **requires a `pwr-good` GPIO** (stock polls the PG register over I²C; whether PG reaches a SoC pin is unknown). A VCOM voltage constraint in DT makes the regulator core write VCOM at boot. | certain (code) |
+| F10 | **LK programs the VCOM EEPROM on every boot**: VCOM1 = 0x1c, VCOM2 = 0x01, then VCOM2 = 0x41 (bit 6 = PROG), INT_STATUS1 → 0x01 (programming complete), "set vcom success vcom =-2840 mv". Same value each time; costs one NVM write cycle per boot (endurance unknown). Mainline must never set PROG. Idea (deferred, Niklas 2026-12-08): "write only if different" would need an LK patch; `lk` is on the never-write list, so only with an explicit exception and its own risk review. | certain (log); bit meaning per datasheet |
+| F11 | **M4-0**: after LK (software reboot from V1, and cold boot) mainline sees GPIO19 PWRUP out low, GPIO45 WAKEUP out high, **GPIO43 VCOM_CTRL out high** (stock idle: low), GPIO25 mode 3; unchanged from 0.7 s to 130 s under mainline. LK leaves VCOM_CTRL high (strong evidence: common to both boot types); with the rails in STANDBY, VCOM has no negative supply (guess, datasheet structure). The upstream TPS65185 probe drives VCOM_CTRL low = stock idle. Logs `work/device/m4-0/`. | certain (levels) |
 | F9 | Unused-regulator cleanup would switch V3P3 (ENABLE bit 5, on after LK) off unless claimed or `regulator_ignore_unused` (set on our command line). | certain |
 
 ## Safety requirements for every M4 step
@@ -53,7 +55,7 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 
 | Step | Content | Rails |
 |---|---|---|
-| M4-0 | Read-only: pin levels of GPIO19/25/43/45 under mainline (pinctrl debugfs) after a reboot from V1 and after a cold boot; tells whether GPIO state survives reset + LK (input to requirement 3) | off, untouched |
+| M4-0 ✓ | Read-only: pin levels of GPIO19/25/43/45 under mainline (pinctrl debugfs) after a reboot from V1 and after a cold boot; tells whether GPIO state survives reset + LK (input to requirement 3) | off, untouched |
 | M4-1 | MT6765 display path in mainline: mmsys routes, RDMA0 → DSI0, MIPI-TX PHY, clocks (port from mt6768/mt8183 + stock DT/disassembly); ICN6211 on i2c1 with the stock table; 432 × 1089 @ 85 Hz all-zero frames (= idle frame: no control lines) | off (no TPS65185 node) |
 | M4-2 | Frames with the control-line template and zero drive data; verify the scanout buffer against the generator | off |
 | M4-3 | TPS65185 probe without enabling anything: REVID, VCOM check, temperature; PG wiring resolved (GPIO or a patch that polls PG over I²C) | off |
@@ -62,7 +64,8 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 
 ## Open questions
 
-- GPIO reset defaults of GPIO45/43/19 after a watchdog or software reset (M4-0 answers part of it).
+- GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
+  exposure after any reset (F2). The kernel timer and notifiers (requirement 2, 3) stay mandatory.
 - Is the TPS65185 PG pin wired to a SoC GPIO (the "tps65185int" states on GPIO25 suggest a pin used by the
   vendor driver, but as output)?
 - Which MT6765 display blocks (OVL needed or RDMA-only as stock decoupled mode) and their register layout
