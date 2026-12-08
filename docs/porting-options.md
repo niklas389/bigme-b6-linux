@@ -274,6 +274,9 @@ same work for B and C, so it is not lost if the source arrives later or the targ
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
 Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.
 
+**Path C chosen (Niklas, 2026-12-08):** recent kernel.org kernel; work and results in `docs/mainline.md`
+(M1 reached the same day).
+
 ### Trace module `kmod/b6trace` (2026-12-08; loaded twice, unloaded cleanly, no oops)
 
 Read-only kprobe module for the stock kernel. It changes no driver state, only records:

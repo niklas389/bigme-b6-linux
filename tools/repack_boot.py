@@ -6,7 +6,7 @@ replaced. Typical use: stock kernel + DTB with our own initramfs.
 
 Usage:
   repack_boot.py boot_a.bin -o linux-boot.img --ramdisk initramfs.cpio.gz \
-      [--kernel kernel.gz] [--cmdline "..."] [--append-cmdline "..."]
+      [--kernel kernel.gz] [--dtb board.dtb] [--cmdline "..."] [--append-cmdline "..."]
 
 Boot it from RAM first (no flashing): fastboot boot linux-boot.img
 """
@@ -26,6 +26,7 @@ def main():
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--ramdisk")
     ap.add_argument("--kernel")
+    ap.add_argument("--dtb", help="replace the DTB section (header v2 only)")
     ap.add_argument("--cmdline")
     ap.add_argument("--append-cmdline")
     a = ap.parse_args()
@@ -50,10 +51,16 @@ def main():
         kernel = open(a.kernel, "rb").read()
     if a.ramdisk:
         ramdisk = open(a.ramdisk, "rb").read()
+    if a.dtb:
+        if hv != 2:
+            sys.exit("--dtb needs a header v2 template")
+        dtb = open(a.dtb, "rb").read()
 
     hdr = bytearray(d[:ps])
     struct.pack_into("<I", hdr, 8, len(kernel))
     struct.pack_into("<I", hdr, 16, len(ramdisk))
+    if hv == 2:
+        struct.pack_into("<I", hdr, 1648, len(dtb))
     if a.cmdline is not None or a.append_cmdline:
         cur = bytes(hdr[64:576]).split(b"\0")[0].decode()
         new = a.cmdline if a.cmdline is not None else cur

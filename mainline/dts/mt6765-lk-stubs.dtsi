@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Nodes LK (the B6's bootloader) looks up in the kernel DTB before it starts the kernel (strings in lk_a, LK
+ * log of trial boot 2026-12-08: it asserts on a missing SCP node). Copied from the stock DT
+ * (analysis/boot_a-dtb.dts), phandle and phandle-referencing properties removed, every node disabled: LK only reads them or adds
+ * properties, no mainline driver uses them. docs/mainline.md "LK requirements".
+ */
+
+/ {
+	eink {
+		status = "disabled";
+		compatible = "mediatek,eink";
+		eink_panel_type = <0x0>;
+		eink_manufacturer = <0x0>;
+		eink_mirror = <0x0>;
+		eink_width = <0x5A8>;
+		eink_height = <0x430>;
+		eink_max_fps = <0xF>;
+		eink_anti_alias = <0x1>;
+		eink_dynamic_fps = <0x1>;
+		eink_glx16_disable = <0x1>;
+		eink_fresh_hz = <0x55>;
+		eink_bit_num = <0x5>;
+		eink_data_len = <0x8>;
+		eink_lsl = <0x12>;
+		eink_lbl = <0xC>;
+		eink_ldl = <0x16A>;
+		eink_lel = <0x28>;
+		eink_gdck_sta = <0x54>;
+		eink_lgonl = <0x120>;
+		eink_fsl = <0x1>;
+		eink_fbl = <0x4>;
+		eink_fdl = <0x430>;
+		eink_fel = <0xC>;
+	};
+	scp_infra@10001000 {
+		status = "disabled";
+		compatible = "mediatek,scpinfra";
+		reg = <0x0 0x10001000 0x0 0x1000>;
+	};
+	gpio@10005000 {
+		status = "disabled";
+		compatible = "mediatek,gpio", "syscon";
+		reg = <0x0 0x10005000 0x0 0x1000>;
+	};
+	sleep@10006000 {
+		status = "disabled";
+		compatible = "mediatek,sleep", "syscon";
+		reg = <0x0 0x10006000 0x0 0x1000>;
+		interrupts = <0x0 0xB5 0x8>;
+		wakeup-source = <0x20 0x0 0x4 0x21 0x1 0x20 0x22 0x3 0x2000000>;
+	};
+	apmixed@1000c000 {
+		status = "disabled";
+		compatible = "mediatek,mt6765-apmixedsys", "syscon";
+		reg = <0x0 0x1000C000 0x0 0xE00>;
+		#clock-cells = <0x1>;
+	};
+	scp@10500000 {
+		status = "disabled";
+		compatible = "mediatek,scp";
+		reg = <0x0 0x10500000 0x0 0x40000 0x0 0x105C0000 0x0 0x3000 0x0 0x105C4000 0x0 0x1000 0x0 0x105D4000 0x0 0x6000>;
+		interrupts = <0x0 0xC0 0x4>;
+		core_1 = "enable";
+		scp_sramSize = <0x40000>;
+		scp_mpuRegionId = <0x1B>;
+		scp_feature_tbl = <0x0 0x2F 0x1 0x164 0x2 0x3E 0x3 0x2F 0x4 0x1A 0x5 0x0 0x6 0xC8 0x7 0x0 0x8 0x64 0x9 0xA>;
+		scp_mem_key = "mediatek,reserve-memory-scp_share";
+		scp_mem_tbl = <0x1 0x100000 0x4 0x200000>;
+	};
+	scp_dvfs {
+		status = "disabled";
+		compatible = "mediatek,scp_dvfs";
+		dvfsrc-opp-num = <0x3>;
+		dvfs-opp = <0xFF 0xFF 0xFF 0x0 0x0 0xFA 0x0 0xFF 0xFF 0xFF 0x0 0x0 0x111 0x3 0xFF 0xFF 0xFF 0x2 0x8 0x14A 0x5 0xFF 0xFF 0xFF 0x3 0xC 0x1A0 0x6>;
+		pmic = <0x30>;
+		pmic-feature = "pmic-vow-lp", "pmic-pmrc";
+		pmic-feature-cfg = <0x0 0x0>;
+		gpio-feature = "gpio-mode";
+		gpio-feature-cfg = <0x0>;
+	};
+	sleep_reg_md@1000f000 {
+		status = "disabled";
+		compatible = "mediatek,sleep_reg_md";
+		reg = <0x0 0x1000F000 0x0 0x1000>;
+	};
+	kp@10010000 {
+		status = "disabled";
+		compatible = "mediatek,kp";
+		reg = <0x0 0x10010000 0x0 0x1000>;
+		interrupts = <0x0 0xB4 0x2>;
+	};
+	lk_charger {
+		status = "disabled";
+		compatible = "mediatek,lk_charger";
+		enable_anime;
+		enable_pe_plus;
+		enable_pd20_reset;
+		power_path_support;
+		max_charger_voltage = <0x632EA0>;
+		fast_charge_voltage = <0x2DC6C0>;
+		usb_charger_current = <0x7A120>;
+		ac_charger_current = <0x1E8480>;
+		ac_charger_input_current = <0x16E360>;
+		non_std_ac_charger_current = <0xF4240>;
+		charging_host_charger_current = <0x16E360>;
+		ta_ac_charger_current = <0x2DC6C0>;
+		pd_charger_current = <0x7A120>;
+		temp_t4_threshold = <0x32>;
+		temp_t3_threshold = <0x2D>;
+		temp_t1_threshold = <0x0>;
+	};
+	memory-ssmr-features {
+		status = "disabled";
+		compatible = "mediatek,memory-ssmr-features";
+		2d_fr-size = <0x0 0x8000000>;
+		prot-region-based-size = <0x0 0x8000000>;
+	};
+	radio_md_cfg {
+		status = "disabled";
+		compatible = "mediatek,radio_md_cfg";
+	};
+	mt6370_pmu_dts {
+		status = "disabled";
+		interrupt-controller;
+		#interrupt-cells = <0x1>;
+		mt6370,intr_gpio_num = <0x3>;
+		mt6370,intr_gpio = <0x1F 0x3 0x0>;
+		core {
+			compatible = "mediatek,mt6370_pmu_core";
+			interrupt-names = "otp", "vdda_ovp", "vdda_uv";
+			i2cstmr_rst_tmr = <0x0>;
+			mrstb_en;
+			mrstb_tmr = <0x3>;
+			int_wdt = <0x0>;
+			int_deg = <0x0>;
+		};
+		charger {
+			compatible = "mediatek,mt6370_pmu_charger";
+			interrupt-names = "chg_mivr", "chg_aiclmeasi", "attachi", "ovpctrl_uvp_d_evt", "chg_wdtmri", "chg_vbusov", "chg_tmri", "chg_treg", "dcdti";
+			charger_name = "primary_chg";
+			load_switch_name = "primary_load_switch";
+			ichg = <0x1E8480>;
+			aicr = <0x7A120>;
+			mivr = <0x432380>;
+			cv = <0x426030>;
+			ieoc = <0x249F0>;
+			safety_timer = <0xC>;
+			dc_wdt = <0x3D0900>;
+			ircmp_resistor = <0x61A8>;
+			ircmp_vclamp = <0x7D00>;
+			enable_te;
+			enable_wdt;
+			lbp_hys_sel = <0x1>;
+			lbp_dt = <0x1>;
+			charger = <0x29>;
+			bc12_sel = <0x0>;
+			usb-otg-vbus {
+				regulator-compatible = "usb-otg-vbus";
+				regulator-name = "usb-otg-vbus";
+				regulator-min-microvolt = <0x426030>;
+				regulator-max-microvolt = <0x588040>;
+				regulator-min-microamp = <0x7A120>;
+				regulator-max-microamp = <0x2DC6C0>;
+			};
+		};
+		mt6370_pmu_fled1 {
+			compatible = "mediatek,mt6370_pmu_fled1";
+			interrupt-names = "fled_lvf", "fled2_short", "fled1_short";
+			fled_enable = <0x1>;
+			torch_cur = <0x493E0>;
+			strobe_cur = <0x124F80>;
+			strobe_timeout = <0x960>;
+		};
+		mt6370_pmu_fled2 {
+			compatible = "mediatek,mt6370_pmu_fled2";
+			fled_enable = <0x1>;
+			torch_cur = <0x30D40>;
+			strobe_cur = <0xF4240>;
+			strobe_timeout = <0x4B0>;
+		};
+		ldo {
+			compatible = "mediatek,mt6370_pmu_ldo";
+			interrupt-names = "ldo_oc";
+			ldo_oms = <0x1>;
+			ldo_vrc_lt = <0x1>;
+			mt6370_ldo {
+				regulator-name = "irtx_ldo";
+				regulator-min-microvolt = <0x186A00>;
+				regulator-max-microvolt = <0x3D0900>;
+			};
+		};
+		rgbled {
+			compatible = "mediatek,mt6370_pmu_rgbled";
+			interrupt-names = "isink4_short", "isink3_short", "isink2_short", "isink1_short", "isink4_open", "isink3_open", "isink2_open", "isink1_open";
+			mt,led_name = "mt6370_pmu_led1", "mt6370_pmu_led2", "mt6370_pmu_led3", "mt6370_pmu_led4";
+			mt,led_default_trigger = "pwm_mode", "pwm_mode", "pwm_mode", "pwm_mode";
+		};
+		bled {
+			compatible = "mediatek,mt6370_pmu_bled";
+			interrupt-names = "bled_ocp";
+			mt,bled_name = "mt6370_pmu_bled";
+			mt,chan_en = <0xF>;
+			mt,map_linear;
+			mt,bl_ovp_level = <0x3>;
+			mt,bl_ocp_level = <0x2>;
+			mt,use_pwm;
+			mt,pwm_fsample = <0x2>;
+			mt,pwm_deglitch = <0x1>;
+			mt,pwm_hys_en = <0x1>;
+			mt,pwm_hys = <0x0>;
+			mt,pwm_avg_cycle = <0x0>;
+			mt,bled_ramptime = <0x3>;
+			mt,bled_flash_ramp = <0x1>;
+			mt,max_bled_brightness = <0x200>;
+			mt,bled_curr_scale = <0x0>;
+			mt,pwm_lpf_coef = <0x0>;
+		};
+		dsv {
+			compatible = "mediatek,mt6370_pmu_dsv";
+			interrupt-names = "dsv_vneg_ocp", "dsv_vpos_ocp", "dsv_bst_ocp", "dsv_vneg_scp", "dsv_vpos_scp";
+			db_ext_en = <0x0>;
+			db_periodic_fix = <0x0>;
+			db_single_pin = <0x0>;
+			db_freq_pm = <0x0>;
+			db_periodic_mode = <0x0>;
+			db_startup = <0x0>;
+			db_vneg_20ms = <0x1>;
+			db_vneg_disc = <0x0>;
+			db_vpos_20ms = <0x1>;
+			db_vpos_disc = <0x1>;
+			db_delay = <0x3>;
+			db_vbst = <0x1644>;
+			db_vpos_slew = <0x1>;
+			db_vneg_slew = <0x1>;
+			mt6370_dsvp {
+				regulator-name = "dsv_pos";
+				regulator-min-microvolt = <0x3D0900>;
+				regulator-max-microvolt = <0x5B8D80>;
+			};
+			mt6370_dsvn {
+				regulator-name = "dsv_neg";
+				regulator-min-microvolt = <0x3D0900>;
+				regulator-max-microvolt = <0x5B8D80>;
+			};
+		};
+	};
+};

@@ -94,6 +94,22 @@ def main():
         assert open(os.path.join(ex, "ramdisk"), "rb").read() == b"NEWRAMDISK!"
         assert open(os.path.join(ex, "cmdline.txt")).read().strip() == "bootopt=test console=tty0"
         assert open(os.path.join(ex, "dtb0.dtb"), "rb").read() == tb.fdt_blob()
+
+        # --dtb (mainline test images): new DTB section and dtb_size, kernel replaced too
+        nd = os.path.join(d, "new.dtb")
+        newdtb = tb.fdt_blob() + b"\0" * 100
+        open(nd, "wb").write(newdtb)
+        kf = os.path.join(d, "k.gz")
+        open(kf, "wb").write(gzip.compress(b"MAINLINE" * 50))
+        out3 = os.path.join(d, "re3.img")
+        subprocess.run([sys.executable, os.path.join(TOOLS, "repack_boot.py"), tpl, "-o", out3, "--dtb", nd,
+                        "--kernel", kf], check=True, capture_output=True)
+        img = open(out3, "rb").read()
+        ks, rs = struct.unpack_from("<I", img, 8)[0], struct.unpack_from("<I", img, 16)[0]
+        pg = lambda n: (n + PS - 1) // PS * PS
+        o = PS + pg(ks) + pg(rs)
+        assert struct.unpack_from("<I", img, 1648)[0] == len(newdtb) and img[o:o + len(newdtb)] == newdtb
+        assert img[PS:PS + ks] == open(kf, "rb").read()
     print("repack_boot + mkcpio self-test OK")
 
 

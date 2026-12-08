@@ -63,7 +63,15 @@ def main():
         subprocess.run([exe, "-d", f, "set-active", "_b"], capture_output=True, text=True, check=True)
         m = open(f, "rb").read()[0x800:0x820]
         assert m[:2] == b"_b" and m[12] == 0xfe and m[14] == 0xff, m.hex()
-        for bad in (["set-active"], ["set-active", "_c"], ["set-active", "_a", "x"], ["status", "_a"]):
+        # trial boot (mainline test kernels): tries 1, successful cleared, B untouched at 0xff -> 0xfe
+        r = subprocess.run([exe, "-d", f, "set-active", "-t", "1", "_a"], capture_output=True, text=True,
+                           check=True).stdout
+        assert "slot a active, trial boot (0xfe -> 0x1f)" in r, r
+        m = open(f, "rb").read()[0x800:0x820]
+        assert m[:2] == b"_a" and m[12] == 0x1f and m[14] == 0xfe, m.hex()
+        assert zlib.crc32(m[:28]) == int.from_bytes(m[28:], "little")
+        for bad in (["set-active"], ["set-active", "_c"], ["set-active", "_a", "x"], ["status", "_a"],
+                    ["set-active", "-t", "0", "_a"], ["set-active", "-t", "8", "_a"], ["set-active", "-t", "_a"]):
             assert subprocess.run([exe, "-d", f, *bad], capture_output=True).returncode == 2, bad
         if shutil.which("aarch64-linux-gnu-gcc"):
             subprocess.run(["aarch64-linux-gnu-gcc", "-static", "-Os", "-Wall", "-Wextra", "-Werror", "-o",

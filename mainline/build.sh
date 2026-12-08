@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Build a mainline test boot image for slot A of the Bigme B6 (docs/mainline.md).
+#
+# Usage: mainline/build.sh [STOCK_BOOT_TEMPLATE] [OUT]
+#   template default dumps/2026-12-06/full/boot_a.bin (header v2 layout, load addresses, AVB properties)
+#   out      default work/mainline/b6-mainline-m1.img
+# Needs: kernel.org source in work/src/mainline/linux-$KVER (sha256 checked when downloaded),
+#        aarch64-linux-gnu-gcc, avbtool, python3.
+# Image: arm64 defconfig with every platform but MediaTek off + mainline/b6.config, no modules;
+#        DTB mt6765-bigme-b6 (dtc -@: LK applies the stock dtbo_a overlay); initramfs = mainline/init-m1.c;
+#        cmdline keeps the stock "bootopt" (LK reads it) + ignore_loglevel printk.devkmsg=on (init report not
+#        rate-limited) panic=10.
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+KVER=${KVER:-7.3.8}
+KSRC=${KSRC:-$REPO/work/src/mainline/linux-$KVER}
+O=$REPO/work/mainline/build
+TEMPLATE=${1:-$REPO/dumps/2026-12-06/full/boot_a.bin}
+OUT=${2:-$REPO/work/mainline/b6-mainline-m1.img}
+CROSS=${CROSS_COMPILE:-aarch64-linux-gnu-}
+export PATH=$REPO/tools/hostbin:$PATH   # bc stand-in (timeconst.h)
+MK=(make -C "$KSRC" O="$O" ARCH=arm64 CROSS_COMPILE="$CROSS" -j"$(nproc)")
+[ -f "$KSRC/Makefile" ] || { echo "kernel source missing: $KSRC" >&2; exit 1; }
+mkdir -p "$O" "$REPO/work/mainline"
+
+# Device tree: our files into the tree, built with the kernel's dtc and includes; -@ for __symbols__
+DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
+cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"
+grep -q 'mt6765-bigme-b6.dtb' "$DTSDIR/Makefile" ||
+	printf '\ndtb-$(CONFIG_ARCH_MEDIATEK) += mt6765-bigme-b6.dtb\nDTC_FLAGS_mt6765-bigme-b6 := -@\n' >> "$DTSDIR/Makefile"
+
+# Config: defconfig, all other platforms off, our fragment on top; check that every fragment line took effect
+FRAG=$O/b6-full.config
+{
+	sed -nE 's/^config (ARCH_[A-Z0-9_]+)$/\1/p' "$KSRC/arch/arm64/Kconfig.platforms" |
+		grep -v -x -e ARCH_MEDIATEK | sed 's/.*/# CONFIG_& is not set/'
+	cat "$REPO/mainline/b6.config"
+} > "$FRAG"
+"${MK[@]}" -s defconfig >/dev/null
+(cd "$O" && "$KSRC/scripts/kconfig/merge_config.sh" -m -O "$O" .config "$FRAG" >/dev/null)
+"${MK[@]}" -s olddefconfig >/dev/null
+miss=0
+while IFS= read -r l; do
+	case $l in
+	CONFIG_*=*) grep -qx "$l" "$O/.config" || { echo "config: $l not set" >&2; miss=1; } ;;
+	"# CONFIG_"*" is not set") s=${l#\# }; s=${s% is not set}; ! grep -q "^$s=" "$O/.config" ||
+		{ echo "config: $s still set" >&2; miss=1; } ;;
+	esac
+done < "$REPO/mainline/b6.config"
+[ $miss = 0 ] || exit 1
+
+"${MK[@]}" -s Image.gz mediatek/mt6765-bigme-b6.dtb
+DTB=$O/arch/arm64/boot/dts/mediatek/mt6765-bigme-b6.dtb
+grep -q __symbols__ "$DTB" || { echo "DTB has no __symbols__" >&2; exit 1; }
+
+# initramfs: just the M1 init
+R=$REPO/work/mainline/root
+rm -rf "$R" && mkdir -p "$R"/{dev,proc,sys}
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-m1.c"
+"${CROSS}strip" "$R/init"
+python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \
+	--dev /dev/console:c:5:1:600 --dev /dev/kmsg:c:1:11:644 --dev /dev/null:c:1:3:666
+
+python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --kernel "$O/arch/arm64/boot/Image.gz" --dtb "$DTB" \
+	--ramdisk "$REPO/work/mainline/initramfs.cpio.gz" --cmdline "bootopt=64S3,32N2,64N2 ignore_loglevel printk.devkmsg=on panic=10"
+"$REPO/tools/avb_footer.sh" "$TEMPLATE" "$OUT"
+echo "$OUT: Linux $(cat "$O/include/config/kernel.release")"

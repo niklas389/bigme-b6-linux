@@ -69,6 +69,7 @@ Then the doc for the step you work on.
 - `rootfs/android-chroot.sh` — Android chroot from `work/super`: `fuelgauged` (battery %), connsys/WiFi daemons + modules + firmware, property shim `rootfs/android/b6prop.c`; built into the image.
 - `tools/awf_dump.py waveform.bin` — decode the e-ink waveform (header, temperature ranges, mode blocks, `--seq` for one transition; key for OTA files via `--key-file work/re/wf_key`).
 - `kmod/build.sh` — build own kernel modules for the stock kernel (`kmod/b6trace`: read-only e-ink driver trace); `tools/ksymvers.py` (export CRCs from the Image), `tools/ko_layout.py` (struct module check), `tools/b6trace_check.py` (frames vs. spec), `tools/eink_frames.py` (reference frame generator; `verify` against a capture). See `docs/porting-options.md` "Trace module".
+- `mainline/build.sh` — Linux 7.x test image for slot A (own MT6765/B6 DTS, LK stubs, M1 init); trial boot with `b6slot set-active -t 1 _a` (`docs/mainline.md`). `tools/avb_footer.sh` signs boot images with the test key; `tools/hostbin/bc` replaces the missing `bc` in kernel builds.
 - `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
@@ -88,5 +89,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/user-environment.md` | KOReader port, einkd as display server, status bar, apps (analysis, open decisions) |
 | `docs/eink-center.md` | plan: Bigme Eink Center functions (per-app policies, image settings) |
 | `docs/settings-app.md` | plan: Settings app, quick panel, power-key menu, auto sleep, NTP |
+| `docs/mainline.md` | mainline kernel (path C): upstream state, LK requirements, milestones, trial-boot procedure |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |

@@ -9,10 +9,12 @@
  * written if the slot is already marked.
  * `b6slot set-active _a|_b` does what LK's `fastboot set_active` did (compared 2026-12-07, docs/bootloader.md):
  * active suffix field = the slot, its priority 15 and tries 7, its successful bit unchanged; the other
- * slot's priority lowered to 14 if it was 15. Used by the power menu's "Reboot to Android" (_a).
+ * slot's priority lowered to 14 if it was 15. Used by the power menu's "Slot A" (_a).
+ * `b6slot set-active -t N _a` = trial boot: tries N (1..7) and successful 0, so LK counts the boots down and
+ * falls back to the other slot when they are used up (mainline test kernels, docs/mainline.md).
  *
  * Usage: b6slot [-d device] [-s _a|_b] status|mark
- *        b6slot [-d device] set-active _a|_b
+ *        b6slot [-d device] set-active [-t N] _a|_b
  *   -d  block device or file holding misc (default: partition named "para", found via sysfs)
  *   -s  slot suffix (default: androidboot.slot_suffix from /proc/cmdline)
  */
@@ -89,8 +91,8 @@ static void show(const uint8_t *b)
 int main(int argc, char **argv)
 {
 	char dev[128] = "", suffix[3] = "";
-	int c;
-	while ((c = getopt(argc, argv, "d:s:")) != -1) {
+	int c, trial = 0;
+	while ((c = getopt(argc, argv, "+d:s:")) != -1) {
 		if (c == 'd') snprintf(dev, sizeof dev, "%s", optarg);
 		else if (c == 's' && (!strcmp(optarg, "_a") || !strcmp(optarg, "_b"))) strcpy(suffix, optarg);
 		else goto usage;
@@ -99,8 +101,16 @@ int main(int argc, char **argv)
 	const char *cmd = argv[optind];
 	int mark = !strcmp(cmd, "mark"), activate = !strcmp(cmd, "set-active");
 	if (activate) {
-		if (optind != argc - 2 || (strcmp(argv[optind + 1], "_a") && strcmp(argv[optind + 1], "_b"))) goto usage;
-		strcpy(suffix, argv[optind + 1]);
+		int i = optind + 1;
+		if (i + 1 < argc && !strcmp(argv[i], "-t")) {
+			char *e;
+			long t = strtol(argv[i + 1], &e, 10);
+			if (*e || t < 1 || t > 7) goto usage;
+			trial = (int)t;
+			i += 2;
+		}
+		if (i != argc - 1 || (strcmp(argv[i], "_a") && strcmp(argv[i], "_b"))) goto usage;
+		strcpy(suffix, argv[i]);
 	} else if (optind != argc - 1 || (!mark && strcmp(cmd, "status"))) {
 		goto usage;
 	}
@@ -122,7 +132,7 @@ int main(int argc, char **argv)
 	if (activate) {
 		uint8_t o = b[12 + 2 * (1 - s)];
 		if ((o & 15) >= 15) b[12 + 2 * (1 - s)] = (uint8_t)((o & ~15) | 14);
-		b[12 + 2 * s] = (uint8_t)((m & 0x80) | 7 << 4 | 15);
+		b[12 + 2 * s] = trial ? (uint8_t)(trial << 4 | 15) : (uint8_t)((m & 0x80) | 7 << 4 | 15);
 		b[0] = '_';
 		b[1] = (uint8_t)suffix[1];
 	} else if ((m >> 7) == 1 && ((m >> 4) & 7) > 0) {
@@ -139,10 +149,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "b6slot: write failed\n");
 		return 1;
 	}
-	if (activate) printf("b6slot: slot %c active (0x%02x -> 0x%02x)\n", 'a' + s, m, b[12 + 2 * s]);
+	if (activate) printf("b6slot: slot %c active%s (0x%02x -> 0x%02x)\n", 'a' + s, trial ? ", trial boot" : "", m,
+			     b[12 + 2 * s]);
 	else printf("b6slot: slot %c marked successful (0x%02x -> 0x%02x)\n", 'a' + s, m, b[12 + 2 * s]);
 	return 0;
 usage:
-	fprintf(stderr, "usage: b6slot [-d device] [-s _a|_b] status|mark\n       b6slot [-d device] set-active _a|_b\n");
+	fprintf(stderr, "usage: b6slot [-d device] [-s _a|_b] status|mark\n"
+			"       b6slot [-d device] set-active [-t TRIES] _a|_b\n");
 	return 2;
 }
