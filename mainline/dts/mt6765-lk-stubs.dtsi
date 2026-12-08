@@ -50,12 +50,6 @@
 		interrupts = <0x0 0xB5 0x8>;
 		wakeup-source = <0x20 0x0 0x4 0x21 0x1 0x20 0x22 0x3 0x2000000>;
 	};
-	apmixed@1000c000 {
-		status = "disabled";
-		compatible = "mediatek,mt6765-apmixedsys", "syscon";
-		reg = <0x0 0x1000C000 0x0 0xE00>;
-		#clock-cells = <0x1>;
-	};
 	scp@10500000 {
 		status = "disabled";
 		compatible = "mediatek,scp";

@@ -1,0 +1,332 @@
+/*
+ * Test init for the mainline milestones (docs/mainline.md). M1: mounts the pseudo file systems,
+ * writes what the kernel found (CPUs, memory, LK's command line and reserved memory, devices, watchdog) to the
+ * kernel log, which goes to ramoops (pstore console), waits so that late drivers probe, then reboots. The next
+ * boot (slot B, after the trial boot of slot A is used up) shows the log in /sys/fs/pstore/console-ramoops-0.
+ * M2a: also reports the eMMC (partitions) and mounts the Linux partition (PARTNAME=linux) read-only with
+ * "noload" (no journal replay: nothing is written) to list its root. No identifiers (CID, serial) are logged.
+ * M2b: then sets up a configfs USB gadget (CDC ACM) and runs a busybox shell on /dev/ttyGS0, respawned when
+ * it exits. If no USB host configures the gadget within 120 s, it reboots as in M1 (back to slot B).
+ * Static, libc only.
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/ioctl.h>
+#include <sys/reboot.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+
+static int kmsg = -1;
+
+static void say(const char *fmt, ...)
+{
+	char b[1024];
+	va_list ap;
+	int n = snprintf(b, sizeof b, "<5>b6-m1: ");
+	va_start(ap, fmt);
+	n += vsnprintf(b + n, sizeof b - n, fmt, ap);
+	va_end(ap);
+	if (n > (int)sizeof b - 1)
+		n = sizeof b - 1;
+	if (kmsg >= 0)
+		write(kmsg, b, n);
+}
+
+/* each line of a text file, prefixed with tag */
+static void file(const char *tag, const char *path, int max_lines)
+{
+	FILE *f = fopen(path, "r");
+	char line[900];
+	int n = 0;
+	if (!f) {
+		say("%s: (%s missing)\n", tag, path);
+		return;
+	}
+	while (n < max_lines && fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\n")] = 0;
+		say("%s: %s\n", tag, line);
+		n++;
+	}
+	fclose(f);
+}
+
+/* binary DT property as hex words */
+static void prop(const char *tag, const char *path)
+{
+	unsigned char b[64];
+	char out[200] = "";
+	int fd = open(path, O_RDONLY), n, o = 0;
+	if (fd < 0) {
+		say("%s: (missing)\n", tag);
+		return;
+	}
+	n = read(fd, b, sizeof b);
+	close(fd);
+	for (int i = 0; i + 3 < n && o < (int)sizeof out - 10; i += 4)
+		o += snprintf(out + o, sizeof out - o, "%02x%02x%02x%02x ", b[i], b[i + 1], b[i + 2], b[i + 3]);
+	say("%s: %s\n", tag, out);
+}
+
+static void dir(const char *tag, const char *path, int show_driver)
+{
+	DIR *d = opendir(path);
+	struct dirent *e;
+	char line[900] = "";
+	int o = 0, n = 0;
+	if (!d) {
+		say("%s: (%s missing)\n", tag, path);
+		return;
+	}
+	while ((e = readdir(d))) {
+		char p[512], drv[256] = "";
+		if (e->d_name[0] == '.')
+			continue;
+		if (show_driver) {
+			snprintf(p, sizeof p, "%s/%s/driver", path, e->d_name);
+			ssize_t l = readlink(p, drv, sizeof drv - 1);
+			drv[l > 0 ? l : 0] = 0;
+		}
+		char *dn = strrchr(drv, '/');
+		o += snprintf(line + o, sizeof line - o, "%s%s%s ", e->d_name, dn ? "=" : "", dn ? dn + 1 : "");
+		n++;
+		if (o > 700) {
+			say("%s: %s\n", tag, line);
+			o = 0;
+			line[0] = 0;
+		}
+	}
+	closedir(d);
+	if (o)
+		say("%s: %s\n", tag, line);
+	say("%s: %d entries\n", tag, n);
+}
+
+/* /dev name of the partition with PARTNAME=name, from /sys/class/block/<dev>/uevent */
+static int find_part(const char *name, char *out, size_t len)
+{
+	DIR *d = opendir("/sys/class/block");
+	struct dirent *e;
+	char path[300], line[128], want[80];
+	int found = 0;
+	if (!d)
+		return 0;
+	snprintf(want, sizeof(want), "PARTNAME=%s", name);
+	while (!found && (e = readdir(d))) {
+		FILE *f;
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/block/%s/uevent", e->d_name);
+		if (!(f = fopen(path, "r")))
+			continue;
+		while (fgets(line, sizeof(line), f)) {
+			line[strcspn(line, "\n")] = 0;
+			if (!strcmp(line, want)) {
+				snprintf(out, len, "/dev/%.48s", e->d_name);
+				found = 1;
+				break;
+			}
+		}
+		fclose(f);
+	}
+	closedir(d);
+	return found;
+}
+
+static void storage(void)
+{
+	char dev[64];
+	file("partitions", "/proc/partitions", 70);
+	file("mmc name", "/sys/class/mmc_host/mmc0/mmc0:0001/name", 1);
+	file("mmc type", "/sys/class/mmc_host/mmc0/mmc0:0001/type", 1);
+	file("mmc ios", "/sys/kernel/debug/mmc0/ios", 12);
+	if (!find_part("linux", dev, sizeof(dev))) {
+		say("linux partition: not found\n");
+		return;
+	}
+	mkdir("/mnt", 0755);
+	if (mount(dev, "/mnt", "ext4", MS_RDONLY, "noload")) {
+		say("linux partition %s: mount failed (%m)\n", dev);
+		return;
+	}
+	say("linux partition %s: mounted read-only\n", dev);
+	dir("linux root", "/mnt", 0);
+	file("alpine-release", "/mnt/etc/alpine-release", 1);
+	umount("/mnt");
+}
+
+static int wr(const char *path, const char *val)
+{
+	int fd = open(path, O_WRONLY), ok;
+	if (fd < 0) {
+		say("gadget: open %s failed (%m)\n", path);
+		return -1;
+	}
+	ok = write(fd, val, strlen(val)) == (ssize_t)strlen(val);
+	if (!ok)
+		say("gadget: write %s failed (%m)\n", path);
+	close(fd);
+	return ok ? 0 : -1;
+}
+
+#define G "/sys/kernel/config/usb_gadget/b6"
+
+/* CDC ACM gadget on the first UDC; returns 0 when bound */
+static int gadget(char *udc, size_t len)
+{
+	DIR *d;
+	struct dirent *e;
+	udc[0] = 0;
+	mkdir("/sys/kernel/config", 0755);
+	mount("configfs", "/sys/kernel/config", "configfs", 0, NULL);
+	if ((d = opendir("/sys/class/udc"))) {
+		while ((e = readdir(d)))
+			if (e->d_name[0] != '.')
+				snprintf(udc, len, "%.60s", e->d_name);
+		closedir(d);
+	}
+	if (!udc[0]) {
+		say("gadget: no UDC\n");
+		return -1;
+	}
+	mkdir(G, 0755);
+	mkdir(G "/strings/0x409", 0755);
+	mkdir(G "/configs/c.1", 0755);
+	mkdir(G "/configs/c.1/strings/0x409", 0755);
+	if (mkdir(G "/functions/acm.GS0", 0755) && errno != EEXIST) {
+		say("gadget: acm function failed (%m)\n");
+		return -1;
+	}
+	wr(G "/idVendor", "0x1d6b");		/* Linux Foundation, multifunction composite gadget (test id) */
+	wr(G "/idProduct", "0x0104");
+	wr(G "/bcdUSB", "0x0200");
+	wr(G "/strings/0x409/manufacturer", "b6-linux");
+	wr(G "/strings/0x409/product", "B6 mainline test");
+	wr(G "/strings/0x409/serialnumber", "b6-mainline");
+	wr(G "/configs/c.1/strings/0x409/configuration", "acm");
+	symlink(G "/functions/acm.GS0", G "/configs/c.1/acm.GS0");
+	if (wr(G "/UDC", udc))
+		return -1;
+	say("gadget: CDC ACM bound to %s\n", udc);
+	return 0;
+}
+
+static pid_t shell(void)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		int fd;
+		setsid();
+		fd = open("/dev/ttyGS0", O_RDWR);
+		if (fd < 0)
+			_exit(1);
+		ioctl(fd, TIOCSCTTY, 0);
+		dup2(fd, 0);
+		dup2(fd, 1);
+		dup2(fd, 2);
+		if (fd > 2)
+			close(fd);
+		setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
+		setenv("HOME", "/", 1);
+		setenv("TERM", "vt100", 1);
+		setenv("PS1", "b6-mainline# ", 1);
+		execl("/bin/busybox", "sh", (char *)NULL);
+		_exit(127);
+	}
+	return pid;
+}
+
+static void udc_state(const char *udc, char *out, size_t len)
+{
+	char path[128];
+	FILE *f;
+	snprintf(path, sizeof(path), "/sys/class/udc/%s/state", udc);
+	out[0] = 0;
+	if ((f = fopen(path, "r"))) {
+		if (fgets(out, len, f))
+			out[strcspn(out, "\n")] = 0;
+		fclose(f);
+	}
+}
+
+static void report(const char *when)
+{
+	struct utsname u;
+	say("---- %s ----\n", when);
+	if (!uname(&u))
+		say("uname: %s %s %s\n", u.sysname, u.release, u.machine);
+	file("cmdline", "/proc/cmdline", 4);
+	file("cpus", "/sys/devices/system/cpu/online", 1);
+	file("meminfo", "/proc/meminfo", 3);
+	file("iomem", "/proc/iomem", 40);
+	prop("dt memory", "/proc/device-tree/memory@40000000/reg");
+	dir("dt reserved", "/proc/device-tree/reserved-memory", 0);
+	dir("dt chosen", "/proc/device-tree/chosen", 0);
+	dir("platform", "/sys/bus/platform/devices", 1);
+	dir("pstore", "/sys/fs/pstore", 0);
+	file("wdt state", "/sys/class/watchdog/watchdog0/state", 1);
+	file("wdt timeout", "/sys/class/watchdog/watchdog0/timeout", 1);
+	file("interrupts", "/proc/interrupts", 30);
+	storage();
+}
+
+int main(void)
+{
+	mkdir("/dev", 0755);
+	mkdir("/proc", 0755);
+	mkdir("/sys", 0755);
+	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+	mount("proc", "/proc", "proc", 0, NULL);
+	mount("sysfs", "/sys", "sysfs", 0, NULL);
+	mkdir("/sys/fs/pstore", 0755);
+	mount("pstore", "/sys/fs/pstore", "pstore", 0, NULL);
+	mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
+	kmsg = open("/dev/kmsg", O_WRONLY);
+	say("init started (mainline M1/M2)\n");
+	{
+		pid_t pid = fork();
+		if (pid == 0) {
+			execl("/bin/busybox", "busybox", "--install", "-s", (char *)NULL);
+			_exit(127);
+		}
+		if (pid > 0)
+			waitpid(pid, NULL, 0);
+	}
+	report("at init");
+	sleep(10);
+	{
+		char udc[64], st[64] = "";
+		int i, up = 0;
+		if (!gadget(udc, sizeof(udc))) {
+			for (i = 0; i < 120 && !up; i++) {
+				udc_state(udc, st, sizeof(st));
+				up = !strcmp(st, "configured");
+				if (!up)
+					sleep(1);
+			}
+			say("gadget: state after %d s: %s\n", i, st);
+		}
+		report("before shell/reboot");
+		if (up) {
+			say("serial shell on ttyGS0; leave with 'reboot -f'\n");
+			for (;;) {
+				pid_t pid = shell();
+				while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+					;
+				sleep(1);
+			}
+		}
+	}
+	say("rebooting\n");
+	sync();
+	reboot(RB_AUTOBOOT);
+	for (;;)
+		pause();
+}

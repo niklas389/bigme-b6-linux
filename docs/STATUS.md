@@ -19,8 +19,9 @@ device 2026-12-08: frames and TPS65185 sequence match the written spec (`docs/ei
 device"). RE step 3: reference frame generator `tools/eink_frames.py` reproduces all four captured updates byte for
 byte, and a known-image capture (grey ramps) from the images alone.
 **Path C (mainline) chosen 2026-12-08** (`docs/mainline.md`): Linux 7.3.8 boots from slot A (M1 reached:
-CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). Next: M2
-(eMMC + USB serial shell).
+CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). M2
+reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). Next: M3
+(PMIC, keys, touch, frontlight, charger), first a test init that switches into the Alpine root.
 
 ## Verified
 

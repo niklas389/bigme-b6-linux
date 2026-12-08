@@ -11,8 +11,8 @@ slot B keeps the working V1 system.
 |---|---|---|
 | SoC device tree | **none** (no `mt6765*.dts*`) | own `mainline/dts/mt6765.dtsi`, values from the stock DT |
 | Clocks, pinctrl, PMIC wrapper, timer, sysirq, UART, SPI, auxadc, CQDMA | MT6765 drivers/compatibles exist | usable |
-| eMMC (`mtk-sd`), I²C (`i2c-mt65xx`), watchdog, power domains, DSI | compatibles for sibling SoCs (mostly MT8183, same IP generation) | try sibling compatibles, patch where registers differ |
-| USB device | `musb` MediaTek glue (`mediatek,mtk-musb`) | to try (M2) |
+| eMMC (`mtk-sd`), I²C (`i2c-mt65xx`), watchdog, power domains, DSI | compatibles for sibling SoCs (mostly MT8183, same IP generation) | eMMC works with `mediatek,mt8183-mmc` (M2); others: try sibling compatibles |
+| USB device | `musb` MediaTek glue (`mediatek,mtk-musb`) + `mediatek,generic-tphy-v1` | works (M2, PIO only) |
 | MT6357 PMIC | mfd core, regulators, keys, RTC | usable (M3) |
 | Touch (FT5x46), frontlight (LM3630A), charger (MT6370), DSI bridge (ICN6211) | `edt-ft5x06`, `lm3630a_bl`, `mt6370-charger`, `chipone-icn6211` | M3/M4 |
 | TPS65185, e-ink engine | none | own work: `docs/eink-driver.md` spec + `tools/eink_frames.py` reference (byte-exact vs. stock) |
@@ -74,13 +74,41 @@ LK's running watchdog (31 s). init runs, logs, reboots; LK falls back to slot B;
 logo during the test boot (no display driver). LK overwrites the DT `model` with "MT6765".
 `/dev/kmsg` is rate-limited by default (10 lines / 5 s): the image passes `printk.devkmsg=on`.
 
-## M1 procedure (each device-changing step approved by Niklas when it runs)
+## M2 result (2026-12-08): reached
 
-1. `mainline/build.sh` → `work/mainline/b6-mainline-m1.img`.
+Test init (`mainline/init-test.c`): M1 report, eMMC report, then a configfs CDC ACM gadget (`1d6b:0104`,
+product "B6 mainline test") with a busybox shell on `ttyGS0`; `tools/b6sh.py /dev/ttyACMx` works unchanged.
+Without a USB host configuring the gadget within 120 s it reboots (back to slot B). Leave with `reboot -f`.
+
+- **eMMC** (certain, trial M2a): `mediatek,mt8183-mmc` (has the `top` block MT6765 has at 0x11cd0000), clocks
+  `msdc50_0_sel` + `ifr_msdc0`, SPI 79. Conservative mode: 8 bit, HS 52 MHz (48 MHz actual), 3.3 V signalling, no
+  HS200/HS400; `vmmc` = fixed-regulator stand-in for the PMIC rail LK left on; pinctrl states empty (dummy: LK's pin
+  setup stays). All 50 GPT partitions, boot0/1, RPMB; `p50` (Alpine) mounts read-only (`noload`).
+- **USB** (certain, trial M2b-2): MUSB at 0x11200000 (SPI 73), clocks `ifr_icusb`, `usb_top_sel`, `univpll3_d4`
+  (mapped from the stock clock enable counts). Needs `MUSB_PIO_ONLY` (or Inventra DMA, untested): without a DMA
+  backend `musb_init_controller` fails with -ENODEV (trial M2b-1). Enumerates high-speed.
+- **USB PHY** (strong evidence): tphy v1 port bank at 0x11cc0800. The stock `usb_phy_poweron` (disassembled from
+  the stock Image via `/proc/kallsyms`) writes base+0x818/0x820/0x868/0x86c = ACR6/ACR4/DTM0/DTM1 with the same bits
+  as mainline's u2 power-on, plus ACR6[31:30] = 1 (= `mediatek,pre-emphasis`). No force-device-mode bit (unlike
+  MT6735). The shared frequency-meter bank is not described: its offset is unverified, and with `mediatek,eye-src`
+  set the slew-rate calibration never touches it. Tuning = stock live values (debugfs `usb20_phy`): eye-src 5,
+  eye-vrt 4, eye-term 4.
+- Command line adds `clk_ignore_unused pd_ignore_unused`: clocks/domains LK left on stay on (display path, e-ink).
+- Logs: `work/device/mainline-m2a-1/`, `mainline-m2b-{1,2}/`.
+
+Next (M3): MT6357 PMIC via pwrap (regulators described with the stock voltages and `regulator-always-on` where LK
+leaves rails on; no regulator may be switched off before its consumer is known), power key, touch, soft keys,
+frontlight, charger status. Before that: a persistent workflow (init that mounts `p50` and switches root, so the
+shell has the Alpine tools) is worth more than further reports.
+
+## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
+
+1. `mainline/build.sh` → `work/mainline/b6-mainline.img`.
 2. On the running V1 system (slot B): copy the image, write it to the `boot_a` partition, read back and compare.
 3. `b6slot set-active -t 1 _a`, `reboot`.
-4. Slot A boots once (no visible output: the panel keeps the last image), init logs for ~20 s, reboots; LK falls
-   back to slot B. If nothing happens within ~2 min: long power press, power on (slot B).
+4. Slot A boots once (no visible output: the panel keeps the last image), init logs, offers the USB shell
+   (host: new `ttyACMx`, product "B6 mainline test"), or reboots after 120 s without a host; LK falls back to
+   slot B. If nothing happens within ~2 min: long power press, power on (slot B).
 5. In slot B: save `/sys/fs/pstore/console-ramoops-0` and the LK log of that boot (`expdb`,
    `tools/logstore_extract.py`) to `work/device/`.
 
