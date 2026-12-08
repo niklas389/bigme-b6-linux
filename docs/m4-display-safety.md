@@ -529,6 +529,30 @@ ring of buffers (51 frames = 72 MB > the 32 MiB CMA). Unchanged: PMIC path, wind
   copy time measured and printed; `test_b6play.py` forbids a read-back in `load_buf`.
 - Return with `reboot -f`: `para` consumed again, `seccfg` state 0.
 
+## M4-5 result (2026-12-08, image 4a9048e9…, commit 7c3cc19, `work/device/m4-5b/`) — passed
+
+First full-screen updates on mainline; every step Niklas-observed.
+| Step | Frames / intervals | Rails on | Niklas |
+|---|---|---|---|
+| `init_r13` (28 °C) | 53/53, 12.126–12.137 ms, copy ≤ 0.92 ms | 680 ms | display cleared to white, "two black flashes" = the two black phases of the INIT sequence |
+| `gc16_up_r9` (28 °C) | 31/31, 12.127–12.136 ms | 413 ms | 16 bands black (left) → white (right), clean, no distortion between bands |
+| `gc16_down_r9` (28 °C) | 31/31, 12.120–12.140 ms | 413 ms | fully white, no traces of the bands |
+| `init_r13` again (27 °C) | 53/53, 12.128–12.134 ms | 680 ms | see dots below |
+
+ON 35.5–35.9 ms (PG after 9 polls) every time; STATUS off, no window trip, PMIC fault bits clear (INT1 0x00)
+after every step. Frame period on this mode is 12.13 ms (82.4 Hz; the earlier means of 11.2–11.8 ms were
+wall-clock flip waits, not vblank timestamps).
+
+**Black dots**: under a flashlight Niklas sees randomly scattered single black dots on the white screen, no
+pattern. They stay **at the same positions after a second INIT** (every pixel driven through two full black/white
+cycles) → fixed panel or cover-layer features, not drive residue (strong evidence). Not known whether they
+existed before (no earlier flashlight check). Against a cause in our updates (strong evidence): stock waveforms,
+stock frame counts and timing, no PMIC faults, and every dot position got the same drive as its neighbours (a
+data fault would follow the square, a band edge or a column). Follow-up: compare under the same light on V1 /
+stock, and note the dot positions as a baseline for all later trials.
+
+Return with `reboot -f`: see `after.txt` (`para`, `seccfg`).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
