@@ -13,7 +13,10 @@
  *          power_state.
  *   panic / reboot notifiers and .shutdown: GPIO only (no I2C, safe in panic context): VCOM_CTRL low,
  *          PWRUP low, WAKEUP low (SLEEP: the chip sequences every rail down).
- * Only with CONFIG_B6_EPD_PMIC_POWER (off until the first rails-on step):
+ * In-kernel interface (one power owner at a time):
+ *   b6_epd_temperature() always; b6_epd_power_on(window ms) / b6_epd_power_off() / b6_epd_status() only with
+ *   CONFIG_B6_EPD_PMIC_POWER (the e-ink engine, mtk_eink.c, calls them).
+ * Only with CONFIG_B6_EPD_PMIC_POWER and without the e-ink engine (test tools b6empty/b6du/b6play):
  *   /dev/b6-epd-pmic, ioctl ON(window ms <= 2000) / OFF / STATUS; one opener; closing the file powers off.
  *   ON: temperature 0..50 C; VADJ/UPSEQ0/UPSEQ1/DWNSEQ0/DWNSEQ1/VCOM1/VCOM2 written with the stock values and
  *       read back (VCOM2 never with PROG); window timer armed; ENABLE = 0xaf; PG over I2C every 2 ms until
@@ -21,6 +24,7 @@
  *   OFF: VCOM_CTRL low, ENABLE = 0x6f (STANDBY); on an I2C error WAKEUP low.
  *   Window timer (hrtimer, hard IRQ context): GPIO only: VCOM_CTRL low, PWRUP low, WAKEUP low.
  */
+#include <linux/b6-eink.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/gpio/consumer.h>
@@ -83,6 +87,9 @@ struct b6epd {
 	unsigned int last_pg_polls;
 #endif
 };
+
+/* the ioctl interface only where no kernel engine owns the power */
+#define B6EPD_UAPI	(IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) && !IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK))
 
 static struct b6epd *the_epd;		/* one panel */
 
@@ -245,6 +252,34 @@ static void power_off(struct b6epd *e)
 	mutex_unlock(&e->lock);
 }
 
+/* in-kernel power interface (e-ink engine) */
+int b6_epd_power_on(u32 window_ms)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	return e ? power_on(e, window_ms) : -ENODEV;
+}
+EXPORT_SYMBOL_GPL(b6_epd_power_on);
+
+void b6_epd_power_off(void)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	if (e)
+		power_off(e);
+}
+EXPORT_SYMBOL_GPL(b6_epd_power_off);
+
+/* bit 0 on, bit 1 tripped (window or notifier dropped the rails), bits 8.. PG polls of the last power on */
+u32 b6_epd_status(void)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	return e ? (e->on ? 1 : 0) | (atomic_read(&e->tripped) ? 2 : 0) | (e->last_pg_polls << 8) : 0;
+}
+EXPORT_SYMBOL_GPL(b6_epd_status);
+
+#if B6EPD_UAPI
 #define B6EPD_IOC_ON		_IOW('E', 1, __u32)
 #define B6EPD_IOC_OFF		_IO('E', 2)
 #define B6EPD_IOC_STATUS	_IOR('E', 3, __u32)
@@ -300,7 +335,23 @@ static const struct file_operations b6epd_fops = {
 	.release = b6epd_release,
 	.unlocked_ioctl = b6epd_ioctl,
 };
+#endif /* B6EPD_UAPI */
 #endif /* CONFIG_B6_EPD_PMIC_POWER */
+
+/* panel temperature (TPS65185 NTC, one conversion), deg C; any build */
+int b6_epd_temperature(int *temp)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+	int ret;
+
+	if (!e)
+		return -ENODEV;
+	mutex_lock(&e->lock);
+	ret = read_temp_locked(e, temp);
+	mutex_unlock(&e->lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(b6_epd_temperature);
 
 static int b6epd_panic(struct notifier_block *nb, unsigned long ev, void *p)
 {
@@ -417,11 +468,12 @@ static int b6epd_probe(struct i2c_client *client)
 	e->reboot_nb.notifier_call = b6epd_reboot;
 	e->reboot_nb.priority = INT_MAX;
 	register_reboot_notifier(&e->reboot_nb);
-	the_epd = e;
-
 #ifdef CONFIG_B6_EPD_PMIC_POWER
 	hrtimer_setup(&e->window, window_expired, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
 	INIT_WORK(&e->trip_work, trip_work_fn);
+#endif
+	the_epd = e;		/* published after the window timer exists: the in-kernel API may be called now */
+#if B6EPD_UAPI
 	e->misc.minor = MISC_DYNAMIC_MINOR;
 	e->misc.name = "b6-epd-pmic";
 	e->misc.fops = &b6epd_fops;
@@ -429,6 +481,8 @@ static int b6epd_probe(struct i2c_client *client)
 	if (v)
 		dev_err(dev, "misc_register: %d (no power interface)\n", v);
 	dev_info(dev, "TPS65185 REVID 0x66, rails off; power interface /dev/b6-epd-pmic\n");
+#elif IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
+	dev_info(dev, "TPS65185 REVID 0x66, rails off; power interface for the e-ink engine (in kernel)\n");
 #else
 	dev_info(dev, "TPS65185 REVID 0x66, rails off; no power interface (read only build)\n");
 #endif
@@ -439,8 +493,10 @@ static void b6epd_remove(struct i2c_client *client)
 {
 	struct b6epd *e = i2c_get_clientdata(client);
 
-#ifdef CONFIG_B6_EPD_PMIC_POWER
+#if B6EPD_UAPI
 	misc_deregister(&e->misc);
+#endif
+#ifdef CONFIG_B6_EPD_PMIC_POWER
 	power_off(e);
 	cancel_work_sync(&e->trip_work);
 #endif

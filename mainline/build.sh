@@ -35,9 +35,11 @@ done
 # Device tree: our files into the tree, built with the kernel's dtc and includes; -@ for __symbols__
 # Own drivers (mainline/drivers/, Kconfig/Makefile entries from the patches): copied on every build
 cp "$REPO/mainline/drivers/b6-epd-pmic.c" "$KSRC/drivers/misc/"
-# E0: e-ink engine spike (patch 0015 adds the Kconfig/Makefile entries) + the portable core (mainline/eink/)
+# E2: e-ink engine + the portable core (mainline/eink/) + the panel driver (patch 0015 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/mtk_eink.c" "$REPO/mainline/eink/eink_core.c" "$REPO/mainline/eink/eink_core.h" \
 	"$KSRC/drivers/gpu/drm/mediatek/"
+cp "$REPO/mainline/drivers/panel-b6-eink.c" "$KSRC/drivers/gpu/drm/panel/"
+cp "$REPO/mainline/drivers/b6-eink.h" "$KSRC/include/linux/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"
@@ -86,8 +88,10 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6empty"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6peek" "$REPO/initramfs/b6peek.c"
 "${CROSS}strip" "$R/bin/b6peek"
-"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6e0" "$REPO/initramfs/b6e0.c"
-"${CROSS}strip" "$R/bin/b6e0"
+# E2a: test client of the e-ink engine (atomic KMS); its model uses the same portable core as the engine
+"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -I "$REPO/mainline/eink" -o "$R/bin/b6e2" "$REPO/initramfs/b6e2.c" \
+	"$REPO/mainline/eink/eink_core.c"
+"${CROSS}strip" "$R/bin/b6e2"
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
 mkdir -p "$R/frames"
 python3 "$REPO/tools/eink_frames.py" template -o "$R/frames/template.raw"

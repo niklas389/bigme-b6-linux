@@ -1,136 +1,164 @@
 #!/usr/bin/env python3
-"""Self-test for step E0 (docs/m4-display-safety.md "E0 review and plan"): static checks of the scanout hook
-(mainline/patches/0015-*), the engine spike (mainline/drivers/mtk_eink.c) and the E0 config, plus the host-built
-b6e0 (initramfs/b6e0.c) refusal and verdict logic against fake debugfs/manifest files (B6E0_NOKMS)."""
+"""Self-test for step E2a (docs/m4-display-safety.md "E2 review and plan"): static checks of the e-ink CRTC in
+mediatek-drm (mainline/patches/0015-drm-mediatek-eink-crtc.patch), the engine (mainline/drivers/mtk_eink.c), the
+panel driver (panel-b6-eink.c), the b6-epd-pmic in-kernel interface, the DT panel node and the E2a config
+(power stub: rails off by construction, fault injection only in such builds). The engine's rules and frames are
+checked on the host by test_b6e2.py; the generator by test_eink_core.py."""
 import os
 import re
-import subprocess
-import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-PATCH = os.path.join(ROOT, "mainline", "patches", "0015-drm-mediatek-eink-scanout-hook.patch")
-ENGINE = os.path.join(ROOT, "mainline", "drivers", "mtk_eink.c")
+PATCH = os.path.join(ROOT, "mainline", "patches", "0015-drm-mediatek-eink-crtc.patch")
+DRV = os.path.join(ROOT, "mainline", "drivers")
 CONFIG = os.path.join(ROOT, "mainline", "b6.config")
-B6E0 = os.path.join(ROOT, "initramfs", "b6e0.c")
-FRAME = 432 * 1089 * 3
+DTS = os.path.join(ROOT, "mainline", "dts", "mt6765-bigme-b6.dts")
 
 
 def body(src, name):
     """Text of the C function `name` (from its definition line to the closing brace in column 0)."""
-    m = re.search(r"^[a-z].*\b%s\(.*\)\n\{\n" % re.escape(name), src, re.M)
+    m = re.search(r"^[a-z].*\b%s\((?:.|\n)*?\)\n\{\n" % re.escape(name), src, re.M)
     assert m, name
     end = src.index("\n}\n", m.end())
     return src[m.end():end]
 
 
-def check_static():
+def nocomment(src):
+    return re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+
+
+def check_patch():
     patch = open(PATCH).read()
     added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++"))
-    # hook API: refuses CRTCs that do not write registers in the vblank IRQ; callback under config_lock
-    assert "shadow_register" in added and "cmdq_client.chan" in added and "-EOPNOTSUPP" in added
-    hook_irq = body(added, "mtk_crtc_hook_irq")
-    assert "spin_lock(&mtk_crtc->config_lock)" in hook_irq and "spin_unlock(&mtk_crtc->config_lock)" in hook_irq
-    assert "mtk_ddp_comp_layer_config" in hook_irq and "planes[0]" in hook_irq
-    take = body(added, "mtk_crtc_take_hook")
-    assert "pending.config = true" in take and "pending_planes = true" in take   # user plane restored
-    assert "WRITE_ONCE(mtk_crtc->hook, NULL)" in take
-    # user plane configs not written while the hook owns layer 0; disable removes the hook first
-    assert re.search(r"if \(READ_ONCE\(mtk_crtc->hook\)\)\n\t\treturn;", added)
-    assert "hook->disabled(hctx)" in added
-    assert "dev_warn(drm->dev, \"e-ink engine" in added and "mtk_eink_fini(drm);" in added
+    new = "\n".join(l[1:] for l in patch.splitlines() if l[:1] in ("+", " ") and not l.startswith("+++"))
+    # attach refuses CRTCs that do not write plane registers in the vblank IRQ
+    att = body(added, "mtk_crtc_eink_attach")
+    assert "shadow_register" in att and "cmdq_client.chan" in att and "-EOPNOTSUPP" in att
+    assert "mtk_crtc->enabled" in att                                        # only before the first enable
+    irq = body(added, "mtk_crtc_eink_irq")
+    assert irq.startswith("\tstruct") and "spin_lock(&mtk_crtc->config_lock)" in irq
+    assert "spin_unlock(&mtk_crtc->config_lock)" in irq and "planes[0]" in irq
+    # user plane configs never reach the hardware on the e-ink CRTC
+    assert re.search(r"if \(mtk_crtc->eink\)\n\t\treturn;", added)
+    # hw_init: layer 0 from the engine, before (and instead of) the user plane loop
+    hw = re.search(r"/\* e-ink: layer 0 belongs to the engine.*?return 0;\n\t\}\n\n\t/\* Initially configure all planes",
+                   new, re.S)
+    assert hw and "eink_ops->scanout" in hw.group(0)
+    # mode: the user mode is checked/replaced by the engine; the pipeline runs adjusted_mode on the e-ink CRTC
+    assert "eink_ops->mode_fixup(mtk_crtc->eink_ctx, mode, adjusted_mode)" in added
+    assert "&crtc->state->adjusted_mode : &crtc->mode" in added
+    # disable: the engine stops (power off) before the plane state is cleared and the hardware stops
+    assert re.search(r"if \(mtk_crtc->eink\)\n\t\tmtk_crtc->eink_ops->disable\(mtk_crtc->eink_ctx\);\n\n\t/\* Set all "
+                     r"pending plane state to disabled", new)
+    assert "mtk_crtc->eink_ops->plane_check" in added and "-ENODEV" in added
+    # e-ink plane: R8 / XRGB8888 only, one primary plane, only CRTC 0
+    assert "mtk_eink_formats[] = { DRM_FORMAT_R8, DRM_FORMAT_XRGB8888 }" in added
+    assert "IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK) && crtc_i == 0" in added
+    # plane properties: full refresh is one-shot
+    assert "state->eink_full = false;" in added
+    # Kconfig: engine needs the PMIC built in; faults never with the power path
+    assert re.search(r"config DRM_MEDIATEK_EINK\n.*?depends on DRM_MEDIATEK=y && B6_EPD_PMIC=y", added, re.S)
+    assert re.search(r"config DRM_MEDIATEK_EINK_FAULTS\n.*?depends on DRM_MEDIATEK_EINK && !B6_EPD_PMIC_POWER",
+                     added, re.S)
     assert "mediatek-drm-$(CONFIG_DRM_MEDIATEK_EINK) += mtk_eink.o eink_core.o" in added
+    assert "dev_warn(drm->dev, \"e-ink engine" in added and "mtk_eink_fini(drm);" in added
 
-    src = open(ENGINE).read()
-    code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
-    # no panel power path, no direct hardware access
-    for bad in ("b6epd", "b6_epd", "B6EPD", "tps65185", "i2c", "gpio", "regulator", "writel", "readl", "ioremap"):
-        assert bad not in code.lower() if bad.islower() else bad not in code, bad
+
+def check_engine():
+    src = open(os.path.join(DRV, "mtk_eink.c")).read()
+    code = nocomment(src)
+    # no direct hardware access; the panel power only through b6-epd-pmic's in-kernel interface
+    for bad in ("i2c", "gpio", "regulator", "writel", "readl", "ioremap", "b6epd", "tps65185"):
+        assert bad not in code.lower(), bad
+    assert set(re.findall(r"b6_epd_\w+", code)) == {"b6_epd_temperature", "b6_epd_power_on", "b6_epd_power_off",
+                                                   "b6_epd_status"}
+    assert re.search(r"#if IS_ENABLED\(CONFIG_DRM_MEDIATEK_EINK_FAULTS\) && IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n"
+                     r"#error", code)
+    on, off = body(code, "eink_power_on"), body(code, "eink_power_off")
+    assert re.search(r"#if IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n\treturn b6_epd_power_on\(window_ms\);\n#else", on)
+    assert "b6_epd_power_off();" in off
+    for f in re.findall(r"^[a-z].*\b(\w+)\(.*\)\n\{", code, re.M):
+        if f not in ("eink_power_on", "eink_power_off"):
+            b = body(code, f)
+            assert "b6_epd_power" not in b, f                                 # one place each
+    # vblank IRQ: no copies, allocations, sleeping or hashing; underrun -> idle frame
     vb = body(code, "eink_vblank")
-    for bad in ("memcpy", "memset", "vmalloc", "kmalloc", "fnv", "eink_frame", "mutex", "msleep", "wait_event"):
+    for bad in ("memcpy", "memset", "vmalloc", "kmalloc", "fnv", "eink_frame", "mutex", "msleep", "wait_event",
+                "irqsave"):
         assert bad not in vb, "IRQ path uses " + bad
-    assert "e->state = RUN_ABORT" in vb and "e->dma[RING]" in vb             # rt underrun -> idle frame
-    fill = body(code, "eink_fill")
-    assert "memcpy(e->buf[" in fill and "e->buf[f % RING]," in fill and "fnv" not in fill  # write-only copy
-    stream = body(code, "eink_stream")
-    assert stream.count("eink_fnv64(e->buf[") == 1 and "} else {" in stream    # read-back only in verify mode
-    assert stream.index("eink_fnv64(e->buf[") > stream.index("} else {")
-    assert "mtk_crtc_clear_scanout_hook" in stream and "crtc_off" in stream
-    # vblank IRQ held on for the whole run (trial 1: DRM's 5 s off-delay stalled the runs)
-    assert stream.index("drm_crtc_vblank_get") < stream.index("mtk_crtc_set_scanout_hook")
-    assert stream.count("drm_crtc_vblank_put") == 2 and stream.rindex("drm_crtc_vblank_put") > \
-        stream.index("mtk_crtc_clear_scanout_hook")
-    free = body(code, "eink_free_run")
-    assert "dma_free_wc" in free
-    run = body(code, "eink_run")
-    assert run.index("eink_free_run") > run.index("wait_for_completion")     # buffers freed after the hook is gone
-    assert "upper_32_bits" in code and "ti < 0 || ti > 13" in run
+    assert "e->state = S_ABORT" in vb and "e->underruns++" in vb and "b = RING" in vb
+    # scanout buffers: written only (memcpy destination), never read back
+    assert re.findall(r"e->buf\[[^\]]*\]", code) and all(
+        m in ("e->buf[f % RING]", "e->buf[i]", "e->buf[RING]") for m in re.findall(r"e->buf\[[^\]]*\]", code))
+    assert "memcpy(e->buf[f % RING], e->frames[f], EINK_FRAME_SIZE)" in code
+    assert "fnv64_add(fnv, e->frames[f]" in code
+    # ring: buffer of frame f reused only when frame f - 1 is latched (E0 rule)
+    assert "irq_get(e, &e->latched) >= f)" in body(code, "eink_stream")
+    assert re.search(r"#define WDOG_MS\s+25\b", code) and "msecs_to_jiffies(WDOG_MS)" in code
+    # one update: frames generated and hashed before power on; power off right after streaming or on failure
+    up = body(code, "eink_update")
+    assert up.index("eink_generate(") < up.index("eink_power_on(") and up.index("fnv64_add") < up.index("eink_power_on(")
+    assert re.search(r"r = eink_stream\(e, n, &copy_max\);\n\teink_power_off\(e\);", up)
+    assert re.search(r"if \(r\) \{\n\t\tsnprintf\(why, sizeof\(why\), \"power on failed\"\);\n\t\teink_power_off\(e\);", up)
+    assert "min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS)" in up
+    assert re.search(r"#define WINDOW_MAX_MS\s+2000\b", code)
+    # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
+    assert re.search(r"if \(!e->known\) \{[^}]*wf = WF_INIT;", up) and re.search(r"#define INIT_RANGE\s+13\b", code)
+    assert "ti = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp);" in up
+    assert "temp < TEMP_MIN || temp > TEMP_MAX" in up and up.count("mark_unknown(e, area)") == 2
+    assert "n < 1 || n > MAX_FRAMES" in up
+    # waveform drive values checked at load
+    assert "eink_wf_check(&e->wf)" in body(code, "mtk_eink_init")
+    assert "upper_32_bits" in code
+    # CRTC disable: waits for the running update, then powers off; vblank reference for the enabled time
+    dis = body(code, "eink_disable")
+    assert dis.index("mutex_lock(&e->run_lock)") < dis.index("eink_power_off(e)") < dis.index("drm_crtc_vblank_put")
+    en = body(code, "eink_enable")
+    assert "drm_crtc_vblank_get" in en
+    # H10: updates refused unless the CRTC runs the 432 x 1089 hardware timing; checked before temperature/power
+    assert "adj->hdisplay == EINK_FW && adj->vdisplay == EINK_FH && adj->clock == e->hw.clock" in en
+    assert up.index("if (!e->hw_ok)") < up.index("b6_epd_temperature(") < up.index("eink_power_on(")
+    # hardware init: layer 0 starts disabled (no layer before the CRTC is enabled)
+    assert "st->pending.enable = false;" in body(code, "eink_scanout")
+    # the worker holds run_lock for one update
+    wk = body(code, "eink_worker")
+    assert wk.index("mutex_lock(&e->run_lock)") < wk.index("eink_update(e)") < wk.index("mutex_unlock(&e->run_lock)")
 
+
+def check_pmic_panel():
+    pm = open(os.path.join(DRV, "b6-epd-pmic.c")).read()
+    assert "#define B6EPD_UAPI\t(IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) && !IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK))" in pm
+    # ioctl interface only without the engine; exported power calls only with the power option
+    m = pm.index("#ifdef CONFIG_B6_EPD_PMIC_POWER\nstatic")
+    exp_on, uapi = pm.index("EXPORT_SYMBOL_GPL(b6_epd_power_on)"), pm.index("#if B6EPD_UAPI\n#define B6EPD_IOC_ON")
+    end = pm.index("#endif /* CONFIG_B6_EPD_PMIC_POWER */")
+    assert m < exp_on < uapi < end
+    assert pm.index("EXPORT_SYMBOL_GPL(b6_epd_temperature)") > end            # temperature in any build
+    probe = body(pm, "b6epd_probe")
+    assert probe.index("hrtimer_setup") < probe.index("the_epd = e;") < probe.index("#if B6EPD_UAPI")
+    assert "misc_register" in probe.split("#if B6EPD_UAPI", 1)[1].split("#elif", 1)[0]
+    panel = nocomment(open(os.path.join(DRV, "panel-b6-eink.c")).read())
+    for bad in ("gpio", "regulator", "i2c", "writel", "b6_epd"):
+        assert bad not in panel.lower(), bad
+    assert "p->hw.hdisplay != HW_W || p->hw.vdisplay != HW_H" in panel
+    dts = open(DTS).read()
+    assert re.search(r"eink-tcon \{\n\t\tcompatible = \"bigme,b6-eink-panel\";", dts)
+    assert "clock-frequency = <45500000>" in dts and "hactive = <432>" in dts and "vactive = <1089>" in dts
+
+
+def check_config():
     cfg = open(CONFIG).read().splitlines()
     assert "# CONFIG_B6_EPD_PMIC_POWER is not set" in cfg and "CONFIG_B6_EPD_PMIC_POWER=y" not in cfg
-    assert "CONFIG_DRM_MEDIATEK_EINK=y" in cfg
-
-
-def check_b6e0(d):
-    exe = os.path.join(d, "b6e0")
-    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-O2", "-o", exe, B6E0], check=True)
-    man = os.path.join(d, "manifest.txt")
-    open(man, "w").write("0 3 6\ninit_r13 fixed 13 51 00000000000000aa\ngc16_up_r9 temp 9 29 1234abcd5678ef00\n")
-    tmpl = os.path.join(d, "template.raw")
-    open(tmpl, "wb").write(bytes(FRAME))
-    dbg = os.path.join(d, "dbg")
-    os.mkdir(dbg)
-    env = dict(os.environ, B6E0_NOKMS="1", B6E0_PMIC=os.path.join(d, "nopmic"), B6E0_DEBUGFS=dbg,
-               B6E0_MANIFEST=man, B6E0_TEMPLATE=tmpl, B6E0_PINS=os.path.join(d, "nopins"))
-
-    def go(*args, result=None, **over):
-        if result is not None:
-            open(os.path.join(dbg, "result"), "w").write(result)
-            open(os.path.join(dbg, "run"), "w").close()
-        e = dict(env, **over)
-        r = subprocess.run([exe, *args], capture_output=True, text=True, env=e)
-        return r.returncode, r.stdout + r.stderr
-
-    def res(name="gc16_up_r9", mode="rt", frames=29, fnv="1234abcd5678ef00", iv=(12120, 12140), rb=0, mm=0,
-            status="ok"):
-        return ("name %s mode %s\nframes %d fnv %s\ngen_us_max 9000 copy_us_max 900\nlatched %d underruns 0 "
-                "state done\ninterval_us %d %d\nreadback %d mismatch %d\nerror 0\nstatus %s\n"
-                % (name, mode, frames, fnv, frames + 1, iv[0], iv[1], rb, mm, status))
-
-    # refusals
-    assert go()[0] == 2 and go("rt")[0] == 2 and go("fast", "init_r13")[0] == 2
-    assert go("rt", "gc16_up_r7")[0] == 2                                     # not in the manifest
-    pm = os.path.join(d, "pmic")
-    open(pm, "w").close()
-    code, out = go("rt", "gc16_up_r9", B6E0_PMIC=pm)
-    assert code == 2 and "power interface" in out, out                        # power interface present
-    bad = os.path.join(d, "bad.raw")
-    t = bytearray(FRAME)
-    t[4] = 0x40                                                              # drive data in the template
-    open(bad, "wb").write(t)
-    assert go("rt", "gc16_up_r9", B6E0_TEMPLATE=bad)[0] == 2
-    # verdicts
-    code, out = go("rt", "gc16_up_r9", result=res())
-    assert code == 0 and "rt gc16_up_r9: PASS" in out, out
-    # the run file got the command
-    assert open(os.path.join(dbg, "run")).read() == "rt gc16_up_r9"
-    assert go("rt", "gc16_up_r9", result=res(fnv="1234abcd5678ef01"))[0] == 3  # FNV differs
-    assert go("rt", "gc16_up_r9", result=res(frames=28))[0] == 3              # frame count differs
-    assert go("rt", "gc16_up_r9", result=res(iv=(9000, 12140)))[0] == 3       # interval too short
-    assert go("rt", "gc16_up_r9", result=res(iv=(12120, 24300)))[0] == 3      # missed vblank
-    assert go("rt", "gc16_up_r9", result=res(status="fail"))[0] == 3          # kernel says fail
-    assert go("verify", "gc16_up_r9", result=res(mode="verify", rb=29))[0] == 0
-    assert go("verify", "gc16_up_r9", result=res(mode="verify", rb=29, mm=1))[0] == 3
-    assert go("verify", "gc16_up_r9", result=res(mode="verify", rb=28))[0] == 3
-    code, out = go("rt", "init_r13", result=res())                            # result of another run
-    assert code == 3, out
+    for want in ("CONFIG_DRM_MEDIATEK_EINK=y", "CONFIG_DRM_MEDIATEK_EINK_FAULTS=y", "CONFIG_DRM_PANEL_B6_EINK=y",
+                 "CONFIG_B6_EPD_PMIC=y"):
+        assert want in cfg, want
 
 
 def main():
-    check_static()
-    with tempfile.TemporaryDirectory() as d:
-        check_b6e0(d)
+    check_patch()
+    check_engine()
+    check_pmic_panel()
+    check_config()
     print("ok")
 
 

@@ -86,6 +86,24 @@ int eink_wf_table(const struct eink_wf *wf, int slot, int ti, const u8 **frames,
 	return 0;
 }
 
+int eink_wf_check(const struct eink_wf *wf)
+{
+	for (int slot = 0; slot < EINK_NSLOTS; slot++)
+		for (int ti = 0; ti < 32 && wf->block[slot]; ti++) {
+			const u8 *f;
+			int n, r = eink_wf_table(wf, slot, ti, &f, &n);
+
+			if (r == EINK_ENOENT)
+				continue;
+			if (r)
+				return r;
+			for (long i = 0; i < (long)n * EINK_TAB; i++)
+				if (f[i] > 2)
+					return EINK_EINVAL;
+		}
+	return 0;
+}
+
 int eink_temp_range(const struct eink_wf *wf, int temp_c)
 {
 	int t = temp_c < 1 ? 1 : temp_c > 48 ? 48 : temp_c, i = 0;

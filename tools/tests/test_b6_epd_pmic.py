@@ -11,6 +11,33 @@ import sys
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mainline", "drivers", "b6-epd-pmic.c")
 
 
+
+def unguarded(code):
+    """Lines not compiled only with the power option: outside every #if branch whose condition implies
+    CONFIG_B6_EPD_PMIC_POWER (#ifdef CONFIG_B6_EPD_PMIC_POWER, #if B6EPD_UAPI, #elif IS_ENABLED(...POWER))."""
+    def implies(cond):
+        return cond in ("ifdef CONFIG_B6_EPD_PMIC_POWER", "if B6EPD_UAPI",
+                        "elif IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)")
+    stack, out = [], []
+    for line in code.split("\n"):
+        d = line.strip()
+        if d.startswith("#if"):
+            stack.append(implies(d[1:].split("/*")[0].strip()))
+            continue
+        if d.startswith("#elif"):
+            stack[-1] = implies(d[1:].split("/*")[0].strip())
+            continue
+        if d.startswith("#else"):
+            stack[-1] = False
+            continue
+        if d.startswith("#endif"):
+            stack.pop()
+            continue
+        if not any(stack):
+            out.append(line)
+    assert not stack
+    return "\n".join(out)
+
 def func(code, name):
     m = re.search(r"\n(?:static )?[\w ]+\*?\b%s\([^)]*\)\n\{(.*?)\n\}\n" % re.escape(name), code, re.S)
     assert m, "function %s not found" % name
@@ -68,7 +95,7 @@ def main():
             r"\b(rd|wr|i2c_(?!get_clientdata)\w+|mutex_\w+|msleep|usleep_range)\(", body))
     check("window timer runs in hard IRQ mode", "HRTIMER_MODE_REL_HARD" in on and "HRTIMER_MODE_REL_HARD" in
           func(code, "b6epd_probe"))
-    outside = re.sub(r"#ifdef CONFIG_B6_EPD_PMIC_POWER.*?#e(?:ndif|lse)", "", code, flags=re.S)
+    outside = unguarded(code)
     check("rails-on code only under CONFIG_B6_EPD_PMIC_POWER",
           "ENABLE_ON)" not in outside and "gpiod_set_value(e->vcom, 1)" not in outside
           and "misc_register" not in outside)

@@ -79,7 +79,7 @@ int main(int argc, char **argv)
 
 	if (argc == 3 && !strcmp(argv[1], "info")) {
 		load_wf(&wf, argv[2]);
-		printf("version %d\ntemps", wf.version);
+		printf("version %d\ncheck %d\ntemps", wf.version, eink_wf_check(&wf));
 		for (int i = 0; i < wf.ntemps; i++)
 			printf(" %d", wf.temps[i]);
 		printf("\n");

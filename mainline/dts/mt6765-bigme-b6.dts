@@ -275,13 +275,14 @@
 
 	/*
 	 * The ICN6211 RGB side carries the CPU-built e-ink frames (source data + control lines in the pixels):
-	 * a plain DPI timing, 432 x 1089 as the stock DSI mode (docs/eink-driver.md). The RGB-side clock comes from
+	 * the hardware timing, 432 x 1089 as the stock DSI mode (docs/eink-driver.md). panel-b6-eink reports the logical
+ * 1072 x 1448 panel to user space when the e-ink engine is built; the engine's CRTC mode_fixup restores this timing. The RGB-side clock comes from
 	 * the ICN6211's own PLL (init table); this clock only sets the DSI link: mtk_dsi runs at clock x 24 / 2 lanes,
 	 * 45.5 MHz = 546 Mbit/s per lane as the stock MIPI-TX (PLL_CON0 0x54000000). No supplies:
 	 * the panel voltages come only from the TPS65185, which has no node here.
 	 */
 	eink-tcon {
-		compatible = "panel-dpi";
+		compatible = "bigme,b6-eink-panel";
 		width-mm = <91>;
 		height-mm = <122>;
 

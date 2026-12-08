@@ -1,0 +1,433 @@
+diff -urN a/drivers/gpu/drm/mediatek/Kconfig b/drivers/gpu/drm/mediatek/Kconfig
+--- a/drivers/gpu/drm/mediatek/Kconfig	2026-12-08 19:06:48.001162881 +0100
++++ b/drivers/gpu/drm/mediatek/Kconfig	2026-12-08 20:26:34.345671137 +0100
+@@ -21,6 +21,23 @@
+ 	  This driver provides kernel mode setting and
+ 	  buffer management to userspace.
+ 
++config DRM_MEDIATEK_EINK
++	bool "Bigme B6 e-ink engine (software TCON on CRTC 0)"
++	depends on DRM_MEDIATEK=y && B6_EPD_PMIC=y
++	select FW_LOADER
++	select DRM_PANEL_B6_EINK
++	help
++	  E-ink engine for the Bigme B6 (docs/eink-engine.md): CRTC 0 shows the logical panel (1072 x 1448, grey
++	  primary plane with damage clips and waveform properties); the engine generates the waveform frames and
++	  streams them into RDMA, one per vblank. Panel power through the b6-epd-pmic in-kernel interface when
++	  B6_EPD_PMIC_POWER is set, else a logging stub. If unsure, say N.
++
++config DRM_MEDIATEK_EINK_FAULTS
++	bool "Fault injection for the e-ink engine (rails-off test builds only)"
++	depends on DRM_MEDIATEK_EINK && !B6_EPD_PMIC_POWER
++	help
++	  debugfs b6eink/fault: skip a frame copy, stall vblank handling. Never in a build that can power the panel.
++
+ config DRM_MEDIATEK_DP
+ 	tristate "DRM DPTX Support for MediaTek SoCs"
+ 	depends on DRM_MEDIATEK
+diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefile
+--- a/drivers/gpu/drm/mediatek/Makefile	2026-12-08 19:06:48.001712661 +0100
++++ b/drivers/gpu/drm/mediatek/Makefile	2026-12-08 20:26:34.345682839 +0100
+@@ -18,6 +18,8 @@
+ 		  mtk_padding.o \
+ 		  mtk_plane.o
+ 
++mediatek-drm-$(CONFIG_DRM_MEDIATEK_EINK) += mtk_eink.o eink_core.o
++
+ obj-$(CONFIG_DRM_MEDIATEK) += mediatek-drm.o
+ 
+ obj-$(CONFIG_DRM_MEDIATEK_HDMI_COMMON) += mtk_hdmi_common.o
+diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-08 19:06:47.999187650 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-08 20:26:34.345814926 +0100
+@@ -16,6 +16,7 @@
+ 
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
++#include <drm/drm_fourcc.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_vblank.h>
+@@ -71,6 +72,12 @@
+ 	/* lock for config_updating to cmd buffer */
+ 	spinlock_t			config_lock;
+ 
++	/* e-ink CRTC: planes created as e-ink planes; ops set by the engine (under config_lock) */
++	bool				eink;
++	const struct mtk_crtc_eink_ops	*eink_ops;
++	void				*eink_ctx;
++	struct mtk_plane_state		eink_state;
++
+ 	struct mtk_ddp_comp		*ddp_comp[];
+ };
+ 
+@@ -208,6 +215,12 @@
+ 				const struct drm_display_mode *mode,
+ 				struct drm_display_mode *adjusted_mode)
+ {
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++
++	/* e-ink: the user sees the panel, the pipeline runs the hardware timing */
++	if (mtk_crtc->eink)
++		return mtk_crtc->eink_ops &&
++		       mtk_crtc->eink_ops->mode_fixup(mtk_crtc->eink_ctx, mode, adjusted_mode);
+ 	/* Nothing to do here, but this callback is mandatory. */
+ 	return true;
+ }
+@@ -215,10 +228,12 @@
+ static void mtk_crtc_mode_set_nofb(struct drm_crtc *crtc)
+ {
+ 	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
++	const struct drm_display_mode *m = to_mtk_crtc(crtc)->eink ?
++		&crtc->state->adjusted_mode : &crtc->mode;
+ 
+-	state->pending_width = crtc->mode.hdisplay;
+-	state->pending_height = crtc->mode.vdisplay;
+-	state->pending_vrefresh = drm_mode_vrefresh(&crtc->mode);
++	state->pending_width = m->hdisplay;
++	state->pending_height = m->vdisplay;
++	state->pending_vrefresh = drm_mode_vrefresh(m);
+ 	wmb();	/* Make sure the above parameters are set before update */
+ 	state->pending_config = true;
+ }
+@@ -413,6 +428,20 @@
+ 		mtk_ddp_comp_start(comp);
+ 	}
+ 
++	/* e-ink: layer 0 belongs to the engine (starts disabled, idle frame from the first vblank); user planes
++	 * are never scanned out */
++	if (mtk_crtc->eink) {
++		struct mtk_ddp_comp *comp;
++		unsigned int local_layer;
++
++		memset(&mtk_crtc->eink_state, 0, sizeof(mtk_crtc->eink_state));
++		mtk_crtc->eink_ops->scanout(mtk_crtc->eink_ctx, &mtk_crtc->eink_state);
++		comp = mtk_ddp_comp_for_plane(crtc, &mtk_crtc->planes[0], &local_layer);
++		if (comp)
++			mtk_ddp_comp_layer_config(comp, local_layer, &mtk_crtc->eink_state, NULL);
++		return 0;
++	}
++
+ 	/* Initially configure all planes */
+ 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
+ 		struct drm_plane *plane = &mtk_crtc->planes[i];
+@@ -506,6 +535,10 @@
+ 			state->pending_config = false;
+ 	}
+ 
++	/* e-ink: layer 0 belongs to the engine, user plane configs are never written */
++	if (mtk_crtc->eink)
++		return;
++
+ 	if (mtk_crtc->pending_planes) {
+ 		for (i = 0; i < mtk_crtc->layer_nr; i++) {
+ 			struct drm_plane *plane = &mtk_crtc->planes[i];
+@@ -643,12 +676,57 @@
+ 	mutex_unlock(&mtk_crtc->hw_lock);
+ }
+ 
++/* vblank IRQ of an e-ink CRTC: the engine picks the buffer of layer 0 */
++static void mtk_crtc_eink_irq(struct mtk_crtc *mtk_crtc)
++{
++	struct mtk_ddp_comp *comp;
++	unsigned int local_layer;
++
++	spin_lock(&mtk_crtc->config_lock);
++	if (mtk_crtc->eink_ops && mtk_crtc->eink_ops->vblank(mtk_crtc->eink_ctx, &mtk_crtc->eink_state)) {
++		comp = mtk_ddp_comp_for_plane(&mtk_crtc->base, &mtk_crtc->planes[0], &local_layer);
++		if (comp)
++			mtk_ddp_comp_layer_config(comp, local_layer, &mtk_crtc->eink_state, NULL);
++	}
++	spin_unlock(&mtk_crtc->config_lock);
++}
++
++bool mtk_crtc_is_eink(struct drm_crtc *crtc)
++{
++	return to_mtk_crtc(crtc)->eink;
++}
++
++/* once, before the CRTC is enabled the first time (mtk_drm_kms_init) */
++int mtk_crtc_eink_attach(struct drm_crtc *crtc, const struct mtk_crtc_eink_ops *ops, void *ctx)
++{
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++	struct mtk_drm_private *priv = crtc->dev->dev_private;
++	unsigned long flags;
++
++	if (!mtk_crtc->eink || mtk_crtc->eink_ops || mtk_crtc->enabled)
++		return -EINVAL;
++	if (priv->data->shadow_register || !mtk_crtc->layer_nr)
++		return -EOPNOTSUPP;
++#if IS_REACHABLE(CONFIG_MTK_CMDQ)
++	if (mtk_crtc->cmdq_client.chan)
++		return -EOPNOTSUPP;	/* plane registers must be written in the vblank IRQ */
++#endif
++	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
++	mtk_crtc->eink_ctx = ctx;
++	mtk_crtc->eink_ops = ops;
++	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
++	return 0;
++}
++
+ static void mtk_crtc_ddp_irq(void *data)
+ {
+ 	struct drm_crtc *crtc = data;
+ 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+ 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+ 
++	if (mtk_crtc->eink)
++		mtk_crtc_eink_irq(mtk_crtc);
++
+ #if IS_REACHABLE(CONFIG_MTK_CMDQ)
+ 	struct drm_device *dev = mtk_crtc->base.dev;
+ 	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
+@@ -721,9 +799,14 @@
+ int mtk_crtc_plane_check(struct drm_crtc *crtc, struct drm_plane *plane,
+ 			 struct mtk_plane_state *state)
+ {
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+ 	unsigned int local_layer;
+ 	struct mtk_ddp_comp *comp;
+ 
++	/* e-ink: the plane is never scanned out; the engine checks it */
++	if (mtk_crtc->eink)
++		return mtk_crtc->eink_ops ? mtk_crtc->eink_ops->plane_check(mtk_crtc->eink_ctx, state) : -ENODEV;
++
+ 	comp = mtk_ddp_comp_for_plane(crtc, plane, &local_layer);
+ 	if (comp)
+ 		return mtk_ddp_comp_layer_check(comp, local_layer, state);
+@@ -800,6 +883,8 @@
+ 
+ 	drm_crtc_vblank_on(crtc);
+ 	mtk_crtc->enabled = true;
++	if (mtk_crtc->eink)
++		mtk_crtc->eink_ops->enable(mtk_crtc->eink_ctx);
+ }
+ 
+ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -814,6 +899,10 @@
+ 	if (!mtk_crtc->enabled)
+ 		return;
+ 
++	/* e-ink: the engine stops using the hardware (finishes or aborts, rails off) before it stops */
++	if (mtk_crtc->eink)
++		mtk_crtc->eink_ops->disable(mtk_crtc->eink_ctx);
++
+ 	/* Set all pending plane state to disabled */
+ 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
+ 		struct drm_plane *plane = &mtk_crtc->planes[i];
+@@ -880,6 +969,8 @@
+ 			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
+ 		}
+ 	mtk_crtc_update_config(mtk_crtc, !!mtk_crtc->event);
++	if (mtk_crtc->eink && mtk_crtc->enabled)
++		mtk_crtc->eink_ops->commit(mtk_crtc->eink_ctx, state);
+ }
+ 
+ static const struct drm_crtc_funcs mtk_crtc_funcs = {
+@@ -961,6 +1052,8 @@
+ 
+ }
+ 
++static const u32 mtk_eink_formats[] = { DRM_FORMAT_R8, DRM_FORMAT_XRGB8888 };
++
+ static int mtk_crtc_init_comp_planes(struct drm_device *drm_dev,
+ 				     struct mtk_crtc *mtk_crtc,
+ 				     int comp_idx, int pipe)
+@@ -969,6 +1062,17 @@
+ 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[comp_idx];
+ 	int i, ret;
+ 
++	if (mtk_crtc->eink) {
++		if (!num_planes || mtk_crtc->layer_nr)
++			return 0;	/* one plane: the primary */
++		ret = mtk_plane_init(drm_dev, &mtk_crtc->planes[0], BIT(pipe), DRM_PLANE_TYPE_PRIMARY, 0, 0,
++				     mtk_eink_formats, ARRAY_SIZE(mtk_eink_formats), false, 0);
++		if (ret)
++			return ret;
++		mtk_crtc->layer_nr = 1;
++		return 0;
++	}
++
+ 	for (i = 0; i < num_planes; i++) {
+ 		ret = mtk_plane_init(drm_dev,
+ 				&mtk_crtc->planes[mtk_crtc->layer_nr],
+@@ -1097,6 +1201,7 @@
+ 		return -ENOMEM;
+ 
+ 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
++		mtk_crtc->eink = IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK) && crtc_i == 0;
+ 		ret = mtk_crtc_init_comp_planes(drm_dev, mtk_crtc, i, crtc_i);
+ 		if (ret)
+ 			return ret;
+diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_crtc.h
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-08 19:06:47.999802963 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-08 20:26:34.344775912 +0100
+@@ -26,4 +26,37 @@
+ 			   struct drm_atomic_commit *plane_state);
+ struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
+ 
++/*
++ * E-ink CRTC (Bigme B6, CONFIG_DRM_MEDIATEK_EINK; docs/eink-engine.md): the CRTC's layer 0 belongs to an
++ * e-ink engine for the CRTC's whole life. User space sees the logical panel mode and a grey primary plane that is
++ * never scanned out; the engine turns commits into waveform frames and picks the scanout buffer per vblank.
++ *   vblank:      IRQ context, under config_lock: fill addr/pitch/format of *st, return true to write layer 0
++ *   scanout:     process context, CRTC hardware just initialised: initial layer 0 config (disabled)
++ *   mode_fixup:  user (logical) mode -> hardware timing in *adj; false = mode refused
++ *   plane_check: atomic check of the primary plane state
++ *   enable:      after the CRTC is enabled and vblank is on
++ *   disable:     first thing when the CRTC is disabled: stop using the hardware (power off) before it stops
++ *   commit:      atomic_flush of a commit on this CRTC
++ */
++struct mtk_crtc_eink_ops {
++	bool (*vblank)(void *ctx, struct mtk_plane_state *st);
++	void (*scanout)(void *ctx, struct mtk_plane_state *st);
++	bool (*mode_fixup)(void *ctx, const struct drm_display_mode *mode, struct drm_display_mode *adj);
++	int (*plane_check)(void *ctx, struct mtk_plane_state *st);
++	void (*enable)(void *ctx);
++	void (*disable)(void *ctx);
++	void (*commit)(void *ctx, struct drm_atomic_commit *state);
++};
++
++bool mtk_crtc_is_eink(struct drm_crtc *crtc);
++int mtk_crtc_eink_attach(struct drm_crtc *crtc, const struct mtk_crtc_eink_ops *ops, void *ctx);
++
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK)
++int mtk_eink_init(struct drm_device *drm);
++void mtk_eink_fini(struct drm_device *drm);
++#else
++static inline int mtk_eink_init(struct drm_device *drm) { return 0; }
++static inline void mtk_eink_fini(struct drm_device *drm) { }
++#endif
++
+ #endif /* MTK_CRTC_H */
+diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-08 19:06:48.000590047 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-08 20:26:34.345651450 +0100
+@@ -588,6 +588,10 @@
+ 	drm_kms_helper_poll_init(drm);
+ 	drm_mode_config_reset(drm);
+ 
++	ret = mtk_eink_init(drm);
++	if (ret)
++		dev_warn(drm->dev, "e-ink engine: init failed (%d), the e-ink CRTC stays unusable\n", ret);
++
+ 	return 0;
+ 
+ err_component_unbind:
+@@ -599,6 +603,7 @@
+ 
+ static void mtk_drm_kms_deinit(struct drm_device *drm)
+ {
++	mtk_eink_fini(drm);
+ 	drm_kms_helper_poll_fini(drm);
+ 	drm_atomic_helper_shutdown(drm);
+ 
+diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_plane.c
+--- a/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-08 20:12:54.686016812 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-08 20:26:34.345570138 +0100
+@@ -20,6 +20,8 @@
+ #include "mtk_drm_drv.h"
+ #include "mtk_plane.h"
+ 
++struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full;
++
+ static const u64 modifiers[] = {
+ 	DRM_FORMAT_MOD_LINEAR,
+ 	DRM_FORMAT_MOD_INVALID,
+@@ -61,6 +63,8 @@
+ 	WARN_ON(state->base.plane != plane);
+ 
+ 	state->pending = old_state->pending;
++	state->eink_waveform = old_state->eink_waveform;
++	state->eink_full = false;		/* one-shot */
+ 
+ 	return &state->base;
+ }
+@@ -72,6 +76,34 @@
+ 	return modifier == DRM_FORMAT_MOD_LINEAR;
+ }
+ 
++static int mtk_plane_atomic_set_property(struct drm_plane *plane, struct drm_plane_state *state,
++					 struct drm_property *property, u64 val)
++{
++	struct mtk_plane_state *s = to_mtk_plane_state(state);
++
++	if (property && property == mtk_eink_prop_waveform)
++		s->eink_waveform = val;
++	else if (property && property == mtk_eink_prop_full)
++		s->eink_full = !!val;
++	else
++		return -EINVAL;
++	return 0;
++}
++
++static int mtk_plane_atomic_get_property(struct drm_plane *plane, const struct drm_plane_state *state,
++					 struct drm_property *property, u64 *val)
++{
++	const struct mtk_plane_state *s = container_of(state, struct mtk_plane_state, base);
++
++	if (property && property == mtk_eink_prop_waveform)
++		*val = s->eink_waveform;
++	else if (property && property == mtk_eink_prop_full)
++		*val = s->eink_full;
++	else
++		return -EINVAL;
++	return 0;
++}
++
+ static void mtk_plane_destroy_state(struct drm_plane *plane,
+ 				    struct drm_plane_state *state)
+ {
+@@ -225,6 +257,8 @@
+ 	.atomic_duplicate_state = mtk_plane_duplicate_state,
+ 	.atomic_destroy_state = mtk_plane_destroy_state,
+ 	.format_mod_supported = mtk_plane_format_mod_supported,
++	.atomic_set_property = mtk_plane_atomic_set_property,
++	.atomic_get_property = mtk_plane_atomic_get_property,
+ };
+ 
+ static int mtk_plane_atomic_check(struct drm_plane *plane,
+diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
+--- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-08 20:12:54.686540558 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-08 20:26:34.345489107 +0100
+@@ -38,8 +38,14 @@
+ struct mtk_plane_state {
+ 	struct drm_plane_state		base;
+ 	struct mtk_plane_pending_state	pending;
++	/* e-ink primary plane (CONFIG_DRM_MEDIATEK_EINK): waveform enum value, one-shot full refresh */
++	u64				eink_waveform;
++	bool				eink_full;
+ };
+ 
++/* e-ink plane properties, created by the e-ink engine (NULL without it) */
++extern struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full;
++
+ static inline struct mtk_plane_state *
+ to_mtk_plane_state(struct drm_plane_state *state)
+ {
+diff -urN a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+--- a/drivers/gpu/drm/panel/Kconfig	2026-12-08 20:12:54.687018029 +0100
++++ b/drivers/gpu/drm/panel/Kconfig	2026-12-08 20:26:34.345746869 +0100
+@@ -8,6 +8,13 @@
+ menu "Display Panels"
+ 	depends on DRM && DRM_PANEL
+ 
++config DRM_PANEL_B6_EINK
++	tristate "Bigme B6 e-ink panel (software TCON)"
++	depends on OF && DRM_PANEL
++	help
++	  Reports the Bigme B6 e-ink panel: the logical 1072 x 1448 mode with the e-ink engine, else the 432 x 1089
++	  hardware timing from the panel-timing node.
++
+ config DRM_PANEL_ABT_Y030XX067A
+ 	tristate "ABT Y030XX067A 320x480 LCD panel"
+ 	depends on OF && SPI
+diff -urN a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+--- a/drivers/gpu/drm/panel/Makefile	2026-12-08 20:12:54.687398608 +0100
++++ b/drivers/gpu/drm/panel/Makefile	2026-12-08 20:26:34.345776885 +0100
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_DRM_PANEL_B6_EINK) += panel-b6-eink.o
+ obj-$(CONFIG_DRM_PANEL_ABT_Y030XX067A) += panel-abt-y030xx067a.o
+ obj-$(CONFIG_DRM_PANEL_ANBERNIC_TD4310) += panel-anbernic-td4310.o
+ obj-$(CONFIG_DRM_PANEL_ARM_VERSATILE) += panel-arm-versatile.o

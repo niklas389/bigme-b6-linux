@@ -86,7 +86,7 @@ def main():
 
         # parser: same tables as awf_dump
         info = A.parse(wf)
-        exp = ["version 5", "temps " + " ".join(map(str, info["temps"]))]
+        exp = ["version 5", "check 0", "temps " + " ".join(map(str, info["temps"]))]
         for b in sorted(info["blocks"], key=lambda b: A.SLOTS.index(b["slot"])):
             exp += ["%d %d %d" % (A.SLOTS.index(b["slot"]), t["temp_index"], t["frames"]) for t in b["tables"]]
         for p in (wfpath, mtkpath):
@@ -141,6 +141,14 @@ def main():
                    ok=False).returncode == 1                                 # r outside the layer
         assert run(exe, "frames", wfpath, slot["DU"], 0, o, n, os.path.join(d, "x"),
                    ok=False).returncode == 1                                 # slot absent
+        # a drive value of 3 anywhere in a table is refused by eink_wf_check
+        info0 = A.parse(wf)
+        t0 = info0["blocks"][0]["tables"][0]
+        bad3 = bytearray(wf)
+        bad3[t0["offset"] + 4 + 517] = 3
+        b3 = os.path.join(d, "bad3")
+        open(b3, "wb").write(bad3)
+        assert run(exe, "info", b3).stdout.split("\n")[1] == "check -22"
         obf = bytearray(wf)
         obf[0] = 0x37
         op = os.path.join(d, "obf")
@@ -160,6 +168,7 @@ def main():
         real = os.environ.get("B6_WAVEFORM")
         if real:
             rwf = A.load(open(real, "rb").read())
+            assert run(exe, "info", real).stdout.split("\n")[1] == "check 0"      # real waveform: drives 0..2 only
             ramp = E.named_image("ramp16")
             white = bytes([0xff]) * (E.LW * E.LH)
             check_update(exe, d, real, rwf, "GC16", 8, white, ramp)
