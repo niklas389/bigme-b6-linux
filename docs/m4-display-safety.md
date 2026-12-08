@@ -25,8 +25,16 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 | F6 | Mainline has **no MT6765 display support** (no mmsys routing, no OVL/RDMA/DSI/MIPI-TX compatibles); only the `mm` clock driver. | certain |
 | F7 | `chipone,icn6211` supports I²C configuration but computes its registers from the mode; the stock board uses a fixed table (`docs/eink-driver.md`, 432 × 1089, PLL, 0x5c/0x56/0x6b/0x69/0x10/0x11/0xb6/0x51/0x09 values). Equality is not given. | certain (code); mismatch strong evidence |
 | F8 | Upstream `regulator/tps65185.c`: writes only VCOM2 bit 0 and VCOM1 (never PROG = EEPROM); probe sets WAKEUP high, PWRUP low, VCOM_CTRL low (= stock idle), enables the TMST interrupt; power on via PWRUP pin or ACTIVE bit, power off via STANDBY bit; **requires a `pwr-good` GPIO** (stock polls the PG register over I²C; whether PG reaches a SoC pin is unknown). A VCOM voltage constraint in DT makes the regulator core write VCOM at boot. | certain (code) |
-| F10 | **LK programs the VCOM EEPROM on every boot**: VCOM1 = 0x1c, VCOM2 = 0x01, then VCOM2 = 0x41 (bit 6 = PROG), INT_STATUS1 → 0x01 (programming complete), "set vcom success vcom =-2840 mv". Same value each time; costs one NVM write cycle per boot (endurance unknown). Mainline must never set PROG. Idea (deferred, Niklas 2026-12-08): "write only if different" would need an LK patch; `lk` is on the never-write list, so only with an explicit exception and its own risk review. | certain (log); bit meaning per datasheet |
-| F11 | **M4-0**: after LK (software reboot from V1, and cold boot) mainline sees GPIO19 PWRUP out low, GPIO45 WAKEUP out high, **GPIO43 VCOM_CTRL out high** (stock idle: low), GPIO25 mode 3; unchanged from 0.7 s to 130 s under mainline. LK leaves VCOM_CTRL high (strong evidence: common to both boot types); with the rails in STANDBY, VCOM has no negative supply (guess, datasheet structure). The upstream TPS65185 probe drives VCOM_CTRL low = stock idle. Logs `work/device/m4-0/`. | certain (levels) |
+| F10 | **LK programs the VCOM EEPROM on every boot**: VCOM1 = 0x1c, VCOM2 = 0x01, then VCOM2 = 0x41 (bit 6 = PROG), INT_STATUS1 → 0x01 (programming complete), "set vcom success vcom =-2840 mv". Same value each time; costs one NVM write cycle per boot. **Datasheet: "Max number of EEPROM writes, VCOM
+calibration: 100"** (electrical characteristics). With the Android lifetime plus our trial boots (two LK boots per
+trial) the count is very likely past 100 already (strong evidence): the stored power-up default is no longer
+guaranteed. It is used only when the chip leaves SLEEP (WAKEUP low → registers reset to the NVM default, 8.4.1);
+LK writes the registers directly on every boot. Mainline must never set PROG. Idea (deferred, Niklas 2026-12-08): "write only if different" would need an LK patch; `lk` is on the never-write list, so only with an explicit exception and its own risk review. | certain (log); bit meaning per datasheet |
+| F11 | **M4-0**: after LK (software reboot from V1, and cold boot) mainline sees GPIO19 PWRUP out low, GPIO45 WAKEUP out high, **GPIO43 VCOM_CTRL out high** (stock idle: low), GPIO25 mode 3; unchanged from 0.7 s to 130 s under mainline. LK leaves VCOM_CTRL high (strong evidence: common to both boot types); with the rails in STANDBY VCOM is **not driven** (datasheet SLVSAQ8G: VCOM amplifier supplied from VCOM_PWR
+"From VN (–17 V)", Fig. 21; "VCOM driver [is] dependent on the … inverting buck-boost", 8.3.2; VN shuts down
+100 ms after the last power-down strobe, 8.3.1; with VCOM_CTRL high the sequencer disables VCOM at STROBE1,
+8.3.7) but **not actively discharged** either (discharge needs VCOM_CTRL low while VN is up; stock's kernel
+does that, LK apparently not) (strong evidence). The upstream TPS65185 probe drives VCOM_CTRL low = stock idle. Logs `work/device/m4-0/`. | certain (levels) |
 | F9 | Unused-regulator cleanup would switch V3P3 (ENABLE bit 5, on after LK) off unless claimed or `regulator_ignore_unused` (set on our command line). | certain |
 
 ## Safety requirements for every M4 step
@@ -38,8 +46,11 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 3. **Fail-safe on panic, reboot, shutdown, watchdog.** Notifiers that set VCOM_CTRL low and WAKEUP low (GPIO
    only, safe in panic context; WAKEUP low = SLEEP, the chip sequences all rails down). F2 means LK will not
    clean up after a reset; until the GPIO reset defaults are known, the watchdog path stays a software duty.
-4. **VCOM is never written.** No constraints on the `vcom` regulator; before the first power on read VCOM1/2 and
-   refuse to continue unless they equal 0x1c/0x01 (−2840 mV). PROG is never set.
+4. **VCOM registers set and verified before every power-on, never programmed.** Write VCOM1/VCOM2 = 0x1c/0x01
+   (−2840 mV from the `vcom` partition) and read back; refuse to continue on a mismatch. PROG is never set (F10:
+   the NVM default is past its specified 100 writes and must not be relied on). No regulator-core VCOM
+   constraints (the driver does the write explicitly). Before STANDBY: VCOM_CTRL low first (active discharge
+   while VN is up), as stock.
 5. **Frames only from the verified generator model** (`tools/eink_frames.py`, byte-exact against four stock
    captures); same control-line template and DT timing (432 × 1089, 85 Hz). Every new frame path is first
    checked with the rails off (scanout dump compared to the generator).
