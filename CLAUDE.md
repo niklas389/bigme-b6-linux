@@ -99,6 +99,7 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/mainline.md` | mainline kernel (path C): upstream state, LK requirements, milestones, trial-boot procedure |
 | `docs/m4-display-safety.md` | mainline display: panel-safety review, requirements, M4 step plan |
 | `docs/battery-gauge.md` | mainline battery gauge: MediaTek's tuning (study), own coulomb-counter driver |
+| `docs/wifi-mainline.md` | mainline WiFi (MT6765 CONNSYS): feasibility study, routes, steps W1-W5 |
 | `docs/eink-engine.md` | plan: e-ink engine as a mainline kernel driver (KMS UAPI, scanout coupling, user space on top) |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |
