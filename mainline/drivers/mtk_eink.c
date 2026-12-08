@@ -70,6 +70,7 @@
 #define INIT_RANGE	13		/* LK's INIT: "temp=48" on every boot */
 #define TEMP_MIN	0
 #define TEMP_MAX	50
+#define TEMP_TOL	2		/* power-on reading may differ this much from the one the frames used */
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
@@ -677,8 +678,9 @@ static void eink_update(struct mtk_eink *e)
 	mutex_unlock(&e->img_lock);
 
 	/*
-	 * H5: the power on reads the temperature again; if its range differs from the one the frames were
-	 * generated for, rails off (only the idle frame was on the scanout), regenerate for the new range, once.
+	 * H5: the power on reads the temperature again. The reading jitters by +-1 C (trial E2b: 27/28 C on a range
+	 * boundary made every update fail), and stock uses a reading up to 10 s old; so only a change of more than
+	 * TEMP_TOL C counts: rails off (only the idle frame was on the scanout), regenerate for the new range, once.
 	 */
 	for (int attempt = 0;; attempt++) {
 		int temp_on = temp, ti_on;
@@ -704,7 +706,7 @@ static void eink_update(struct mtk_eink *e)
 			goto aborted;
 		}
 		ti_on = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
-		if (ti_on == ti)
+		if (ti_on == ti || abs(temp_on - temp) <= TEMP_TOL)
 			break;
 		eink_power_off(e);
 		retemp++;

@@ -101,7 +101,8 @@ def check_engine():
     assert "drm_mode_set_crtcinfo(adj, 0);" in body(code, "eink_mode_fixup")
     # H5: the power on's own temperature reading decides; range changed -> rails off, regenerate once
     up = body(code, "eink_update")
-    assert "r = eink_power_on(e, window, &temp_on);" in up and "if (ti_on == ti)\n\t\t\tbreak;\n\t\teink_power_off(e);" in up
+    assert "r = eink_power_on(e, window, &temp_on);" in up and "if (ti_on == ti || abs(temp_on - temp) <= TEMP_TOL)\n\t\t\tbreak;\n\t\teink_power_off(e);" in up
+    assert re.search(r"#define TEMP_TOL\s+2\b", code)
     assert "if (attempt) {" in up and up.index("eink_power_on(e, window, &temp_on)") < up.index("r = eink_stream(")
     # one update: frames generated and hashed before power on; power off right after streaming or on failure
     up = body(code, "eink_update")

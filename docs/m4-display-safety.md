@@ -874,7 +874,7 @@ slot B active. Procedure note: the reboot from V1 must be its own SSH command
 | H1 stall | engine watchdog: no vblank for 25 ms → abort, rails off at once; PMIC window per update (INIT 51 frames → 768 ms, GC16 29 → 501 ms, DU 14 → 319 ms; cap 2000) drops the GPIOs in hard IRQ even if the engine thread hangs; then the hardware watchdog (~17 s) | E2a run 2 (stall fault → "engine watchdog"); M4-3a/b/d |
 | H2 underrun | idle (no-drive) frame + rails off; frames are generated completely before power on, copy ≤ 1.09 ms per 12.13 ms | E2a run 2 (skip-copy fault → "underrun") |
 | H3 frames | all frames generated before power on; byte-identical to the model (core verified against `eink_frames.py`); waveform refused unless every drive value is 0..2; ring buffers written only | E2a runs 1/2, `test_eink_core.py`, `test_b6e2.py` |
-| H4 exit/disable | client exit → DRM removes the frame buffer → CRTC disabled → engine waits for the update (≤ window), rails off before the hardware stops | E2a run 2 (604 ms), `drm_framebuffer.c` |
+| H4 exit/disable | client exit → DRM removes the frame buffer: the plane is disabled, the CRTC stays on (DRM disables the CRTC only if that commit fails); a commit without a frame buffer starts no update, the rails stay off between updates. A CRTC disable waits for the running update (≤ window), rails off before the hardware stops | E2a run 2 (604 ms), E2b trial (exit after `textr`: no update, `enabled 1`), `drm_framebuffer.c` |
 | H5 temperature | range from a reading before generation; the power on reads again (0..50 °C refused by the PMIC driver); a different range → rails off (only the idle frame was shown, as M4-3c), regenerate once, else abort | new, static test |
 | H6 old image | first update after boot forced INIT, full screen, range 13 (as M4-5 step 1 / LK); aborted or refused areas → GC16 over them next | E2a run 2 |
 | H10 mode | updates refused unless the CRTC runs 432 × 1089 at the DT clock | E2a (12.13 ms intervals) |
@@ -904,9 +904,30 @@ baseline INT1 0x00, INT2 0x01 = EOC). Host-checked against the Python rules + re
 | unsquare | the square back to white | ~0.2 s |
 | text | text-like black pattern in the lower part (y 1080–1320) | ~0.4 s |
 | textr | the pattern changes, same region | ~0.4 s |
-Then the final go: b6e2 exits, CRTC disabled, rails stay off. Abort at any surprise: kill `b6e2` (same path as an
+Then the final go: b6e2 exits (plane disabled, rails stay off). Abort at any surprise: kill `b6e2` (same path as an
 exit) or `reboot -f`. Pass = all steps as expected (Niklas), all checks ok, no PMIC faults, no window trips, latch
 intervals 12.13 ms. The plan's optional step (client killed during a GC16 update) needs its own approval later.
+
+## E2b trial (2026-12-08, image 01c4c0f0…, commit 8395918, `work/device/e2b/`): kernel-driven updates passed, H5 too strict
+
+- Boot: engine "panel power on", `faults 0`, no `/dev/b6-epd-pmic`; PMIC baseline ENABLE 0x20, INT1/INT2 0x00/0x00,
+  VCOM 0x1c/0x01.
+- `b6e2 steps init ramp white square unsquare text textr`: **all 7 steps as expected on the panel (Niklas)** and
+  every check ok: FNV = model, latched = frames + 1, intervals 12130–12131 µs, 0 underruns, PG after 9 polls,
+  no window trip, PMIC INT1 0x00 / INT2 0x01 (EOC only) after every step, 28 °C (range 9; INIT 13).
+  Rails on: INIT ~0.64 s, GC16 ~0.37 s, DU ~0.19 s, GL16/GLR16 ~0.37 s. GL16 and GLR16 ran on the panel for the
+  first time: pattern appeared / changed in its region only. Exit after the final go: plane disabled, no update.
+- Repeat of the change (new process `steps white text textr`; b6e2 now takes over the engine's `known` state and
+  does not compare the first step's FNV): the `white` update was **refused safely**: reading 28 °C (range 9) →
+  frames → power on read 27 °C (range 8) → rails off, regenerate → power on read 28 °C → "temperature range changed
+  twice" → abort. The rails were on twice for the PG sequence only, with the idle frame on the scanout (as
+  M4-3c); no PMIC fault; panel unchanged (Niklas). Cause: the ±1 °C jitter of the reading on a range boundary;
+  my H5 rule was too strict. **Fix:** regenerate only if the power-on reading differs by more than 2 °C
+  (`TEMP_TOL`; stock uses a reading up to 10 s old). Rebuilt: image 2e01a989….
+- Procedure: `b6sh.py --push` failed once: inside the chroot `stty -F /dev/ttyGS0` reports "Not a tty", so the tty
+  stayed in line mode (control bytes in the gzip data consumed, guess); a retry got through (md5 equal). Open;
+  avoided by putting tools into the image.
+- Back on V1: `para` consumed, `seccfg` 0, slot B active.
 
 ## Open questions
 

@@ -555,6 +555,8 @@ static const struct step script[] = {
 	{ "disable during update", 700, 200, 1000, 500, 2, WF_GC16, 0, 1, 1, NULL, 120 },
 };
 
+static int skip_fnv;	/* E2b, first step of a later process: the engine's previous image is not modelled */
+
 static int report_check(const char *name, const struct expect *x, int temp_from_report)
 {
 	char rep[1200], exp_wf[48];
@@ -578,7 +580,10 @@ static int report_check(const char *name, const struct expect *x, int temp_from_
 	p = strstr(rep, " fnv ");
 	if (p)
 		fnv = strtoull(p + 5, NULL, 16);
-	CHECK(fnv == x->fnv, "%s: fnv %016llx, expected %016llx", name, fnv, x->fnv);
+	if (skip_fnv)
+		printf("     fnv %016llx not compared (previous image from an earlier process)\n", fnv);
+	else
+		CHECK(fnv == x->fnv, "%s: fnv %016llx, expected %016llx", name, fnv, x->fnv);
 	if (x->fail) {
 		CHECK(strstr(rep, "\nstatus fail"), "%s: expected status fail", name);
 	} else {
@@ -823,6 +828,15 @@ static int run_steps(int n, char **names)
 	}
 	put("hash", "1");
 	unlink(env("B6E2_GO", "/tmp/b6e2.go"));
+	/*
+	 * A later process in the same boot: the engine knows the panel (no forced INIT). The model takes that over;
+	 * the first (full-screen) step's frames depend on an image this process never saw, so its FNV is not
+	 * compared; after it, model and engine hold the same image again.
+	 */
+	if (getf(st, "known", 0) == 1) {
+		M.known = 1;
+		printf("engine already initialised: first step's FNV not compared\n");
+	}
 	pmic_check("before");
 	for (int i = 0; i < n; i++) {
 		const struct estep *s = estep_find(names[i]);
@@ -845,7 +859,9 @@ static int run_steps(int n, char **names)
 		slurp("last", rep, sizeof(rep));
 		temp = (int)getf(rep, "temp", 0);
 		x = estep_model(s, temp);
+		skip_fnv = !i && M.known && strstr(st, "known 1");
 		report_check(s->name, &x, temp);
+		skip_fnv = 0;
 		pst = -1;
 		{
 			const char *p = strstr(rep, " status 0x");
