@@ -319,14 +319,22 @@ Static self-test `tools/tests/test_b6_epd_pmic.py` checks the properties below i
    On V1: pstore console shows "b6-epd-pmic: panic: VCOM_CTRL 0 PWRUP 0 WAKEUP 0". Expected screen: as on any
    reboot (LK cycles the panel on every boot, F2), nothing else.
 
-**Trial M4-3b (watchdog expiry; separate approval; Niklas present for the recovery)**
-1. Boot from slot A; open `/dev/watchdog` and hold it without pinging (`exec 3>/dev/watchdog; sleep 120`).
-2. Expected: hardware reset ~31 s later with no kernel message after the open. This is a **real watchdog
-   timeout (boot reason 4): LK re-arms the dm-verity state in `seccfg`** (`docs/boot-flow.md`) → next boots
-   power off after ~10 s unless the right-most soft key is held at power-on; fix from V1: `para`+0x1000 =
-   `01 00 00 00`. Plan: Niklas holds the right-most soft key during the reboot after the reset, then the `para`
-   fix is applied from V1 (with approval).
-3. Pass = R10 met for "kernel stops pinging" (the lockup detectors cover "kernel alive but stuck").
+**Trial M4-3b (watchdog expiry; separate approval; Niklas present)** — image 29b9404f…: test init starts the
+watchdog (`b6wdping`, opens `/dev/watchdog`, WDIOC_KEEPALIVE every 10 s; `tools/tests/test_init_test.py`).
+0. From V1, pre-arm LK's own recovery: `para` (`/dev/mmcblk0p2`) + 0x1000 = `01 00 00 00` (read before: 0). After
+   a watchdog reset LK sets the dm-verity state, its warning path calls `check_ota_result`, finds the flag,
+   clears the state and resets the flag to 0 (`docs/boot-flow.md`, confirmed 2026-12-06) → no power-off, no key.
+1. Write `boot_a`, trial boot slot A. Expected: "watchdog: started by pid …, timeout 31 s"; sysfs `state` active,
+   `timeleft` going back up every 10 s.
+2. `kill -STOP` the `b6wdping` process (file stays open, no pings). Expected: hardware reset 21–31 s later
+   (31 s minus the time since the last ping); the USB serial port disappears without a kernel message.
+3. LK: boot reason watchdog → state set → cleared by the `para` flag → slot A has no tries left → V1 from slot B.
+   Check on V1: `para`+0x1000 back to 0 (LK consumed it), boot reason, LK log in expdb.
+4. Fallback if the reader powers off ~10 s into LK (flag not honoured): Niklas holds the right-most soft key at
+   power-on; then the `para` write again from V1 (approval).
+5. Pass = R10 met for "kernel or user space stops pinging"; the lockup detectors cover "kernel alive but stuck".
+   Consequence for later trials: every hang now ends in a watchdog reset, which re-arms the dm-verity state;
+   pre-arm `para` before risky trials.
 
 ## M4-3a result (2026-12-08, image 72bcce09…, commit bae3aa8, `work/device/m4-3a/`)
 

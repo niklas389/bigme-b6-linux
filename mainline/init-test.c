@@ -9,6 +9,10 @@
  * it exits. If no USB host configures the gadget within 120 s, it reboots as in M1 (back to slot B).
  * The shell runs chrooted in the Alpine partition, mounted read-only with "noload" at /alpine (/dev, /proc, /sys
  * bound in, tmpfs on /tmp and /run): Alpine tools without touching the V1 system. Falls back to busybox.
+ * M4-3 (R10): LK hands over with the hardware watchdog stopped, so init starts it right away: a child named
+ * "b6wdping" opens /dev/watchdog (starts mtk-wdt, 31 s) and pings every 10 s. A hang of user space or the whole
+ * kernel stops the pings and the watchdog resets the SoC. Test: `kill -STOP` the pinger (keeps the file open;
+ * killing it would close the file without the magic 'V', and the kernel would take over the pinging).
  * Static, libc only.
  */
 #include <dirent.h>
@@ -18,7 +22,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/watchdog.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/ioctl.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
@@ -338,6 +344,30 @@ static void report(const char *when)
 	storage();
 }
 
+static void wdt_pinger(void)
+{
+	pid_t pid = fork();
+	int fd, t = 0;
+
+	if (pid) {
+		if (pid < 0)
+			say("watchdog: fork failed (%m)\n");
+		return;
+	}
+	prctl(PR_SET_NAME, "b6wdping", 0, 0, 0);
+	fd = open("/dev/watchdog", O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		say("watchdog: open /dev/watchdog failed (%m): not running\n");
+		_exit(1);
+	}
+	ioctl(fd, WDIOC_GETTIMEOUT, &t);
+	say("watchdog: started by pid %d, timeout %d s, ping every 10 s\n", (int)getpid(), t);
+	for (;;) {
+		ioctl(fd, WDIOC_KEEPALIVE, 0);
+		sleep(10);
+	}
+}
+
 int main(void)
 {
 	mkdir("/dev", 0755);
@@ -360,6 +390,7 @@ int main(void)
 		if (pid > 0)
 			waitpid(pid, NULL, 0);
 	}
+	wdt_pinger();
 	report("at init");
 	sleep(10);
 	{
