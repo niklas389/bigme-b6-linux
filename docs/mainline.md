@@ -150,6 +150,36 @@ shell has the Alpine tools) is worth more than further reports.
   1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. Identifies; events not yet
   verified (needs a finger on the screen).
 
+## Charger plan (analysis 2026-12-08, not run)
+
+Chip: DEV_INFO 0xf4 = vendor ID 0xF = **MT6371** (mainline `mt6370` MFD handles it like MT6370; certain from the
+register, mainline table). PMU at i2c5 0x34, Type-C at 0x4e; interrupt GPIO3 / EINT 3 (stock `mt6370,intr_gpio`).
+Stock registers read on V1 (`work/device/mainline-m3e-0/stock-mt6370-regs.txt`, read-only, config registers only)
+against what mainline writes at probe:
+
+| Field (reg) | Stock running | Stock DT | Mainline probe |
+|---|---|---|---|
+| ICHG (0x17) | 500 mA | 2 A | **writes 900 mA** ("ICHG/IEOC workaround") |
+| IAICR input limit (0x13) | 500 mA, AICR on | 500 mA | untouched |
+| VOREG charge voltage (0x14) | 4.40 V | cv 4.35 V | untouched |
+| VMIVR (0x16) | 4.4 V | 4.4 V | untouched |
+| IPREC / IEOC (0x18/0x19) | 150 / 150 mA | ieoc 150 mA | untouched |
+| IINLMTSEL, ILIM_EN, USBCHGEN | 2, 0, 0 | | writes the same values |
+
+- 900 mA is inside the stock configuration (2 A) and ~0.3 C for the 2946 mAh cell; the 500 mA input limit stays.
+  Acceptable (strong evidence; the vendor charging algorithm, JEITA/temperature steps, is not replicated).
+- **Not enabled**: `REGULATOR_MT6370` (the `mt6370-regulator` cell has no compatible and is always created; it
+  would register the display-bias DSV rails), `BACKLIGHT_MT6370`, `LEDS_MT6370_*`, `TYPEC_TCPCI_MT6370` (would
+  take over CC/VBUS handling of our only access port).
+- Config: `MFD_MT6370`, `MT6370_ADC` (charger io-channels), `CHARGER_MT6370`; DT: `pmic@34` on i2c5 with
+  `adc` and `charger` children only, interrupt `<&pio 3 IRQ_TYPE_LEVEL_LOW>`.
+- Risks: on attach the driver runs BC1.2 detection (USBCHGEN=1), which briefly takes over D+/D- and may drop
+  the USB shell (guess; the init's 120 s fallback covers a lost gadget). The RT9465 slave charger (i2c3) has no
+  mainline driver and stays as LK left it. If the stock driver armed the charger watchdog, the registers fall back
+  to hardware defaults without a kick (guess; safe direction).
+- Separate step with Niklas's approval; first trial with the charger cable as only power source change, values
+  read back via `power_supply` sysfs.
+
 ## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
 
 1. `mainline/build.sh` → `work/mainline/b6-mainline.img`.
