@@ -140,7 +140,9 @@ shell has the Alpine tools) is worth more than further reports.
 - **Frontlight** (M3c-7/8): `lm3630a_bl` probes; `/sys/class/backlight/frontlight-cold` (bank A) and
   `frontlight-warm` (bank B), 0..255, start at 0. Registers after init: CTRL 0xc6, CONFIG 0x18, BOOST 0x38 (stock
   0x78: differs in bit 6, by the datasheet the over-voltage select; to check), BRT 0/0, I_A/I_B 0x1f (= stock),
-  FILTER 0x03. Light not yet switched on (visible check with Niklas).
+  FILTER 0x03. Boost now the stock 0x78 (`mainline/patches/0005`, `ti,boost-ctrl`). **Verified visually (M3e-1,
+  Niklas)**: cold 64/128/255 dim → brighter → very bright, warm the same, both at 128 a mix: bank A = cold,
+  bank B = warm (certain), full range works.
 - `b6i2cget` (`initramfs/b6i2cget.c`, in the mainline initramfs at `/run/b6bin` in the chroot): read-only SMBus
   byte dump; refuses 0x68/0x62 and any bus whose controller is 0x11008000 (display bus) or cannot be resolved.
 - The stock overlay targets `i2cN` with its own clients (e.g. `focaltech,fts` at 0x38, merged before ours):
