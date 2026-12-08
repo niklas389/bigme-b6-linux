@@ -10,6 +10,10 @@ services, configs, KOReader port), `boot_b.live.img` (read from the device) and 
 same kernel/DTB/cmdline/handover, newer rescue console). Restore steps in its README.md; gap: the
 command used to write p50 the first time is not recorded.
 
+**After V1 (2026-12-08):** assessment and decisions in `docs/porting-options.md` ("Assessment after V1"):
+stay on Alpine; GPL source request drafted (`docs/gpl-request.md`, to be sent by Niklas); slot A (Android)
+to be retired and used as the mainline test slot (plan there, not started).
+
 ## Verified
 
 - Partition dump analysed (boot, dtbo, lk, vcom, waveform, super layout) → `docs/partitions.md`, `docs/hardware.md`

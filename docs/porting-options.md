@@ -210,3 +210,25 @@ from Bigme (the e-ink driver is built in, so it is part of the GPL work); not in
   The LK stage, its orange-state pause and fastboot remain.
 
 Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.mediatek` (via web search 2026-12-08).
+
+### Decisions (Niklas, 2026-12-08)
+
+1. Request the GPL source (draft: `docs/gpl-request.md`, Niklas sends it).
+2. Stay on Alpine until a real switch path exists (rebuilt kernel or mainline).
+3. Retire slot A (Android); writing `super` allowed. Recovery paths are untouched: fastboot lives in LK
+   (`lk_a`/`lk_b`), BROM/mtkclient in the SoC ROM; `super` only holds Android's system images (certain).
+4. Slot A becomes the test slot for mainline research; slot B (V1) stays the working system.
+
+### Plan: retiring slot A (each device-changing step approved when it runs)
+
+1. Guard rules: `.claude/settings.json` moves `super`, `boot_a`, `dtbo_a`, `vbmeta_a`/`_system_a`/`_vendor_a`
+   from deny to ask; CLAUDE.md and `docs/safety.md` change "never flash slot A" to "slot A = test slot".
+   `preloader`, `lk*`, `seccfg`, `nv*`, `proinfo`, `otp`, `protect*` stay denied.
+2. Power menu: drop "Reboot to Android" (b6-power, overlay).
+3. `super` (p42, 12 GiB): ext4, label `b6test`: root filesystem for mainline test kernels.
+4. Android's `userdata` (p47, 15 GiB): ext4 for Linux (use to decide: data/books, or more test space).
+5. Test slot procedure: test images to `boot_a` (AVB footer as for `boot_b`), slot A active; first prove that
+   LK falls back to slot B after a failing boot (tries count, `b6slot`), with a deliberately failing image.
+   Until then the way back is: right-most soft key at power-on → fastboot → `fastboot set_active b`.
+   Risk: a hanging test kernel ends in watchdog resets, which re-arm LK's dm-verity state (boot loop of
+   2026-12-06; fix in `docs/boot-flow.md`).
