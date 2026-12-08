@@ -1,0 +1,107 @@
+--- a/drivers/gpu/drm/bridge/chipone-icn6211.c	2026-12-08 15:41:18.167894106 +0100
++++ b/drivers/gpu/drm/bridge/chipone-icn6211.c	2026-12-08 15:41:18.183541118 +0100
+@@ -155,6 +155,8 @@
+ 	struct clk *refclk;
+ 	unsigned long refclk_rate;
+ 	bool interface_i2c;
++	u8 *init_table;		/* optional fixed (reg, val) pairs from DT */
++	int init_len;
+ };
+ 
+ static const struct regmap_range chipone_dsi_readable_ranges[] = {
+@@ -340,6 +342,46 @@
+ 	chipone_writeb(icn, PLL_INT(0), best_m);
+ }
+ 
++/*
++ * Fixed board init table ("chipone,init-table"): written in order instead of
++ * the values computed from the mode, then every register is read back from
++ * the chip (cache bypassed) and logged.
++ */
++static void chipone_apply_init_table(struct chipone *icn)
++{
++	unsigned int val;
++	int i, ret, differ = 0;
++
++	/* the board's own init waits 100 ms after enable (10 ms in pre_enable) */
++	msleep(90);
++
++	for (i = 0; i < icn->init_len; i += 2) {
++		ret = chipone_writeb(icn, icn->init_table[i], icn->init_table[i + 1]);
++		if (ret)
++			dev_err(icn->dev, "init-table write 0x%02x: %d\n",
++				icn->init_table[i], ret);
++	}
++
++	usleep_range(10000, 11000);
++
++	regcache_cache_bypass(icn->regmap, true);
++	for (i = 0; i < icn->init_len; i += 2) {
++		ret = regmap_read(icn->regmap, icn->init_table[i], &val);
++		if (ret || val != icn->init_table[i + 1])
++			differ++;
++		if (ret)
++			dev_info(icn->dev, "init-table 0x%02x: read error %d (table 0x%02x)\n",
++				 icn->init_table[i], ret, icn->init_table[i + 1]);
++		else
++			dev_info(icn->dev, "init-table 0x%02x = 0x%02x (table 0x%02x)%s\n",
++				 icn->init_table[i], val, icn->init_table[i + 1],
++				 val == icn->init_table[i + 1] ? "" : " DIFFERS");
++	}
++	regcache_cache_bypass(icn->regmap, false);
++	dev_info(icn->dev, "init-table: %d registers, %d differ on read-back\n",
++		 icn->init_len / 2, differ);
++}
++
+ static void chipone_atomic_enable(struct drm_bridge *bridge,
+ 				  struct drm_atomic_commit *state)
+ {
+@@ -364,6 +406,11 @@
+ 		return;
+ 	}
+ 
++	if (icn->init_table) {
++		chipone_apply_init_table(icn);
++		return;
++	}
++
+ 	/* Get the DPI flags from the bridge state. */
+ 	bridge_state = drm_atomic_get_new_bridge_state(state, bridge);
+ 	bus_flags = bridge_state->output_bus_cfg.flags;
+@@ -526,8 +573,11 @@
+ 		icn->dsi->lanes = dsi_lanes;
+ 
+ 	dsi->format = MIPI_DSI_FMT_RGB888;
+-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+-			  MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET;
++	if (icn->init_table)	/* board table: non-burst video with EoT, as its own init */
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_LPM;
++	else
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
++				  MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET;
+ 	dsi->hs_rate = 500000000;
+ 	dsi->lp_rate = 16000000;
+ 
+@@ -673,6 +723,22 @@
+ 		DRM_DEV_DEBUG(dev, "failed to get VDD3 regulator: %d\n", ret);
+ 	}
+ 
++	ret = of_property_count_u8_elems(dev->of_node, "chipone,init-table");
++	if (ret > 0) {
++		if (ret % 2) {
++			DRM_DEV_ERROR(dev, "chipone,init-table: odd length %d\n", ret);
++			return -EINVAL;
++		}
++		icn->init_table = devm_kmalloc(dev, ret, GFP_KERNEL);
++		if (!icn->init_table)
++			return -ENOMEM;
++		icn->init_len = ret;
++		ret = of_property_read_u8_array(dev->of_node, "chipone,init-table",
++						icn->init_table, icn->init_len);
++		if (ret)
++			return ret;
++	}
++
+ 	icn->enable_gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
+ 	if (IS_ERR(icn->enable_gpio)) {
+ 		DRM_DEV_ERROR(dev, "failed to get enable GPIO\n");
