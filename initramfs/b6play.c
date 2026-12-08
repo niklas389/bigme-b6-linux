@@ -15,7 +15,8 @@
  * KIND fixed: the range is part of the update (INIT at range 13 = what LK runs on every boot, "temp=48").
  *
  * Frames stream through a ring of 3 dumb buffers (CMA is 32 MiB; stock uses a ring of 10): after the flip to
- * frame i completes, frame i+1 is copied into the buffer that held frame i-2 and compared, then flipped. Every
+ * frame i completes, frame i+1 is copied into the buffer that held frame i-2 (write only, see load_buf), then
+ * flipped. Every
  * frame interval (vblank timestamps of the flip events) must be 10..14 ms: a missed vblank (= a repeated frame)
  * aborts the update. Sequence: idle modeset, 1 s; dry run with the rails off (template frames through the same
  * ring path and gates); PMIC STATUS off; ON with window = 40 + (FRAMES + 2) * 14 + 100 ms (<= 2000); frames,
@@ -135,14 +136,22 @@ static int make_buf(struct buf *b)
 	return 0;
 }
 
-/* copy frame src into b and compare; 0 ok */
+/*
+ * Copy frame src into b. Write only: the dumb buffers are mapped write-combined, reading 1.4 MB back costs more
+ * than a frame period (M4-5 first trial: 24.3 ms interval in the dry run). The source frames are verified in
+ * full before the rails go on. *maxcopy = longest copy (us).
+ */
+static long long maxcopy;
+
 static int load_buf(struct buf *b, const unsigned char *src)
 {
+	long long t0 = now_us(), t;
+
 	for (int y = 0; y < H; y++)
 		memcpy(b->p + (size_t)y * b->pitch, src + (size_t)y * W * 3, W * 3);
-	for (int y = 0; y < H; y++)
-		if (memcmp(b->p + (size_t)y * b->pitch, src + (size_t)y * W * 3, W * 3))
-			return -1;
+	t = now_us() - t0;
+	if (t > maxcopy)
+		maxcopy = t;
 	return 0;
 }
 
@@ -191,6 +200,7 @@ static int play(struct buf *ring, uint32_t idle, const unsigned char *frames, in
 
 	*ivmin = 1LL << 40;
 	*ivmax = 0;
+	maxcopy = 0;
 	*why = NULL;
 	if (load_buf(&ring[0], frames ? frames : tmpl)) {
 		*why = "copy";
@@ -420,8 +430,8 @@ int main(int argc, char **argv)
 
 	/* dry run, rails off: template through the same ring path and gates */
 	done = play(ring, idle.fb, NULL, frames, &ivmin, &ivmax, &why);
-	printf("dry run (rails off, template): %d/%d flips, interval %lld..%lld us%s%s\n", done, frames + 2, ivmin,
-	       ivmax, why ? ", stopped: " : "", why ? why : "");
+	printf("dry run (rails off, template): %d/%d flips, interval %lld..%lld us, copy max %lld us%s%s\n", done,
+	       frames + 2, ivmin, ivmax, maxcopy, why ? ", stopped: " : "", why ? why : "");
 	if (done != frames + 2 || why) {
 		fprintf(stderr, "b6play: stop: dry run failed, rails stay off\n");
 		ret = 5;
@@ -451,8 +461,9 @@ int main(int argc, char **argv)
 	t_off = now_us();
 	if (xioctl(pm, B6EPD_IOC_STATUS, &st))
 		st = 0xffffffff;
-	printf("rails on: ON took %lld us (PG polls %u), %d/%d flips, interval %lld..%lld us, on for %lld us%s%s\n",
-	       t_on - t_req, (st >> 8) & 0xff, done, frames + 2, ivmin, ivmax, t_off - t_req,
+	printf("rails on: ON took %lld us (PG polls %u), %d/%d flips, interval %lld..%lld us, copy max %lld us, "
+	       "on for %lld us%s%s\n", t_on - t_req, (st >> 8) & 0xff, done, frames + 2, ivmin, ivmax, maxcopy,
+	       t_off - t_req,
 	       why ? ", ABORTED: " : "", why ? why : "");
 	printf("status after OFF 0x%x (%s)\n", st, st == 0xffffffff ? "unreadable" : (st & 1) ? "ON" :
 	       (st & 2) ? "window tripped" : "off");

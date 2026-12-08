@@ -34,6 +34,8 @@ def main():
     assert re.search(r"#define RING\s+3\b", code) and re.search(r"#define IV_MIN_US\s+10000\b", code) and \
         re.search(r"#define IV_MAX_US\s+14000\b", code)
     assert "pixel_format = DRM_FORMAT_BGR888" in code
+    lb = code[code.find("static int load_buf("):code.find("static int flip(")]
+    assert "memcpy" in lb and "memcmp" not in lb  # no read-back from write-combined buffers inside the frame loop
     if not shutil.which("cc") or not shutil.which("gunzip"):
         print("b6play self-test: static checks OK, host build SKIPPED (no cc / gunzip)")
         return 0

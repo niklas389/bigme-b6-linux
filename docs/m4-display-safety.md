@@ -518,6 +518,17 @@ ring of buffers (51 frames = 72 MB > the 32 MiB CMA). Unchanged: PMIC path, wind
 4. Pass = as expected, no stripes, no partial areas, no PMIC fault bits, no abort. **Stop** on anything else.
 5. `reboot -f` → V1.
 
+## M4-5 attempt 1 (2026-12-08, image 4ee363b8…, `work/device/m4-5/`): stopped in the dry run, rails never on
+
+- Boot as before (WDT_MODE 0x7d, PMIC standby, 28 °C). `b6play init_r13`: data checks passed (51 frames, FNV
+  ok); **dry run stopped at the second flip: frame interval 24.3 ms** (one missed vblank) → exit 5, PMIC never
+  opened. The gate worked as designed.
+- Cause (strong evidence): after each flip `load_buf` read the 1.4 MB copy back for a compare; the dumb buffers
+  are mapped write-combined, so the read-back takes longer than a frame period. `b6empty` / `b6du` never copy
+  inside the sequence. Fix: write-only copy (the source frames are verified in full before the rails go on),
+  copy time measured and printed; `test_b6play.py` forbids a read-back in `load_buf`.
+- Return with `reboot -f`: `para` consumed again, `seccfg` state 0.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
