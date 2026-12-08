@@ -23,7 +23,7 @@ CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the 
 reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). M3 in
 progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (stock year base 1968 mapped, read verified), touch
 controller on i2c0 and frontlight controller (LM3630A, brightness 0) on i2c2 probe and read reliably. Open in M3:
-touch/soft-key/power-key events (needs Niklas), visible frontlight check, RTC write test, charger (MT6370).
+RTC write test, charger (MT6371; plan in docs/mainline.md). Touch, soft keys and power key verified with Niklas (M3e).
 
 ## Verified
 

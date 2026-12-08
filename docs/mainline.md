@@ -147,8 +147,15 @@ shell has the Alpine tools) is worth more than further reports.
   real controllers are labelled `i2c_apN`, the `i2cN` labels stay on sink nodes, bus settings copied (i2c0:
   400 kHz, push-pull).
 - **Touch**: FT5x46 = `focaltech,ft5426` (edt-ft5x06), EINT 0 / GPIO0 level low, reset GPIO90; touch area
-  1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. Identifies; events not yet
-  verified (needs a finger on the screen).
+  1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. **Verified (M3e, Niklas
+  tapping in a known order)**: raw axes are reversed (`touchscreen-inverted-x/y`); afterwards corners TL (106,57),
+  TR (1008,85), BL (87,1398), BR (996,1411); soft keys at y 1498..1519, x centres 160 / 352 / 562 / 739 / 970
+  left to right. Soft-key keycodes are left to userspace (einkd); stock maps 0x8B, 0x66, 0x9E, 0x72, 0x73 (order
+  along the row: guess).
+- **Power key** (M3e): upstream `mtk-pmic-keys` handles MT6357 without the release interrupt; here the press IRQ
+  fires on press only, so the key stayed "down". `mainline/patches/0004` enables `powerkey_r`/`homekey_r` (same
+  register layout as MT6358): press and release arrive (short press 0.26 s). Long press not tested (hardware reset).
+- Frontlight switched on for the first time (cold 30, then warm 30, each a few seconds) as the recording signal.
 
 ## Charger plan (analysis 2026-12-08, not run)
 
