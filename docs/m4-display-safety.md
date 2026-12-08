@@ -272,7 +272,7 @@ Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
 |---|---|---|
 | M4-2 | Frames with the control-line template and drive 0 (`tools/eink_frames.py`), scanned out and read back from the buffer, compared byte-exact to the generator | off |
 | M4-3 | PMIC driver probe without power on: REVID 0x66, VCOM read, sequence registers read, temperature; watchdog expiry test and lockup-to-panic config (R10); notifier test: panic → WAKEUP/VCOM_CTRL low seen after reboot in ramoops | off |
-| M4-3b | **First rails on = "empty update"**: power on (R11) → 10 template frames with drive 0 → idle frame → off. Stock-equivalent (F20); expected: **no visible change**; log PG timing vs stock (~26 ms) | on ≈ 0.15 s |
+| M4-3c | **First rails on = "empty update"**: power on (R11) → 10 template frames with drive 0 → idle frame → off. Stock-equivalent (F20); expected: **no visible change**; log PG timing vs stock (~26 ms) | on ≈ 0.15 s |
 | M4-4 | One small DU area (e.g. 64 × 64 black square), frames from the generator; Niklas watches | on ≈ 0.2 s |
 | M4-5 | Full GC16, then the update interface for einkd | on per update |
 
@@ -350,6 +350,22 @@ watchdog (`b6wdping`, opens `/dev/watchdog`, WDIOC_KEEPALIVE every 10 s; `tools/
   F18 (trial-1 hang without reset). R10 fix: start the watchdog in user space early (test init opens
   `/dev/watchdog` and pings every 10 s from a separate process); M4-3b then stops that pinger and expects the
   hardware reset after ~31 s.
+
+## M4-3b result (2026-12-08, image 29b9404f…, commit dfd39bc, `work/device/m4-3b/`) — R10 met
+
+- `para`+0x1000 set to `01 00 00 00` from V1 (before: 0).
+- Mainline: "watchdog: started by pid 134, timeout 31 s"; sysfs state active; `timeleft` 29 → 21, back to 30/28
+  after each ping (10 s).
+- `kill -STOP` the pinger at uptime 44.95 s (timeleft 26) → USB serial gone **28.2 s** later (hardware reset; no
+  kernel message). LK log (`logstore/13_type1.txt`): "[WDT] WDT get boot reason is 4 from pre-loader",
+  "check_ota_result = 1", "ota-pass" → dm-verity state cleared by LK itself; V1 from slot B on the first boot,
+  no key press; `para`+0x1000 back to 0 (certain).
+- **R10 met**: a mainline hang (user space or kernel stops pinging) ends in a hardware reset within ≤ 31 s; LK then
+  drops the rails ~4 s after its start (F2). Same bound as stock. Lockups with a live kernel become panics
+  (detectors), whose notifier drops the rails at once (M4-3a).
+- Side notes: LK's first boot-logo refresh always uses `temp=48, mode=0x1` (INIT, 51 frames) — in all 24 stored LK
+  boots, not new. LK logs an AVB key mismatch for `boot_a` (our test key; orange state, boot continues).
+- For every later trial that may hang: pre-arm `para`+0x1000 = 1 first, then no key press is needed.
 
 ## Open questions
 
