@@ -304,7 +304,7 @@ static void epd_pins(void)
 	while (fgets(line, sizeof line, f)) {
 		int pin;
 		if (sscanf(line, "pin %d ", &pin) == 1 &&
-		    (pin == 19 || pin == 20 || pin == 25 || pin == 43 || pin == 45)) {
+		    (pin == 19 || pin == 20 || pin == 25 || pin == 26 || pin == 43 || pin == 45 || pin == 72)) {
 			line[strcspn(line, "\n")] = 0;
 			say("epd pins: %s\n", line);
 		}

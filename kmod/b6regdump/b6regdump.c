@@ -11,7 +11,8 @@
  *   SPM PWR_STATUS and PWR_STATUS_2ND (0x10006180/0x184) bit 3 (DIS) set, else nothing is read at all;
  *   mmsys CG_CON0 (0x14000100, 1 = gated) clear for the block's clocks (RDMA0 bit 10; DSI0 bits 17 and 28;
  *   OVL0 bit 7; RSZ0 bit 9), else that block is skipped. mmsys config, mutex and MIPI-TX need no CG bit.
- * Parameter now=1 additionally tries a snapshot at load time (same checks).
+ * Parameter now=1 additionally tries a snapshot at load time (same checks). Parameter at_return=1 takes the
+ * snapshot when write_rdma returns (kretprobe: after the driver configured RDMA0 for the frame) instead of entry.
  * Unload with rmmod after the dump (it also stays harmless when loaded: one snapshot only).
  */
 #include <linux/module.h>
@@ -24,6 +25,8 @@
 
 static bool now;
 module_param(now, bool, 0444);
+static bool at_return;
+module_param(at_return, bool, 0444);
 
 #define SPM_BASE	0x10006000
 #define SPM_PWR_STA	0x180
@@ -133,6 +136,18 @@ static int pre_write_rdma(struct kprobe *p, struct pt_regs *regs)
 
 static struct kprobe kp = { .symbol_name = "write_rdma", .pre_handler = pre_write_rdma };
 
+static int ret_write_rdma(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	atomic_inc(&hits);
+	if (atomic_read(&taken) == 0) {
+		take("write_rdma return");
+		schedule_work(&print_work);
+	}
+	return 0;
+}
+
+static struct kretprobe krp = { .kp.symbol_name = "write_rdma", .handler = ret_write_rdma, .maxactive = 4 };
+
 static void unmap_all(void)
 {
 	size_t i;
@@ -158,14 +173,14 @@ static int __init b6regdump_init(void)
 		if (!blks[i].va)
 			goto nomem;
 	}
-	ret = register_kprobe(&kp);
+	ret = at_return ? register_kretprobe(&krp) : register_kprobe(&kp);
 	if (ret) {
 		pr_err("b6regdump: kprobe write_rdma: %d\n", ret);
 		unmap_all();
 		vfree(snap);
 		return ret;
 	}
-	pr_info("b6regdump: armed (write_rdma); PWR_STATUS %08x %08x\n", readl(spm + SPM_PWR_STA),
+	pr_info("b6regdump: armed (write_rdma %s); PWR_STATUS %08x %08x\n", at_return ? "return" : "entry", readl(spm + SPM_PWR_STA),
 		readl(spm + SPM_PWR_STA2));
 	if (now) {
 		take("load");
@@ -180,7 +195,10 @@ nomem:
 
 static void __exit b6regdump_exit(void)
 {
-	unregister_kprobe(&kp);
+	if (at_return)
+		unregister_kretprobe(&krp);
+	else
+		unregister_kprobe(&kp);
 	flush_work(&print_work);
 	pr_info("b6regdump: unloaded (%d write_rdma hits)\n", atomic_read(&hits));
 	unmap_all();

@@ -30,7 +30,7 @@
 		 * (incl. ramoops.*); it asserts that the property exists (app/mt_boot/bootargs.c:106, trial boot
 		 * 2026-12-08).
 		 */
-		bootargs = "ignore_loglevel";
+		bootargs = "ignore_loglevel clk_ignore_unused cma=32M";
 	};
 
 	/*
@@ -206,11 +206,146 @@
  * 400 kHz, open drain (mainline default; it only knows mediatek,use-push-pull).
  */
 /*
- * Display / EPD bus at the stock 100 kHz, open drain. No client nodes: the ICN6211 and the TPS65185 get nodes only
- * with reviewed drivers (docs/m4-display-safety.md). Used by the one-time b6vcomread (stored VCOM) only.
+ * Display / EPD bus at the stock 100 kHz, open drain. M4-1: only the ICN6211 bridge (0x2c). The TPS65185 (0x68)
+ * gets a node only in the step that may power the panel (docs/m4-display-safety.md requirement 8): without it the
+ * EPD rails cannot be switched on by any driver.
  */
 &i2c_ap1 {
 	clock-frequency = <100000>;
+	status = "okay";
+
+	bridge@2c {
+		compatible = "chipone,icn6211";
+		reg = <0x2c>;
+		enable-gpios = <&pio 26 GPIO_ACTIVE_HIGH>;	/* stock icn_en (dtbo_a icn6211_icnen) */
+		vdd1-supply = <&icn6211_vcc>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				icn6211_in: endpoint {
+					data-lanes = <1 2>;
+					remote-endpoint = <&dsi0_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				icn6211_out: endpoint {
+					remote-endpoint = <&eink_tcon_in>;
+				};
+			};
+		};
+	};
+};
+
+/* ICN6211 supply switch (stock icn6211_vccen, GPIO72); not a panel rail */
+/ {
+	icn6211_vcc: regulator-icn6211-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "icn6211-vcc";
+		gpio = <&pio 72 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/*
+	 * The ICN6211 RGB side carries the CPU-built e-ink frames (source data + control lines in the pixels):
+	 * a plain DPI timing, 432 x 1089 @ 85 Hz as the stock DSI mode (docs/eink-driver.md). No supplies:
+	 * the panel voltages come only from the TPS65185, which has no node here.
+	 */
+	eink-tcon {
+		compatible = "panel-dpi";
+		width-mm = <91>;
+		height-mm = <122>;
+
+		panel-timing {
+			clock-frequency = <43407000>;	/* 458 x 1115 x 85 Hz */
+			hactive = <432>;
+			vactive = <1089>;
+			hfront-porch = <10>;
+			hsync-len = <6>;
+			hback-porch = <10>;
+			vfront-porch = <10>;
+			vsync-len = <6>;
+			vback-porch = <10>;
+		};
+
+		port {
+			eink_tcon_in: endpoint {
+				remote-endpoint = <&icn6211_out>;
+			};
+		};
+	};
+};
+
+&mmsys {
+	status = "okay";
+
+	port {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		mmsys_ep_main: endpoint@0 {
+			reg = <0>;
+			remote-endpoint = <&rdma0_in>;
+		};
+	};
+};
+
+&mutex {
+	status = "okay";
+};
+
+&rdma0 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			rdma0_in: endpoint {
+				remote-endpoint = <&mmsys_ep_main>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			rdma0_out: endpoint {
+				remote-endpoint = <&dsi0_in>;
+			};
+		};
+	};
+};
+
+&dsi0 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			dsi0_in: endpoint {
+				remote-endpoint = <&rdma0_out>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			dsi0_out: endpoint {
+				remote-endpoint = <&icn6211_in>;
+			};
+		};
+	};
+};
+
+&mipi_tx0 {
 	status = "okay";
 };
 

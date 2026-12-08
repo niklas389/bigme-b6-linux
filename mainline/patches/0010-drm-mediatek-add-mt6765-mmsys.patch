@@ -1,0 +1,23 @@
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -273,6 +273,11 @@
+ 	.mmsys_dev_num = 1,
+ };
+ 
++/* MT6765: pipeline from the devicetree graph only (RDMA0 -> DSI0 on the Bigme B6) */
++static const struct mtk_mmsys_driver_data mt6765_mmsys_driver_data = {
++	.mmsys_dev_num = 1,
++};
++
+ static const struct mtk_mmsys_driver_data mt8183_mmsys_driver_data = {
+ 	.main_path = mt8183_mtk_ddp_main,
+ 	.main_len = ARRAY_SIZE(mt8183_mtk_ddp_main),
+@@ -342,6 +347,8 @@
+ 	  .data = &mt8167_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt8173-mmsys",
+ 	  .data = &mt8173_mmsys_driver_data},
++	{ .compatible = "mediatek,mt6765-mmsys",
++	  .data = &mt6765_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt8183-mmsys",
+ 	  .data = &mt8183_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt8186-mmsys",

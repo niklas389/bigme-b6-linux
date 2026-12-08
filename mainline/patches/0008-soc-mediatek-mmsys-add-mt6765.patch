@@ -1,0 +1,66 @@
+--- /dev/null
++++ b/drivers/soc/mediatek/mt6765-mmsys.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++
++#ifndef __SOC_MEDIATEK_MT6765_MMSYS_H
++#define __SOC_MEDIATEK_MT6765_MMSYS_H
++
++/*
++ * MT6765 display routing (MOUT/SOUT/SEL_IN in mmsys config). Offsets and selections from the vendor LK
++ * (platform/mt6765/ddp_path.c tables) and a register snapshot under the vendor kernel on a Bigme B6.
++ * Only the RDMA0 -> DSI0 path is described; all of its selections are 0.
++ */
++#define MT6765_DISP_RDMA0_RSZ0_IN_SOUT_SEL	0xf48	/* 0: bypass, 1: RSZ0 */
++#define MT6765_DISP_RDMA0_SOUT_SEL		0xf4c	/* 0: DSI0_SEL, 1: COLOR0, 2: COLOR0_OUT_SEL */
++#define MT6765_DISP_RDMA0_RSZ0_SEL_IN		0xf60	/* 0: bypass, 1: RSZ0 */
++#define MT6765_DISP_DSI0_SEL_IN			0xf68	/* 0: RDMA0_SOUT, 1: DITHER0 */
++
++#define MT6765_RDMA0_RSZ0_IN_SOUT_BYPASS	0
++#define MT6765_RDMA0_SOUT_DSI0			0
++#define MT6765_RDMA0_RSZ0_SEL_IN_BYPASS		0
++#define MT6765_DSI0_SEL_IN_RDMA0		0
++
++static const struct mtk_mmsys_routes mmsys_mt6765_routing_table[] = {
++	MMSYS_ROUTE(RDMA, 0, DSI, 0,
++		    MT6765_DISP_RDMA0_RSZ0_IN_SOUT_SEL, BIT(0), MT6765_RDMA0_RSZ0_IN_SOUT_BYPASS),
++	MMSYS_ROUTE(RDMA, 0, DSI, 0,
++		    MT6765_DISP_RDMA0_RSZ0_SEL_IN, BIT(0), MT6765_RDMA0_RSZ0_SEL_IN_BYPASS),
++	MMSYS_ROUTE(RDMA, 0, DSI, 0,
++		    MT6765_DISP_RDMA0_SOUT_SEL, GENMASK(1, 0), MT6765_RDMA0_SOUT_DSI0),
++	MMSYS_ROUTE(RDMA, 0, DSI, 0,
++		    MT6765_DISP_DSI0_SEL_IN, BIT(0), MT6765_DSI0_SEL_IN_RDMA0),
++};
++
++#endif /* __SOC_MEDIATEK_MT6765_MMSYS_H */
+--- a/drivers/soc/mediatek/mtk-mmsys.c
++++ b/drivers/soc/mediatek/mtk-mmsys.c
+@@ -14,6 +14,7 @@
+ #include <linux/soc/mediatek/mtk-mmsys.h>
+ 
+ #include "mtk-mmsys.h"
++#include "mt6765-mmsys.h"
+ #include "mt8167-mmsys.h"
+ #include "mt8173-mmsys.h"
+ #include "mt8183-mmsys.h"
+@@ -37,6 +38,12 @@
+ 	.num_routes = ARRAY_SIZE(mmsys_default_routing_table),
+ };
+ 
++static const struct mtk_mmsys_driver_data mt6765_mmsys_driver_data = {
++	.clk_driver = "clk-mt6765-mm",
++	.routes = mmsys_mt6765_routing_table,
++	.num_routes = ARRAY_SIZE(mmsys_mt6765_routing_table),
++};
++
+ static const struct mtk_mmsys_driver_data mt6779_mmsys_driver_data = {
+ 	.clk_driver = "clk-mt6779-mm",
+ };
+@@ -460,6 +467,7 @@
+ static const struct of_device_id of_match_mtk_mmsys[] = {
+ 	{ .compatible = "mediatek,mt2701-mmsys", .data = &mt2701_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt2712-mmsys", .data = &mt2712_mmsys_driver_data },
++	{ .compatible = "mediatek,mt6765-mmsys", .data = &mt6765_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt6779-mmsys", .data = &mt6779_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt6795-mmsys", .data = &mt6795_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt6797-mmsys", .data = &mt6797_mmsys_driver_data },

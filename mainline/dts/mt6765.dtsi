@@ -303,6 +303,56 @@
 			};
 		};
 
+		/*
+		 * Display path (docs/m4-display-safety.md "M4-1 findings"): RDMA0 -> DSI0 -> MIPI-TX. Stock nodes
+		 * mmsys_config/disp_mutex0/disp_rdma0/dsi0/mipi_tx0; register layouts of MT8183 (mmsys route scheme,
+		 * mutex, RDMA MEM_START 0xf00, DSI SIZE_CON + CMDQ 0x200, MIPI-TX PLL 0x2c). No power domain: the
+		 * DIS MTCMOS is left on by LK (no MT6765 SCPSYS driver). No IOMMU: buffers from CMA, larb in physical
+		 * mode (to be checked). Labels avoid the stock dtbo_a fixup names (LK applies it to this DTB).
+		 */
+		mmsys: syscon@14000000 {
+			compatible = "mediatek,mt6765-mmsys", "syscon";
+			reg = <0 0x14000000 0 0x1000>;
+			#clock-cells = <1>;
+			status = "disabled";
+		};
+
+		mutex: mutex@14001000 {
+			compatible = "mediatek,mt6765-disp-mutex", "mediatek,mt8183-disp-mutex";
+			reg = <0 0x14001000 0 0x1000>;
+			interrupts = <GIC_SPI 210 IRQ_TYPE_LEVEL_LOW>;
+			status = "disabled";
+		};
+
+		rdma0: rdma@1400d000 {
+			compatible = "mediatek,mt6765-disp-rdma", "mediatek,mt8183-disp-rdma";
+			reg = <0 0x1400d000 0 0x1000>;
+			interrupts = <GIC_SPI 218 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&mmsys CLK_MM_DISP_RDMA0>;
+			status = "disabled";
+		};
+
+		dsi0: dsi@14014000 {
+			compatible = "mediatek,mt6765-dsi", "mediatek,mt8183-dsi";
+			reg = <0 0x14014000 0 0x1000>;
+			interrupts = <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&mmsys CLK_MM_DSI0>, <&mmsys CLK_MM_DIG_DSI>, <&mipi_tx0>;
+			clock-names = "engine", "digital", "hs";
+			phys = <&mipi_tx0>;
+			phy-names = "dphy";
+			status = "disabled";
+		};
+
+		mipi_tx0: dsi-phy@11c80000 {
+			compatible = "mediatek,mt6765-mipi-tx", "mediatek,mt8183-mipi-tx";
+			reg = <0 0x11c80000 0 0x1000>;
+			clocks = <&apmixedsys CLK_APMIXED_MIPID0_26M>;
+			#clock-cells = <0>;
+			#phy-cells = <0>;
+			clock-output-names = "mipi_tx0_pll";
+			status = "disabled";
+		};
+
 		uart0: serial@11002000 {
 			compatible = "mediatek,mt6765-uart", "mediatek,mt6577-uart";
 			reg = <0 0x11002000 0 0x1000>;
