@@ -17,7 +17,7 @@ DTS = os.path.join(ROOT, "mainline", "dts", "mt6765-bigme-b6.dts")
 
 def body(src, name):
     """Text of the C function `name` (from its definition line to the closing brace in column 0)."""
-    m = re.search(r"^[a-z].*\b%s\((?:.|\n)*?\)\n\{\n" % re.escape(name), src, re.M)
+    m = re.search(r"^[a-z].*\b%s\([^;{]*?\)\n\{\n" % re.escape(name), src, re.M)
     assert m, name
     end = src.index("\n}\n", m.end())
     return src[m.end():end]
@@ -122,6 +122,9 @@ def check_engine():
     # CRTC disable: waits for the running update, then powers off; vblank reference for the enabled time
     dis = body(code, "eink_disable")
     assert dis.index("mutex_lock(&e->run_lock)") < dis.index("eink_power_off(e)") < dis.index("drm_crtc_vblank_put")
+    # E3 drain: the pending update runs (under run_lock, vblank still referenced) before stopping/power off
+    assert (dis.index("mutex_lock(&e->run_lock)") < dis.index("eink_update(e)") < dis.index("e->stopping = true")
+            < dis.index("eink_power_off(e)") < dis.index("mutex_unlock(&e->run_lock)"))
     en = body(code, "eink_enable")
     assert "drm_crtc_vblank_get" in en
     # H10: updates refused unless the CRTC runs the 432 x 1089 hardware timing; checked before temperature/power

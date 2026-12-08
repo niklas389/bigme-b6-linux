@@ -55,7 +55,7 @@ FULL = "area=" + panel(0, 0, W, H)
 
 
 class Server:
-    def __init__(self, exe, tmp, *args):
+    def __init__(self, exe, tmp, *args, env=None):
         self.sock = os.path.join(tmp, "display.sock")
         self.dump = os.path.join(tmp, "screen")
         self.touch = os.path.join(tmp, "touch")
@@ -73,7 +73,8 @@ class Server:
                         EINKD_KEYS=self.keys, EINKD_SLEEP_CMD="echo sleep >> " + self.actions,
                         EINKD_LIGHT_CMD="echo light >> " + self.actions,
                         EINKD_POWER_CONF=os.path.join(tmp, "b6-power.conf"),   # absent: no auto sleep
-                        EINKD_AUTOSLEEP_CMD="echo autosleep >> " + self.actions, EINKD_IDLE_UNIT_MS="400")
+                        EINKD_AUTOSLEEP_CMD="echo autosleep >> " + self.actions, EINKD_IDLE_UNIT_MS="400",
+                        **(env or {}))
         for f in (self.af, self.ca):
             with open(f, "w") as fh:
                 fh.write("0\n")
@@ -1005,6 +1006,57 @@ def test_keys(exe, ctl, tmp):
     os.unlink(srv.keys)
 
 
+def test_keyzone(exe, tmp):
+    """Mainline touch (EINKD_KEYZONE=1 stands in for the edt-ft5x06 name): a finger going down below the
+    display (y >= 1448) is soft key 1..5 by x, pressed while down, never a touch; the display stays touch."""
+    for f in ("b6-keys.conf", "actions"):
+        if os.path.exists(os.path.join(tmp, f)):
+            os.unlink(os.path.join(tmp, f))
+    srv = Server(exe, tmp, env={"EINKD_KEYZONE": "1"})
+    try:
+        a = Client(srv.sock, APP, 0, "app")
+        time.sleep(0.3)
+        while True:
+            try:
+                a.recv(0.2)
+            except socket.timeout:
+                break
+        srv.drain()
+        srv.tap(160, 1505)                                      # key 1 = menu: to the app as a key
+        assert a.input() == [(EV_KEY, KEY_MENU, 1), (EV_SYN, 0, 0), (EV_KEY, KEY_MENU, 0), (EV_SYN, 0, 0)]
+        srv.tap(562, 1519)                                      # key 3 = back
+        assert a.input() == [(EV_KEY, KEY_BACK, 1), (EV_SYN, 0, 0), (EV_KEY, KEY_BACK, 0), (EV_SYN, 0, 0)]
+        srv.tap(500, 700)                                       # on the display: a touch, no key
+        ev = a.input()
+        assert (EV_KEY, BTN_TOUCH, 1) in ev and not any(t == EV_KEY and c != BTN_TOUCH for t, c, _ in ev), ev
+        srv.tap(1000, 1447)                                     # last display row: still a touch
+        ev = a.input()
+        assert (EV_KEY, BTN_TOUCH, 1) in ev, ev
+    finally:
+        err = srv.stop()
+    assert "soft-key zone on" in err, err
+
+
+def test_kms_static():
+    """KMS backend rules (einkd_kms.h; runs only on the device): blocking commits, the enabling commit is a
+    whole-plane GC16 from a fully written buffer, sleep = CRTC off, waveform values from the enum by name,
+    no PMIC / I2C / panel access, stock backend when there is no e-ink plane."""
+    k = open(os.path.join(SRC, "einkd_kms.h")).read()
+    d = open(os.path.join(SRC, "einkd.c")).read()
+    assert "NONBLOCK" not in k and "TEST_ONLY" not in k                 # every commit waits for the copy
+    assert "k->wf[modeset ? 0 : wf]" in k and '{ "gc16", "du", "glr16" }' in k
+    assert "KWF_GC16, KWF_DU, KWF_GLR16" in d                           # same order as the names above
+    assert '"eink waveform"' in k and "if (!k->plane) goto no;" in k     # no e-ink plane -> stock backend
+    for bad in ("i2c", "I2C", "0x68", "b6_epd", "/sys/", "debug"):
+        assert bad not in k, bad
+    send = d[d.index("static int hw_send"):d.index("static int hw_open")]
+    assert send.index("if (!hw->k.active)") < send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN, 0)")
+    assert "wf == KWF_DU && dither && hw->anti_flicker && *hw->anti_flicker" in send
+    sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]
+    assert sleep.index("kms_commit(&hw.k, 0,") < sleep.index("sleep_finish(&s, 0)")
+    assert ': fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker"' in d   # no stock debugfs
+
+
 def main():
     if not shutil.which("cc"):
         print("einkd self-test SKIPPED (no host cc)")
@@ -1022,10 +1074,12 @@ def main():
         cc(ts, "einkterm.c", "-DEINKTERM_SELFTEST")
         assert "self-test OK" in subprocess.run([ts], check=True, capture_output=True, text=True).stdout
 
+        test_kms_static()
         test_server(exe, ctl, t)
         test_profiles_overlay(exe, ctl, t)
         test_policies(exe, ctl, t)
         test_keys(exe, ctl, t)
+        test_keyzone(exe, t)
         test_idle(exe, ctl, t)
         test_first_frame(exe, t)
         test_term(exe, term, t)

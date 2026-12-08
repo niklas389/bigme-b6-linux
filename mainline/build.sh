@@ -92,6 +92,11 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -I "$REPO/mainline/eink" -o "$R/bin/b6e2" "$REPO/initramfs/b6e2.c" \
 	"$REPO/mainline/eink/eink_core.c"
 "${CROSS}strip" "$R/bin/b6e2"
+# E3a: einkd (KMS backend), einkctl, einkterm, run from /run/b6bin in the chroot
+for p in einkd einkctl einkterm; do
+	"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -o "$R/bin/$p" "$REPO/einkd/$p.c"
+	"${CROSS}strip" "$R/bin/$p"
+done
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
 mkdir -p "$R/frames"
 python3 "$REPO/tools/eink_frames.py" template -o "$R/frames/template.raw"

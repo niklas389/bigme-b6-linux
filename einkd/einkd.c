@@ -67,6 +67,9 @@
 #include "eink_hw.h"
 #include "einkd.h"
 #include "einkd_client.h"
+#ifndef EINKD_SELFTEST
+#include "einkd_kms.h"
+#endif
 
 _Static_assert(EINKD_W == PANEL_H && EINKD_H == PANEL_W, "screen is the rotated panel layer");
 
@@ -131,6 +134,53 @@ static void copy_panel(uint8_t *dst, const uint8_t *src, struct rect p)
 	for (int y = p.y0; y <= p.y1; y++)
 		memcpy(dst + (size_t)y * PANEL_W + p.x0, src + (size_t)y * PANEL_W + p.x0,
 		       (size_t)(p.x1 - p.x0 + 1));
+}
+
+/* ---- KMS backend helpers (mainline driver, einkd_kms.h); pure, so the self-test covers them ---- */
+
+/* layer rect -> screen rect (inverse of to_panel) */
+static struct rect to_screen(struct rect p)
+{
+	if (rect_empty(p)) return EMPTY;
+	return (struct rect){ PANEL_H - 1 - p.y1, p.x0, PANEL_H - 1 - p.y0, p.x1 };
+}
+
+/* stock driver code -> mainline waveform (phase 1, docs/eink-engine.md): A2 and DU -> du, HD -> gc16 until the
+ * GLX16 builder is known, REGAL -> glr16 (no eink_key needed on mainline) */
+enum { KWF_GC16, KWF_DU, KWF_GLR16 };
+static int kms_wf(uint32_t code)
+{
+	switch (code) {
+	case 0xb2: case 0xb3: return KWF_DU;
+	case 0xb4: return KWF_GLR16;
+	default: return KWF_GC16;
+	}
+}
+
+/* Screen rect into the KMS buffer. dither: ordered 4x4 Bayer to black/white (DU with anti_flicker, as the
+ * stock driver dithers 1-bit updates; the true greys come back with the next GC16 over the area). Fixed to
+ * screen coordinates, so neighbouring updates continue the pattern. 0 stays 0, 255 stays 255. */
+static const uint8_t BAYER4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+static void kms_fill(uint8_t *dst, size_t pitch, const uint8_t *screen, struct rect c, int dither)
+{
+	for (int y = c.y0; y <= c.y1; y++) {
+		const uint8_t *s = screen + (size_t)y * EINKD_W;
+		uint8_t *d = dst + (size_t)y * pitch;
+		if (!dither) { memcpy(d + c.x0, s + c.x0, (size_t)(c.x1 - c.x0 + 1)); continue; }
+		for (int x = c.x0; x <= c.x1; x++)
+			d[x] = s[x] >= BAYER4[y & 3][x & 3] * 16 + 8 ? 0xff : 0x00;
+	}
+}
+
+/* Mainline touch (edt-ft5x06): the five soft keys below the display arrive as touches at y >= EINKD_H;
+ * x centres 160 / 352 / 562 / 739 / 970 (docs/mainline.md M3e) -> key 0..4 left to right */
+#define KEYZONE_Y EINKD_H
+static int keyzone_key(int x)
+{
+	static const int edge[] = { 256, 457, 650, 854 };
+	int i = 0;
+	while (i < 4 && x >= edge[i]) i++;
+	return i;
 }
 
 /* Driver code + dither per mode, as Bigme's hwcomposer sends them (docs/eink-driver.md). */
@@ -555,6 +605,8 @@ struct srv {
 	int in_fd, owner;
 	int slot;                  /* current ABS_MT_SLOT of the driver stream */
 	struct slot cur[SLOTS], sent[SLOTS];
+	int keyzone;               /* mainline touch: soft keys arrive as touches below the display */
+	int zone[SLOTS];           /* soft key (0..4) held by the finger in this slot, -1 = none */
 	struct input_event frame[FRAME_MAX];
 	int frame_n;
 };
@@ -1631,15 +1683,36 @@ static void process_frame(struct srv *s, long long now)
 	s->last_input = now;
 	struct timeval t = s->frame_n ? s->frame[s->frame_n - 1].time : (struct timeval){ 0, 0 };
 	int before = count_fingers(s->sent);
-	/* 1. apply the driver's MT protocol B state */
+	/* 1. apply the driver's MT protocol B state; soft-key zone (mainline): a finger that goes down below
+	 * the display is a soft key until it is lifted, never a touch */
+	int newdown[SLOTS] = { 0 }, nkev = 0;
+	struct input_event kev[2 * SLOTS];
 	for (int k = 0; k < s->frame_n; k++) {
 		struct input_event *e = &s->frame[k];
 		if (e->type != EV_ABS) continue;
 		if (e->code == ABS_MT_SLOT) s->slot = e->value >= 0 && e->value < SLOTS ? e->value : 0;
-		else if (e->code == ABS_MT_TRACKING_ID) s->cur[s->slot].id = e->value < 0 ? -1 : e->value;
+		else if (e->code == ABS_MT_TRACKING_ID) {
+			if (s->zone[s->slot] >= 0) {     /* a soft-key finger: only its lift counts */
+				if (e->value >= 0) continue;
+				kev[nkev++] = (struct input_event){ .time = t, .type = EV_KEY,
+					.code = (uint16_t)soft_codes[s->zone[s->slot]], .value = 0 };
+				s->zone[s->slot] = -1;
+				continue;
+			}
+			s->cur[s->slot].id = e->value < 0 ? -1 : e->value;
+			if (e->value >= 0) newdown[s->slot] = 1;
+		}
 		else if (e->code == ABS_MT_POSITION_X) s->cur[s->slot].x = e->value;
 		else if (e->code == ABS_MT_POSITION_Y) s->cur[s->slot].y = e->value;
 	}
+	for (int k = 0; s->keyzone && k < SLOTS; k++)
+		if (newdown[k] && s->cur[k].id >= 0 && s->cur[k].y >= KEYZONE_Y) {
+			s->zone[k] = keyzone_key(s->cur[k].x);
+			s->cur[k].id = -1;
+			kev[nkev++] = (struct input_event){ .time = t, .type = EV_KEY,
+				.code = (uint16_t)soft_codes[s->zone[k]], .value = 1 };
+		}
+	for (int k = 0; k < nkev && s->frame_n < FRAME_MAX; k++) s->frame[s->frame_n++] = kev[k];
 	int after = count_fingers(s->cur);
 	/* screen off (asleep or going to sleep): input goes nowhere. A finger still down at resume stays
 	 * without owner until it is lifted (before > 0 below, so no new owner). */
@@ -1749,8 +1822,10 @@ static void read_input(struct srv *s, long long now)
 	}
 }
 
-static int open_input(const char *path)
+/* touch device: stock fts_ts_b6, or mainline edt-ft5x06 ("generic ft5x06 (NN)": soft keys as touches) */
+static int open_input(const char *path, int *keyzone)
 {
+	*keyzone = 0;
 	if (path) {
 		int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);   /* RDWR: a FIFO never sees EOF */
 		if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -1763,8 +1838,13 @@ static int open_input(const char *path)
 		char name[64] = "";
 		int fd = open(g.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0) continue;
-		if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, "fts_ts_b6")) found = fd;
-		else close(fd);
+		if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 &&
+		    (!strcmp(name, "fts_ts_b6") || !strncmp(name, "generic ft5x06", 14))) {
+			found = fd;
+			*keyzone = name[0] == 'g';
+		} else {
+			close(fd);
+		}
 	}
 	globfree(&g);
 	return found;
@@ -1780,6 +1860,9 @@ struct hw {
 	int fake;
 	const char *dump;
 	const uint8_t *screen;
+	int kms;                   /* mainline e-ink driver (einkd_kms.h); else the stock driver */
+	struct kms k;
+	const int *anti_flicker;   /* KMS: dither DU updates (policy anti_flicker) */
 };
 
 static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct rect p)
@@ -1795,6 +1878,16 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		fflush(stdout);
 		return 0;
 	}
+	if (hw->kms) {
+		struct rect c = to_screen(p);
+		int wf = kms_wf(code);
+		if (!hw->k.active)             /* enabling commit: whole plane, so the whole buffer, true greys */
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN, 0);
+		else
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, c,
+				 wf == KWF_DU && dither && hw->anti_flicker && *hw->anti_flicker);
+		return kms_commit(&hw->k, 1, wf, c.x0, c.y0, c.x1, c.y1);
+	}
 	struct eink_update_config cfg = {
 		.mode = code, .x0 = (uint32_t)p.x0, .y0 = (uint32_t)p.y0, .x1 = (uint32_t)p.x1,
 		.y1 = (uint32_t)p.y1, .dither = dither, .fd = hw->fd[buf], .format = 1,
@@ -1808,8 +1901,14 @@ static int hw_open(struct hw *hw, int fake)
 	memset(hw, 0, sizeof *hw);
 	hw->fake = fake;
 	hw->len = ((size_t)PANEL_W * PANEL_H + 4095) & ~(size_t)4095;
-	if (fake) {
-		hw->dump = getenv("EINKD_DUMP");
+	if (!fake) {               /* mainline e-ink KMS driver first; EINKD_DRM= (empty) skips it */
+		const char *dev = getenv("EINKD_DRM") ? getenv("EINKD_DRM") : "/dev/dri/card0";
+		int r = *dev ? kms_open(&hw->k, dev, EINKD_W, EINKD_H) : 1;
+		if (r < 0) return -1;
+		hw->kms = r == 0;
+	}
+	if (fake || hw->kms) {     /* the panel logic keeps its two layer images in plain memory */
+		hw->dump = fake ? getenv("EINKD_DUMP") : NULL;
 		for (int i = 0; i < 2; i++)
 			if (!(hw->map[i] = calloc(1, hw->len))) return -1;
 		return 0;
@@ -1888,7 +1987,8 @@ int main(int argc, char **argv)
 	s.p.ctx = &hw;
 	state_profile(&s.p, profile, NULL);
 	s.p.verbose = verbose;
-	s.p.regal_ok = access(REGAL_KEY, R_OK) == 0;
+	s.p.regal_ok = hw.kms || access(REGAL_KEY, R_OK) == 0;   /* mainline: GLR16 from the file, no key */
+	hw.anti_flicker = &s.p.pol.anti_flicker;
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
@@ -1897,11 +1997,11 @@ int main(int argc, char **argv)
 	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
 	/* EINKD_ANTI_FLICKER: other file (tests) or "" = never; default the driver's switch (not with -F) */
 	s.af_path = getenv("EINKD_ANTI_FLICKER") ? (*getenv("EINKD_ANTI_FLICKER") ? getenv("EINKD_ANTI_FLICKER") : NULL)
-		    : fake ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker";
+		    : fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker";
 	s.af_cur = -1;
 	af_write(&s, s.p.pol.anti_flicker);
 	s.ca_path = getenv("EINKD_CLEAN_A2") ? (*getenv("EINKD_CLEAN_A2") ? getenv("EINKD_CLEAN_A2") : NULL)
-		    : fake ? NULL : "/sys/kernel/debug/eink_debug/clean_a2";
+		    : fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/clean_a2";
 	s.ca_cur = -1;
 	ca_write(&s, s.p.pol.auto_clean);
 	s.idle_min = idle_load(env_or("EINKD_POWER_CONF", "/etc/b6-power.conf"));
@@ -1916,19 +2016,21 @@ int main(int argc, char **argv)
 	s.await = -1;
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;
-	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1;
+	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1, s.zone[k] = -1;
 
-	s.in_fd = no_input ? -1 : open_input(input);
+	s.in_fd = no_input ? -1 : open_input(input, &s.keyzone);
+	if (getenv("EINKD_KEYZONE") && *getenv("EINKD_KEYZONE")) s.keyzone = atoi(getenv("EINKD_KEYZONE"));
 	if (!no_input && s.in_fd < 0)
-		fprintf(stderr, "einkd: no touch input (%s)\n", input ? input : "fts_ts_b6");
+		fprintf(stderr, "einkd: no touch input (%s)\n", input ? input : "fts_ts_b6 / generic ft5x06");
 	else if (s.in_fd >= 0 && !input && ioctl(s.in_fd, EVIOCGRAB, 1) < 0)
 		fprintf(stderr, "einkd: EVIOCGRAB: %s\n", strerror(errno));
 
 	const char *path = einkd_sock_path();
 	int ls = listen_socket(path);
 	if (ls < 0) { perror("einkd: socket"); return 1; }
-	fprintf(stderr, "einkd: ready, profile %s, regal %s, bar %d px, socket %s\n", einkd_profile_names[profile],
-		s.p.regal_ok ? "on" : "off (no " REGAL_KEY ")", bar_h, path);
+	fprintf(stderr, "einkd: ready, %s, profile %s, regal %s, bar %d px, soft-key zone %s, socket %s\n",
+		fake ? "fake panel" : hw.kms ? "KMS backend" : "stock backend", einkd_profile_names[profile],
+		s.p.regal_ok ? "on" : "off (no " REGAL_KEY ")", bar_h, s.keyzone ? "on" : "off", path);
 	if (!no_init) panel_clean(&s.p, now_ms());
 
 	signal(SIGTERM, on_signal);
@@ -1944,6 +2046,13 @@ int main(int argc, char **argv)
 			s.sleep_deadline = s.p.last_flush + SLEEP_SETTLE_MS;   /* the app drew again */
 		if (s.sleep_phase == SLEEP_SETTLE && rect_empty(s.p.pend) && now >= s.sleep_deadline) {
 			s.asleep = s.p.hold = 1;
+			if (hw.kms && hw.k.active) {   /* CRTC off: the driver shows what is queued, then rails off */
+				long long t0 = now_ms();
+				if (kms_commit(&hw.k, 0, 0, 0, 0, 0, 0) < 0)
+					fprintf(stderr, "einkd: display off: %s\n", strerror(errno));
+				else if (s.p.verbose)
+					fprintf(stderr, "einkd: display off after %lld ms\n", now_ms() - t0);
+			}
 			sleep_finish(&s, 0);
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;
@@ -2057,6 +2166,37 @@ int main(void)
 	/* orientation: screen top-left -> layer (0, 1071); screen bottom-right -> layer (1447, 0) */
 	struct rect p = to_panel((struct rect){ 10, 20, 19, 39 });
 	assert(p.x0 == 20 && p.y0 == 1052 && p.x1 == 39 && p.y1 == 1061);
+
+	/* KMS backend helpers: inverse rotation, waveform map, Bayer dither, soft-key zone */
+	for (int i = 0; i < 3; i++) {
+		struct rect c = i == 0 ? (struct rect){ 10, 20, 19, 39 } : i == 1 ? SCREEN : (struct rect){ 1071, 0, 1071, 1447 };
+		struct rect b = to_screen(to_panel(c));
+		assert(b.x0 == c.x0 && b.y0 == c.y0 && b.x1 == c.x1 && b.y1 == c.y1);
+	}
+	assert(kms_wf(0xb2) == KWF_DU && kms_wf(0xb3) == KWF_DU && kms_wf(0xb1) == KWF_GC16 &&
+	       kms_wf(0xb4) == KWF_GLR16 && kms_wf(0x04) == KWF_GC16);
+	{
+		static uint8_t src[EINKD_W * EINKD_H], dst[EINKD_W * EINKD_H];
+		for (int y = 0; y < 8; y++)
+			for (int x = 0; x < 8; x++) src[y * EINKD_W + x] = (uint8_t)(x < 4 ? (y < 4 ? 0 : 255) : (y < 4 ? 128 : 200));
+		memset(dst, 0x55, sizeof dst);
+		kms_fill(dst, EINKD_W, src, (struct rect){ 0, 0, 7, 7 }, 1);
+		int on128 = 0, on200 = 0;
+		for (int y = 0; y < 4; y++)
+			for (int x = 0; x < 4; x++) {
+				assert(dst[y * EINKD_W + x] == 0 && dst[(y + 4) * EINKD_W + x] == 255);   /* B/W unchanged */
+				on128 += dst[y * EINKD_W + x + 4] == 255;
+				on200 += dst[(y + 4) * EINKD_W + x + 4] == 255;
+				assert(dst[y * EINKD_W + x + 4] % 255 == 0);                              /* only B/W */
+			}
+		assert(on128 == 8 && on200 == 13);   /* thresholds 8..248: 128 -> 8/16 white, 200 -> 13/16 */
+		assert(dst[8] == 0x55 && dst[8 * EINKD_W] == 0x55);                               /* outside: untouched */
+		kms_fill(dst, EINKD_W, src, (struct rect){ 4, 0, 7, 3 }, 0);
+		assert(dst[5] == 128);                                                            /* no dither: true grey */
+	}
+	assert(keyzone_key(0) == 0 && keyzone_key(160) == 0 && keyzone_key(352) == 1 && keyzone_key(562) == 2 &&
+	       keyzone_key(739) == 3 && keyzone_key(970) == 4 && keyzone_key(1071) == 4 && keyzone_key(255) == 0 &&
+	       keyzone_key(256) == 1);
 	screen[0] = 1;
 	screen[(size_t)(EINKD_H - 1) * EINKD_W + EINKD_W - 1] = 2;
 	panel_clean(&st, 0);

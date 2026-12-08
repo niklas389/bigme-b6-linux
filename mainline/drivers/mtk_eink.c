@@ -310,16 +310,24 @@ static void eink_enable(void *ctx)
 	wake_up(&e->work_wq);
 }
 
+static void eink_update(struct mtk_eink *e);
+
 static void eink_disable(void *ctx)
 {
 	struct mtk_eink *e = ctx;
 	ktime_t t0 = ktime_get();
 
+	/*
+	 * Drain (E3): wait for a running update (its waits are bounded by the engine watchdog), then run the
+	 * pending one here as well, so the last image a client committed before switching the display off
+	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). At most
+	 * two updates, each bounded by its PMIC window. Then rails off for sure.
+	 */
+	mutex_lock(&e->run_lock);
+	eink_update(e);
 	mutex_lock(&e->img_lock);
 	e->stopping = true;
 	mutex_unlock(&e->img_lock);
-	/* wait for a running update (its waits are bounded by the engine watchdog), then rails off for sure */
-	mutex_lock(&e->run_lock);
 	eink_power_off(e);
 	e->enabled = false;
 	mutex_unlock(&e->run_lock);

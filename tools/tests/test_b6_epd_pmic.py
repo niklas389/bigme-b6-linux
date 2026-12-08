@@ -104,6 +104,12 @@ def main():
           '"vcom-ctrl", GPIOD_OUT_LOW' in probe and '"pwrup", GPIOD_OUT_LOW' in probe
           and '"wakeup", GPIOD_OUT_HIGH' in probe and "v != REVID_B6" in probe
           and re.search(r"#define REVID_B6\s+0x66", code))
+    on2 = func(code, "power_on")
+    check("minimum off time: every power off and trip stamps off_at; ON waits OFF_MIN_MS >= 181 ms before ENABLE",
+          "e->off_at = ktime_get();" in func(code, "off_locked")
+          and "e->off_at = ktime_get();" in func(code, "window_expired")
+          and on2.index("msleep(OFF_MIN_MS - off_ms)") < on2.index("wr(e, REG_ENABLE, ENABLE_ON)")
+          and int(re.search(r"#define OFF_MIN_MS\s+(\d+)", code).group(1)) >= 181)
     check("probe never powers on", "ENABLE_ON" not in probe and "gpiod_set_value(e->vcom, 1)" not in probe)
     check("panic and reboot notifiers registered", "atomic_notifier_chain_register(&panic_notifier_list" in probe
           and "register_reboot_notifier" in probe)

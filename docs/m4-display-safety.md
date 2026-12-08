@@ -940,6 +940,51 @@ temperature regeneration needed). No kernel warnings. Back on V1: `para` consume
 rails itself. Not yet tried: the optional "client killed during a GC16 update" step (own approval).
 Next: E3 (einkd's KMS backend on this driver).
 
+## E3a safety check and build (2026-12-08, image `work/mainline/b6-e3a.img` 3bff25ab…, not run)
+
+Changes against E2b (image 2e01a989):
+- **Drain on CRTC disable** (`mtk_eink.c` `eink_disable`): under `run_lock` the running update ends, then the
+  pending one runs, then `stopping`, rails off, vblank reference dropped. At most two updates, each inside its
+  PMIC window; DRM orders commits on the CRTC, so nothing new arrives meanwhile. A client switching the display
+  off (einkd sleep) gets its last image shown and the rails off when the commit returns.
+- **Minimum off time 200 ms** (`b6-epd-pmic.c`): every power off and window trip stamps the time; a power on
+  sleeps until 200 ms have passed. Datasheet SLVSAQ8G 8.3.1 (read 2026-12-08, certain): an ACTIVE during
+  power-down first completes the strobes, then powers up, and "VB and VN may or may not be powered down and the
+  discharge delay may be cut short"; stock DWNSEQ1 0xe0 = 3 + 6 + 24 + 48 ms strobes + 100 ms discharge. Without
+  the gap a quick power on could poll PG while the old rails are still up and start frames during the
+  re-sequencing. No minimum STANDBY time or cycle limit is stated, so frequent cycling itself is within spec;
+  the gap caps it at < 5 per second. Cost: back-to-back updates wait up to 200 ms (E4 keeps the rails on).
+- **einkd KMS backend** (`einkd/einkd_kms.h`): selected when `/dev/dri/card0` has a plane with `eink waveform`;
+  R8 dumb buffer in screen coordinates, one blocking commit per flush (damage clip + waveform). Modes: Fast/
+  Extreme → du (Bayer dither with anti_flicker), HD → gc16, Regal → glr16, clean → gc16. The enabling commit
+  (start, resume) is a modeset (whole plane) and always gc16 from a fully written buffer. Sleep = CRTC off.
+  No PMIC, I2C, debugfs or panel-timing access; the stock debugfs switches are not written on this backend.
+- **Touch**: einkd accepts `generic ft5x06 (NN)`; touches going down at y ≥ 1448 are soft keys 1–5 by x
+  (edges 256/457/650/854), never touches.
+- Test init: devpts and `/dev/shm` (einkterm pty, client surfaces).
+
+Tests: `test_einkd.py` (helpers in the self-test build: inverse rotation, mode map, Bayer, zone edges;
+end-to-end zone test; static KMS rules), `test_mtk_eink.py` (drain order), `test_b6_epd_pmic.py` (off time).
+The ioctl path of the KMS backend runs only on the device (no e-ink DRM device on the host).
+
+### E3a trial plan (each device step with Niklas's approval; Niklas watches the panel)
+Pre-arm `para`, write `boot_a`, set slot A for one try, reboot (as E2b). In the shell:
+`EINKD_STATE=/tmp/policies /run/b6bin/einkd -v 2>/tmp/einkd.log &`
+1. einkd start: log "KMS backend … soft-key zone on"; first update after boot forced INIT, full. Expect: INIT
+   flashing, then plain white.
+2. `/run/b6bin/einkterm -f /usr/share/einkd/font.psf -s 2 /bin/sh &`: expect the prompt at the top (below
+   an empty 64 px bar area) and the on-screen keyboard at the bottom.
+3. Niklas types `echo hi` + Enter on the on-screen keyboard: expect DU updates per key, the output line, then
+   after the pause the GC16 clean over the typed area.
+4. Soft key 3 (middle, "back" = Up in einkterm): expect `echo hi` again on the prompt line (zone → key, no touch).
+5. `einkctl sleep`: expect no visible change (no sleep screen client), einkd log "display off after N ms",
+   `b6eink/state` enabled 0, PMIC status off; then `einkctl resume` and one key typed: a full GC16 (enabling
+   commit), then DU.
+6. Stop einkd and einkterm. Checks after every step: `b6eink/last` status ok, PMIC INT1/INT2 = baseline,
+   power on/off counts equal, no kernel warnings; cycles per minute from the counters.
+Abort criteria: any update status fail with the rails on, PMIC fault bits, a power-on without PG, or anything
+unexpected on the panel → stop einkd, reboot to V1.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

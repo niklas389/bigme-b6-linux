@@ -23,6 +23,9 @@
  *       (PG & 0x5a) == 0x5a, max 100 polls; 2.5 ms; VCOM_CTRL high. Any failure: off at once.
  *   OFF: VCOM_CTRL low, ENABLE = 0x6f (STANDBY); on an I2C error WAKEUP low.
  *   Window timer (hrtimer, hard IRQ context): GPIO only: VCOM_CTRL low, PWRUP low, WAKEUP low.
+ *   Minimum off time OFF_MIN_MS between any power off (or trip) and the next ON: the power-down must be
+ *       complete, or PG can still show the old rails (SLVSAQ8G 8.3.1: an ACTIVE during power-down finishes the
+ *       strobes first, then powers up; stock DWNSEQ1 0xe0 = 3 + 6 + 24 + 48 ms strobes, then 100 ms discharge).
  */
 #include <linux/b6-eink.h>
 #include <linux/delay.h>
@@ -59,6 +62,7 @@
 #define ENABLE_OFF	0x6f	/* stock power off: STANDBY, V3P3, VDDH, VPOS, VEE, VNEG */
 #define PG_MASK		0x5a
 #define PG_POLLS	100
+#define OFF_MIN_MS	200	/* power-down strobes 81 ms + discharge 100 ms (stock DWNSEQ1), + margin */
 #define TMST1_READ	0x80
 #define TMST1_CONV_END	0x20
 #define VCOM2_PROG	0x40
@@ -85,6 +89,7 @@ struct b6epd {
 	struct miscdevice misc;
 	struct file *owner;
 	unsigned int last_pg_polls;
+	ktime_t off_at;			/* last power off or trip */
 #endif
 };
 
@@ -151,6 +156,7 @@ static void off_locked(struct b6epd *e)
 	if (!gpiod_get_value(e->wakeup) || wr(e, REG_ENABLE, ENABLE_OFF) < 0)
 		gpiod_set_value(e->wakeup, 0);	/* I2C failed (or chip asleep): SLEEP drops every rail */
 	e->on = false;
+	e->off_at = ktime_get();
 }
 
 static enum hrtimer_restart window_expired(struct hrtimer *t)
@@ -158,6 +164,7 @@ static enum hrtimer_restart window_expired(struct hrtimer *t)
 	struct b6epd *e = container_of(t, struct b6epd, window);
 
 	drop_rails_gpio(e);
+	e->off_at = ktime_get();
 	schedule_work(&e->trip_work);
 	return HRTIMER_NORESTART;
 }
@@ -175,6 +182,7 @@ static void trip_work_fn(struct work_struct *w)
 static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 {
 	int i, v, temp, ret;
+	s64 off_ms;
 
 	if (ms < 1 || ms > WINDOW_MAX_MS)
 		return -EINVAL;
@@ -183,6 +191,9 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 		ret = -EBUSY;
 		goto out;
 	}
+	off_ms = ktime_ms_delta(ktime_get(), e->off_at);
+	if (off_ms >= 0 && off_ms < OFF_MIN_MS)	/* the previous power-down is still running */
+		msleep(OFF_MIN_MS - off_ms);
 	if (!gpiod_get_value(e->wakeup)) {	/* after a trip: wake the chip, registers are at reset values */
 		gpiod_set_value(e->wakeup, 1);
 		usleep_range(3000, 4000);
