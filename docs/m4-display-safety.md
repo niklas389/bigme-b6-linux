@@ -408,8 +408,8 @@ directly after → STATUS off, not tripped → buffers unchanged → idle 1 s �
 
 ## M4-3c / M4-3d result (2026-12-08, image 0682f02b…, commit 5456247, `work/device/m4-3c/`)
 
-**M4-3c, first rails on (empty update)** — electrically as planned (certain); visual result: see Niklas's
-observation below.
+**M4-3c, first rails on (empty update)** — **passed**: electrically as planned (certain); Niklas watched the
+panel: no visible change (certain for what the eye resolves; a sub-visible effect cannot be excluded).
 - Before: ENABLE 0x20, PG 0, INT1/INT2 0x00/0x01, VCOM1/2 0x1c/0x01, 28 °C.
 - `b6empty /run/b6frames/template.raw 10`: dry run 12/12 flips, mean 11.68 ms, max 12.13 ms (85.6 Hz);
   ON 35.5 ms (register writes + read-back + **PG after 9 polls**; stock PG ~26 ms after ENABLE); 12/12 flips with
