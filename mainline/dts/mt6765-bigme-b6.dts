@@ -265,6 +265,8 @@
 			interrupts = <68>, <48>, <6>;
 			interrupt-names = "uvp_d_evt", "attach_i", "mivr";
 			io-channels = <&mt6370_adc MT6370_CHAN_IBUS>;
+			/* as the stock driver (mt6370_enable_te: CHG_CTRL2 bit 4); mainline/patches/0006 */
+			mediatek,charge-termination-enable;
 		};
 	};
 };

@@ -120,8 +120,8 @@ shell has the Alpine tools) is worth more than further reports.
   `rtc-mt6397` reads YEA as years since 1900 and windows 0..67 to 2028..2095 (128-year offset in seconds), hence
   2086-12-07 for 2026-12-08 (reproduced exactly). `mainline/patches/0003` adds `mediatek,year-base = <1968>`
   (constant offset, range 1968..2095, time and alarm). Verified: mainline time = stock time = host UTC, alarm
-  2026-05-13 15:50:15 on both. Writing is not tested yet: `CONFIG_RTC_SYSTOHC` off; no `hwclock -w` until a
-  write/read-back test under V1 is planned.
+  2026-05-13 15:50:15 on both. **Write verified (M3f-1)**: `hwclock -w -u` on mainline at 10:18:41 UTC, V1 read
+  10:19:38 one reboot later (host 10:19:39); alarm untouched. `RTC_SYSTOHC` back to the defconfig value.
 - **Sound off**: defconfig's MediaTek sound drivers select the MT6357/MT6358 codecs, which program PMIC
   registers.
 - **I²C** (live stock map, certain): i2c0 0x11007000 touch 0x38; i2c1 0x11008000 ICN6211, **TPS65185**, SYV776A;
@@ -196,8 +196,9 @@ against what mainline writes at probe:
   150 mA, termination 250 mA. Charging continued under mainline (status "Charging").
 - Registers after LK + mainline probe vs. stock running (`work/device/mainline-m3e-1/charger.txt`): VOREG 4.35 V
   (stock 4.40 V; stock DT cv 4.35 V), ICHG 900 mA (stock 500 mA), IEOC 250 mA (stock 150 mA; not written by
-  mainline: LK value), CHG_CTRL2 0x0b vs 0x1b: **bit 4 differs** (meaning not in the mainline driver; by the
-  vendor driver probably termination enable: guess, open). CV-limited either way; the vendor charging
+  mainline: LK value), CHG_CTRL2 0x0b vs 0x1b: bit 4 = **charge termination enable** (certain: the stock
+  `mt6370_enable_te` updates register 0x12 mask 0x10). Off after LK; `mainline/patches/0006` +
+  `mediatek,charge-termination-enable` set it: M3f-1 reads 0x1b, status "Full" on the nearly full battery. CV-limited either way; the vendor charging
   algorithm (JEITA, temperature steps, termination handling) is not replicated.
 - Mainline bus numbering: i2c0 = 0, i2c2 = 1, i2c5 = 2 (`b6i2cget 2 0x34 ...`).
 
