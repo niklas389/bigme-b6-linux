@@ -36,10 +36,32 @@ Sources: disassembly of the stock `Image` with kallsyms (`decrypt_waveform`, `ei
 |---|---|---|
 | "Decryption" | byte i ^= key[i mod 11] ^ 0x80, key = an 11-byte ASCII constant in the kernel's rodata (kept in `work/re/wf_key`, not committed). Applied only when the version byte is not 4/5 (e.g. an OTA `/data/waveform.bin`); success = version byte 4/5 afterwards | certain |
 | Our `waveform` partition | **plain** (version 5): no decryption needed; the earlier "low entropy" note is explained | certain |
-| Header | 0x00 version; 0x01..0x7f name; 0x80..0x9f temperature breakpoints (0,3,…,50 °C, 16 values); 0xa0 and 0xc0: two groups of 8 × u32 mode-block offsets | certain |
+| Header | 0x00 version; 0x01..0x7f name; 0x80..0x9f temperature breakpoints (0,3,…,50 °C, 16 values); **0xa0..0xd7: one u32 block offset per mode slot**: INIT, GC16, GC4, DU, A2, GC16_LOCAL, GC4_LOCAL, A2_IN, A2_OUT, GL16, GLR16, GLD16, GCC16, GCCU16 (names from `print_wavefile_mode_mapping`; 0 = not in the file) | certain |
 | Mode block | 32 × u32 offsets, one per temperature range (14 used); the driver picks the range from the breakpoints and the measured temperature (OED panels: index capped at 14) | certain |
 | Table | u16 frame count, u16 bit width of that count, then frames of **1024 bytes = [old level × 32 + new level]** (5-bit gray, 0 black … 31 white); value 0 = no drive, 1 = toward black, 2 = toward white | certain (layout); strong evidence (polarity: 31→0 ends in 1s, 0→31 in 2s) |
-| Blocks in our file | 0 INIT-like (51–111 frames), 1 and 7 GC-like (29–103, flashing), 5 and 8 GL-like (non-flashing), 2/3/6 DU-like (10–53), 4 A2-like (8–28), 9 null (1 frame, no drive) | layout certain; mode names are **guesses** from behaviour. The driver's mode number → block mapping (jump tables in `get_mode_virt_address`, group 2 for flag bit 0) is step 2 |
+| Blocks in our file | INIT (51–111 frames, one sequence for all transitions); GC16 (29–103, every pixel driven = flash); GL16 (every pixel except white); GC16_LOCAL (changed pixels only); GLR16 (changed pixels + white→white with an alternating 1/2 pattern = Regal edge cleanup); A2 (8–28, black/white); **GC4, DU and GC4_LOCAL are the same data** (black/white, 10–53); A2_IN, A2_OUT, GCC16 absent; GLD16 a 1-frame null table | certain (`tools/awf_dump.py`) |
+
+#### Driver mode number → waveform (from `get_mode_virt_address`, jump tables resolved; certain)
+
+Flag bit 0 (second argument; set by the auto-clean path) selects the driver-built "auto clean" variants where
+they exist. "built" = a table the driver computes at init from the file's blocks (`create_*_data`), not stored.
+
+| Mode | Table used | | Mode | Table used |
+|---|---|---|---|---|
+| 0x01 INIT | INIT | | 0x20 GL16 | GL16 |
+| 0x02 DU | DU (flag: built auto-clean DU) | | 0x21 (HD) | built GLX16 (`create_glx16_data`) |
+| 0x03 | built auto-clean DU 4-bit | | 0x40 GLR16 | GLR16 |
+| 0x04 GC16 | GC16 | | 0x80 GLD16, 0xb4 REGAL | GLD16 slot; colour panel types: built regal table |
+| 0x05 | DU | | 0x84 GU16, 0x06, 0xff | built from GC16_LOCAL (`create_local_data(4)`), else GC16_LOCAL |
+| 0x07 | built GC16 4-bit | | 0x88 GU4 | built from GC4_LOCAL (`create_local_data(8)`), else GC4_LOCAL |
+| 0x08 GC4 | GC4 | | 0x89 INPUT, 0x10 A2 | A2 (flag: built auto-clean A2) |
+| 0x11 | built auto-clean A2 4-bit | | 0x90 | built auto-clean DU3, else DU |
+| 0xa0 | GCC16 (absent here) | | 0xa1, 0xa2 | built (GCCU / local variants) |
+| 0xb5 | as DU | | 0xb7 | built hyper table (`create_*` at init) |
+| other | "This mode is not support", falls back to GC16 | | | |
+
+Note: einkd's REGAL (0xb4) is translated to 0x40 before this lookup (`map=0x40`, measured 2026-12-06), so it uses
+GLR16, not the null GLD16 slot.
 
 Frame rate for timing: 85 Hz (`eink_fresh_hz`), so GC16 at 21–24 °C (47 frames) ≈ 0.55 s (strong evidence).
 Helper for further disassembly: `work/re/kdis.py SYMBOL` (stock Image + kallsyms, not committed: it reads only local files).

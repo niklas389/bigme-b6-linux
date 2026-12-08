@@ -8,8 +8,9 @@ eink_init_waveform_from_lk, get_waveform_data):
     0x00       u8  version; 4 or 5 = plain, anything else = obfuscated (see below)
     0x01..7f   name, NUL-terminated (".awf" file name and build date)
     0x80..9f   temperature breakpoints (°C, one byte each, the list ends before a 0 after the first entry)
-    0xa0..bf   u32 offsets of mode blocks, group 1 (0 = unused)
-    0xc0..df   u32 offsets of mode blocks, group 2
+    0xa0..d7   u32 offsets of the mode blocks, one slot per mode (SLOTS; 0 = not in the file), names from the
+               driver's print_wavefile_mode_mapping; modes the driver derives itself (GU16, GU4, auto-clean,
+               GLX16, ...) are not stored
   mode block: 32 x u32 offsets (relative to the block) of one table per temperature range (0 = unused)
   table:      u16 frames, u16 frame-count bit width, then `frames` x 1024 bytes:
               byte [old * 32 + new] (5-bit gray levels, 0 = black, 31 = white) = drive in that frame:
@@ -28,6 +29,8 @@ import sys
 MTK_MAGIC = 0x58881688
 PLAIN_VERSIONS = (4, 5)
 FRAME = 1024
+SLOTS = ("INIT", "GC16", "GC4", "DU", "A2", "GC16_LOCAL", "GC4_LOCAL", "A2_IN", "A2_OUT",
+         "GL16", "GLR16", "GLD16", "GCC16", "GCCU16")
 
 
 def decrypt(buf, key):
@@ -57,10 +60,9 @@ def parse(p):
         if i and t == 0:
             break
         temps.append(t)
-    groups = [[o for o in struct.unpack_from("<8I", p, off) if o] for off in (0xa0, 0xc0)]
     blocks = []
-    for g, offs in enumerate(groups):
-        for b in offs:
+    for slot, b in enumerate(struct.unpack_from("<%dI" % len(SLOTS), p, 0xa0)):
+        if b:
             tabs = []
             for ti, x in enumerate(struct.unpack_from("<32I", p, b)):
                 if not x:
@@ -69,7 +71,7 @@ def parse(p):
                 if b + x + 4 + n * FRAME > len(p):
                     raise ValueError("table %d of block at %#x runs past the end" % (ti, b))
                 tabs.append({"temp_index": ti, "offset": b + x, "frames": n, "bits": bits})
-            blocks.append({"group": g + 1, "offset": b, "tables": tabs, "kind": classify(p, tabs)})
+            blocks.append({"slot": SLOTS[slot], "offset": b, "tables": tabs, "kind": classify(p, tabs)})
     return {"version": p[0], "name": name, "temps": temps, "blocks": blocks}
 
 
@@ -83,24 +85,21 @@ def sequence(p, tab, old, new):
 
 
 def classify(p, tabs):
-    """Behaviour of the block (mid temperature table): a guess at the mode, not the driver's mode number."""
+    """Behaviour of the block (mid temperature table), as a check of the slot name."""
     if not tabs:
         return "empty"
     tab = tabs[len(tabs) // 2]
     seqs = {(o, n): tuple(sequence(p, tab, o, n)) for o in range(32) for n in range(32)}
-    driven = [k for k, s in seqs.items() if any(s)]
-    same = sum(1 for o in range(32) if any(seqs[(o, o)]))
-    distinct = len(set(seqs.values()))
-    if not driven:
+    if not any(any(v) for v in seqs.values()):
         return "null (no drive)"
-    if distinct == 1:
-        return "INIT-like (one sequence for every transition)"
-    if distinct <= 3:
-        return "DU/A2-like (black/white drive only, %d frames)" % tab["frames"]
-    if same >= 30:
-        return "GC-like (flashing, unchanged pixels driven)"
-    return "GL-like (non-flashing, %d of 1024 transitions driven)" % len(driven)
-
+    if len(set(seqs.values())) == 1:
+        return "one sequence for every transition (INIT-like)"
+    same = [o for o in range(32) if any(seqs[(o, o)])]
+    unchanged = ("all" if len(same) == 32 else "none" if not same else
+                 "all but white" if same == list(range(30)) or same == list(range(31)) else
+                 "white only" if same == [31] else "%d levels" % len(same))
+    bw = len(set(seqs.values())) <= 3
+    return "%s; unchanged pixels driven: %s" % ("black/white only" if bw else "grey levels", unchanged)
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -125,8 +124,8 @@ def main(argv=None):
     print("temperatures (°C):", " ".join(str(t) for t in info["temps"]))
     for i, b in enumerate(info["blocks"]):
         fr = [t["frames"] for t in b["tables"]]
-        print("block %d  group %d  @%#09x  %2d temps  frames %s..%s  %s"
-              % (i, b["group"], b["offset"], len(fr), min(fr) if fr else "-", max(fr) if fr else "-", b["kind"]))
+        print("block %d  %-10s @%#09x  %2d temps  frames %s..%s  %s"
+              % (i, b["slot"], b["offset"], len(fr), min(fr) if fr else "-", max(fr) if fr else "-", b["kind"]))
     return 0
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for tools/awf_dump.py on a synthetic waveform (no Bigme data): MTK header stripped, plain and
 obfuscated payloads (fake key), temperature list, both block groups, per-temperature tables, transition
-sequences, classification, and refusal of a wrong key / missing key / truncated table."""
+sequences, slot names, classification, and refusal of a wrong key / missing key / truncated table."""
 import io
 import os
 import struct
@@ -45,8 +45,8 @@ def build():
     for b in blocks:
         offs.append(pos)
         pos += len(b)
-    struct.pack_into("<8I", p, 0xa0, *(offs[:3] + [0] * 5))
-    struct.pack_into("<8I", p, 0xc0, *(offs[3:] + [0] * 7))
+    struct.pack_into("<3I", p, 0xa0, *offs[:3])                            # INIT, GC16, GC4
+    struct.pack_into("<I", p, 0xcc, offs[3])                               # GLD16
     p += b"".join(blocks)
     return bytes(p)
 
@@ -57,10 +57,12 @@ def main():
     assert A.load(mtk) == p
     info = A.parse(A.load(mtk))
     assert info["name"] == "test.awf 1.0" and info["temps"] == [0, 10, 20], info
-    assert [b["group"] for b in info["blocks"]] == [1, 1, 1, 2]
+    assert [b["slot"] for b in info["blocks"]] == ["INIT", "GC16", "GC4", "GLD16"]
     assert [len(b["tables"]) for b in info["blocks"]] == [2, 1, 1, 1]
-    kinds = [b["kind"].split()[0] for b in info["blocks"]]
-    assert kinds == ["INIT-like", "DU/A2-like", "GC-like", "null"], kinds
+    kinds = [b["kind"] for b in info["blocks"]]
+    assert kinds[0].startswith("one sequence") and kinds[3] == "null (no drive)", kinds
+    assert kinds[1] == "black/white only; unchanged pixels driven: none", kinds
+    assert kinds[2] == "grey levels; unchanged pixels driven: all", kinds
     du = info["blocks"][1]["tables"][0]
     assert A.sequence(p, du, 31, 0) == [1, 1, 1] and A.sequence(p, du, 0, 31) == [2, 2, 2]
     assert A.sequence(p, du, 16, 16) == [0, 0, 0]
@@ -87,7 +89,7 @@ def main():
         out = io.StringIO()
         with redirect_stdout(out):
             assert A.main([f, "--key-file", k]) == 0
-        assert "test.awf 1.0" in out.getvalue() and "block 3  group 2" in out.getvalue(), out.getvalue()
+        assert "test.awf 1.0" in out.getvalue() and "block 3  GLD16" in out.getvalue(), out.getvalue()
         out = io.StringIO()
         with redirect_stdout(out):
             assert A.main([f, "--key-file", k, "--seq", "1", "0", "31", "0"]) == 0
