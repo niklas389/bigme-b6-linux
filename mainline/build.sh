@@ -33,6 +33,9 @@ for p in "$REPO"/mainline/patches/*.patch; do
 done
 
 # Device tree: our files into the tree, built with the kernel's dtc and includes; -@ for __symbols__
+# Own drivers (mainline/drivers/, Kconfig/Makefile entries from the patches): copied on every build
+cp "$REPO/mainline/drivers/b6-epd-pmic.c" "$KSRC/drivers/misc/"
+
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"
 grep -q 'mt6765-bigme-b6.dtb' "$DTSDIR/Makefile" ||

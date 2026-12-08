@@ -289,6 +289,45 @@ visible in the shell chroot, nothing scanned out; fixed by the `/run/b6frames` b
 - Watchdog (m4-2-1): `mtk-wdt` reports timeout 31 s; `WATCHDOG_SYSFS` is off, so armed/pinged state is unknown
   (M4-3, R10).
 
+## M4-3 driver and test plan (2026-12-08)
+
+**Driver** `mainline/drivers/b6-epd-pmic.c` (design A; Kconfig/Makefile from patch 0013, copied in by
+`mainline/build.sh`), DT `pmic@68` with `bigme,b6-tps65185`, WAKEUP GPIO45, VCOM_CTRL GPIO43, PWRUP GPIO19.
+Static self-test `tools/tests/test_b6_epd_pmic.py` checks the properties below in the source; both variants
+(with and without `CONFIG_B6_EPD_PMIC_POWER`) compile with `-Werror`. Image 72bcce09… (read-only variant).
+- Always built (`CONFIG_B6_EPD_PMIC`): probe sets WAKEUP high (as LK), VCOM_CTRL low and PWRUP low (stock idle),
+  requires REVID 0x66 (else nothing is done, also covers a SYV776A board), switches the rails off if it finds them
+  on, logs all 17 registers; read-only sysfs `registers`, `temperature` (one ADC conversion, TMST1 bit 7, as stock
+  every 10 s), `power_state`; panic and reboot notifiers (priority INT_MAX) and `.shutdown`: GPIO only,
+  VCOM_CTRL/PWRUP/WAKEUP low (WAKEUP low = SLEEP, all rails sequence down).
+- Only with `CONFIG_B6_EPD_PMIC_POWER` (**off in M4-3**; `test_icn6211_table.py` fails if b6.config does not say
+  so): `/dev/b6-epd-pmic`, one opener, close = off; ioctl ON(window ≤ 2000 ms) = temperature 0..50 °C → stock
+  VADJ/UPSEQ/DWNSEQ/VCOM written and read back (VCOM2 never with PROG; `wr()` refuses it) → window hrtimer
+  armed (hard IRQ, GPIO-only drop) → ENABLE 0xaf → PG over I²C (mask 0x5a, 100 × 2 ms) → 2.5 ms → VCOM_CTRL high;
+  any failure → off. OFF = VCOM_CTRL low, ENABLE 0x6f, WAKEUP low on an I²C error.
+- Not in this driver (R12, the e-ink client's part): switching the scanout to the idle frame after the rails drop.
+- Kernel config for R10: `WATCHDOG_SYSFS`, soft/hard lockup detectors with panic, hung-task panic,
+  `PANIC_ON_OOPS`; `panic=10` reboots after a panic.
+
+**Trial M4-3a (rails off; Niklas watching; no button presses expected)**
+1. Boot from slot A (trial). Expected in dmesg: REVID 0x66, the 17 registers (ENABLE STANDBY, PG 0, VCOM1/2
+   0x1c/0x01 as LK wrote them), "rails off; no power interface"; `/dev/b6-epd-pmic` absent.
+2. `power_state`: off, wakeup 1, vcom_ctrl 0, pwrup 0; pinctrl: GPIO43 now low (LK left it high).
+3. `temperature` three times; plausible room temperature.
+4. Watchdog sysfs: `state`, `timeout`, `timeleft`, `bootstatus`, `status`; expected: active, 31 s, kernel pinging.
+5. Panic test: `echo c > /proc/sysrq-trigger` → panic notifier → `panic=10` reboot → LK → V1 (trial try used).
+   On V1: pstore console shows "b6-epd-pmic: panic: VCOM_CTRL 0 PWRUP 0 WAKEUP 0". Expected screen: as on any
+   reboot (LK cycles the panel on every boot, F2), nothing else.
+
+**Trial M4-3b (watchdog expiry; separate approval; Niklas present for the recovery)**
+1. Boot from slot A; open `/dev/watchdog` and hold it without pinging (`exec 3>/dev/watchdog; sleep 120`).
+2. Expected: hardware reset ~31 s later with no kernel message after the open. This is a **real watchdog
+   timeout (boot reason 4): LK re-arms the dm-verity state in `seccfg`** (`docs/boot-flow.md`) → next boots
+   power off after ~10 s unless the right-most soft key is held at power-on; fix from V1: `para`+0x1000 =
+   `01 00 00 00`. Plan: Niklas holds the right-most soft key during the reboot after the reset, then the `para`
+   fix is applied from V1 (with approval).
+3. Pass = R10 met for "kernel stops pinging" (the lockup detectors cover "kernel alive but stuck").
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

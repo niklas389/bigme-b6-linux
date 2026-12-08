@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Static self-test for mainline/drivers/b6-epd-pmic.c (a kernel driver cannot run on the host; the kernel build
+compiles it). Checks the safety properties of docs/m4-display-safety.md R2/R3/R4/R11/R12 in the source:
+stock register values and order, VCOM never with PROG, the only ENABLE values 0xaf/0x6f, the window cap,
+the power-on order (registers verified -> window armed -> ENABLE -> PG -> VCOM_CTRL), every rails-on path behind
+CONFIG_B6_EPD_PMIC_POWER, GPIO-only panic/timer paths, and probe without power-on."""
+import os
+import re
+import sys
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mainline", "drivers", "b6-epd-pmic.c")
+
+
+def func(code, name):
+    m = re.search(r"\n(?:static )?[\w ]+\*?\b%s\([^)]*\)\n\{(.*?)\n\}\n" % re.escape(name), code, re.S)
+    assert m, "function %s not found" % name
+    return m.group(1)
+
+
+def main():
+    s = open(SRC).read()
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", s, flags=re.S)
+    fails = 0
+
+    def check(name, cond):
+        nonlocal fails
+        print(("ok   " if cond else "FAIL ") + name)
+        fails += not cond
+
+    regs = dict(re.findall(r"#define (REG_\w+)\s+(0x[0-9a-f]+)", code))
+    pairs = re.findall(r"\{ (REG_\w+), (0x[0-9a-f]+) \}", code.split("stock_regs[][2] = {")[1].split("};")[0])
+    vals = [(int(regs[r], 16), int(v, 16)) for r, v in pairs]
+    check("stock register set and order (VADJ, UPSEQ0/1, DWNSEQ0/1, VCOM1, VCOM2)",
+          vals == [(0x02, 0x03), (0x09, 0xe1), (0x0a, 0x00), (0x0b, 0x1e), (0x0c, 0x00), (0x03, 0x1c), (0x04, 0x01)])
+    check("VCOM2 value without PROG (bit 6)", all(not (v & 0x40) for r, v in vals if r == 0x04))
+    check("wr() refuses VCOM2 with PROG", re.search(r"reg == REG_VCOM2 && \(val & VCOM2_PROG\)\)\s*return -EPERM",
+                                                    func(code, "wr")) is not None)
+    check("all I2C writes go through wr()", code.count("i2c_smbus_write_byte_data") == 1)
+    enable_writes = re.findall(r"wr\(e, REG_ENABLE, (\w+)\)", code)
+    check("ENABLE only 0xaf / 0x6f", set(enable_writes) <= {"ENABLE_ON", "ENABLE_OFF"}
+          and re.search(r"#define ENABLE_ON\s+0xaf\b", code) and re.search(r"#define ENABLE_OFF\s+0x6f\b", code))
+    check("window cap <= 2000 ms", re.search(r"#define WINDOW_MAX_MS\s+(\d+)", code)
+          and int(re.search(r"#define WINDOW_MAX_MS\s+(\d+)", code).group(1)) <= 2000
+          and "ms > WINDOW_MAX_MS" in func(code, "power_on"))
+    check("PG over I2C, stock mask 0x5a, 100 polls of 2 ms",
+          re.search(r"#define PG_MASK\s+0x5a", code) and re.search(r"#define PG_POLLS\s+100\b", code)
+          and "usleep_range(2000, 2100)" in func(code, "power_on"))
+    on = func(code, "power_on")
+    order = [on.find(x) for x in ("stock_regs[i][0], stock_regs[i][1]", "rd(e, stock_regs[i][0])", "hrtimer_start",
+                                  "wr(e, REG_ENABLE, ENABLE_ON)", "rd(e, REG_PG)", "gpiod_set_value(e->vcom, 1)")]
+    check("power on order: write, verify, arm window, ENABLE, PG, VCOM_CTRL", all(o >= 0 for o in order)
+          and order == sorted(order))
+    check("temperature 0..50 C checked before power on", on.find("temp < TEMP_MIN || temp > TEMP_MAX")
+          < on.find("wr(e, REG_ENABLE, ENABLE_ON)") and re.search(r"#define TEMP_MIN\s+0\b", code)
+          and re.search(r"#define TEMP_MAX\s+50\b", code))
+    check("every failure goes through off_locked", "fail:\n\toff_locked(e);" in on)
+    off = func(code, "off_locked")
+    check("off: VCOM_CTRL low before ENABLE 0x6f, WAKEUP low on I2C error",
+          0 <= off.find("gpiod_set_value(e->vcom, 0)") < off.find("ENABLE_OFF")
+          and "gpiod_set_value(e->wakeup, 0)" in off)
+    drop = func(code, "drop_rails_gpio")
+    check("GPIO-only drop sets VCOM_CTRL, PWRUP, WAKEUP low", all(
+        "gpiod_set_value(e->%s, 0)" % g in drop for g in ("vcom", "pwrup", "wakeup")) and "rd(" not in drop
+        and "wr(" not in drop)
+    for f in ("b6epd_panic", "window_expired", "b6epd_shutdown"):
+        body = func(code, f)
+        check("%s: GPIO only (no I2C, no mutex, no sleep)" % f, "drop_rails_gpio(e)" in body and not re.search(
+            r"\b(rd|wr|i2c_(?!get_clientdata)\w+|mutex_\w+|msleep|usleep_range)\(", body))
+    check("window timer runs in hard IRQ mode", "HRTIMER_MODE_REL_HARD" in on and "HRTIMER_MODE_REL_HARD" in
+          func(code, "b6epd_probe"))
+    outside = re.sub(r"#ifdef CONFIG_B6_EPD_PMIC_POWER.*?#e(?:ndif|lse)", "", code, flags=re.S)
+    check("rails-on code only under CONFIG_B6_EPD_PMIC_POWER",
+          "ENABLE_ON)" not in outside and "gpiod_set_value(e->vcom, 1)" not in outside
+          and "misc_register" not in outside)
+    probe = func(code, "b6epd_probe")
+    check("probe: VCOM_CTRL and PWRUP requested low, WAKEUP high, REVID 0x66 checked",
+          '"vcom-ctrl", GPIOD_OUT_LOW' in probe and '"pwrup", GPIOD_OUT_LOW' in probe
+          and '"wakeup", GPIOD_OUT_HIGH' in probe and "v != REVID_B6" in probe
+          and re.search(r"#define REVID_B6\s+0x66", code))
+    check("probe never powers on", "ENABLE_ON" not in probe and "gpiod_set_value(e->vcom, 1)" not in probe)
+    check("panic and reboot notifiers registered", "atomic_notifier_chain_register(&panic_notifier_list" in probe
+          and "register_reboot_notifier" in probe)
+    check("closing the device powers off", "power_off(e)" in func(code, "b6epd_release"))
+    check("one opener", "e->owner" in func(code, "b6epd_open") and "-EBUSY" in func(code, "b6epd_open"))
+    print("FAILED" if fails else "all passed")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

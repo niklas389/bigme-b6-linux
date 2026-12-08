@@ -206,9 +206,10 @@
  * 400 kHz, open drain (mainline default; it only knows mediatek,use-push-pull).
  */
 /*
- * Display / EPD bus at the stock 100 kHz, open drain. M4-1: only the ICN6211 bridge (0x2c). The TPS65185 (0x68)
- * gets a node only in the step that may power the panel (docs/m4-display-safety.md requirement 8): without it the
- * EPD rails cannot be switched on by any driver.
+ * Display / EPD bus at the stock 100 kHz, open drain: ICN6211 bridge (0x2c) and, from M4-3, the TPS65185 (0x68)
+ * with the own B6 driver (bigme,b6-tps65185, docs/m4-display-safety.md design A). Never "ti,tps65185": the
+ * upstream regulator driver does not follow the stock sequence. The rails-on interface exists only with
+ * CONFIG_B6_EPD_PMIC_POWER (off until the first rails-on step).
  */
 &i2c_ap1 {
 	clock-frequency = <100000>;
@@ -251,6 +252,15 @@
 				};
 			};
 		};
+	};
+
+	/* TPS65185 EPD PMIC (stock overlay pins: tps65185_wakeup GPIO45, _vcom GPIO43, _powerup GPIO19) */
+	epd_pmic: pmic@68 {
+		compatible = "bigme,b6-tps65185";
+		reg = <0x68>;
+		wakeup-gpios = <&pio 45 GPIO_ACTIVE_HIGH>;
+		vcom-ctrl-gpios = <&pio 43 GPIO_ACTIVE_HIGH>;
+		pwrup-gpios = <&pio 19 GPIO_ACTIVE_HIGH>;
 	};
 };
 

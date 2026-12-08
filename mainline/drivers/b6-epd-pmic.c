@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * b6-epd-pmic: TPS65185 e-ink power for the Bigme B6, mirroring the stock driver byte for byte
+ * (docs/m4-display-safety.md "Rails-on review", design A; docs/eink-driver.md power trace).
+ *
+ * DT: compatible "bigme,b6-tps65185", reg 0x68 on the display I2C bus,
+ *     wakeup-gpios (GPIO45), vcom-ctrl-gpios (GPIO43), pwrup-gpios (GPIO19), all active high.
+ *
+ * Always built (CONFIG_B6_EPD_PMIC):
+ *   probe: WAKEUP high (as LK leaves it), VCOM_CTRL low and PWRUP low (stock idle), REVID must be 0x66;
+ *          registers logged; if the rails are found on, they are switched off. No other register write.
+ *   sysfs (read only): registers, temperature (starts one ADC conversion: TMST1 bit 7, as stock every 10 s),
+ *          power_state.
+ *   panic / reboot notifiers and .shutdown: GPIO only (no I2C, safe in panic context): VCOM_CTRL low,
+ *          PWRUP low, WAKEUP low (SLEEP: the chip sequences every rail down).
+ * Only with CONFIG_B6_EPD_PMIC_POWER (off until the first rails-on step):
+ *   /dev/b6-epd-pmic, ioctl ON(window ms <= 2000) / OFF / STATUS; one opener; closing the file powers off.
+ *   ON: temperature 0..50 C; VADJ/UPSEQ0/UPSEQ1/DWNSEQ0/DWNSEQ1/VCOM1/VCOM2 written with the stock values and
+ *       read back (VCOM2 never with PROG); window timer armed; ENABLE = 0xaf; PG over I2C every 2 ms until
+ *       (PG & 0x5a) == 0x5a, max 100 polls; 2.5 ms; VCOM_CTRL high. Any failure: off at once.
+ *   OFF: VCOM_CTRL low, ENABLE = 0x6f (STANDBY); on an I2C error WAKEUP low.
+ *   Window timer (hrtimer, hard IRQ context): GPIO only: VCOM_CTRL low, PWRUP low, WAKEUP low.
+ */
+#include <linux/delay.h>
+#include <linux/fs.h>
+#include <linux/gpio/consumer.h>
+#include <linux/hrtimer.h>
+#include <linux/i2c.h>
+#include <linux/miscdevice.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/notifier.h>
+#include <linux/panic_notifier.h>
+#include <linux/reboot.h>
+#include <linux/uaccess.h>
+#include <linux/workqueue.h>
+
+#define REG_TMST_VALUE	0x00
+#define REG_ENABLE	0x01
+#define REG_VADJ	0x02
+#define REG_VCOM1	0x03
+#define REG_VCOM2	0x04
+#define REG_UPSEQ0	0x09
+#define REG_UPSEQ1	0x0a
+#define REG_DWNSEQ0	0x0b
+#define REG_DWNSEQ1	0x0c
+#define REG_TMST1	0x0d
+#define REG_PG		0x0f
+#define REG_REVID	0x10
+#define NREGS		0x11
+
+#define REVID_B6	0x66
+#define ENABLE_ACTIVE	0x80
+#define ENABLE_ON	0xaf	/* stock power on: ACTIVE, V3P3, VDDH, VPOS, VEE, VNEG */
+#define ENABLE_OFF	0x6f	/* stock power off: STANDBY, V3P3, VDDH, VPOS, VEE, VNEG */
+#define PG_MASK		0x5a
+#define PG_POLLS	100
+#define TMST1_READ	0x80
+#define TMST1_CONV_END	0x20
+#define VCOM2_PROG	0x40
+#define WINDOW_MAX_MS	2000
+#define TEMP_MIN	0
+#define TEMP_MAX	50
+
+/* stock power-on register set, in the stock order (VCOM from the vcom partition: -2840 mV) */
+static const u8 stock_regs[][2] = {
+	{ REG_VADJ, 0x03 }, { REG_UPSEQ0, 0xe1 }, { REG_UPSEQ1, 0x00 }, { REG_DWNSEQ0, 0x1e },
+	{ REG_DWNSEQ1, 0x00 }, { REG_VCOM1, 0x1c }, { REG_VCOM2, 0x01 },
+};
+
+struct b6epd {
+	struct i2c_client *client;
+	struct gpio_desc *wakeup, *vcom, *pwrup;
+	struct mutex lock;		/* I2C sequences, state */
+	bool on;
+	atomic_t tripped;		/* window timer or notifier dropped the rails */
+	struct notifier_block panic_nb, reboot_nb;
+#ifdef CONFIG_B6_EPD_PMIC_POWER
+	struct hrtimer window;
+	struct work_struct trip_work;
+	struct miscdevice misc;
+	struct file *owner;
+	unsigned int last_pg_polls;
+#endif
+};
+
+static struct b6epd *the_epd;		/* one panel */
+
+static int rd(struct b6epd *e, u8 reg)
+{
+	return i2c_smbus_read_byte_data(e->client, reg);
+}
+
+static int wr(struct b6epd *e, u8 reg, u8 val)
+{
+	if (reg == REG_VCOM2 && (val & VCOM2_PROG))
+		return -EPERM;		/* never program the VCOM EEPROM */
+	return i2c_smbus_write_byte_data(e->client, reg, val);
+}
+
+/* GPIO-only rails drop: any context (panic, hard IRQ). WAKEUP low = SLEEP: all rails sequence down. */
+static void drop_rails_gpio(struct b6epd *e)
+{
+	gpiod_set_value(e->vcom, 0);
+	gpiod_set_value(e->pwrup, 0);
+	gpiod_set_value(e->wakeup, 0);
+	atomic_set(&e->tripped, 1);
+}
+
+static int read_temp_locked(struct b6epd *e, int *temp)
+{
+	int v, i;
+
+	if (!gpiod_get_value(e->wakeup))
+		return -EAGAIN;
+	v = rd(e, REG_TMST1);
+	if (v < 0)
+		return v;
+	v = wr(e, REG_TMST1, v | TMST1_READ);
+	if (v < 0)
+		return v;
+	for (i = 0; i < 20; i++) {
+		usleep_range(1000, 1500);
+		v = rd(e, REG_TMST1);
+		if (v < 0)
+			return v;
+		if (v & TMST1_CONV_END)
+			break;
+	}
+	if (!(v & TMST1_CONV_END))
+		return -ETIMEDOUT;
+	v = rd(e, REG_TMST_VALUE);
+	if (v < 0)
+		return v;
+	*temp = (s8)v;
+	return 0;
+}
+
+#ifdef CONFIG_B6_EPD_PMIC_POWER
+static void off_locked(struct b6epd *e)
+{
+	hrtimer_cancel(&e->window);
+	gpiod_set_value(e->vcom, 0);
+	if (!gpiod_get_value(e->wakeup) || wr(e, REG_ENABLE, ENABLE_OFF) < 0)
+		gpiod_set_value(e->wakeup, 0);	/* I2C failed (or chip asleep): SLEEP drops every rail */
+	e->on = false;
+}
+
+static enum hrtimer_restart window_expired(struct hrtimer *t)
+{
+	struct b6epd *e = container_of(t, struct b6epd, window);
+
+	drop_rails_gpio(e);
+	schedule_work(&e->trip_work);
+	return HRTIMER_NORESTART;
+}
+
+static void trip_work_fn(struct work_struct *w)
+{
+	struct b6epd *e = container_of(w, struct b6epd, trip_work);
+
+	mutex_lock(&e->lock);
+	e->on = false;
+	mutex_unlock(&e->lock);
+	dev_warn(&e->client->dev, "power window expired: rails dropped (WAKEUP low)\n");
+}
+
+static int power_on(struct b6epd *e, u32 ms)
+{
+	int i, v, temp, ret;
+
+	if (ms < 1 || ms > WINDOW_MAX_MS)
+		return -EINVAL;
+	mutex_lock(&e->lock);
+	if (e->on) {
+		ret = -EBUSY;
+		goto out;
+	}
+	if (!gpiod_get_value(e->wakeup)) {	/* after a trip: wake the chip, registers are at reset values */
+		gpiod_set_value(e->wakeup, 1);
+		usleep_range(3000, 4000);
+	}
+	atomic_set(&e->tripped, 0);
+	v = rd(e, REG_REVID);
+	if (v != REVID_B6) {
+		ret = v < 0 ? v : -ENODEV;
+		goto fail;
+	}
+	ret = read_temp_locked(e, &temp);
+	if (ret)
+		goto fail;
+	if (temp < TEMP_MIN || temp > TEMP_MAX) {
+		dev_err(&e->client->dev, "temperature %d C outside %d..%d\n", temp, TEMP_MIN, TEMP_MAX);
+		ret = -ERANGE;
+		goto fail;
+	}
+	for (i = 0; i < ARRAY_SIZE(stock_regs); i++) {
+		ret = wr(e, stock_regs[i][0], stock_regs[i][1]);
+		if (ret)
+			goto fail;
+		v = rd(e, stock_regs[i][0]);
+		if (v != stock_regs[i][1]) {
+			dev_err(&e->client->dev, "reg 0x%02x = 0x%02x, wrote 0x%02x\n",
+				stock_regs[i][0], v, stock_regs[i][1]);
+			ret = v < 0 ? v : -EIO;
+			goto fail;
+		}
+	}
+	/* window first: from here on the rails drop on time even if this thread stalls */
+	e->on = true;
+	hrtimer_start(&e->window, ms_to_ktime(ms), HRTIMER_MODE_REL_HARD);
+	ret = wr(e, REG_ENABLE, ENABLE_ON);
+	if (ret)
+		goto fail;
+	for (i = 1; i <= PG_POLLS; i++) {
+		usleep_range(2000, 2100);
+		v = rd(e, REG_PG);
+		if (v >= 0 && (v & PG_MASK) == PG_MASK)
+			break;
+	}
+	e->last_pg_polls = i;
+	if (i > PG_POLLS || atomic_read(&e->tripped)) {
+		dev_err(&e->client->dev, "no power good (PG 0x%02x)\n", v);
+		ret = -ETIMEDOUT;
+		goto fail;
+	}
+	usleep_range(2500, 3000);
+	gpiod_set_value(e->vcom, 1);
+	dev_info(&e->client->dev, "rails on: PG after %u polls, %d C, window %u ms\n", i, temp, ms);
+	ret = 0;
+	goto out;
+fail:
+	off_locked(e);
+	dev_err(&e->client->dev, "power on failed (%d): rails off\n", ret);
+out:
+	mutex_unlock(&e->lock);
+	return ret;
+}
+
+static void power_off(struct b6epd *e)
+{
+	mutex_lock(&e->lock);
+	if (e->on || atomic_read(&e->tripped))
+		off_locked(e);
+	mutex_unlock(&e->lock);
+}
+
+#define B6EPD_IOC_ON		_IOW('E', 1, __u32)
+#define B6EPD_IOC_OFF		_IO('E', 2)
+#define B6EPD_IOC_STATUS	_IOR('E', 3, __u32)
+
+static int b6epd_open(struct inode *inode, struct file *f)
+{
+	struct b6epd *e = the_epd;
+	int ret = 0;
+
+	mutex_lock(&e->lock);
+	if (e->owner)
+		ret = -EBUSY;
+	else
+		e->owner = f;
+	mutex_unlock(&e->lock);
+	return ret;
+}
+
+static int b6epd_release(struct inode *inode, struct file *f)
+{
+	struct b6epd *e = the_epd;
+
+	power_off(e);
+	mutex_lock(&e->lock);
+	e->owner = NULL;
+	mutex_unlock(&e->lock);
+	return 0;
+}
+
+static long b6epd_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+{
+	struct b6epd *e = the_epd;
+	u32 v;
+
+	switch (cmd) {
+	case B6EPD_IOC_ON:
+		if (get_user(v, (u32 __user *)arg))
+			return -EFAULT;
+		return power_on(e, v);
+	case B6EPD_IOC_OFF:
+		power_off(e);
+		return 0;
+	case B6EPD_IOC_STATUS:
+		v = (e->on ? 1 : 0) | (atomic_read(&e->tripped) ? 2 : 0) | (e->last_pg_polls << 8);
+		return put_user(v, (u32 __user *)arg);
+	}
+	return -ENOTTY;
+}
+
+static const struct file_operations b6epd_fops = {
+	.owner = THIS_MODULE,
+	.open = b6epd_open,
+	.release = b6epd_release,
+	.unlocked_ioctl = b6epd_ioctl,
+};
+#endif /* CONFIG_B6_EPD_PMIC_POWER */
+
+static int b6epd_panic(struct notifier_block *nb, unsigned long ev, void *p)
+{
+	struct b6epd *e = container_of(nb, struct b6epd, panic_nb);
+
+	drop_rails_gpio(e);
+	pr_emerg("b6-epd-pmic: panic: VCOM_CTRL %d PWRUP %d WAKEUP %d (all must be 0)\n",
+		 gpiod_get_value(e->vcom), gpiod_get_value(e->pwrup), gpiod_get_value(e->wakeup));
+	return NOTIFY_DONE;
+}
+
+static int b6epd_reboot(struct notifier_block *nb, unsigned long ev, void *p)
+{
+	struct b6epd *e = container_of(nb, struct b6epd, reboot_nb);
+
+	drop_rails_gpio(e);
+	pr_info("b6-epd-pmic: reboot: VCOM_CTRL %d PWRUP %d WAKEUP %d\n",
+		gpiod_get_value(e->vcom), gpiod_get_value(e->pwrup), gpiod_get_value(e->wakeup));
+	return NOTIFY_DONE;
+}
+
+static ssize_t registers_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+	int r, v, n = 0;
+
+	mutex_lock(&e->lock);
+	for (r = 0; r < NREGS; r++) {
+		v = gpiod_get_value(e->wakeup) ? rd(e, r) : -EAGAIN;
+		n += sysfs_emit_at(buf, n, v < 0 ? "%02x: error %d\n" : "%02x: %02x\n", r, v);
+	}
+	mutex_unlock(&e->lock);
+	return n;
+}
+static DEVICE_ATTR_RO(registers);
+
+static ssize_t temperature_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+	int t, ret;
+
+	mutex_lock(&e->lock);
+	ret = read_temp_locked(e, &t);
+	mutex_unlock(&e->lock);
+	return ret ? ret : sysfs_emit(buf, "%d\n", t);
+}
+static DEVICE_ATTR_RO(temperature);
+
+static ssize_t power_state_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s%s wakeup %d vcom_ctrl %d pwrup %d\n", e->on ? "on" : "off",
+			  atomic_read(&e->tripped) ? " tripped" : "", gpiod_get_value(e->wakeup),
+			  gpiod_get_value(e->vcom), gpiod_get_value(e->pwrup));
+}
+static DEVICE_ATTR_RO(power_state);
+
+static struct attribute *b6epd_attrs[] = {
+	&dev_attr_registers.attr, &dev_attr_temperature.attr, &dev_attr_power_state.attr, NULL,
+};
+ATTRIBUTE_GROUPS(b6epd);
+
+static int b6epd_probe(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	struct b6epd *e;
+	int v, en, pg, r;
+
+	if (the_epd)
+		return -EBUSY;
+	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
+		return -ENODEV;
+	e = devm_kzalloc(dev, sizeof(*e), GFP_KERNEL);
+	if (!e)
+		return -ENOMEM;
+	e->client = client;
+	mutex_init(&e->lock);
+	e->wakeup = devm_gpiod_get(dev, "wakeup", GPIOD_OUT_HIGH);
+	if (IS_ERR(e->wakeup))
+		return dev_err_probe(dev, PTR_ERR(e->wakeup), "wakeup gpio\n");
+	e->vcom = devm_gpiod_get(dev, "vcom-ctrl", GPIOD_OUT_LOW);
+	if (IS_ERR(e->vcom))
+		return dev_err_probe(dev, PTR_ERR(e->vcom), "vcom-ctrl gpio\n");
+	e->pwrup = devm_gpiod_get(dev, "pwrup", GPIOD_OUT_LOW);
+	if (IS_ERR(e->pwrup))
+		return dev_err_probe(dev, PTR_ERR(e->pwrup), "pwrup gpio\n");
+	usleep_range(3000, 4000);	/* WAKEUP rising edge to I2C ready: 1.8 ms */
+
+	v = rd(e, REG_REVID);
+	if (v != REVID_B6) {
+		dev_err(dev, "REVID %d (want 0x%02x): not the B6 TPS65185, nothing done\n", v, REVID_B6);
+		return -ENODEV;
+	}
+	en = rd(e, REG_ENABLE);
+	pg = rd(e, REG_PG);
+	if (en < 0 || pg < 0)
+		return -EIO;
+	if ((en & ENABLE_ACTIVE) || (pg & PG_MASK)) {
+		/* LK always leaves STANDBY (F1/F2); anything else: off now */
+		dev_warn(dev, "rails found on (ENABLE 0x%02x PG 0x%02x): switching off\n", en, pg);
+		if (wr(e, REG_ENABLE, ENABLE_OFF) < 0)
+			gpiod_set_value(e->wakeup, 0);
+	}
+	for (r = 0; r < NREGS; r++) {
+		v = rd(e, r);
+		dev_info(dev, "reg %02x = %02x\n", r, v);
+	}
+	i2c_set_clientdata(client, e);
+
+	e->panic_nb.notifier_call = b6epd_panic;
+	e->panic_nb.priority = INT_MAX;		/* before anything else that might hang */
+	atomic_notifier_chain_register(&panic_notifier_list, &e->panic_nb);
+	e->reboot_nb.notifier_call = b6epd_reboot;
+	e->reboot_nb.priority = INT_MAX;
+	register_reboot_notifier(&e->reboot_nb);
+	the_epd = e;
+
+#ifdef CONFIG_B6_EPD_PMIC_POWER
+	hrtimer_setup(&e->window, window_expired, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
+	INIT_WORK(&e->trip_work, trip_work_fn);
+	e->misc.minor = MISC_DYNAMIC_MINOR;
+	e->misc.name = "b6-epd-pmic";
+	e->misc.fops = &b6epd_fops;
+	v = misc_register(&e->misc);
+	if (v)
+		dev_err(dev, "misc_register: %d (no power interface)\n", v);
+	dev_info(dev, "TPS65185 REVID 0x66, rails off; power interface /dev/b6-epd-pmic\n");
+#else
+	dev_info(dev, "TPS65185 REVID 0x66, rails off; no power interface (read only build)\n");
+#endif
+	return 0;
+}
+
+static void b6epd_remove(struct i2c_client *client)
+{
+	struct b6epd *e = i2c_get_clientdata(client);
+
+#ifdef CONFIG_B6_EPD_PMIC_POWER
+	misc_deregister(&e->misc);
+	power_off(e);
+	cancel_work_sync(&e->trip_work);
+#endif
+	unregister_reboot_notifier(&e->reboot_nb);
+	atomic_notifier_chain_unregister(&panic_notifier_list, &e->panic_nb);
+	the_epd = NULL;
+}
+
+static void b6epd_shutdown(struct i2c_client *client)
+{
+	struct b6epd *e = i2c_get_clientdata(client);
+
+	if (e)
+		drop_rails_gpio(e);
+}
+
+static const struct of_device_id b6epd_of_match[] = {
+	{ .compatible = "bigme,b6-tps65185" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, b6epd_of_match);
+
+static struct i2c_driver b6epd_driver = {
+	.driver = {
+		.name = "b6-epd-pmic",
+		.of_match_table = b6epd_of_match,
+		.dev_groups = b6epd_groups,
+	},
+	.probe = b6epd_probe,
+	.remove = b6epd_remove,
+	.shutdown = b6epd_shutdown,
+};
+module_i2c_driver(b6epd_driver);
+
+MODULE_DESCRIPTION("Bigme B6 e-ink power (TPS65185), stock sequence");
+MODULE_LICENSE("GPL");

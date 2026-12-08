@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test: the ICN6211 init table in the mainline board DTS (chipone,init-table) equals the stock lcm_init
-table documented in docs/eink-driver.md, in the same order (M4 safety requirement 6), and the board DTS still
-has no TPS65185 node (requirement 8)."""
+table documented in docs/eink-driver.md, in the same order (M4 safety requirement 6); the TPS65185 node, if any, uses
+the own B6 driver (never ti,tps65185) and the rails-on interface stays off in b6.config (requirement 8)."""
 import os
 import re
 import sys
@@ -49,8 +49,16 @@ def main():
                 print("  #%d dts %s stock %s" % (i, a, b))
         ok = False
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
-    if re.search(r"ti,tps65185|@68\s*\{", code):
-        print("FAIL board DTS has a TPS65185 node")
+    if "ti,tps65185" in code:
+        print("FAIL board DTS uses the upstream TPS65185 driver")
+        ok = False
+    m = re.search(r"@68\s*\{([^}]*)\}", code)
+    if m and 'compatible = "bigme,b6-tps65185"' not in m.group(1):
+        print("FAIL node at 0x68 is not the own B6 driver")
+        ok = False
+    cfg = open(os.path.join(ROOT, "mainline", "b6.config")).read()
+    if re.search(r"^CONFIG_B6_EPD_PMIC_POWER=y", cfg, re.M) or "# CONFIG_B6_EPD_PMIC_POWER is not set" not in cfg:
+        print("FAIL rails-on interface (CONFIG_B6_EPD_PMIC_POWER) not explicitly off")
         ok = False
     print("icn6211 table self-test %s (%d pairs)" % ("OK" if ok else "FAILED", len(dts)))
     return 0 if ok else 1

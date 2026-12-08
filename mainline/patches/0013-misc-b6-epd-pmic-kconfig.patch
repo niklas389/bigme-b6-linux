@@ -1,0 +1,30 @@
+--- a/drivers/misc/Kconfig	2026-12-08 16:32:49.235395128 +0100
++++ b/drivers/misc/Kconfig	2026-12-08 16:32:49.249207632 +0100
+@@ -568,6 +568,20 @@
+ 	    - lan966x-miim (MDIO_MSCC_MIIM)
+ 	    - lan966x-switch (LAN966X_SWITCH)
+ 
++config B6_EPD_PMIC
++	tristate "Bigme B6 e-ink power (TPS65185, stock sequence)"
++	depends on I2C && GPIOLIB && OF
++	help
++	  TPS65185 e-ink PMIC of the Bigme B6: probe, register and temperature
++	  read-out, panic/reboot notifiers that drop the panel rails.
++
++config B6_EPD_PMIC_POWER
++	bool "Bigme B6 e-ink power: rails-on interface"
++	depends on B6_EPD_PMIC
++	help
++	  /dev/b6-epd-pmic: switch the panel rails on for a bounded window.
++	  Only for builds that may drive the panel.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+--- a/drivers/misc/Makefile	2026-12-08 16:32:49.235435073 +0100
++++ b/drivers/misc/Makefile	2026-12-08 16:32:49.249365618 +0100
+@@ -71,3 +71,4 @@
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
++obj-$(CONFIG_B6_EPD_PMIC)	+= b6-epd-pmic.o
