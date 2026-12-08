@@ -642,6 +642,27 @@ Trial commands (after the boot, shell `tools/b6sh.py /dev/ttyACM1`):
 (the temperature range does not matter with the rails off; every range exercises other tables), `dmesg | grep
 b6eink`. Expected: every run PASS, restore flip ok, no `/dev/b6-epd-pmic`, no change on the panel.
 
+## E0 trial 1 (2026-12-08, image 1b3c1886…, commit 780ea7b, `work/device/e0/`): frames and timing correct, vblank stall
+
+Boot: engine registered ("no panel power path"), no `/dev/b6-epd-pmic`, GPIO19 PWRUP out low before and after.
+| Run | Result |
+|---|---|
+| kernel-generated FNV, all 9 M4-5 updates | **equal to the manifest** (`eink_frames.py`) → the E1 core produces byte-identical frames in the kernel (certain) |
+| `verify` init_r13 / gc16_up_r9 / gc16_down_r9 | every frame read back from the scanout buffer equal (3 + 12 + 12 frames), then **stall**: no vblank for 500 ms, -ETIMEDOUT |
+| `rt` gc16 up/down r7–r10 (8 runs) | **pass**: 34/29 frames + idle latched, intervals 12.127–12.135 ms, 0 underruns, copy ≤ 1.6 ms |
+| `rt` init_r13 | 51 frames + idle latched, intervals 12.128–12.135 ms, 0 underruns; stall one vblank before "done" |
+| restore flip, pins after | ok, unchanged |
+
+Generation: 46.4–46.9 ms per frame (unoptimised per-pixel loop, 1 core) → 3.9 frame periods: the pipelined
+real-time generation (E4) needs ~4× faster code; phase 1 pre-generation works as designed.
+
+**Stall cause** (strong evidence): the engine held no vblank reference; DRM switches the vblank IRQ off
+`vblankoffdelay` = 5000 ms after the last reference, so the hook stops being called. Every stall came ~5 s after
+the preceding reference (modeset, or the end-of-run vblank waits of the run before); the 8 passing runs fit in
+the window. Effect with the rails on would be a frame repeated until the 2 s PMIC window — the E2 driver must hold
+the reference (and E2's rails-on review must treat "no vblank" as an abort condition). Fix: `drm_crtc_vblank_get`
+before the hook, `put` after the final waits; image a4c6cef2… (test asserts the order).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

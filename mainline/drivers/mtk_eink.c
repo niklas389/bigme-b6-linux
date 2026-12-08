@@ -234,6 +234,13 @@ static int eink_stream(struct mtk_eink *e)
 	for (f = 0; f < pre; f++)
 		eink_fill(e, f);
 
+	/*
+	 * Keep the vblank IRQ on for the whole run: DRM switches it off vblankoffdelay (5 s) after the last
+	 * reference (E0 trial 1: runs stalled ~5 s after the modeset).
+	 */
+	r = drm_crtc_vblank_get(e->crtc);
+	if (r)
+		return r;
 	spin_lock_irqsave(&e->irq_lock, flags);
 	e->state = RUN_ACTIVE;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
@@ -242,6 +249,7 @@ static int eink_stream(struct mtk_eink *e)
 		spin_lock_irqsave(&e->irq_lock, flags);
 		e->state = RUN_IDLE;
 		spin_unlock_irqrestore(&e->irq_lock, flags);
+		drm_crtc_vblank_put(e->crtc);
 		return r;
 	}
 
@@ -285,6 +293,7 @@ static int eink_stream(struct mtk_eink *e)
 		drm_crtc_wait_one_vblank(e->crtc);
 		drm_crtc_wait_one_vblank(e->crtc);
 	}
+	drm_crtc_vblank_put(e->crtc);
 	return r;
 }
 

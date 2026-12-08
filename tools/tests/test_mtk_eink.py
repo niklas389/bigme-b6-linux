@@ -57,6 +57,10 @@ def check_static():
     assert stream.count("eink_fnv64(e->buf[") == 1 and "} else {" in stream    # read-back only in verify mode
     assert stream.index("eink_fnv64(e->buf[") > stream.index("} else {")
     assert "mtk_crtc_clear_scanout_hook" in stream and "crtc_off" in stream
+    # vblank IRQ held on for the whole run (trial 1: DRM's 5 s off-delay stalled the runs)
+    assert stream.index("drm_crtc_vblank_get") < stream.index("mtk_crtc_set_scanout_hook")
+    assert stream.count("drm_crtc_vblank_put") == 2 and stream.rindex("drm_crtc_vblank_put") > \
+        stream.index("mtk_crtc_clear_scanout_hook")
     free = body(code, "eink_free_run")
     assert "dma_free_wc" in free
     run = body(code, "eink_run")
