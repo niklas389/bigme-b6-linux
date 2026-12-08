@@ -929,6 +929,16 @@ intervals 12.13 ms. The plan's optional step (client killed during a GC16 update
   avoided by putting tools into the image.
 - Back on V1: `para` consumed, `seccfg` 0, slot B active.
 
+## E2b result (2026-12-08, image 2e01a989…, commit ebb8191, `work/device/e2b/`) — passed
+
+Re-test `b6e2 steps init text textr`: **PASS, 0 failed checks**, all three as expected on the panel (Niklas: INIT
+to white, pattern in the lower part only, GLR16 change in the same region only). FNV = model, intervals 12130–12131
+µs, 0 underruns, PG after 9 polls, no window trip, PMIC INT1 0x00 / INT2 0x01 after every step, 28 °C (no
+temperature regeneration needed). No kernel warnings. Back on V1: `para` consumed, `seccfg` 0, slot B active.
+**E2 done**: the kernel driver turns KMS commits (damage, waveform property) into panel updates and switches the
+rails itself. Not yet tried: the optional "client killed during a GC16 update" step (own approval).
+Next: E3 (einkd's KMS backend on this driver).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
