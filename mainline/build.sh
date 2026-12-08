@@ -35,6 +35,9 @@ done
 # Device tree: our files into the tree, built with the kernel's dtc and includes; -@ for __symbols__
 # Own drivers (mainline/drivers/, Kconfig/Makefile entries from the patches): copied on every build
 cp "$REPO/mainline/drivers/b6-epd-pmic.c" "$KSRC/drivers/misc/"
+# E0: e-ink engine spike (patch 0015 adds the Kconfig/Makefile entries) + the portable core (mainline/eink/)
+cp "$REPO/mainline/drivers/mtk_eink.c" "$REPO/mainline/eink/eink_core.c" "$REPO/mainline/eink/eink_core.h" \
+	"$KSRC/drivers/gpu/drm/mediatek/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"
@@ -83,6 +86,8 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6empty"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6peek" "$REPO/initramfs/b6peek.c"
 "${CROSS}strip" "$R/bin/b6peek"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6e0" "$REPO/initramfs/b6e0.c"
+"${CROSS}strip" "$R/bin/b6e0"
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
 mkdir -p "$R/frames"
 python3 "$REPO/tools/eink_frames.py" template -o "$R/frames/template.raw"
@@ -107,6 +112,9 @@ for r in 7 8 9 10; do
 	playraw gc16_up_r$r temp GC16 $r white ramp16
 	playraw gc16_down_r$r temp GC16 $r ramp16 white
 done
+# E0: waveform for the kernel engine (request_firmware "b6/waveform.bin"; panel data: image only, never committed)
+mkdir -p "$R/lib/firmware/b6"
+cp "$WAVEFORM" "$R/lib/firmware/b6/waveform.bin"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \

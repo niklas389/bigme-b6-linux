@@ -235,11 +235,14 @@ struct eink_rect eink_screen_rect_to_layer(struct eink_rect s)
 	return (struct eink_rect){ .l = s.t, .t = EINK_LH - 1 - s.r, .r = s.b, .b = EINK_LH - 1 - s.l };
 }
 
-unsigned long long eink_fnv64(const u8 *p, unsigned long n)
+unsigned long long eink_fnv64_add(unsigned long long h, const u8 *p, unsigned long n)
 {
-	unsigned long long h = 0xcbf29ce484222325ULL;
-
 	for (unsigned long i = 0; i < n; i++)
 		h = (h ^ p[i]) * 0x100000001b3ULL;
 	return h;
+}
+
+unsigned long long eink_fnv64(const u8 *p, unsigned long n)
+{
+	return eink_fnv64_add(EINK_FNV_INIT, p, n);
 }

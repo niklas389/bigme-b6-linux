@@ -622,6 +622,26 @@ kernel for the first time and streams its frames through a hook in mediatek-drm 
 Pass = all of 1–4. Then E2 adds the power path (the in-kernel PMIC interface with the same window and notifiers)
 and a separate rails-on review.
 
+## E0 build (2026-12-08, image 1b3c1886…)
+
+- Patch `0015-drm-mediatek-eink-scanout-hook.patch` (hook in `mtk_crtc.c`, Kconfig `DRM_MEDIATEK_EINK`, init/fini
+  in `mtk_drm_drv.c`), engine `mainline/drivers/mtk_eink.c`, core `mainline/eink/` copied into
+  `drivers/gpu/drm/mediatek/` by `build.sh`; waveform as `/lib/firmware/b6/waveform.bin` in the initramfs.
+- `b6.config`: `# CONFIG_B6_EPD_PMIC_POWER is not set`, `CONFIG_DRM_MEDIATEK_EINK=y`. Checked in the build:
+  no `power_on` / `b6epd_ioctl` symbol in vmlinux (the power interface is not compiled).
+- Kernel compiles without warnings (FRAME_WARN 2048). Image 24.5 MB (kernel 21.0, ramdisk 3.5).
+- `tools/tests/test_mtk_eink.py`: hook only in IRQ / set / take / disable paths, user plane re-marked on clear,
+  no PMIC/GPIO/I²C/register access in the engine, IRQ path without copies or allocation, read-back only in
+  verify mode, buffers freed after the run; `b6e0` refusals (power interface present, unknown name, drive data
+  in the template) and verdicts (FNV, frame count, interval range, read-back, kernel status).
+- Not tested before the trial: the hook and engine on the device (this is the trial).
+
+Trial commands (after the boot, shell `tools/b6sh.py /dev/ttyACM1`):
+`b6e0 verify init_r13 gc16_up_r9 gc16_down_r9`, then
+`b6e0 rt init_r13 gc16_up_r7 gc16_down_r7 gc16_up_r8 gc16_down_r8 gc16_up_r9 gc16_down_r9 gc16_up_r10 gc16_down_r10`
+(the temperature range does not matter with the rails off; every range exercises other tables), `dmesg | grep
+b6eink`. Expected: every run PASS, restore flip ok, no `/dev/b6-epd-pmic`, no change on the panel.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

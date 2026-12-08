@@ -94,7 +94,9 @@ void eink_frame(u8 *out, const u8 *ctrl, const u8 *tab, const u16 *idx, const st
 void eink_screen_to_layer(u8 *layer, const u8 *screen);
 struct eink_rect eink_screen_rect_to_layer(struct eink_rect s);
 
-/* FNV-1a 64 (checks, as b6play / eink_frames.py) */
+/* FNV-1a 64 (checks, as b6play / eink_frames.py); _add continues a hash (start with EINK_FNV_INIT) */
+#define EINK_FNV_INIT	0xcbf29ce484222325ULL
 unsigned long long eink_fnv64(const u8 *p, unsigned long n);
+unsigned long long eink_fnv64_add(unsigned long long h, const u8 *p, unsigned long n);
 
 #endif
