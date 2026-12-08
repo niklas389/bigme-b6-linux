@@ -75,7 +75,7 @@ Both run on the same kernel driver; the choice only decides the first client. De
    - **built by the stock driver** (`create_glx16_data`, auto-clean A2/DU, local GU16/GU4, hyper): **HD 0xb1 → 0x21**
      (einkd's "hd" mode) needs these builders reverse-engineered first; until then HD falls back to GC16 (stock's
      own fallback for unsupported modes).
-3. **Image path**: einkd's Y8 buffer (layer coordinates 1448 × 1072) → per update area (aligned like `align_area`):
+3. **Image path**: the plane's grey buffer (portrait 1072 × 1448, rotated to layer coordinates 1448 × 1072) → per damage rect (aligned like `align_area`):
    index `(last >> 3) << 5 | new >> 3`, then `last = new & 0xf0`. Dithering (einkd sends dither 3 for DU/A2, 4 for
    HD): stock dither types not yet reverse-engineered → phase 1 without dithering (plain quantisation).
 4. **Frame generation**: per frame `drive = table[f][index]`, 4 px per clock MSB first, control template in byte
