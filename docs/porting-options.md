@@ -266,7 +266,10 @@ same work for B and C, so it is not lost if the source arrives later or the targ
    SoC-level gaps (suspend, WiFi, gauge) are unchanged.
    **Trace module run on the device 2026-12-08: the spec matches the stock driver** (frame encoding, control
    lines, waveform use, TPS65185 sequence; `docs/eink-driver.md` "Observed on the device").
-3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
+3. **Reference generator done 2026-12-08** (`tools/eink_frames.py`): index map + waveform table → DSI frames,
+   byte-exact against all four captured updates (`docs/eink-driver.md` "Frame model"). Open: a capture of a
+   known test image (checks the grey conversion independently), the temperature range rule.
+   Then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
    register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
 Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.

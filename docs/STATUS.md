@@ -16,7 +16,9 @@ to be retired and used as the mainline test slot (plan there, not started).
 E-ink reverse engineering (same section, "Without the GPL source"): waveform format, mode mapping, output path,
 TPS65185 sequence written up in `docs/eink-driver.md`. Read-only trace module `kmod/b6trace` run on the
 device 2026-12-08: frames and TPS65185 sequence match the written spec (`docs/eink-driver.md` "Observed on the
-device"). Next (RE step 3): own frame generator checked offline against the captured frames before any panel run.
+device"). RE step 3: reference frame generator `tools/eink_frames.py` reproduces all four captured updates byte for
+byte. Next: trace a known test image (module load, with approval), then the choice of target (own driver for
+path B/C).
 
 ## Verified
 

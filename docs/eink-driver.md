@@ -126,6 +126,26 @@ TI TPS65185 datasheet.
 | Line length | the driver fills **368** clocks per line (1472 px = 1448 rounded up to 46×32), 6 clocks after the data-enable window; never latched | certain (observed); harmless (strong evidence) |
 | Temperature range | NTC 27 °C, battery 27.5 °C, yet table index 8 (24–27 °C) used: either an inclusive upper bound or a temperature cached before the change | open |
 
+**Frame model, checked byte-exact against all four captured updates (2× GC16 full, 2× DU partial; RE step 3,
+`tools/eink_frames.py verify`)** — certain unless marked:
+- Layer row = DSI data line, layer column = pixel along the line, no mirroring (reconstructed GC16 image is the
+  Settings screen, readable after einkd's rotation); 4 px per clock MSB first (the reversed order breaks glyphs).
+- Index `(last >> 3) << 5 | new >> 3` with `last = new & 0xf0`: steady white is 30→31, black 0→0.
+- The decoder emits 1472 px per line at index stride 1448: pad clocks (px 1448..1471) carry the next row's first
+  24 px; last row: memory after the buffer. Only for full-width updates; in partial updates the pad clocks are 0.
+- Update area: `align_area(…, 8)` → left & ~7, right | 7 (einkd 517..572 → 512..575, observed drive from 512);
+  pixels outside the aligned area get no drive (buffers cleared at power off) (strong evidence: only drive-0
+  pixels outside were observed).
+- Caveat: the per-pixel index classes are reconstructed from the captures themselves (unique up to the
+  16-level classes of the tables), so this checks encoding, placement, padding, area, control lines and idle
+  frame, not einkd's grey conversion. A capture of a known test image would close that gap.
+
+External cross-reference (2026-12-08): the Bigme HiBreak (MT6765) Android GSI project's HWC shim
+(github.com/abhifx/Hibreak_S_BW_GSI, `hwc-shim/README.md`) uses the same update ioctl `0x40444fe4` and 68-byte
+`eink_update_config` (mode +0x00, area +0x04..+0x10 inclusive in the landscape controller buffer, fd +0x28,
+stride +0x38) and the same mode values (0xb1, 0xb2, 0xb3, 0x11, 0x10, HD256 = 0x800000b1): same Bigme driver
+family (strong evidence). It covers the userspace commit path only (no waveform, frame or PMIC details).
+
 Probe note: `papyrus_hw_setreg/getreg/power_req` exist twice in kallsyms (static copies of the same source in two
 PMIC drivers); the TPS65185 path uses the second copy (offset from `tps65185_module_power_on`).
 

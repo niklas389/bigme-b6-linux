@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Reference frame generator for the B6 e-ink panel: builds the 432x1089 RGB888 DSI frames the stock driver sends
+for one update, from the per-pixel index map and a waveform table (docs/eink-driver.md "Output path to the panel",
+"Observed on the device"). Python stdlib only. Reference for an own driver; it does not talk to the device.
+
+Model (stock driver, disassembly + trace 2026-12-08):
+  index  = (last >> 3) << 5 | (new >> 3)   per pixel, u16, layer order (1448 x 1072, row = DSI line)
+  last'  = new & 0xf0                       (the driver remembers 16 levels)
+  frame f: drive = table[f][index] (0 none, 1 black, 2 white); 4 px per clock in byte 1, MSB first, clocks
+           lsl+lbl .. +368 of data line y; the decoder reads 1472 px per row at stride 1448, so the 24 px after
+           the row are the next row's first 24 (last row: memory after the buffer; zeros here, outside the
+           data-enable window); byte 2 = control template; byte 0 = 0.
+  update area (left, top, right, bottom, inclusive, layer coordinates): x aligned to 8 (`align_area`:
+           left & ~7, right | 7); pixels outside get drive 0 (frame buffers are cleared at power off); the 24 px
+           overrun only happens when the aligned area reaches the right edge (partial updates: pad clocks 0,
+           trace 2026-12-08).
+  after the last frame: one idle frame (all zero).
+
+Usage:
+  eink_frames.py verify FRAMES WAVEFORM --slot GC16 --temp-index 8 [--first N] [--count N] [--png OUT.png]
+      Decode the drive sequences of a b6trace capture (FRAMES from tools/b6trace_check.py's input) to per-pixel
+      index classes through the waveform table, regenerate the frames with this model, compare byte for byte.
+      --png writes the reconstructed new image (rotated to the portrait screen) for a visual check.
+  eink_frames.py build WAVEFORM OLD.pgm NEW.pgm --slot GC16 --temp-index 8 -o OUT
+      Frames for one full update (PGM: 1448x1072 layer, or 1072x1448 portrait screen, rotated like einkd);
+      OUT has the b6trace format (B6FR headers), so b6trace_check.py reads it.
+Frames and images built from device captures are panel data: keep them in work/.
+"""
+import argparse
+import os
+import struct
+import sys
+import zlib
+from array import array
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import awf_dump as A  # noqa: E402
+import b6trace_check as C  # noqa: E402
+
+LW, LH = 1448, 1072            # driver layer (landscape); row = DSI line, column = pixel along the line
+READ_W = 1472                  # pixels the decoder emits per line (368 clocks)
+
+
+def table(wf, slot, temp_index):
+    w = A.parse(wf)
+    blk = [b for b in w["blocks"] if b["slot"] == slot]
+    if not blk:
+        raise ValueError("no waveform block %s" % slot)
+    tabs = [t for t in blk[0]["tables"] if t["temp_index"] == temp_index]
+    if not tabs:
+        raise ValueError("%s has no table for temperature index %d" % (slot, temp_index))
+    return A.frames(wf, tabs[0])
+
+
+def temp_index(temps, t):
+    """Range of temperature t: breakpoint i <= t < breakpoint i+1 (assumed; the trace at 27 °C used index 8,
+    see docs/eink-driver.md, open question)."""
+    i = 0
+    while i + 1 < len(temps) and temps[i + 1] <= t:
+        i += 1
+    return min(i, 13)
+
+
+def index_map(last, new):
+    """Per-pixel indices (array of u16) and the driver's new "last" image, from two 8-bit layer images."""
+    idx = array("H", (((l >> 3) << 5) | (n >> 3) for l, n in zip(last, new)))
+    return idx, bytes(n & 0xf0 for n in new)
+
+
+_TMPL = None
+
+
+def template():
+    global _TMPL
+    if _TMPL is None:
+        _TMPL = C.template()
+    return _TMPL
+
+
+def align(area):
+    l, t, r, b = area
+    return l & ~7, t, min(r | 7, LW - 1), b
+
+
+def frame(tab_f, idx, tail=None, area=None):
+    """One DSI frame (432*1089*3 bytes) for waveform frame tab_f (1024 drive values) and index map idx;
+    area = update area (layer coordinates, inclusive) or None for the full screen."""
+    ltl, ftl = C.dims()
+    x0, _, y0, y1 = C.drive_window()
+    drv = bytes(map(tab_f.__getitem__, idx))                 # one drive value per layer pixel
+    full_width = True
+    if area is not None:
+        l, t, r, b = align(area)
+        full_width = l == 0 and r == LW - 1
+        if (l, t, r, b) != (0, 0, LW - 1, LH - 1):
+            m = bytearray(LW * LH)
+            for y in range(max(t, 0), min(b, LH - 1) + 1):
+                m[y * LW + l:y * LW + r + 1] = drv[y * LW + l:y * LW + r + 1]
+            drv = bytes(m)
+    drv += bytes(tab_f[i] for i in tail) if tail is not None else bytes(READ_W - LW)
+    plane = bytearray(ltl * ftl)
+    sh = [bytes(v << s for v in range(4)) + bytes(252) for s in (6, 4, 2, 0)]
+    for y in range(LH):
+        row = drv[y * LW:y * LW + READ_W] if full_width else drv[y * LW:(y + 1) * LW]
+        if len(row) < READ_W:
+            row += bytes(READ_W - len(row))
+        a = int.from_bytes(row[0::4].translate(sh[0]), "big") | int.from_bytes(row[1::4].translate(sh[1]), "big") | \
+            int.from_bytes(row[2::4].translate(sh[2]), "big") | int.from_bytes(row[3::4].translate(sh[3]), "big")
+        o = (y0 + y) * ltl + x0
+        plane[o:o + READ_W // 4] = a.to_bytes(READ_W // 4, "big")
+    out = bytearray(ltl * ftl * 3)
+    out[1::3] = plane
+    out[2::3] = template()
+    return bytes(out)
+
+
+def update(tab, idx, tail=None, area=None):
+    """All frames of one update plus the idle frame: list of (kind, bytes)."""
+    fr = [(0, frame(tab[f], idx, tail, area)) for f in range(len(tab))]
+    fr.append((1, bytes(len(fr[0][1]))))
+    return fr
+
+
+def write_b6tr(frames, path):
+    with open(path, "wb") as o:
+        for n, (kind, data) in enumerate(frames):
+            o.write(C.HDR.pack(b"B6FR", kind, 0 if kind else n, 11 if kind else n % 10, 0, len(data), 0) + data)
+
+
+def reconstruct(captured, tab):
+    """Per-pixel index class (smallest index with the observed drive sequence) of a captured update."""
+    ltl, _ = C.dims()
+    x0, _, y0, _ = C.drive_window()
+    seq2idx = {}
+    for i in range(1024):
+        seq2idx.setdefault(bytes(f[i] for f in tab), i)
+    planes = [d[1::3] for d in captured]
+    idx = array("H")
+    tail = None
+    unknown = 0
+    for y in range(LH):
+        o = (y0 + y) * ltl + x0
+        rows = [p[o:o + READ_W // 4] for p in planes]
+        vals = []
+        for c in range(READ_W // 4):
+            col = [r[c] for r in rows]
+            for s in (6, 4, 2, 0):
+                sq = bytes((v >> s) & 3 for v in col)
+                i = seq2idx.get(sq)
+                if i is None:
+                    unknown += 1
+                    i = 0
+                vals.append(i)
+        idx.extend(vals[:LW])
+        if y == LH - 1:
+            tail = vals[LW:]
+    return idx, tail, unknown
+
+
+def png(path, w, h, data):
+    raw = b"".join(b"\0" + data[y * w:(y + 1) * w] for y in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    with open(path, "wb") as o:
+        o.write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) +
+                ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b""))
+
+
+def layer_to_screen(img):
+    """Layer (1448x1072) to the portrait screen (1072x1448): screen (cx, cy) = layer (cy, 1071 - cx)."""
+    return bytes(img[(LH - 1 - cx) * LW + cy] for cy in range(LW) for cx in range(LH))
+
+
+def screen_to_layer(img):
+    return bytes(img[px * LH + (LH - 1 - py)] for py in range(LH) for px in range(LW))
+
+
+def read_pgm(path):
+    d = open(path, "rb").read()
+    parts = d.split(None, 4)
+    if parts[0] != b"P5" or int(parts[3]) != 255:
+        raise ValueError("%s: 8-bit P5 PGM expected" % path)
+    w, h = int(parts[1]), int(parts[2])
+    px = parts[4][:w * h]
+    if (w, h) == (LW, LH):
+        return px
+    if (w, h) == (LH, LW):
+        return screen_to_layer(px)
+    raise ValueError("%s: %dx%d, expected %dx%d or %dx%d" % (path, w, h, LW, LH, LH, LW))
+
+
+def verify(a):
+    wf = A.load(open(a.waveform, "rb").read())
+    tab = table(wf, a.slot, a.temp_index)
+    cap = list(C.read_frames(open(a.frames, "rb").read()))[a.first:]
+    upd = [f for f in cap if f["kind"] == 0][:a.count or len(tab)]
+    if len(upd) != len(tab):
+        print("capture has %d drive frames, table %d" % (len(upd), len(tab)))
+        return 1
+    idx, tail, unknown = reconstruct([f["data"] for f in upd], tab)
+    area = tuple(int(v) for v in a.area.split(",")) if a.area else None
+    gen = update(tab, idx, tail, area)
+    nframe = len(gen[0][1])
+    bad = 0
+    for k, f in enumerate(upd):
+        diff = sum(1 for x, y in zip(f["data"][:nframe], gen[k][1]) if x != y)
+        bad += diff
+        if diff:
+            pos = [p for p, (x, y) in enumerate(zip(f["data"][:nframe], gen[k][1])) if x != y]
+            ltl = C.dims()[0]
+            print("frame %d: %d bytes differ, first at line %d clock %d byte %d" % (f["frame"], diff,
+                  pos[0] // 3 // ltl, pos[0] // 3 % ltl, pos[0] % 3))
+    nxt = cap[len(upd)] if len(cap) > len(upd) else None
+    idle_ok = nxt is not None and nxt["kind"] == 1 and nxt["data"][:nframe] == gen[-1][1]
+    classes = {}
+    for i in idx:
+        classes[i] = classes.get(i, 0) + 1
+    print("%d frames, %d pixels not in the table, %d bytes differ, idle frame %s; %d index classes, most common %s"
+          % (len(upd), unknown, bad, "equal" if idle_ok else "MISSING/DIFFERENT", len(classes),
+             ", ".join("%d->%d:%d" % (i >> 5, i & 31, n) for i, n in sorted(classes.items(), key=lambda x: -x[1])[:4])))
+    if a.png:
+        img = bytes(((i & 31) * 255) // 31 for i in idx)
+        png(a.png, LH, LW, layer_to_screen(img))
+    return 0 if bad == 0 and unknown == 0 and idle_ok else 1
+
+
+def build(a):
+    wf = A.load(open(a.waveform, "rb").read())
+    tab = table(wf, a.slot, a.temp_index)
+    old, new = read_pgm(a.old), read_pgm(a.new)
+    idx, _ = index_map(bytes(v & 0xf0 for v in old), new)
+    area = tuple(int(v) for v in a.area.split(",")) if a.area else None
+    write_b6tr(update(tab, idx, area=area), a.output)
+    print("%d frames + idle -> %s" % (len(tab), a.output))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    v = sp.add_parser("verify")
+    v.add_argument("frames")
+    v.add_argument("waveform")
+    b = sp.add_parser("build")
+    b.add_argument("waveform")
+    b.add_argument("old")
+    b.add_argument("new")
+    b.add_argument("-o", "--output", required=True)
+    b.add_argument("--area", help="update area left,top,right,bottom (layer coordinates)")
+    for p in (v, b):
+        p.add_argument("--slot", default="GC16")
+        p.add_argument("--temp-index", type=int, required=True)
+    v.add_argument("--first", type=int, default=0, help="index of the first captured record to use")
+    v.add_argument("--count", type=int, default=0)
+    v.add_argument("--png")
+    v.add_argument("--area", help="update area left,top,right,bottom (layer, from the driver's 'update image' log)")
+    a = ap.parse_args(argv)
+    return verify(a) if a.cmd == "verify" else build(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

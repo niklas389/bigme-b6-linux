@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Self-test for tools/eink_frames.py on synthetic data (no Bigme waveform, no device captures): index/last
+quantization, temperature range, area alignment, pixel placement (line, clock, MSB-first), control template and
+byte 0, the 24 px overrun into the next row for full-width updates only, area masking, screen<->layer rotation,
+and build -> b6trace_check -> verify round trip through the CLI with a synthetic waveform."""
+import io
+import os
+import sys
+import tempfile
+from contextlib import redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+import b6trace_check as C  # noqa: E402
+import eink_frames as E  # noqa: E402
+import test_awf_dump as TA  # noqa: E402
+
+
+def drive_at(fr, line, px):
+    """Drive value of layer pixel px (may be >= 1448: pad) on layer row `line`, read from a DSI frame."""
+    ltl, _ = C.dims()
+    x0, _, y0, _ = C.drive_window()
+    b = fr[((y0 + line) * ltl + x0 + px // 4) * 3 + 1]
+    return (b >> (6 - 2 * (px % 4))) & 3
+
+
+def main():
+    idx, last = E.index_map(bytes([0x00, 0xff, 0x80]), bytes([0xff, 0x00, 0x87]))
+    assert list(idx) == [31, 31 << 5, (16 << 5) | 16] and last == bytes([0xf0, 0x00, 0x80])
+    temps = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 38, 43, 48, 50]
+    assert E.temp_index(temps, 26) == 8 and E.temp_index(temps, 27) == 9 and E.temp_index(temps, 60) == 13
+    assert E.align((517, 48, 572, 792)) == (512, 48, 575, 792) and E.align((0, 0, 1447, 1071)) == (0, 0, 1447, 1071)
+
+    tab_f = bytes((i % 3) for i in range(1024))              # drive = index % 3
+    idx = E.array("H", bytes(2 * E.LW * E.LH))               # all index 0 -> drive 0
+    idx[2 * E.LW + 5] = 1                                    # row 2, px 5 -> drive 1
+    idx[1 * E.LW + 3] = 2                                    # row 1, px 3 -> drive 2; also row 0 pad px 1451
+    idx[700 * E.LW + 512] = 1                                # inside the aligned area (517 -> 512)
+    idx[700 * E.LW + 600] = 1                                # outside the area
+    fr = E.frame(tab_f, idx)
+    assert drive_at(fr, 2, 5) == 1 and drive_at(fr, 1, 3) == 2 and drive_at(fr, 0, E.LW + 3) == 2
+    assert drive_at(fr, 1, E.LW + 5) == 1
+    ltl, ftl = C.dims()
+    x0, _, y0, _ = C.drive_window()
+    assert fr[((y0 + 2) * ltl + x0 + 1) * 3 + 1] == 0b00010000  # px 5 = 2nd pixel of clock 1, bits 5..4
+    assert fr[2::3] == C.template() and not any(fr[0::3])
+    r = C.check_frame(fr, 0, C.template())
+    assert r["ctrl_mismatch"] == 0 and r["drive_outside"] == 0 and r["drive_pad"] == 2, r  # row 0 pad (row 1 px 3), row 1 pad (row 2 px 5)
+    part = E.frame(tab_f, idx, area=(517, 1, 572, 800))
+    assert drive_at(part, 700, 512) == 1 and drive_at(part, 700, 600) == 0 and drive_at(part, 1, 3) == 0
+    assert drive_at(part, 0, E.LW + 3) == 0 and drive_at(part, 2, 5) == 0
+    upd = E.update([tab_f, bytes(1024)], idx)
+    assert [k for k, _ in upd] == [0, 0, 1] and not any(upd[2][1])
+
+    screen = bytes((x * 7 + y * 3) & 0xff for y in range(E.LW) for x in range(E.LH))
+    layer = E.screen_to_layer(screen)
+    assert layer[0 * E.LW + 10] == screen[10 * E.LH + (E.LH - 1)]  # layer (px 10, row 0) = screen (1071, 10)
+    assert E.layer_to_screen(layer) == screen
+
+    with tempfile.TemporaryDirectory() as t:
+        wf = os.path.join(t, "wf.bin")
+        open(wf, "wb").write(TA.build())
+        old = os.path.join(t, "old.pgm")
+        new = os.path.join(t, "new.pgm")
+        open(old, "wb").write(b"P5 1072 1448 255\n" + bytes([255]) * (E.LH * E.LW))
+        img = bytearray([255]) * (E.LH * E.LW)
+        for y in range(100, 140):
+            img[y * E.LH + 200:y * E.LH + 260] = bytes(60)   # black box on the portrait screen
+        open(new, "wb").write(b"P5 1072 1448 255\n" + bytes(img))
+        out = os.path.join(t, "frames")
+        with redirect_stdout(io.StringIO()):
+            assert E.main(["build", wf, old, new, "--slot", "GC16", "--temp-index", "0", "-o", out]) == 0
+            assert C.main([out]) == 0
+        o = io.StringIO()
+        with redirect_stdout(o):
+            rc = E.main(["verify", out, wf, "--slot", "GC16", "--temp-index", "0", "--png", os.path.join(t, "s.png")])
+        assert rc == 0 and "0 bytes differ, idle frame equal" in o.getvalue(), o.getvalue()
+        fr0 = next(C.read_frames(open(out, "rb").read()))["data"]
+        # screen (200..259, 100..139) -> layer px = cy, row = 1071 - cx: drive "toward black" (1) in frame 0
+        # unchanged white is index 30->31 (last = new & 0xf0), which the synthetic table drives toward white (2)
+        assert drive_at(fr0, E.LH - 1 - 230, 120) == 1 and drive_at(fr0, E.LH - 1 - 100, 120) == 2
+    print("eink_frames self-test OK")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
