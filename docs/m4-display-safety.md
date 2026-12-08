@@ -1004,6 +1004,15 @@ Findings:
   M4-3a, including E2a/E2b; it worked in M3e and M4-1-1. No touch-related DT or config change in between
   (git diff 150a907..bae3aa8). Cause unknown (guess: the controller's supply or sleep state as V1 leaves it at
   reboot). The soft-key zone and on-screen typing are therefore not yet tried on the device.
+  Analysis 2026-12-08 (read-only): the probe fails in `edt_ft5x06_ts_identify`, the first I2C read after the
+  reset pulse (GPIO90 low, high, 300 ms): the controller does not answer. Good boot M4-1-1 (15:20), first bad
+  M4-3a (16:53); the LK patch (12:23) and all V1 changes are outside that window; no mainline change in it
+  touches i2c0, GPIO0/90 or PMIC LDOs. Supply: the stock overlay names vldo28 as `vtouch-supply` (on the generic
+  MTK `touch` node, not on `focaltech@38`), but on V1 vldo28 is **disabled** while touch works; vio28 (2.8 V)
+  is on under both kernels, and mainline disables no regulator (`regulator_ignore_unused`). So a missing rail
+  is unlikely (strong evidence against). Open: controller state the reset does not clear, reset timing, or a
+  warm-reboot effect. Next: on mainline read 0x38 (chip id 0xa3) on i2c0 with b6i2cget, GPIO0/90 levels,
+  rebind the driver (second reset + identify); if still silent, a cold power-on into slot A.
 - **No clean after DU updates on mainline:** with `auto_clean` einkd relies on the stock driver's `clean_a2`;
   einkd's own clean runs only for `clean_every`. The E3 plan's statement "already implemented" was wrong.
   **Fixed (host, not yet on the panel):** on the KMS backend (`self_clean`), with `auto_clean` on, einkd sends
