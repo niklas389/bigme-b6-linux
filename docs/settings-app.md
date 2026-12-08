@@ -256,7 +256,7 @@ A better visual design of the system apps is planned for later. References:
    - `einkctl overlay power` (CTL_OVERLAY arg 2): einkd sends PAGE (`EINKD_PAGE_POWER`) to the overlay,
      then opens it. Overlay page "Power": Shutdown, Reboot (one tap), Fastboot, Reboot to Android
      (second tap, the line below says what happens), Close.
-   - `b6-power shutdown|reboot|fastboot` (`android` and the Android button removed 2026-12-08: Android retired, slot A = test slot): message screen `b6-screen` (full screen, one GC16 thanks
+   - `b6-power shutdown|reboot|fastboot|slot-a` (`android` renamed to `slot-a`, button "Slot A", 2026-12-08: Android retired, slot A = test slot): message screen `b6-screen` (full screen, one GC16 thanks
      to the first-frame wait), `einkctl sleep` (panel done, einkd holds updates while services stop), then
      `poweroff` / `reboot` / `reboot-bootloader` / `b6slot set-active _a` + `reboot`. A failing final
      command resumes the panel (and sets slot B again). `test_b6power.py`.

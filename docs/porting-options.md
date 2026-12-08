@@ -224,9 +224,7 @@ Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.med
 1. Guard rules: `.claude/settings.json` moves `super`, `boot_a`, `dtbo_a`, `vbmeta_a`/`_system_a`/`_vendor_a`
    from deny to ask; CLAUDE.md and `docs/safety.md` change "never flash slot A" to "slot A = test slot".
    `preloader`, `lk*`, `seccfg`, `nv*`, `proinfo`, `otp`, `protect*` stay denied.
-2. Power menu: drop "Reboot to Android" (b6-power, overlay). **Done 2026-12-08** (needs a rootfs rebuild to reach the device).
-   Guard rules (step 1): **done 2026-12-08**.
-   `userdata` (step 4): Niklas 2026-12-08: extra test space for now.
+2. Power menu: drop "Reboot to Android" (b6-power, overlay).
 3. `super` (p42, 12 GiB): ext4, label `b6test`: root filesystem for mainline test kernels.
 4. Android's `userdata` (p47, 15 GiB): ext4 for Linux (use to decide: data/books, or more test space).
 5. Test slot procedure: test images to `boot_a` (AVB footer as for `boot_b`), slot A active; first prove that

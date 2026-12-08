@@ -62,6 +62,7 @@
 #define TI_FLAME 0xec2c
 #define TI_SETTINGS 0xeb20
 #define TI_SUN 0xeb30
+#define TI_SWITCH_H 0xeb31      /* switch-horizontal */
 #define TI_SUN_HIGH 0xf236
 #define TI_SUN_LOW 0xf237
 #define TI_TERMINAL 0xebef

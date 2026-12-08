@@ -4,12 +4,15 @@
 #             b6offscreen), else the default (/usr/local/share/b6/off-screen.png), else "Switched off"
 #   reboot    "Restarting" screen, then reboot
 #   fastboot  "Fastboot" screen, then LK fastboot (reboot-bootloader, as the 8 s power key)
-# (android: removed 2026-12-08, Android retired; slot A is the test slot, docs/porting-options.md)
+#   slot-a    slot A (the test slot, since 2026-12-08) active (b6slot set-active _a), "Starting slot A"
+#             screen, then reboot. The way back: fastboot set_active b from the computer, or the test
+#             system's own switch once it has one.
 # The message stays on the panel: einkctl sleep waits for the panel and then holds einkd's updates while
-# the services stop. If the final command fails, the panel's updates are resumed.
-# Test overrides: B6_OFF_IMAGE, B6_OFF_DEFAULT, B6_SCREEN, B6_EINKCTL, B6_POWEROFF, B6_REBOOT, B6_FASTBOOT, B6_SETTLE, B6_LOG.
+# the services stop. If the final command fails, everything is undone (slot B again, updates resumed).
+# Test overrides: B6_OFF_IMAGE, B6_OFF_DEFAULT, B6_SCREEN, B6_EINKCTL, B6_SLOT, B6_POWEROFF, B6_REBOOT, B6_FASTBOOT, B6_SETTLE, B6_LOG.
 SCREEN=${B6_SCREEN:-/usr/local/bin/b6-screen}
 EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
+SLOT=${B6_SLOT:-/usr/local/bin/b6slot}
 POWEROFF=${B6_POWEROFF:-poweroff}
 REBOOT=${B6_REBOOT:-reboot}
 FASTBOOT=${B6_FASTBOOT:-/usr/local/bin/reboot-bootloader}
@@ -55,7 +58,12 @@ fastboot)
 	log "reboot to fastboot"
 	show eb40 "Fastboot" "Connect USB to the computer"
 	$FASTBOOT || failed fastboot ;;
+slot-a)
+	"$SLOT" set-active _a > /dev/null || { log "slot A not set active"; exit 1; }
+	log "reboot to slot A"
+	show eb31 "Starting slot A" "Back: fastboot set_active b from the computer"
+	$REBOOT || { "$SLOT" set-active _b > /dev/null; failed "reboot to slot A"; } ;;
 *)
-	echo "usage: b6-power shutdown|reboot|fastboot" >&2
+	echo "usage: b6-power shutdown|reboot|fastboot|slot-a" >&2
 	exit 2 ;;
 esac
