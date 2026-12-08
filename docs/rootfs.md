@@ -193,6 +193,16 @@ reads it from the current root) → the image must not be shared.
   - `b6-battlog`: battery history `/var/lib/b6/battery.log` (service every 5 min, plus `asleep`/`awake` from
     `b6-suspend now`).
 
+## Mainline root (p42, 2026-12-08)
+
+`PROFILE=mainline rootfs/build.sh` → `work/alpine-mainline.img` (label `b6main`, `/etc/b6-mainline` marker,
+fstab on p42, hostname `b6-mainline`, no `eink_key`, no Android chroot). Written to p42 (`super`) with
+`gunzip -c | dd`; `b6-resize` grows it at first boot. The mainline init (`mainline/init-test.c`) switches to it
+when the marker exists (else the test shell). Services: einkd, einkterm, status bar, launcher, overlay, b6net,
+b6-time, dropbear; not b6slot (slot A stays a trial boot), b6keys, b6light, fuelgauged, WiFi, b6-usb (the init
+makes the gadget: ttyGS0 shell, ttyGS1 b6net). Host: `sudo tools/b6net.py --serial
+/dev/serial/by-id/usb-b6-linux_B6_mainline_test_b6-mainline-if02`.
+
 ## Open
 
 - No fsck of the root before mounting (no e2fsck in the initramfs).

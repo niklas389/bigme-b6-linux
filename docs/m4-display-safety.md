@@ -1076,6 +1076,19 @@ resume` + one key: one full GC16 with the character, then the GL16 redraw. 22 up
 at sleep; a b6e2 step can force it); typing latency (~0.43 s per update with the 200 ms off gap → E4); Niklas:
 cleaning quality to revisit on both kernels (V1 Quick Settings text looked worse after the stock clean).
 
+## E3b trial (2026-12-08, boot_a dcd16311…, p42 root 8cfb15ba…, `work/device/e3b/`)
+
+The mainline init switched to the Alpine root on p42 at 10.7 s (`mainroot: switching to /dev/mmcblk0p42`);
+`b6-resize` grew it to 11.8 GiB on first boot; OpenRC started einkd, einkterm, b6-launcher, b6-overlay,
+b6-statusbar, b6net, b6-time, dropbear. The watchdog pinger from the initramfs kept running (watchdog active).
+SSH over b6net (`tools/b6net.py --serial …-if02`) works; clock synced from the host.
+Niklas: launcher and status bar shown, Settings opened, KOReader opened; book copied from V1's `/root/Books`
+(p50 mounted read-only `noload`, then unmounted): text looks good, nothing cut off. Page turns run as a full-
+screen DU, then ~0.9 s later einkd's GL16 auto clean: "first change is relatively quick, but looks a bit harsh,
+after the cleanup it looks perfect". 47 updates, all `ok`, PMIC INT1 0x00 / INT2 0x01, no KOReader errors.
+Option (not done): a KOReader policy that sends page turns directly as GL16 (one update, no harsh step).
+Gaps as planned: no battery %, WiFi, frontlight, power key; MTP not set up.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
