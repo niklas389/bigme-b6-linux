@@ -74,7 +74,10 @@ fi
 python3 "$REPO/tools/mkcpio.py" "$WORK/root" -o "$WORK/initramfs.cpio.gz" \
   --dev /dev/console:c:5:1:600 --dev /dev/null:c:1:3:666 --dev /dev/kmsg:c:1:11:644
 mkdir -p "$(dirname "$OUT")"
-python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --ramdisk "$WORK/initramfs.cpio.gz"
+# Stock kernel with the VCOM EEPROM programming removed (tools/kernel_vcom_patch.py; the stock driver would
+# otherwise set PROG at the first e-ink update of every boot). Refuses any kernel it does not know.
+python3 "$REPO/tools/kernel_vcom_patch.py" patch "$TEMPLATE" "$WORK/kernel.gz"
+python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --ramdisk "$WORK/initramfs.cpio.gz" --kernel "$WORK/kernel.gz"
 
 # AVB hash footer, like the stock image (tools/avb_footer.sh: test key, stock partition size and properties)
 if command -v "${AVBTOOL:-avbtool}" >/dev/null; then

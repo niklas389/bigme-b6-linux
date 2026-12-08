@@ -71,6 +71,7 @@ Then the doc for the step you work on.
 - `kmod/build.sh` — build own kernel modules for the stock kernel (`kmod/b6trace`: read-only e-ink driver trace); `tools/ksymvers.py` (export CRCs from the Image), `tools/ko_layout.py` (struct module check), `tools/b6trace_check.py` (frames vs. spec), `tools/eink_frames.py` (reference frame generator; `verify` against a capture). See `docs/porting-options.md` "Trace module".
 - `mainline/build.sh` — Linux 7.x test image for slot A (own MT6765/B6 DTS, LK stubs, test init: ramoops report + USB serial shell); trial boot with `b6slot set-active -t 1 _a` (`docs/mainline.md`). `tools/avb_footer.sh` signs boot images with the test key; `tools/hostbin/bc` replaces the missing `bc` in kernel builds.
 - `tools/lk_vcom_patch.py check|patch|unpatch IMAGE [OUT]` — LK patch that stops the per-boot TPS65185 VCOM EEPROM programming (applied to both slots 2026-12-08; `docs/bootloader.md`).
+- `tools/kernel_vcom_patch.py check|patch|unpatch IN [OUT]` — same fix for the stock kernel (PROG at the first e-ink update of every boot); applied by `initramfs/build.sh`.
 - `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
