@@ -113,6 +113,22 @@ TI TPS65185 datasheet.
 | Power off | `power_down_work` after the last frame: clear frame buffers, release pipes, `primary_display_stop`, then TPS65185 power down: pin state, ENABLE = **0x6f** (STANDBY instead of ACTIVE), 2 ms; waiters time out after 500 ms ("power off timeout") | certain |
 | VCOM | `tps65185_module_vcom_set`: pin toggles with waits, then VCOM1/VCOM2 (0x03/0x04); our value −2840 mV (`vcom` partition) | certain (path); register encoding per datasheet |
 
+**Observed on the device (trace module `kmod/b6trace`, 2026-12-08, two runs; logs in `work/device/b6trace-{1,2}/`)**
+— confirms the tables above:
+
+| What | Observed | Confidence |
+|---|---|---|
+| Power on (GC16 full refresh) | `set_eink_power_state(1)` → `power_req(1)` → SET 0x02=0x03, 0x09=0xe1, 0x0a=0x00, 0x0b=0x1e, 0x0c=0x00, 0x01=0xaf → GET PG 0x0f: 0x20, 0xa0, 0xa0, 0xa8, 0xa8, 0xaa, 0xba, 0xfa (~2.6 ms apart; total ~26 ms after ENABLE) → pin `tps65185_vcom_pins_oh` → first frame. The sequence registers are rewritten on every power on. | certain |
+| Power off | idle frame (buffer 11) → `set_eink_power_state(0)` (2 ms later) → `power_req(0)` (10 ms) → pin `tps65185_vcom_pins_ol` → SET 0x01=0x6f | certain |
+| Temperature read | SET TMST1 0x0d=0x80 (start conversion) → GET 0x0d=0x20 (done) → GET TMST_VALUE 0x00=0x1b (27 °C), every ~10 s, also while the rails are off | certain |
+| Frames | 85 Hz (11.5–13.5 ms apart); ring buffer `frame % 10`; GC16 at 26–27 °C: 29 frames, dominant drive per frame = waveform table GC16/temperature index 8, white→white sequence exactly; DU partial update: 15 drive frames + 1 empty, each of the 116 changed pixels follows the DU table (61 white→black, 55 black→white), no other pixel driven | certain |
+| Frame encoding | byte 2 (control lines) equal to the template from `init_eink_ctrl_data_std` + DT timing in every frame; byte 0 always 0; idle buffer all 0; no drive value 3 (`tools/b6trace_check.py`) | certain |
+| Line length | the driver fills **368** clocks per line (1472 px = 1448 rounded up to 46×32), 6 clocks after the data-enable window; never latched | certain (observed); harmless (strong evidence) |
+| Temperature range | NTC 27 °C, battery 27.5 °C, yet table index 8 (24–27 °C) used: either an inclusive upper bound or a temperature cached before the change | open |
+
+Probe note: `papyrus_hw_setreg/getreg/power_req` exist twice in kallsyms (static copies of the same source in two
+PMIC drivers); the TPS65185 path uses the second copy (offset from `tps65185_module_power_on`).
+
 ## Licence key
 
 `/vendor/system/eink_key` (5,493,408 bytes, on the read-only vendor partition) is **not a cryptographic key** but a

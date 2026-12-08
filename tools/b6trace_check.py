@@ -65,6 +65,11 @@ def template(t=T):
     return bytes(out)
 
 
+# The stock driver fills 368 clocks per line (1448 px rounded up to 1472 = 46 x 32), 6 clocks more than the
+# data-enable window: those are never latched (trace 2026-12-08). Counted separately as "drive_pad".
+PAD_CLOCKS = 6
+
+
 def drive_window(t=T):
     x0 = t["lsl"] + t["lbl"]
     y0 = t["fsl"] + t["fbl"]
@@ -81,7 +86,7 @@ def check_frame(buf, kind, tmpl, t=T):
         return {"idle_nonzero": sum(1 for v in buf[:n * 3] if v)}
     ctrl_bad = sum(1 for a, b in zip(b2, tmpl) if (a & 0x3f) != b)
     hist = [0, 0, 0, 0]
-    outside = 0
+    outside = pad = 0
     x0, x1, y0, y1 = drive_window(t)
     for y in range(ftl):
         row = b1[y * ltl:(y + 1) * ltl]
@@ -90,10 +95,12 @@ def check_frame(buf, kind, tmpl, t=T):
             if inside_y and x0 <= x < x1:
                 for s in (6, 4, 2, 0):
                     hist[(v >> s) & 3] += 1
+            elif v and inside_y and x1 <= x < x1 + PAD_CLOCKS:
+                pad += 1
             elif v:
                 outside += 1
     return {"ctrl_mismatch": ctrl_bad, "byte0_nonzero": sum(1 for v in b0 if v), "drive_hist": hist,
-            "drive_outside": outside}
+            "drive_outside": outside, "drive_pad": pad}
 
 
 def drive_map(buf, t=T):

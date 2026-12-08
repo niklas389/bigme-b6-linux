@@ -264,19 +264,20 @@ same work for B and C, so it is not lost if the source arrives later or the targ
    the stock kernel (own read-only module: modules load unsigned) before any own code powers the panel.
    This raises the odds for "e-ink image on mainline" (earlier 35–45 %) to roughly 55–65 % (guess); the
    SoC-level gaps (suspend, WiFi, gauge) are unchanged.
-   **Trace module built 2026-12-08, not yet loaded** (see "Trace module" below).
+   **Trace module run on the device 2026-12-08: the spec matches the stock driver** (frame encoding, control
+   lines, waveform use, TPS65185 sequence; `docs/eink-driver.md` "Observed on the device").
 3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
    register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
 Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.
 
-### Trace module `kmod/b6trace` (2026-12-08)
+### Trace module `kmod/b6trace` (2026-12-08; loaded twice, unloaded cleanly, no oops)
 
 Read-only kprobe module for the stock kernel. It changes no driver state, only records:
 
 | Probe | Records |
 |---|---|
-| `papyrus_hw_setreg`, kretprobe `papyrus_hw_getreg`, `papyrus_hw_power_req` | TPS65185 register traffic |
+| `papyrus_hw_setreg`, kretprobe `papyrus_hw_getreg`, `papyrus_hw_power_req` (TPS65185 copies, found from `tps65185_module_power_on` minus a fixed offset, code words checked) | TPS65185 register traffic |
 | `set_eink_power_state`, `pinctrl_select_state` | power state, pin states (name) |
 | `write_rdma` / `write_rdma_idle_frame` | frame number + copy of the frame buffer (`frame % 10`, idle = 11) |
 

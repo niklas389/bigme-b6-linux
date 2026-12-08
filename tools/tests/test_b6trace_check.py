@@ -80,6 +80,9 @@ def main():
     assert C.check_frame(bad, 0, tmpl)["byte0_nonzero"] == 1
     bad = frame_bytes(tmpl, {(0, 0): 0x40})
     assert C.check_frame(bad, 0, tmpl)["drive_outside"] == 1
+    r = C.check_frame(frame_bytes(tmpl, {(y0, x1): 0x55, (y0, x1 + C.PAD_CLOCKS - 1): 0x55}), 0, tmpl)
+    assert r["drive_pad"] == 2 and r["drive_outside"] == 0, r
+    assert C.check_frame(frame_bytes(tmpl, {(y0, x1 + C.PAD_CLOCKS): 0x55}), 0, tmpl)["drive_outside"] == 1
     bad = frame_bytes(tmpl, {(y0, x0): 0xc0})
     assert C.check_frame(bad, 0, tmpl)["drive_hist"][3] == 1
     assert C.check_frame(bytes(ltl * ftl * 3), 1, tmpl)["idle_nonzero"] == 0

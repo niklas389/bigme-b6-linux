@@ -218,6 +218,34 @@ static void *lookup(const char *name)
 	return a;
 }
 
+/*
+ * papyrus_hw_setreg/getreg/power_req exist twice in kallsyms (static copies in two PMIC drivers); a probe by
+ * name lands on the first copy, which the TPS65185 path does not call (trace 2026-12-08: no events). The
+ * TPS65185 copies sit at fixed offsets below the unique tps65185_module_power_on (stock Image); the first two
+ * instruction words are checked before a probe is placed there.
+ */
+struct anchored { const char *what; unsigned long delta; u32 code[2]; };
+static const struct anchored tps_fn[] = {
+	{ "papyrus_hw_setreg", 0x1cc, { 0xd10143ff, 0xa9027bfd } },
+	{ "papyrus_hw_power_req", 0x12ac, { 0xd10203ff, 0xa9037bfd } },
+	{ "papyrus_hw_getreg", 0x104, { 0xd10183ff, 0xa9037bfd } },
+};
+
+static void *tps_addr(int i, void *anchor)
+{
+	u32 w[2];
+	void *a;
+
+	if (!anchor)
+		return NULL;
+	a = (char *)anchor - tps_fn[i].delta;
+	if (probe_kernel_read(w, a, sizeof(w)) || w[0] != tps_fn[i].code[0] || w[1] != tps_fn[i].code[1]) {
+		pr_warn("b6trace: %s: code mismatch at anchor-%#lx, not probed\n", tps_fn[i].what, tps_fn[i].delta);
+		return NULL;
+	}
+	return a;
+}
+
 /* ---- debugfs ---- */
 static struct dentry *dir;
 
@@ -314,6 +342,7 @@ static const struct file_operations ctl_fops = { .owner = THIS_MODULE, .read = c
 
 static int __init b6trace_init(void)
 {
+	void *anchor;
 	int i;
 
 	evs = vzalloc(sizeof(*evs) * NEV);
@@ -330,13 +359,21 @@ static int __init b6trace_init(void)
 	debugfs_create_file("events", 0400, dir, NULL, &events_fops);
 	debugfs_create_file("frames", 0400, dir, NULL, &frames_fops);
 	debugfs_create_file("ctl", 0600, dir, NULL, &ctl_fops);
-	for (i = 0; i < ARRAY_SIZE(kps); i++) {
-		kp_ok[i] = register_kprobe(&kps[i]) == 0;
-		if (!kp_ok[i])
-			pr_warn("b6trace: no probe on %s\n", kps[i].symbol_name);
+	anchor = lookup("tps65185_module_power_on");
+	for (i = 0; i < 2; i++) {		/* kps[0] setreg, kps[1] power_req */
+		kps[i].addr = tps_addr(i, anchor);
+		kps[i].symbol_name = NULL;
 	}
-	krp_ok = register_kretprobe(&krp_get) == 0;
-	pr_info("b6trace: loaded (vaddr %d, size %d, getreg %d)\n", get_vaddr != NULL, get_size != NULL, krp_ok);
+	krp_get.kp.addr = tps_addr(2, anchor);
+	krp_get.kp.symbol_name = NULL;
+	for (i = 0; i < ARRAY_SIZE(kps); i++) {
+		kp_ok[i] = kps[i].addr || kps[i].symbol_name ? register_kprobe(&kps[i]) == 0 : false;
+		if (!kp_ok[i])
+			pr_warn("b6trace: no probe %d\n", i);
+	}
+	krp_ok = krp_get.kp.addr ? register_kretprobe(&krp_get) == 0 : false;
+	pr_info("b6trace: loaded (vaddr %d, size %d, setreg %d, power_req %d, getreg %d)\n", get_vaddr != NULL,
+		get_size != NULL, kp_ok[0], kp_ok[1], krp_ok);
 	return 0;
 }
 
