@@ -197,7 +197,11 @@ observed with the rails off; the ICN6211 table is already equal).
   bits 26, 27, 29 come from LK (`platform/mt6765/ddp_dsi.c`) or the reset value. Their meaning is not public
   (searched); bits 24/25 (the usual MediaTek RGB/byte swap position, guess) are 0 in both. Patch 0012 adds a
   `mediatek,mt6765-dsi` entry (MT8183 data) that changes only PS_WC/PS_SEL like the vendor driver, so the
-  register keeps LK's bits. Next trial checks PSCTRL = 2c030510 and MEM_CON = 0x110 during scanout.
+  register keeps LK's bits.
+- **Trial 4 (image 70f4630b…, commit 152ea91, `work/device/m4-1-4/`): during a 20 s zero-frame scanout PSCTRL =
+  2c030510 and RDMA0 MEM_CON = 0x110, both equal to stock (certain); PSCTRL survives mainline's DSI power-up.
+  ICN6211 read-back 24/24; b6kms rc 0 without the sysfs workaround; EPD pins 19/25/43/45 unchanged; no DRM errors.
+  The path memory → RDMA0 → DSI → ICN6211 is register-equal to stock for everything that orders data.**
 - Other differences that do not reorder data: DSI HSA/HBP/HFP split (same total), SHADOW 3 vs 6 (shadow
   register commit), mutex MOD keeps LK's extra bits.
 
