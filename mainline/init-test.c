@@ -246,6 +246,10 @@ static int alpine(void)
 	mkdir("/alpine/run/b6bin", 0755);
 	if (mount("/bin", "/alpine/run/b6bin", NULL, MS_BIND, NULL))
 		say("alpine: bind /run/b6bin failed (%m)\n");
+	/* M4-2 frame files (initramfs /frames) at /run/b6frames */
+	mkdir("/alpine/run/b6frames", 0755);
+	if (mount("/frames", "/alpine/run/b6frames", NULL, MS_BIND, NULL))
+		say("alpine: bind /run/b6frames failed (%m)\n");
 	say("alpine: %s read-only at /alpine, shell chrooted\n", dev);
 	return 0;
 }
