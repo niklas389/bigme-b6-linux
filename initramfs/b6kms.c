@@ -124,7 +124,11 @@ int main(int argc, char **argv)
 	printf("buffer %ux%u pitch %u size %llu: all zero\n", W, H, cd.pitch, (unsigned long long)cd.size);
 	fb.width = W;
 	fb.height = H;
-	fb.pixel_format = DRM_FORMAT_RGB888;
+	/*
+	 * BGR888: mtk RDMA RGB888 | MEM_MODE_INPUT_SWAP (MEM_CON 0x110), the stock driver's setting, so memory
+	 * bytes reach DSI in the stock order (docs/m4-display-safety.md, byte order).
+	 */
+	fb.pixel_format = DRM_FORMAT_BGR888;
 	fb.handles[0] = cd.handle;
 	fb.pitches[0] = cd.pitch;
 	if (xioctl(fd, DRM_IOCTL_MODE_ADDFB2, &fb)) {

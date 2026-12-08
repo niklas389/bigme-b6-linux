@@ -182,6 +182,25 @@ Image 941d1ee5… (commit 150a907). Logs: `work/device/m4-1-3/`. CMA 32 MiB at 0
 - Open for non-zero frames: RDMA byte swap (MEM_CON 0x100) and the stock PSCTRL bits 26/27/29 decide the byte
   order the ICN6211 sees; must be settled against the frame generator before any rails-on step.
 
+## Byte order memory → DSI (2026-12-08)
+
+Goal: a mainline frame buffer with the same bytes as a stock frame buffer reaches the ICN6211 in the same order.
+Method: register equality with stock along the path, not the meaning of every bit (the panel side cannot be
+observed with the rails off; the ICN6211 table is already equal).
+- RDMA0: stock MEM_CON 0x110 = RGB888 | swap (bit 8). Mainline mtk_disp_rdma maps DRM_FORMAT_BGR888 to exactly
+  RGB888 | MEM_MODE_INPUT_SWAP (certain, code). `b6kms` and the future e-ink client use BGR888. The stock buffer is
+  read as one contiguous stream (stock RDMA 1448 wide, pitch 4344 = 1448 × 3); mainline 432 wide, pitch 1296 gives
+  the same byte stream. So the frame model in `docs/eink-driver.md` (byte 1 source data, byte 2 control lines,
+  byte 0 unused) applies to mainline buffers unchanged.
+- DSI PSCTRL: stock 2c030510, mainline (trial 3) 00030510. The stock kernel's `DSI_PS_Control` writes only
+  PS_WC (& 0x7fff) and PS_SEL (mask 0x70000) by read-modify-write (certain, disassembly `work/re/f_dsi_ps_control.txt`);
+  bits 26, 27, 29 come from LK (`platform/mt6765/ddp_dsi.c`) or the reset value. Their meaning is not public
+  (searched); bits 24/25 (the usual MediaTek RGB/byte swap position, guess) are 0 in both. Patch 0012 adds a
+  `mediatek,mt6765-dsi` entry (MT8183 data) that changes only PS_WC/PS_SEL like the vendor driver, so the
+  register keeps LK's bits. Next trial checks PSCTRL = 2c030510 and MEM_CON = 0x110 during scanout.
+- Other differences that do not reorder data: DSI HSA/HBP/HFP split (same total), SHADOW 3 vs 6 (shadow
+  register commit), mutex MOD keeps LK's extra bits.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for initramfs/b6kms.c (host build): usage errors exit 2 before any device is opened; a missing DRM
-device exits 1; a non-DRM file is refused at GETRESOURCES (exit 1). Real modesets need the device."""
+device exits 1; a non-DRM file is refused at GETRESOURCES (exit 1); source uses BGR888 (stock RDMA swap) and
+probes the connector. Real modesets need the device."""
 import os
 import shutil
 import subprocess
@@ -10,6 +11,10 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "init
 
 
 def main():
+    src = open(SRC).read()
+    # stock byte order: RDMA RGB888 + swap = DRM_FORMAT_BGR888; connector probed (count_modes 0 first)
+    assert "fb.pixel_format = DRM_FORMAT_BGR888;" in src and "DRM_FORMAT_RGB888" not in src
+    assert src.find("c.count_modes = n;") > src.find("xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c)") > 0
     if not shutil.which("cc"):
         print("b6kms self-test SKIPPED (no host cc)")
         return
