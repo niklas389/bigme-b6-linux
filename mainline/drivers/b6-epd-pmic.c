@@ -16,6 +16,9 @@
  * In-kernel interface (one power owner at a time):
  *   b6_epd_temperature() always; b6_epd_power_on(window ms, &temp) / b6_epd_power_off() / b6_epd_status() only with
  *   CONFIG_B6_EPD_PMIC_POWER (the e-ink engine, mtk_eink.c, calls them).
+ *   E4: b6_epd_power_extend(window ms <= 2000): the engine chains a queued update without a power cycle; only
+ *   while the rails are on (not tripped), PG still good (read over I2C), and the time since the power on plus the
+ *   new window stays within ON_MAX_MS; then the window timer restarts from now. Else -EIO: the caller powers off.
  * Only with CONFIG_B6_EPD_PMIC_POWER and without the e-ink engine (test tools b6empty/b6du/b6play):
  *   /dev/b6-epd-pmic, ioctl ON(window ms <= 2000) / OFF / STATUS; one opener; closing the file powers off.
  *   ON: temperature 0..50 C; VADJ/UPSEQ0/UPSEQ1/DWNSEQ0/DWNSEQ1/VCOM1/VCOM2 written with the stock values and
@@ -67,6 +70,7 @@
 #define TMST1_CONV_END	0x20
 #define VCOM2_PROG	0x40
 #define WINDOW_MAX_MS	2000
+#define ON_MAX_MS	10000	/* E4: longest rails-on time of one power on, chained windows included */
 #define TEMP_MIN	0
 #define TEMP_MAX	50
 
@@ -90,6 +94,7 @@ struct b6epd {
 	struct file *owner;
 	unsigned int last_pg_polls;
 	ktime_t off_at;			/* last power off or trip */
+	ktime_t on_at;			/* last power on (E4 on-time cap) */
 #endif
 };
 
@@ -228,6 +233,7 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 	}
 	/* window first: from here on the rails drop on time even if this thread stalls */
 	e->on = true;
+	e->on_at = ktime_get();
 	hrtimer_start(&e->window, ms_to_ktime(ms), HRTIMER_MODE_REL_HARD);
 	ret = wr(e, REG_ENABLE, ENABLE_ON);
 	if (ret)
@@ -252,6 +258,33 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 fail:
 	off_locked(e);
 	dev_err(&e->client->dev, "power on failed (%d): rails off\n", ret);
+out:
+	mutex_unlock(&e->lock);
+	return ret;
+}
+
+/* E4: rails stay on for a chained update: new window of ms from now; -EIO when not safe (caller powers off) */
+static int extend(struct b6epd *e, u32 ms)
+{
+	int v, ret = -EIO;
+
+	if (ms < 1 || ms > WINDOW_MAX_MS)
+		return -EINVAL;
+	mutex_lock(&e->lock);
+	if (!e->on || atomic_read(&e->tripped))
+		goto out;
+	if (ktime_ms_delta(ktime_get(), e->on_at) + ms > ON_MAX_MS)
+		goto out;
+	v = rd(e, REG_PG);
+	if (v < 0 || (v & PG_MASK) != PG_MASK) {
+		dev_err(&e->client->dev, "extend: no power good (PG 0x%02x)\n", v);
+		goto out;
+	}
+	hrtimer_cancel(&e->window);
+	if (atomic_read(&e->tripped))		/* expired meanwhile: the rails are already dropping */
+		goto out;
+	hrtimer_start(&e->window, ms_to_ktime(ms), HRTIMER_MODE_REL_HARD);
+	ret = 0;
 out:
 	mutex_unlock(&e->lock);
 	return ret;
@@ -283,6 +316,14 @@ void b6_epd_power_off(void)
 		power_off(e);
 }
 EXPORT_SYMBOL_GPL(b6_epd_power_off);
+
+int b6_epd_power_extend(u32 window_ms)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	return e ? extend(e, window_ms) : -ENODEV;
+}
+EXPORT_SYMBOL_GPL(b6_epd_power_extend);
 
 /* bit 0 on, bit 1 tripped (window or notifier dropped the rails), bits 8.. PG polls of the last power on */
 u32 b6_epd_status(void)

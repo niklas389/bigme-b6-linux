@@ -71,14 +71,14 @@ def check_engine():
     for bad in ("i2c", "gpio", "regulator", "writel", "readl", "ioremap", "b6epd", "tps65185"):
         assert bad not in code.lower(), bad
     assert set(re.findall(r"b6_epd_\w+", code)) == {"b6_epd_temperature", "b6_epd_power_on", "b6_epd_power_off",
-                                                   "b6_epd_status"}
+                                                   "b6_epd_status", "b6_epd_power_extend"}
     assert re.search(r"#if IS_ENABLED\(CONFIG_DRM_MEDIATEK_EINK_FAULTS\) && IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n"
                      r"#error", code)
     on, off = body(code, "eink_power_on"), body(code, "eink_power_off")
     assert re.search(r"#if IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n\treturn b6_epd_power_on\(window_ms, temp\);\n#else", on)
     assert "b6_epd_power_off();" in off
     for f in re.findall(r"^[a-z].*\b(\w+)\(.*\)\n\{", code, re.M):
-        if f not in ("eink_power_on", "eink_power_off"):
+        if f not in ("eink_power_on", "eink_power_off", "eink_power_extend", "eink_power_status"):
             b = body(code, f)
             assert "b6_epd_power" not in b, f                                 # one place each
     # vblank IRQ: no copies, allocations, sleeping or hashing; underrun -> idle frame
@@ -90,8 +90,8 @@ def check_engine():
     # scanout buffers: written only (memcpy destination), never read back
     assert re.findall(r"e->buf\[[^\]]*\]", code) and all(
         m in ("e->buf[f % RING]", "e->buf[i]", "e->buf[RING]") for m in re.findall(r"e->buf\[[^\]]*\]", code))
-    assert "memcpy(e->buf[f % RING], e->frames[f], EINK_FRAME_SIZE)" in code
-    assert "fnv64_add(fnv, e->frames[f]" in code
+    assert "memcpy(e->buf[f % RING], e->frames[set][f], EINK_FRAME_SIZE)" in code
+    assert "fnv64_add(fnv, e->frames[j->set][f]" in code
     # ring: buffer of frame f reused only when frame f - 1 is latched (E0 rule)
     assert "irq_get(e, &e->latched) >= f)" in body(code, "eink_stream")
     assert re.search(r"#define WDOG_MS\s+25\b", code) and "msecs_to_jiffies(WDOG_MS)" in code
@@ -100,22 +100,43 @@ def check_engine():
     assert "irq_vblanks(e) != __v" in w and "for (;;)" in w and "!__t && irq_vblanks(e) == __v" in w
     assert "drm_mode_set_crtcinfo(adj, 0);" in body(code, "eink_mode_fixup")
     # H5: the power on's own temperature reading decides; range changed -> rails off, regenerate once
-    up = body(code, "eink_update")
-    assert "r = eink_power_on(e, window, &temp_on);" in up and "if (ti_on == ti || abs(temp_on - temp) <= TEMP_TOL)\n\t\t\tbreak;\n\t\teink_power_off(e);" in up
+    po = body(code, "eink_job_power_on")
+    assert "r = eink_power_on(e, window, &temp_on);" in po and "if (ti_on == j->ti || abs(temp_on - j->temp) <= TEMP_TOL)\n\t\t\treturn 0;\n\t\teink_power_off(e);" in po
     assert re.search(r"#define TEMP_TOL\s+2\b", code)
-    assert "if (attempt) {" in up and up.index("eink_power_on(e, window, &temp_on)") < up.index("r = eink_stream(")
-    # one update: frames generated and hashed before power on; power off right after streaming or on failure
-    up = body(code, "eink_update")
-    assert up.index("eink_generate(") < up.index("eink_power_on(") and up.index("fnv64_add") < up.index("eink_power_on(")
-    assert re.search(r"r = eink_stream\(e, n, &copy_max\);\n\teink_power_off\(e\);", up)
-    assert re.search(r"if \(r\) \{\n\t+snprintf\(why, sizeof\(why\), \"power on failed[^;]*;\n\t+eink_power_off\(e\);", up)
-    assert "min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS)" in up
+    assert "if (attempt) {" in po and po.index("eink_power_off(e);\n\t\t\treturn r;") < po.index("ti_on =")
+    assert re.search(r"if \(r\) \{\n\t+snprintf\(j->why, sizeof\(j->why\), \"power on failed[^;]*;\n\t+eink_power_off\(e\);", po)
+    assert "min_t(u32, (u32)j->n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS)" in po
     assert re.search(r"#define WINDOW_MAX_MS\s+2000\b", code)
+    # one update: frames generated and hashed before power on; power off right after streaming unless chained
+    up = body(code, "eink_update")
+    assert up.index("eink_take(") < up.index("eink_gen_job(") < up.index("eink_job_power_on(") < up.index("eink_stream(")
+    assert re.search(r"if \(!chained\)\n\t+eink_power_off\(e\);", up)
+    assert up.index("eink_stream(") < up.index("if (!chained)") < up.index("eink_report(e, j, r, true)")
     # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
-    assert re.search(r"if \(!e->known\) \{[^}]*wf = WF_INIT;", up) and re.search(r"#define INIT_RANGE\s+13\b", code)
-    assert "ti = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp);" in up
-    assert "temp < TEMP_MIN || temp > TEMP_MAX" in up and up.count("mark_unknown(e, area)") == 2
-    assert "n < 1 || n > MAX_FRAMES" in up
+    tk = body(code, "eink_take")
+    assert re.search(r"if \(!e->known\) \{[^}]*j->wf = WF_INIT;", tk) and re.search(r"#define INIT_RANGE\s+13\b", code)
+    assert "j->ti = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);" in tk
+    assert "j->temp < TEMP_MIN || j->temp > TEMP_MAX" in tk and "n > MAX_FRAMES" in tk
+    assert tk.index("if (!e->hw_ok)") < tk.index("b6_epd_temperature(") < tk.index("eink_index(")
+    assert "mark_unknown(e, j->area)" in tk.split("refused:")[1]
+    rp = body(code, "eink_report")
+    assert re.search(r"if \(j->indexed\) \{.*?if \(ok\) \{\n\t+e->known = true;.*?\} else \{\n\t+mark_unknown\(e, j->area\);", rp, re.S)
+    # E4 chain: only after a successful stream, next job ready within CHAIN_WAIT_MS, at most CHAIN_MAX, not while
+    # draining or with unknown panel content; the PMIC re-arms the window (checks PG / on-time) or rails off
+    assert re.search(r"#define CHAIN_MAX\s+8\b", code) and re.search(r"#define CHAIN_WAIT_MS\s+12\b", code)
+    assert "if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {" in up
+    assert "chained = !eink_power_extend(e, nx->window);" in up
+    assert "may_chain = e->known && !e->unk_valid && !READ_ONCE(e->draining);" in up
+    assert up.index("prep_open(e, !cur)") < up.index("eink_stream(") < up.index("prep_close(e, CHAIN_WAIT_MS, &nr)")
+    assert re.search(r"if \(!ok\) \{[^}]*prep_requeue\(e, nx\);", up)        # next was indexed on a failed target
+    assert re.search(r"chain = 0;\n\t+r = eink_job_power_on\(e, j\);", up)   # not chained: a fresh power on
+    ex = body(code, "eink_power_extend")
+    assert "return b6_epd_power_extend(window_ms);" in ex
+    # one generation caller at a time: prep only while the worker streams (prep_open before, prep_close after)
+    pt = body(code, "eink_prep_thread")
+    assert "eink_take(e, j, e->prep_set)" in pt and "eink_gen_job(e, j)" in pt
+    dis0 = body(code, "eink_disable")
+    assert dis0.index("WRITE_ONCE(e->draining, true)") < dis0.index("mutex_lock(&e->run_lock)")
     # waveform drive values checked at load
     assert "eink_wf_check(&e->wf)" in body(code, "mtk_eink_init")
     assert "upper_32_bits" in code
@@ -129,7 +150,6 @@ def check_engine():
     assert "drm_crtc_vblank_get" in en
     # H10: updates refused unless the CRTC runs the 432 x 1089 hardware timing; checked before temperature/power
     assert "adj->hdisplay == EINK_FW && adj->vdisplay == EINK_FH && adj->clock == e->hw.clock" in en
-    assert up.index("if (!e->hw_ok)") < up.index("b6_epd_temperature(") < up.index("eink_power_on(")
     # hardware init: layer 0 starts disabled (no layer before the CRTC is enabled)
     assert "st->pending.enable = false;" in body(code, "eink_scanout")
     # the worker holds run_lock for one update

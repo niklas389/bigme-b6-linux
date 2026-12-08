@@ -1089,6 +1089,29 @@ after the cleanup it looks perfect". 47 updates, all `ok`, PMIC INT1 0x00 / INT2
 Option (not done): a KOReader policy that sends page turns directly as GL16 (one update, no harsh step).
 Gaps as planned: no battery %, WiFi, frontlight, power key; MTP not set up.
 
+## E4 design (2026-12-08): chain queued updates, rails on only while driving
+
+Baseline (E3b, debugfs `last`, small GL16): generation 13 ms, 29 frames streamed 352 ms, power on PG after 9 polls
+(~25-30 ms incl. temperature and register writes), and every back-to-back update waits up to OFF_MIN_MS 200 ms.
+Niklas (2026-12-08): good in all modes, safe, as fast and accurate as each mode allows.
+
+| Item | Design |
+|---|---|
+| Frame sets | two (`frames[2][64]`, lazily allocated, 1.41 MB per frame; device 3.9 GB) |
+| Preparation | prep thread `b6eink-prep`: while the worker streams update A, a commit arriving is taken (mode, temperature read with the rails on, range, index: `last` = its target) and generated into the other set by the 3 generation threads; one generation caller at a time (A's frames are complete before streaming) |
+| Chain | at the end of A's stream (idle frame latched and scanned once): B ready within CHAIN_WAIT_MS 12 ms, A ok, chain < CHAIN_MAX 8, not draining → `b6_epd_power_extend(window B)`; otherwise rails off as before and B gets a fresh power on (OFF_MIN_MS, H5 temperature rule) |
+| Not chained | first INIT (panel unknown), any unknown area, CRTC disable (drain: B still shown after a fresh power on) |
+| PMIC extend | only while on and not tripped, PG read good over I2C, time since power on + window <= ON_MAX_MS 10 s; window timer restarted from now (hard limit per window 2 s unchanged); no register writes, no GPIO |
+| A fails | rails off; B requeued, its area unknown (next update over it GC16) |
+| Rails on without drive | ~1-2 frame periods between chained updates (stock: 2 ms after each update); never a time-based linger |
+| Mode accuracy | unchanged: each update keeps its own waveform, range and index; only the power cycle between them is removed |
+
+Report (`b6eink/last`): `chain` (0 = fresh power on, k = k-th chained update), `on_us` (power on time); dmesg
+marks chained updates. Static tests: `test_mtk_eink.py` (chain conditions, order, requeue, drain), 
+`test_b6_epd_pmic.py` (extend checks). Trial plan: typing in einkterm and KOReader page turns with Niklas
+watching; `dmesg | grep b6eink` for chained updates, `underruns 0`, PMIC INT1/INT2 clean; sleep right after typing
+(drain).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

@@ -15,6 +15,7 @@ void b6_eink_panel_logical_mode(const struct drm_display_mode *hw, struct drm_di
 int b6_epd_temperature(int *temp);
 int b6_epd_power_on(u32 window_ms, int *temp);
 void b6_epd_power_off(void);
+int b6_epd_power_extend(u32 window_ms);	/* E4: rails stay on, new window from now */
 u32 b6_epd_status(void);
 
 #endif

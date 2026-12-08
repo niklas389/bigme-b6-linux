@@ -71,6 +71,8 @@
 #define TEMP_MIN	0
 #define TEMP_MAX	50
 #define TEMP_TOL	2		/* power-on reading may differ this much from the one the frames used */
+#define CHAIN_MAX	8		/* E4: updates in a row with the rails kept on, then rails off */
+#define CHAIN_WAIT_MS	12		/* E4: rails stay on (idle frame) at most ~1 frame for a next update */
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
@@ -81,6 +83,18 @@ static const int wf_slot[WF_N] = { -1, EINK_GC16, EINK_DU, EINK_INIT, EINK_GL16,
 static const int wf_rank[WF_N] = { 0, 4, 1, 5, 2, 3 };	/* merging pending requests: the stronger wins */
 
 enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
+
+/* one update from taking the pending damage to its report (E4: two, the next one prepared while one streams) */
+struct eink_job {
+	u32 seq, commits, window, pstat;
+	int set, wf, slot, ti, temp, n, retemp, chain;
+	const u8 *tabs;
+	struct eink_rect area;
+	bool forced, indexed;
+	s64 gen_us, copy_in, copy_max, on_us;
+	u64 fnv;
+	char why[64];
+};
 static const char *const state_name[] = { "idle", "active", "done", "abort" };
 
 struct mtk_eink {
@@ -109,8 +123,9 @@ struct mtk_eink {
 	u8 *row;			/* one screen row read from the frame buffer */
 	s64 copy_us_max;
 
-	/* frames: generated before power on, each initialised from the template once */
-	u8 *frames[MAX_FRAMES];
+	/* frames: generated before power on, each initialised from the template once; E4: two sets */
+	u8 *frames[2][MAX_FRAMES];
+	struct eink_job job[2];
 	void *buf[RING + 1];
 	dma_addr_t dma[RING + 1];
 
@@ -120,15 +135,23 @@ struct mtk_eink {
 	struct completion gen_done;
 	const u8 *job_tabs;
 	struct eink_rect job_area;
-	int job_n;
+	int job_n, job_set;
 	atomic_t job_next, job_left;
 	unsigned int job_seq;
 
 	/* worker */
 	struct task_struct *worker;
 	wait_queue_head_t work_wq;
-	struct mutex run_lock;		/* held for one update; disable() waits on it */
+	struct mutex run_lock;		/* held for one update (E4: one chain); disable() waits on it */
 	bool enabled, stopping, vbl_ref;
+	bool draining;			/* E4: CRTC disable waiting: no chaining */
+
+	/* E4 preparation of the next update, prep_lock */
+	struct task_struct *prep;
+	spinlock_t prep_lock;
+	wait_queue_head_t prep_wq, prep_done_wq;
+	bool prep_open, prep_busy, prep_ready;
+	int prep_set, prep_r;
 	bool hw_ok;			/* the CRTC runs the 432 x 1089 hardware timing (H10), checked at enable */
 
 	/* shared with the vblank IRQ, irq_lock */
@@ -148,7 +171,7 @@ struct mtk_eink {
 	struct mutex rep_lock;
 	char report[1024];
 	u32 seq;
-	bool busy;
+	int busy;			/* jobs taken and not reported yet */
 	bool hash;
 	int power_ons, power_offs;
 };
@@ -174,6 +197,26 @@ static void eink_power_off(struct mtk_eink *e)
 	e->power_offs++;
 #if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
 	b6_epd_power_off();
+#endif
+}
+
+/* E4: rails stay on for a chained update; new window from now (b6-epd-pmic checks on, PG and its on-time cap) */
+static int eink_power_extend(struct mtk_eink *e, u32 window_ms)
+{
+#if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
+	return b6_epd_power_extend(window_ms);
+#else
+	drm_dbg_driver(e->drm, "b6eink: extend (stub), window %u ms\n", window_ms);
+	return 0;
+#endif
+}
+
+static u32 eink_power_status(void)
+{
+#if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
+	return b6_epd_status();
+#else
+	return 0;
 #endif
 }
 
@@ -306,6 +349,7 @@ static void eink_enable(void *ctx)
 	mutex_lock(&e->img_lock);
 	e->enabled = true;
 	e->stopping = false;
+	WRITE_ONCE(e->draining, false);
 	mutex_unlock(&e->img_lock);
 	wake_up(&e->work_wq);
 }
@@ -323,6 +367,7 @@ static void eink_disable(void *ctx)
 	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). At most
 	 * two updates, each bounded by its PMIC window. Then rails off for sure.
 	 */
+	WRITE_ONCE(e->draining, true);		/* E4: a running chain ends after its current update */
 	mutex_lock(&e->run_lock);
 	eink_update(e);
 	mutex_lock(&e->img_lock);
@@ -429,8 +474,10 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 		e->copy_us_max = max_t(s64, e->copy_us_max, ktime_us_delta(ktime_get(), t0));
 	}
 	mutex_unlock(&e->img_lock);
-	if (any)
+	if (any) {
 		wake_up(&e->work_wq);
+		wake_up(&e->prep_wq);		/* E4: prepared while the current update streams */
+	}
 }
 
 static const struct mtk_crtc_eink_ops eink_ops = {
@@ -458,7 +505,7 @@ static int eink_gen_thread(void *arg)
 		seen = READ_ONCE(e->job_seq);
 		smp_rmb();
 		while ((f = atomic_inc_return(&e->job_next) - 1) < e->job_n)
-			eink_frame_rows(e->frames[f], e->job_tabs + (size_t)f * EINK_TAB, e->idx, &e->job_area,
+			eink_frame_rows(e->frames[e->job_set][f], e->job_tabs + (size_t)f * EINK_TAB, e->idx, &e->job_area,
 					0, EINK_LH);
 		if (atomic_dec_and_test(&e->job_left))
 			complete(&e->gen_done);
@@ -466,17 +513,19 @@ static int eink_gen_thread(void *arg)
 	return 0;
 }
 
-/* all n frames of table tabs for area into e->frames; 0, -ENOMEM or -ETIMEDOUT */
-static int eink_generate(struct mtk_eink *e, const u8 *tabs, int n, struct eink_rect area)
+/* all n frames of table tabs for area into frame set `set`; 0, -ENOMEM or -ETIMEDOUT. One caller at a time:
+ * the worker before streaming, or (E4) the prep thread while the worker streams. */
+static int eink_generate(struct mtk_eink *e, int set, const u8 *tabs, int n, struct eink_rect area)
 {
 	for (int f = 0; f < n; f++) {
-		if (e->frames[f])
+		if (e->frames[set][f])
 			continue;
-		e->frames[f] = vmalloc(EINK_FRAME_SIZE);
-		if (!e->frames[f])
+		e->frames[set][f] = vmalloc(EINK_FRAME_SIZE);
+		if (!e->frames[set][f])
 			return -ENOMEM;
-		eink_frame_init(e->frames[f], e->ctrl);
+		eink_frame_init(e->frames[set][f], e->ctrl);
 	}
+	e->job_set = set;
 	e->job_tabs = tabs;
 	e->job_n = n;
 	e->job_area = area;
@@ -539,7 +588,7 @@ static u64 irq_vblanks(struct mtk_eink *e)
 	}											\
 	__r; })
 
-static void eink_fill(struct mtk_eink *e, int f, s64 *copy_max)
+static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 {
 	ktime_t t0 = ktime_get();
 	unsigned long flags;
@@ -550,7 +599,7 @@ static void eink_fill(struct mtk_eink *e, int f, s64 *copy_max)
 		return;
 	}
 #endif
-	memcpy(e->buf[f % RING], e->frames[f], EINK_FRAME_SIZE);	/* write only, never read back */
+	memcpy(e->buf[f % RING], e->frames[set][f], EINK_FRAME_SIZE);	/* write only, never read back */
 	wmb();
 	*copy_max = max_t(s64, *copy_max, ktime_us_delta(ktime_get(), t0));
 	spin_lock_irqsave(&e->irq_lock, flags);
@@ -559,7 +608,7 @@ static void eink_fill(struct mtk_eink *e, int f, s64 *copy_max)
 }
 
 /* stream n frames + idle; returns 0 (done), -ECANCELED (underrun abort), -ETIMEDOUT (watchdog) */
-static int eink_stream(struct mtk_eink *e, int n, s64 *copy_max)
+static int eink_stream(struct mtk_eink *e, int set, int n, s64 *copy_max)
 {
 	unsigned long flags;
 	int f, r = 0;
@@ -575,7 +624,7 @@ static int eink_stream(struct mtk_eink *e, int n, s64 *copy_max)
 	e->state = S_IDLE;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 	for (f = 0; f < min(n, RING); f++)
-		eink_fill(e, f, copy_max);
+		eink_fill(e, set, f, copy_max);
 	spin_lock_irqsave(&e->irq_lock, flags);
 	e->state = S_ACTIVE;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
@@ -587,7 +636,7 @@ static int eink_stream(struct mtk_eink *e, int n, s64 *copy_max)
 	for (f = RING; f < n && !r; f++) {
 		r = eink_wait(e, irq_get(e, &e->latched) >= f);
 		if (!r)
-			eink_fill(e, f, copy_max);
+			eink_fill(e, set, f, copy_max);
 	}
 	/* until the idle frame was latched and scanned once (state done), or abort, or watchdog */
 	while (!r)
@@ -617,175 +666,385 @@ static bool area_bw(struct mtk_eink *e, struct eink_rect a)
 	return true;
 }
 
-static void eink_update(struct mtk_eink *e)
+/*
+ * Take the pending damage as job j into frame set `set`: mode, temperature range, table, per-pixel index (last =
+ * the job's target from here on). 0 taken; -ENODATA nothing pending; else refused (nothing indexed; the area is
+ * marked unknown when the panel content was known; j->why set).
+ */
+static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 {
-	struct eink_rect area;
-	int wf, slot = -1, ti = 0, temp = 0, n = 0, r, latched, underruns, st, retemp = 0;
-	const u8 *tabs;
-	u32 commits;
-	bool full, forced = false;
-	char why[64] = "";
-	s64 gen_us = 0, copy_max = 0, iv_min, iv_max, copy_in;
-	u64 fnv = 0;
-	ktime_t t0;
-	unsigned long flags;
-	u32 window = 0, pstat = 0;
+	bool full;
+	int r;
 
+	memset(j, 0, sizeof(*j));
+	j->set = set;
+	j->slot = -1;
 	mutex_lock(&e->img_lock);
 	if (!e->pend || !e->enabled || e->stopping) {
 		mutex_unlock(&e->img_lock);
-		return;
+		return -ENODATA;
 	}
-	area = e->pend_area;
-	wf = e->pend_wf;
+	j->area = e->pend_area;
+	j->wf = e->pend_wf;
 	full = e->pend_full;
-	commits = e->pend_commits;
-	copy_in = e->copy_us_max;
+	j->commits = e->pend_commits;
+	j->copy_in = e->copy_us_max;
 	e->pend = e->pend_full = false;
 	e->pend_commits = 0;
 	e->copy_us_max = 0;
 	mutex_lock(&e->rep_lock);
-	e->busy = true;
-	e->seq++;
+	e->busy++;
+	j->seq = ++e->seq;
 	mutex_unlock(&e->rep_lock);
 
 	if (!e->known) {				/* panel content unknown (LK logo): INIT, full */
-		wf = WF_INIT;
-		forced = true;
+		j->wf = WF_INIT;
+		j->forced = true;
 	}
-	if (full || wf == WF_INIT)
-		area = (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
-	if (e->unk_valid && rect_overlap(area, e->unk) && wf != WF_INIT) {
-		area = rect_union(area, e->unk);
-		wf = WF_GC16;
-		forced = true;
+	if (full || j->wf == WF_INIT)
+		j->area = (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
+	if (e->unk_valid && rect_overlap(j->area, e->unk) && j->wf != WF_INIT) {
+		j->area = rect_union(j->area, e->unk);
+		j->wf = WF_GC16;
+		j->forced = true;
 	}
-	if (wf == WF_AUTO)
-		wf = area_bw(e, area) ? WF_DU : WF_GC16;
-	slot = wf_slot[wf];
+	if (j->wf == WF_AUTO)
+		j->wf = area_bw(e, j->area) ? WF_DU : WF_GC16;
+	j->slot = wf_slot[j->wf];
 
 	if (!e->hw_ok) {
-		snprintf(why, sizeof(why), "CRTC not in the hardware timing");
+		snprintf(j->why, sizeof(j->why), "CRTC not in the hardware timing");
 		r = -EINVAL;
 		goto refused;
 	}
-	r = b6_epd_temperature(&temp);
-	if (r || temp < TEMP_MIN || temp > TEMP_MAX) {
-		snprintf(why, sizeof(why), "temperature %d C (%d)", temp, r);
+	r = b6_epd_temperature(&j->temp);
+	if (r || j->temp < TEMP_MIN || j->temp > TEMP_MAX) {
+		snprintf(j->why, sizeof(j->why), "temperature %d C (%d)", j->temp, r);
 		r = r ? r : -ERANGE;
 		goto refused;
 	}
-	ti = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp);
-	r = eink_wf_table(&e->wf, slot, ti, &tabs, &n);
-	if (r || n < 1 || n > MAX_FRAMES) {
-		snprintf(why, sizeof(why), "table slot %d range %d: %d frames (%d)", slot, ti, n, r);
+	j->ti = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);
+	r = eink_wf_table(&e->wf, j->slot, j->ti, &j->tabs, &j->n);
+	if (r || j->n < 1 || j->n > MAX_FRAMES) {
+		snprintf(j->why, sizeof(j->why), "table slot %d range %d: %d frames (%d)", j->slot, j->ti, j->n, r);
 		r = r ? r : -E2BIG;
 		goto refused;
 	}
-	eink_index(e->idx, e->last, e->cur, &area);	/* last now = the update's target */
+	eink_index(e->idx, e->last, e->cur, &j->area);	/* last now = the update's target */
+	j->indexed = true;
 	mutex_unlock(&e->img_lock);
+	return 0;
 
-	/*
-	 * H5: the power on reads the temperature again. The reading jitters by +-1 C (trial E2b: 27/28 C on a range
-	 * boundary made every update fail), and stock uses a reading up to 10 s old; so only a change of more than
-	 * TEMP_TOL C counts: rails off (only the idle frame was on the scanout), regenerate for the new range, once.
-	 */
-	for (int attempt = 0;; attempt++) {
-		int temp_on = temp, ti_on;
-
-		t0 = ktime_get();
-		r = eink_generate(e, tabs, n, area);
-		gen_us = ktime_us_delta(ktime_get(), t0);
-		if (r) {
-			snprintf(why, sizeof(why), "generation failed");
-			goto aborted;
-		}
-		if (READ_ONCE(e->hash)) {
-			fnv = EINK_FNV_INIT;
-			for (int f = 0; f < n; f++)
-				fnv = eink_fnv64_add(fnv, e->frames[f], EINK_FRAME_SIZE);
-		}
-
-		window = min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
-		r = eink_power_on(e, window, &temp_on);
-		if (r) {
-			snprintf(why, sizeof(why), "power on failed (%d, %d C)", r, temp_on);
-			eink_power_off(e);
-			goto aborted;
-		}
-		ti_on = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
-		if (ti_on == ti || abs(temp_on - temp) <= TEMP_TOL)
-			break;
-		eink_power_off(e);
-		retemp++;
-		if (attempt) {
-			snprintf(why, sizeof(why), "temperature range changed twice (%d C)", temp_on);
-			r = -EAGAIN;
-			goto aborted;
-		}
-		temp = temp_on;
-		ti = ti_on;
-		r = eink_wf_table(&e->wf, slot, ti, &tabs, &n);
-		if (r || n < 1 || n > MAX_FRAMES) {
-			snprintf(why, sizeof(why), "table slot %d range %d: %d frames (%d)", slot, ti, n, r);
-			r = r ? r : -E2BIG;
-			goto aborted;
-		}
-	}
-	r = eink_stream(e, n, &copy_max);
-	eink_power_off(e);				/* directly after the idle frame, or at once on abort */
-#if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
-	pstat = b6_epd_status();
-#endif
-	if (r) {
-		if (r == -ETIMEDOUT)
-			snprintf(why, sizeof(why), "engine watchdog (no vblank for %d ms)", WDOG_MS);
-		else
-			snprintf(why, sizeof(why), "underrun");
-		goto aborted;
-	}
-	mutex_lock(&e->img_lock);
-	e->known = true;
-	if (e->unk_valid && area.l <= e->unk.l && area.r >= e->unk.r && area.t <= e->unk.t && area.b >= e->unk.b)
-		e->unk_valid = false;
-	mutex_unlock(&e->img_lock);
-	goto report;
-
-refused:					/* img_lock held; nothing was driven, the area was not shown */
+refused:					/* nothing was driven, the area was not shown */
 	if (e->known)
-		mark_unknown(e, area);
+		mark_unknown(e, j->area);
 	mutex_unlock(&e->img_lock);
-	goto report;
-aborted:					/* the panel state of the area is unknown */
-	mutex_lock(&e->img_lock);
-	mark_unknown(e, area);
-	mutex_unlock(&e->img_lock);
-report:
-	spin_lock_irqsave(&e->irq_lock, flags);
-	latched = e->latched;
-	underruns = e->underruns;
-	st = e->state;
-	iv_min = e->iv_max ? e->iv_min : 0;
-	iv_max = e->iv_max;
-	e->state = S_IDLE;
-	e->latched = 0;
-	spin_unlock_irqrestore(&e->irq_lock, flags);
+	return r;
+}
+
+/* all frames of job j into its frame set (from e->idx: the index of the job taken last), hashed */
+static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
+{
+	ktime_t t0 = ktime_get();
+	int r = eink_generate(e, j->set, j->tabs, j->n, j->area);
+
+	j->gen_us = ktime_us_delta(ktime_get(), t0);
+	j->fnv = 0;
+	if (r) {
+		snprintf(j->why, sizeof(j->why), "generation failed");
+		return r;
+	}
+	if (READ_ONCE(e->hash)) {
+		u64 fnv = EINK_FNV_INIT;
+
+		for (int f = 0; f < j->n; f++)
+			fnv = eink_fnv64_add(fnv, e->frames[j->set][f], EINK_FRAME_SIZE);
+		j->fnv = fnv;
+	}
+	return 0;
+}
+
+/*
+ * Rails on for job j (frames generated). H5: the power on reads the temperature again. The reading jitters by
+ * +-1 C (trial E2b: 27/28 C on a range boundary made every update fail), and stock uses a reading up to 10 s old;
+ * so only a change of more than TEMP_TOL C counts: rails off (only the idle frame was on the scanout), regenerate
+ * for the new range, once. On failure the rails are off.
+ */
+static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
+{
+	int r;
+
+	for (int attempt = 0;; attempt++) {
+		int temp_on = j->temp, ti_on;
+		ktime_t t0 = ktime_get();
+		u32 window = min_t(u32, (u32)j->n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
+
+		j->window = window;
+		r = eink_power_on(e, window, &temp_on);
+		j->on_us = ktime_us_delta(ktime_get(), t0);
+		if (r) {
+			snprintf(j->why, sizeof(j->why), "power on failed (%d, %d C)", r, temp_on);
+			eink_power_off(e);
+			return r;
+		}
+		ti_on = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
+		if (ti_on == j->ti || abs(temp_on - j->temp) <= TEMP_TOL)
+			return 0;
+		eink_power_off(e);
+		j->retemp++;
+		if (attempt) {
+			snprintf(j->why, sizeof(j->why), "temperature range changed twice (%d C)", temp_on);
+			return -EAGAIN;
+		}
+		j->temp = temp_on;
+		j->ti = ti_on;
+		r = eink_wf_table(&e->wf, j->slot, j->ti, &j->tabs, &j->n);
+		if (r || j->n < 1 || j->n > MAX_FRAMES) {
+			snprintf(j->why, sizeof(j->why), "table slot %d range %d: %d frames (%d)", j->slot, j->ti, j->n, r);
+			return r ? r : -E2BIG;
+		}
+		r = eink_gen_job(e, j);
+		if (r)
+			return r;
+	}
+}
+
+/*
+ * Report job j (r: its result; streamed: its frames went out, the irq fields describe it). An indexed job that was
+ * not shown leaves its area unknown (next update over it is GC16); a shown one makes the panel content known.
+ */
+static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool streamed)
+{
+	int latched = 0, underruns = 0, st = S_IDLE;
+	s64 iv_min = 0, iv_max = 0;
+	unsigned long flags;
+	bool ok;
+
+	if (streamed) {
+		spin_lock_irqsave(&e->irq_lock, flags);
+		latched = e->latched;
+		underruns = e->underruns;
+		st = e->state;
+		iv_min = e->iv_max ? e->iv_min : 0;
+		iv_max = e->iv_max;
+		e->state = S_IDLE;
+		e->latched = 0;
+		spin_unlock_irqrestore(&e->irq_lock, flags);
+	}
+	ok = streamed && !r;
+	if (j->indexed) {
+		mutex_lock(&e->img_lock);
+		if (ok) {
+			e->known = true;
+			if (e->unk_valid && j->area.l <= e->unk.l && j->area.r >= e->unk.r && j->area.t <= e->unk.t &&
+			    j->area.b >= e->unk.b)
+				e->unk_valid = false;
+		} else {
+			mark_unknown(e, j->area);
+		}
+		mutex_unlock(&e->img_lock);
+	}
+	if (streamed && r && !j->why[0]) {
+		if (r == -ETIMEDOUT)
+			snprintf(j->why, sizeof(j->why), "engine watchdog (no vblank for %d ms)", WDOG_MS);
+		else
+			snprintf(j->why, sizeof(j->why), "underrun");
+	}
 
 	mutex_lock(&e->rep_lock);
 	scnprintf(e->report, sizeof(e->report),
 		  "seq %u commits %u\nwaveform %s%s slot %d\narea %d %d %d %d\ntemp %d range %d retemp %d\n"
 		  "frames %d fnv %016llx\ngen_us %lld copy_in_us %lld copy_us_max %lld\n"
-		  "power window_ms %u ons %d offs %d status 0x%x\nlatched %d underruns %d state %s\n"
+		  "power window_ms %u ons %d offs %d status 0x%x chain %d on_us %lld\nlatched %d underruns %d state %s\n"
 		  "interval_us %lld %lld\nreason %s\nstatus %s\n",
-		  e->seq, commits, wf_names[wf].name, forced ? " (forced)" : "", slot,
-		  area.l, area.t, area.r, area.b, temp, ti, retemp, n, fnv, gen_us, copy_in, copy_max,
-		  window, e->power_ons, e->power_offs, pstat, latched, underruns, state_name[st],
-		  iv_min, iv_max, why[0] ? why : "-", !r && latched == n + 1 ? "ok" : "fail");
-	e->busy = false;
+		  j->seq, j->commits, wf_names[j->wf].name, j->forced ? " (forced)" : "", j->slot,
+		  j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->n, j->fnv, j->gen_us,
+		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->chain, j->on_us,
+		  latched, underruns, state_name[st], iv_min, iv_max, j->why[0] ? j->why : "-",
+		  ok && latched == j->n + 1 ? "ok" : "fail");
+	if (e->busy > 0)
+		e->busy--;
 	mutex_unlock(&e->rep_lock);
-	drm_info(e->drm, "b6eink: update %u: %s area %d,%d-%d,%d range %d, %d frames, %s%s%s\n", e->seq,
-		 wf_names[wf].name, area.l, area.t, area.r, area.b, ti, n, !r ? "ok" : "fail",
-		 why[0] ? ": " : "", why);
+	drm_info(e->drm, "b6eink: update %u: %s area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n", j->seq,
+		 wf_names[j->wf].name, j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
+		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why);
+}
+
+/* ------------------------------------------------------------------ E4: next update prepared while streaming */
+
+/*
+ * Prep thread: while the worker streams a job it opens preparation (prep_open); a commit arriving meanwhile is
+ * taken and generated here into the other frame set (prep_busy, then prep_ready with prep_r). Only one job is
+ * prepared; the worker closes preparation at the end of its stream and decides: chain (rails stay on), or rails
+ * off first. The worker never releases run_lock while preparation is open or busy.
+ */
+static int eink_prep_thread(void *arg)
+{
+	struct mtk_eink *e = arg;
+
+	while (!kthread_should_stop()) {
+		struct eink_job *j;
+		int r;
+
+		wait_event_interruptible(e->prep_wq, kthread_should_stop() ||
+					 (READ_ONCE(e->prep_open) && !READ_ONCE(e->prep_busy) &&
+					  !READ_ONCE(e->prep_ready) && READ_ONCE(e->pend)));
+		if (kthread_should_stop())
+			break;
+		spin_lock_irq(&e->prep_lock);
+		if (!e->prep_open || e->prep_busy || e->prep_ready) {
+			spin_unlock_irq(&e->prep_lock);
+			continue;
+		}
+		e->prep_busy = true;
+		j = &e->job[e->prep_set];
+		spin_unlock_irq(&e->prep_lock);
+
+		r = eink_take(e, j, e->prep_set);
+		if (!r)
+			r = eink_gen_job(e, j);
+		spin_lock_irq(&e->prep_lock);
+		e->prep_busy = false;
+		if (r != -ENODATA) {
+			e->prep_ready = true;
+			e->prep_r = r;
+		}
+		spin_unlock_irq(&e->prep_lock);
+		wake_up(&e->prep_done_wq);
+	}
+	return 0;
+}
+
+static void prep_open(struct mtk_eink *e, int set)
+{
+	spin_lock_irq(&e->prep_lock);
+	e->prep_set = set;
+	e->prep_ready = false;
+	e->prep_open = true;
+	spin_unlock_irq(&e->prep_lock);
+	wake_up(&e->prep_wq);
+}
+
+static bool prep_idle(struct mtk_eink *e)
+{
+	bool b;
+
+	spin_lock_irq(&e->prep_lock);
+	b = !e->prep_busy;
+	spin_unlock_irq(&e->prep_lock);
+	return b;
+}
+
+/*
+ * Close preparation; wait at most wait_ms for a job being generated. 0: no next job; 1: next job ready (*r its
+ * result); 2: next job still being generated (call prep_finish later).
+ */
+static int prep_close(struct mtk_eink *e, int wait_ms, int *r)
+{
+	int ret;
+
+	spin_lock_irq(&e->prep_lock);
+	e->prep_open = false;
+	spin_unlock_irq(&e->prep_lock);
+	if (wait_ms)
+		wait_event_timeout(e->prep_done_wq, prep_idle(e), msecs_to_jiffies(wait_ms));
+	spin_lock_irq(&e->prep_lock);
+	ret = e->prep_busy ? 2 : e->prep_ready ? 1 : 0;
+	*r = e->prep_r;
+	spin_unlock_irq(&e->prep_lock);
+	return ret;
+}
+
+/* wait until a job being generated is done (bounded: generation times out after 2 s); 0/1 as prep_close */
+static int prep_finish(struct mtk_eink *e, int *r)
+{
+	wait_event(e->prep_done_wq, prep_idle(e));
+	return prep_close(e, 0, r);
+}
+
+/* the prepared job could not run (the one before it failed): back to pending, its area unknown (report) */
+static void prep_requeue(struct mtk_eink *e, struct eink_job *j)
+{
+	mutex_lock(&e->img_lock);
+	e->pend_area = e->pend ? rect_union(e->pend_area, j->area) : j->area;
+	e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[j->wf] ? e->pend_wf : j->wf;
+	e->pend_commits += j->commits;
+	e->pend = true;
+	mutex_unlock(&e->img_lock);
+	snprintf(j->why, sizeof(j->why), "previous update failed: requeued");
+}
+
+/*
+ * Run pending updates (worker or drain, run_lock held). One update: take, generate, rails on, stream, report.
+ * E4: while it streams the next one is prepared; when it is ready at the end of the stream (within CHAIN_WAIT_MS)
+ * and the stream succeeded, the rails stay on (window re-armed by b6-epd-pmic, which checks power good and its own
+ * on-time limit) and the next stream follows one idle frame later; at most CHAIN_MAX in a row; never while
+ * draining (CRTC disable) or while the panel content is not fully known. Otherwise rails off as before.
+ */
+static void eink_update(struct mtk_eink *e)
+{
+	int cur = 0, r, nr = 0, chain = 0, next;
+	struct eink_job *j = &e->job[cur], *nx;
+	bool ok, chained;
+
+	r = eink_take(e, j, cur);
+	if (r == -ENODATA)
+		return;
+	if (!r)
+		r = eink_gen_job(e, j);
+	if (!r)
+		r = eink_job_power_on(e, j);
+	if (r) {
+		eink_report(e, j, r, false);
+		return;
+	}
+	for (;;) {
+		bool may_chain;
+
+		mutex_lock(&e->img_lock);
+		may_chain = e->known && !e->unk_valid && !READ_ONCE(e->draining);
+		mutex_unlock(&e->img_lock);
+		if (may_chain)
+			prep_open(e, !cur);
+		r = eink_stream(e, j->set, j->n, &j->copy_max);
+		ok = !r;
+		next = may_chain ? prep_close(e, CHAIN_WAIT_MS, &nr) : 0;
+		nx = &e->job[!cur];
+		chained = false;
+		if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {
+			nx->window = min_t(u32, (u32)nx->n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
+			chained = !eink_power_extend(e, nx->window);
+		}
+		if (!chained)
+			eink_power_off(e);		/* directly after the idle frame, or at once on abort */
+		j->pstat = eink_power_status();
+		eink_report(e, j, r, true);
+		if (next == 2)
+			next = prep_finish(e, &nr);
+		if (!next)
+			return;
+		if (!ok) {				/* its index assumed the failed update's target */
+			prep_requeue(e, nx);
+			eink_report(e, nx, -ECANCELED, false);
+			return;
+		}
+		if (nr) {
+			eink_report(e, nx, nr, false);
+			return;
+		}
+		cur = !cur;
+		j = nx;
+		if (chained) {
+			j->chain = ++chain;
+			continue;
+		}
+		chain = 0;
+		r = eink_job_power_on(e, j);
+		if (r) {
+			eink_report(e, j, r, false);
+			return;
+		}
+	}
 }
 
 static int eink_worker(void *arg)
@@ -898,16 +1157,19 @@ static const struct file_operations eink_hash_fops = {
 
 static void eink_free(struct mtk_eink *e)
 {
+	if (!IS_ERR_OR_NULL(e->worker))
+		kthread_stop(e->worker);
+	if (!IS_ERR_OR_NULL(e->prep))
+		kthread_stop(e->prep);
 	for (int i = 0; i < GEN_THREADS; i++)
 		if (!IS_ERR_OR_NULL(e->gen[i]))
 			kthread_stop(e->gen[i]);
-	if (!IS_ERR_OR_NULL(e->worker))
-		kthread_stop(e->worker);
 	for (int i = 0; i <= RING; i++)
 		if (e->buf[i])
 			dma_free_wc(e->dma_dev, EINK_FRAME_SIZE, e->buf[i], e->dma[i]);
-	for (int i = 0; i < MAX_FRAMES; i++)
-		vfree(e->frames[i]);
+	for (int s = 0; s < 2; s++)
+		for (int i = 0; i < MAX_FRAMES; i++)
+			vfree(e->frames[s][i]);
 	vfree(e->cur);
 	vfree(e->last);
 	vfree(e->idx);
@@ -937,6 +1199,9 @@ int mtk_eink_init(struct drm_device *drm)
 	mutex_init(&e->run_lock);
 	mutex_init(&e->rep_lock);
 	spin_lock_init(&e->irq_lock);
+	spin_lock_init(&e->prep_lock);
+	init_waitqueue_head(&e->prep_wq);
+	init_waitqueue_head(&e->prep_done_wq);
 	init_waitqueue_head(&e->wq);
 	init_waitqueue_head(&e->work_wq);
 	init_waitqueue_head(&e->gen_wq);
@@ -995,6 +1260,11 @@ int mtk_eink_init(struct drm_device *drm)
 			r = PTR_ERR(e->gen[i]);
 			goto fail;
 		}
+	}
+	e->prep = kthread_run(eink_prep_thread, e, "b6eink-prep");
+	if (IS_ERR(e->prep)) {
+		r = PTR_ERR(e->prep);
+		goto fail;
 	}
 	e->worker = kthread_run(eink_worker, e, "b6eink");
 	if (IS_ERR(e->worker)) {

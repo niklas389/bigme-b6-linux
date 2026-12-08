@@ -181,7 +181,7 @@ KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline)
 ### Hazards (E3)
 | Hazard | Mitigation |
 |---|---|
-| Many rails on/off cycles (one per update; einkd may flush every ~20–100 ms while scrolling or typing) | engine runs one update at a time and merges the rest; E3a measures cycles per minute; keeping the rails on across queued updates is E4. Stock keeps them on between updates; frequent cycling is within the TPS65185 sequencing spec (guess, to be checked against the datasheet before E3a) |
+| Many rails on/off cycles (one per update; einkd may flush every ~20–100 ms while scrolling or typing) | engine runs one update at a time and merges the rest; E3a measures cycles per minute; keeping the rails on across queued updates is E4. Correction (2026-12-08): stock powers off 2 ms after each idle frame (`docs/eink-driver.md`, certain); whether it chains an already queued update is not recorded. E4 chains only queued updates (no time-based linger: rails on with drive-0 frames = VCOM bias on the pixels, kept to ~1 frame) |
 | A second DRM client | einkd holds DRM master; the test image has no other client (E2b) |
 | Sleep image lost / rails left on at sleep | drain-on-disable (static test + E3a check) |
 | Dithered values left on the panel | the true-grey GC16 clean (einkd) runs over every fast-mode area |
