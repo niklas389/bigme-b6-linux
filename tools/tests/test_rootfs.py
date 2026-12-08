@@ -44,7 +44,7 @@ def main():
     assert OURS <= enabled, OURS - enabled
     # mainline profile (E3b): slot A stays a trial boot (no b6slot), no stock-only services
     ml = pop[pop.index('if [ "${PROFILE:-v1}" = mainline ]; then'):pop.index("else", pop.index('"${PROFILE:-v1}" = mainline'))]
-    for bad in ("b6slot", "b6-usb", "b6light", "fuelgauged", "b6-wifi", "b6keys"):
+    for bad in ("b6slot", "b6-usb", "fuelgauged", "b6-wifi", "b6keys"):
         assert bad not in " ".join(re.findall(r"^\s*add (.+)$", ml, re.M)).split(), bad
     assert OURS | NOT_ENABLED == set(os.listdir(initd)), set(os.listdir(initd)) ^ (OURS | NOT_ENABLED)
     assert not NOT_ENABLED & enabled

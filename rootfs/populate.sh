@@ -67,10 +67,10 @@ add() {
 add sysinit devfs dmesg sysfs mdevd mdevd-init
 if [ "${PROFILE:-v1}" = mainline ]; then
 	# Mainline (E3b): the init made the USB gadget (2 ACM) and runs the watchdog pinger; no b6-usb (MTP), no
-	# b6keys (power key unused for now), no b6light (stock /dev/lm3630a), no fuelgauged/WiFi (Android chroot),
+	# b6keys (power key unused for now), no fuelgauged/WiFi (Android chroot),
 	# no b6slot (slot A must stay a trial boot: LK falls back to V1)
 	add boot bootmisc hostname sysctl syslog seedrng b6-resize
-	add default b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay
+	add default b6light b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay
 else
 	add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
 	add default b6-usb b6light b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay fuelgauged b6-battlog b6-wifi b6-ntp b6slot

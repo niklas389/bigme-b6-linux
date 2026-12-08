@@ -6,6 +6,17 @@
  * Bigme's settings app uses values 0..~190 (0 = off); the LM3630A brightness register is 8 bits.
  * The last values set are kept in /run/b6light, since the driver cannot be queried.
  *
+ * Mainline kernel (E3b+): no /dev/lm3630a; the upstream lm3630a_bl driver exposes the channels as backlight
+ * devices /sys/class/backlight/frontlight-cold and -warm (0..255, value = LM3630A brightness register,
+ * mainline/dts). When those exist, set() writes their "brightness" files instead of the ioctl. Same value
+ * scale assumed as the stock ioctl (both 8-bit brightness register; stock mapping: guess, docs/hardware.md).
+ * Env B6LIGHT_SYSFS: other backlight class directory (self-test).
+ *
+ * Fade (Niklas 2026-12-08: Bigme fades between levels): a change steps linearly from the current levels
+ * (/run/b6light) to the new ones, one step per FADE_STEP_MS, at most FADE_STEPS steps (~0.2 s for a large
+ * change; small slider steps are short). No fade when the current levels are unknown (first set after boot),
+ * with -n (dry run) or with -i (immediate). Env B6LIGHT_TRACE: print each step to stderr (self-test).
+ *
  * Usage: b6light [-d dev] [-n] [-t] cold N | warm N | set C W | off | toggle | status | restore |
  *               preset NAME | preset reset | presets
  *   set     both channels at once (Settings app, overlay)
@@ -23,6 +34,7 @@
  * adjustments; "preset reset" restores the defaults (Bigme's steps 30/0, 20/10, 15/10, 30/0 =
  * levels 198/0, 162/102, 132/102, 198/0) and leaves the light as it is. "presets" lists them.
  *   -n  dry run: print the ioctls instead of calling them (self-test; state files only with B6LIGHT_STATE)
+ *   -i  immediate: no fade
  *   -t  temporary: not kept in "last" (b6-suspend switching the light off for a sleep and back)
  * Env B6LIGHT_STATE: other state file (self-test; the "on" values then go to its name + ".on", the
  * kept values to its name + ".last", the presets to its name + ".presets").
@@ -50,15 +62,75 @@ static int temp;
 static const char *dev = "/dev/lm3630a";
 static int dry;
 
+static const char *sysfs_dir(void)
+{
+	const char *d = getenv("B6LIGHT_SYSFS");
+	return d && *d ? d : "/sys/class/backlight";
+}
+
+/* mainline backend: 1 when the backlight devices exist (written then), 0 to use the ioctl */
+static int set_sysfs(int cmd, int val, int *ret)
+{
+	char path[300];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/frontlight-%s/brightness", sysfs_dir(), cmd == LM_COLD ? "cold" : "warm");
+	if (access(path, F_OK))
+		return 0;
+	if (val < 0) val = 0;
+	if (val > 255) val = 255;
+	*ret = -1;
+	if (!(f = fopen(path, "w"))) {
+		fprintf(stderr, "b6light: %s: %s\n", path, strerror(errno));
+		return 1;
+	}
+	if (fprintf(f, "%d\n", val) > 0 && !fclose(f))
+		*ret = 0;
+	else
+		fprintf(stderr, "b6light: write %s: %s\n", path, strerror(errno));
+	return 1;
+}
+
 static int set(int cmd, int val)
 {
+	int r;
 	if (dry) { printf("ioctl 0x%x %d\n", cmd, val); return 0; }
+	if (set_sysfs(cmd, val, &r))
+		return r;
 	int fd = open(dev, O_WRONLY | O_CLOEXEC);
 	if (fd < 0) { fprintf(stderr, "b6light: %s: %s\n", dev, strerror(errno)); return -1; }
-	int r = ioctl(fd, cmd, &val);
+	r = ioctl(fd, cmd, &val);
 	if (r < 0) fprintf(stderr, "b6light: ioctl 0x%x: %s\n", cmd, strerror(errno));
 	close(fd);
 	return r;
+}
+
+#define FADE_STEPS 16
+#define FADE_STEP_MS 12
+static int immediate;
+
+/* both channels to (c, w), fading from (fc, fw) when those are known */
+static int apply(int fc, int fw, int c, int w)
+{
+	int dc = c - fc, dw = w - fw;
+	int n = abs(dc) > abs(dw) ? abs(dc) : abs(dw);
+	const char *tr = getenv("B6LIGHT_TRACE");
+
+	if (dry || immediate || fc < 0 || fw < 0)
+		n = 0;
+	if (n > FADE_STEPS)
+		n = FADE_STEPS;
+	for (int i = 1; i < n; i++) {
+		int sc = fc + dc * i / n, sw = fw + dw * i / n;
+		if (set(LM_COLD, sc) < 0 || set(LM_WARM, sw) < 0)
+			return -1;
+		if (tr && *tr)
+			fprintf(stderr, "step %d %d\n", sc, sw);
+		usleep(FADE_STEP_MS * 1000);
+	}
+	if (tr && *tr)
+		fprintf(stderr, "final %d %d\n", c, w);
+	return set(LM_COLD, c) < 0 || set(LM_WARM, w) < 0 ? -1 : 0;
 }
 
 static void state(int *cold, int *warm)
@@ -134,9 +206,10 @@ static void save(int cold, int warm)
 int main(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "d:nt")) != -1) {
+	while ((c = getopt(argc, argv, "d:nti")) != -1) {
 		if (c == 'd') dev = optarg;
 		else if (c == 'n') dry = 1;
+		else if (c == 'i') immediate = 1;
 		else if (c == 't') temp = 1;
 		else goto usage;
 	}
@@ -186,7 +259,7 @@ int main(int argc, char **argv)
 		if (k < 0) { fprintf(stderr, "b6light: presets: day evening night custom (or reset)\n"); return 2; }
 		active = k;
 		presets_save();
-		if (set(LM_COLD, presets[k][0]) < 0 || set(LM_WARM, presets[k][1]) < 0) return 1;
+		if (apply(cold, warm, presets[k][0], presets[k][1]) < 0) return 1;
 		save(presets[k][0], presets[k][1]);
 		return 0;
 	}
@@ -199,7 +272,7 @@ int main(int argc, char **argv)
 			fclose(lf);
 		}
 		if (lc < 0) return 0;                     /* nothing kept: stays off */
-		if (set(LM_COLD, lc) < 0 || set(LM_WARM, lw) < 0) return 1;
+		if (apply(cold, warm, lc, lw) < 0) return 1;
 		temp = 1;                                 /* "last" stays as it is */
 		save(lc, lw);
 		return 0;
@@ -214,23 +287,23 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
-		if (set(LM_COLD, (int)v[0]) < 0 || set(LM_WARM, (int)v[1]) < 0) return 1;
+		if (apply(cold, warm, (int)v[0], (int)v[1]) < 0) return 1;
 		save((int)v[0], (int)v[1]);
 		return 0;
 	}
 	if (!strcmp(cmd, "off") && n == 1) {
-		if (set(LM_COLD, 0) < 0 || set(LM_WARM, 0) < 0) return 1;
+		if (apply(cold, warm, 0, 0) < 0) return 1;
 		save(0, 0);
 		return 0;
 	}
 	if (!strcmp(cmd, "toggle") && n == 1) {
 		if (cold > 0 || warm > 0) {               /* the "on" level is already kept (save) */
-			if (set(LM_COLD, 0) < 0 || set(LM_WARM, 0) < 0) return 1;
+			if (apply(cold, warm, 0, 0) < 0) return 1;
 			save(0, 0);
 			return 0;
 		}
 		int c2 = oc >= 0 ? oc : 40, w2 = oc >= 0 ? ow : 40;
-		if (set(LM_COLD, c2) < 0 || set(LM_WARM, w2) < 0) return 1;
+		if (apply(cold, warm, c2, w2) < 0) return 1;
 		save(c2, w2);
 		return 0;
 	}
@@ -242,14 +315,17 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		int is_cold = cmd[0] == 'c';
-		if (set(is_cold ? LM_COLD : LM_WARM, (int)v) < 0) return 1;
-		if (cold < 0) cold = warm = 0;
+		if (cold < 0) {
+			if (set(is_cold ? LM_COLD : LM_WARM, (int)v) < 0) return 1;
+			cold = warm = 0;
+		} else if (apply(cold, warm, is_cold ? (int)v : cold, is_cold ? warm : (int)v) < 0)
+			return 1;
 		if (is_cold) cold = (int)v; else warm = (int)v;
 		save(cold, warm);
 		return 0;
 	}
 usage:
-	fprintf(stderr, "usage: b6light [-d dev] [-n] [-t] cold N | warm N | set C W | off | toggle | status | restore |\n"
+	fprintf(stderr, "usage: b6light [-d dev] [-n] [-t] [-i] cold N | warm N | set C W | off | toggle | status | restore |\n"
 		"               preset day|evening|night|custom|reset | presets   (levels 0..255)\n");
 	return 2;
 }

@@ -21,6 +21,7 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         exe = os.path.join(t, "b6light")
         subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exe, SRC], check=True)
+        os.environ["B6LIGHT_SYSFS"] = os.path.join(t, "nosysfs")  # host: never the laptop's own backlight
         assert run(exe, "-n", "cold", "40").stdout == "ioctl 0x7901 40\n"
         assert run(exe, "-n", "warm", "255").stdout == "ioctl 0x7902 255\n"
         assert run(exe, "-n", "off").stdout == "ioctl 0x7901 0\nioctl 0x7902 0\n"
@@ -97,6 +98,33 @@ def main():
         open(f, "w").close()
         r = run(exe, "-d", f, "cold", "1")              # regular file: ioctl fails with ENOTTY
         assert r.returncode == 1 and "ioctl 0x7901" in r.stderr, r
+        # mainline backend: backlight class devices frontlight-cold/-warm get the values
+        bl = os.path.join(t, "bl")
+        for ch in ("cold", "warm"):
+            os.makedirs(os.path.join(bl, "frontlight-" + ch))
+            open(os.path.join(bl, "frontlight-" + ch, "brightness"), "w").write("0\n")
+        envs = dict(os.environ, B6LIGHT_SYSFS=bl, B6LIGHT_STATE=os.path.join(t, "ml"))
+        rd = lambda ch: open(os.path.join(bl, "frontlight-" + ch, "brightness")).read()
+        r = subprocess.run([exe, "set", "198", "120"], capture_output=True, text=True, env=envs)
+        assert r.returncode == 0 and rd("cold") == "198\n" and rd("warm") == "120\n", (r, rd("cold"), rd("warm"))
+        r = subprocess.run([exe, "-d", f, "off"], capture_output=True, text=True, env=envs)
+        assert r.returncode == 0 and rd("cold") == "0\n" and rd("warm") == "0\n", r
+        r = subprocess.run([exe, "toggle"], capture_output=True, text=True, env=envs)   # back to the "on" level
+        assert r.returncode == 0 and rd("cold") == "198\n", (r, rd("cold"))
+        # fade: from the known levels in steps (at most 16), monotonic, ends at the target; -i: none
+        envt = dict(envs, B6LIGHT_TRACE="1")
+        subprocess.run([exe, "-i", "set", "0", "100"], capture_output=True, env=envt)
+        r = subprocess.run([exe, "set", "160", "0"], capture_output=True, text=True, env=envt)
+        steps = [l.split() for l in r.stderr.strip().split("\n")]
+        assert r.returncode == 0 and steps[-1] == ["final", "160", "0"] and len(steps) == 16, r.stderr
+        cs = [int(x[1]) for x in steps]
+        ws = [int(x[2]) for x in steps]
+        assert cs == sorted(cs) and ws == sorted(ws, reverse=True) and 0 < cs[0] < 160, steps
+        assert rd("cold") == "160\n" and rd("warm") == "0\n"
+        r = subprocess.run([exe, "set", "163", "0"], capture_output=True, text=True, env=envt)  # small: 3 steps
+        assert r.stderr.strip().split("\n") == ["step 161 0", "step 162 0", "final 163 0"], r.stderr
+        r = subprocess.run([exe, "-i", "off"], capture_output=True, text=True, env=envt)
+        assert r.stderr == "final 0 0\n" and rd("cold") == "0\n", r.stderr
         if shutil.which("aarch64-linux-gnu-gcc"):
             subprocess.run(["aarch64-linux-gnu-gcc", "-static", "-Os", "-Wall", "-Wextra", "-Werror", "-o",
                             os.path.join(t, "arm"), SRC], check=True)
