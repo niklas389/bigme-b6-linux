@@ -36,7 +36,16 @@ LK logs of both slots (`work/device/lk-vcom-{1,2}/`): reg 3 = 0x1c, reg 4 = 0x01
 INT_STATUS1 poll, "set vcom success", kernel started. **Correction:** the stock kernel also programs the EEPROM, once per boot at
 the first e-ink update (`eink_pre_process` → `eink_set_vcom_voltage` → `tps65185_module_vcom_set`, ~150 ms;
 `docs/eink-driver.md`, test 1). Fix: `tools/kernel_vcom_patch.py` (Image 0x71c4f0 `ldrb w8,[x28,#28]` →
-`b 0x71c574`), applied in `initramfs/build.sh`; image built 2026-12-08, not yet flashed. | certain (log); bit meaning per datasheet |
+`b 0x71c574`), applied in `initramfs/build.sh`; flashed to `boot_b` 2026-12-08 after a trial from slot A
+(`vcom set ok` after 31–36 ms instead of 150 ms, panel normal: Niklas). Original `work/boot_b-2026-12-08.img`.
+
+**Stored VCOM read 2026-12-08** (one-time exception, Niklas; `initramfs/b6vcomread.c`, mainline, i2c1 without
+client nodes; log `work/device/vcom-read-1/`): with PWRUP low and PG = 0, WAKEUP low 300 ms → high. ENABLE,
+UPSEQ0, UPSEQ1, DWNSEQ1 returned to their reset values (0x00/0xe4/0x55/0xe0), so the registers were reloaded;
+VCOM1/VCOM2 then read **0x1c/0x01 = −2840 mV** (unprogrammed default 0x7d/0x04). The EEPROM holds the correct
+value (strong evidence). This shows the last programming was retained, not how much endurance is left; since
+no more writes happen, the remaining margin no longer shrinks. VADJ read 0x03 before and after (datasheet reset
+0x23; likely bit 5 reads 0, guess). REVID = 0x66. | certain (log); bit meaning per datasheet |
 | F11 | **M4-0**: after LK (software reboot from V1, and cold boot) mainline sees GPIO19 PWRUP out low, GPIO45 WAKEUP out high, **GPIO43 VCOM_CTRL out high** (stock idle: low), GPIO25 mode 3; unchanged from 0.7 s to 130 s under mainline. LK leaves VCOM_CTRL high (strong evidence: common to both boot types); with the rails in STANDBY VCOM is **not driven** (datasheet SLVSAQ8G: VCOM amplifier supplied from VCOM_PWR
 "From VN (–17 V)", Fig. 21; "VCOM driver [is] dependent on the … inverting buck-boost", 8.3.2; VN shuts down
 100 ms after the last power-down strobe, 8.3.1; with VCOM_CTRL high the sequencer disables VCOM at STROBE1,

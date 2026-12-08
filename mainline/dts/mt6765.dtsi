@@ -205,6 +205,22 @@
 		};
 
 		/*
+		 * I2C1 (stock i2c1@11008000: reg 0x1000 + AP DMA 0x11000100 size 0x80, SPI 85, 100 kHz): the display /
+		 * EPD bus (ICN6211 0x2c, TPS65185 0x68). Clients are described only once they have a reviewed driver.
+		 */
+		i2c_ap1: i2c@11008000 {
+			compatible = "mediatek,mt8183-i2c";
+			reg = <0 0x11008000 0 0x1000>, <0 0x11000100 0 0x80>;
+			interrupts = <GIC_SPI 85 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
+			clock-names = "main", "dma";
+			clock-div = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		/*
 		 * I2C2 (stock i2c2@11009000: reg 0x1000 + AP DMA 0x11000180 size 0x180, ch_offset_default 0x100,
 		 * ch_offset_ccu 0x200). The controller is shared with the camera CCU: the AP channel registers start
 		 * at +0x100. The vendor probe log gives offset_dma 0x0 for this bus: the AP DMA channel is the first

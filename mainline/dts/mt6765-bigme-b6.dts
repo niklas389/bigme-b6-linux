@@ -205,6 +205,15 @@
  * Both banks start at 0 (off). Bus settings as the stock overlay (fragment 34):
  * 400 kHz, open drain (mainline default; it only knows mediatek,use-push-pull).
  */
+/*
+ * Display / EPD bus at the stock 100 kHz, open drain. No client nodes: the ICN6211 and the TPS65185 get nodes only
+ * with reviewed drivers (docs/m4-display-safety.md). Used by the one-time b6vcomread (stored VCOM) only.
+ */
+&i2c_ap1 {
+	clock-frequency = <100000>;
+	status = "okay";
+};
+
 &i2c_ap2 {
 	clock-frequency = <400000>;
 	status = "okay";
