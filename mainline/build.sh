@@ -72,6 +72,8 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6i2cget"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6kms" "$REPO/initramfs/b6kms.c"
 "${CROSS}strip" "$R/bin/b6kms"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6peek" "$REPO/initramfs/b6peek.c"
+"${CROSS}strip" "$R/bin/b6peek"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \

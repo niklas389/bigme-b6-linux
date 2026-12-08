@@ -10,7 +10,7 @@
  * running), once, and printed to the kernel log from a work item. Before each block is read:
  *   SPM PWR_STATUS and PWR_STATUS_2ND (0x10006180/0x184) bit 3 (DIS) set, else nothing is read at all;
  *   mmsys CG_CON0 (0x14000100, 1 = gated) clear for the block's clocks (RDMA0 bit 10; DSI0 bits 17 and 28;
- *   OVL0 bit 7; RSZ0 bit 9), else that block is skipped. mmsys config, mutex and MIPI-TX need no CG bit.
+ *   OVL0 bit 7; RSZ0 bit 9; SMI common bit 19, larb0 bits 19+20), else that block is skipped. mmsys config, mutex and MIPI-TX need no CG bit.
  * Parameter now=1 additionally tries a snapshot at load time (same checks). Parameter at_return=1 takes the
  * snapshot when write_rdma returns (kretprobe: after the driver configured RDMA0 for the frame) instead of entry.
  * Unload with rmmod after the dump (it also stays harmless when loaded: one snapshot only).
@@ -50,12 +50,16 @@ static struct blk blks[] = {
 	{ "dsi0", 0x14014000, 0x400, BIT(17) | BIT(28) },
 	{ "disp_rsz0", 0x14015000, 0x100, BIT(9) },
 	{ "mipi_tx0", 0x11c80000, 0x400, 0 },
+	/* SMI: RDMA0 memory port (larb0) physical vs. M4U mode; CG bits 19 SMI_COMMON, 20 SMI_LARB0 */
+	{ "smi_common", 0x14002000, 0x400, BIT(19) },
+	{ "smi_larb0", 0x14003000, 0x400, BIT(19) | BIT(20) },
+	{ "smi_larb0_f00", 0x14003f00, 0x100, BIT(19) | BIT(20) },
 };
 
 static void __iomem *spm;
 static u32 *snap;		/* per block: len/4 words, concatenated */
 static u32 snap_sta, snap_sta2, snap_cg;
-static u32 snap_done_mask;	/* blocks read */
+static u32 snap_done_mask;	/* bit per blks[] entry */	/* blocks read */
 static atomic_t taken = ATOMIC_INIT(0);
 static atomic_t hits = ATOMIC_INIT(0);
 static const char *snap_src;

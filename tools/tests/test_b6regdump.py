@@ -30,9 +30,13 @@ def main():
     blocks = re.findall(r'\{ "(\w+)", (0x[0-9a-f]+), (0x[0-9a-f]+), ([^}]*)\}', code)
     names = {b[0]: (int(b[1], 16), int(b[2], 16), b[3].strip()) for b in blocks}
     check("blocks as expected", set(names) == {"mmsys_config", "disp_mutex", "disp_ovl0", "disp_rdma0", "dsi0",
-                                               "disp_rsz0", "mipi_tx0"})
+                                               "disp_rsz0", "mipi_tx0", "smi_common", "smi_larb0",
+                                               "smi_larb0_f00"})
     check("gated blocks carry their CG bits", names.get("disp_rdma0", (0, 0, ""))[2] == "BIT(10)"
-          and names.get("dsi0", (0, 0, ""))[2] == "BIT(17) | BIT(28)")
+          and names.get("dsi0", (0, 0, ""))[2] == "BIT(17) | BIT(28)"
+          and names.get("smi_common", (0, 0, ""))[2] == "BIT(19)"
+          and names.get("smi_larb0", (0, 0, ""))[2] == "BIT(19) | BIT(20)"
+          and names.get("smi_larb0_f00", (0, 0, ""))[2] == "BIT(19) | BIT(20)")
     check("no block touches the EPD I2C controller 0x11008000",
           all(not (b[0] <= 0x11008000 < b[0] + b[1]) for b in names.values()))
     check("snapshot taken once", "atomic_cmpxchg(&taken, 0, 1)" in code)

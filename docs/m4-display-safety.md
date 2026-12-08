@@ -122,6 +122,32 @@ names and live values agree (strong evidence).
   needs its own route table (one entry pair: RDMA0 → DSI0 with value 0) and mutex module table.
   The RDMA0/DSI0/MIPI-TX snapshot is kept for comparison with the MT8183 driver layouts (next).
 
+## M4-1 trial 1 (2026-12-08): probe OK, freeze on a register read
+
+Image 359fe5dc… (commit 68da035), slot A trial boot, rails off (no TPS65185 node). Logs: `work/device/m4-1-1/`.
+
+- Certain: mediatek-drm bound rdma0 and dsi0 and registered card0; mipi-tx, mutex, mmsys and clk-mt6765-mm
+  probed; chipone-icn6211 bound at i2c1 0x2c. EPD pins unchanged after probe (GPIO45 PWRUP low).
+- The read-only register checks (`/tmp/b6peek` pushed over the serial shell) froze the SoC: no shell reply,
+  USB stayed enumerated, no watchdog reset; Niklas reset it with a long power-key press. No ramoops record of
+  this boot survived (the pstore files on V1 were from builds #10 and #17).
+- Cause (guess, the likely one): the first batch read smi_larb0 (0x14003000) while its clocks
+  (CG_CON0 bits 19/20) were presumably gated; on MediaTek SoCs a read of a gated multimedia block stalls the bus.
+  No modeset or scanout had run.
+- Consequence: `b6peek` now reads only listed display blocks and checks DIS power and the block's CG bits first
+  (exit 3 = not read); it is built into the image instead of pushed.
+
+## SMI larb0 under the stock kernel (2026-12-08, b6regdump, `work/device/regdump-2/`)
+
+During a stock frame: CG_CON0 cf84005f (SMI common bit 19, larb0 bit 20 on). larb0 per-port
+NONSEC_CON (0x380 + 4·port): `3 3 3 3 b 9 9 9`.
+- Strong evidence: bit 0 is the per-port MMU enable (MT8183/gen2 SMI layout), so every larb0 port, RDMA0
+  included, goes through the M4U under the stock kernel. Port 2 = DISP_RDMA0 follows the stock M4U port
+  order (guess).
+- Consequence for mainline (no MT6765 IOMMU driver): RDMA0's port must be in physical mode (bit 0 = 0), and
+  the SMI common/larb0 clocks must be held on while RDMA0 fetches. Mainline has neither for MT6765 yet; no
+  scanout (`b6kms`) until both are settled. Next trial reads the larb0 state that LK leaves (guarded).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
