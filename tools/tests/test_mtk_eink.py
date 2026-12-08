@@ -156,6 +156,13 @@ def check_pmic_panel():
     dts = open(DTS).read()
     assert re.search(r"eink-tcon \{\n\t\tcompatible = \"bigme,b6-eink-panel\";", dts)
     assert "clock-frequency = <45500000>" in dts and "hactive = <432>" in dts and "vactive = <1089>" in dts
+    # GPIO72 feeds the ICN6211 and the touch controller: on from boot, never switched off (stock), touch waits for it
+    reg = dts[dts.index("icn6211_vcc: regulator-icn6211-vcc {"):]
+    reg = reg[:reg.index("};")]
+    assert "gpio = <&pio 72 GPIO_ACTIVE_HIGH>;" in reg and "regulator-boot-on;" in reg and "regulator-always-on;" in reg
+    touch = dts[dts.index("touchscreen@38 {"):]
+    assert "vcc-supply = <&icn6211_vcc>;" in touch[:touch.index("};")]
+    assert 'status = "disabled";\t/* TOUCH DIAGNOSTIC' not in dts   # the diagnostic image's change is not committed
 
 
 def check_config():

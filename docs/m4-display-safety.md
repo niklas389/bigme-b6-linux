@@ -1047,6 +1047,21 @@ power cycle clears (test: cold power-on into slot A), or a rail switched by LK/a
 slot A (needs the power button; separate approval); if touch works then, the controller latches up across the
 V1 → mainline warm reboot and the fix is a reset/power sequence or a later probe.
 
+## Touch on mainline: cause found (2026-12-08, `work/device/touchdiag/`, `work/device/e3a2/`)
+
+- Cold power-on into slot A (image c5f70338): touch fails the same way → no warm-reboot latch-up.
+- Diagnostic image c4087c63 (TPS65185 node `status = "disabled"`, not committed): touch still fails → the PMIC
+  driver and its GPIOs are not the cause.
+- Correction: the "good M4-1-1" evidence was a ramoops console of an earlier boot (kernel #17 built 11:20, booted
+  12:44 for the VCOM read). The last proven touch boot is before M4-1, which added the GPIO72 fixed regulator
+  (no `regulator-boot-on`: driven low at registration). The earlier "GPIO72 refuted" note relied on that log.
+- **Proof (certain):** in the diagnostic boot GPIO72 read `out low`; einkd's modeset enabled the bridge supply
+  (GPIO72 → high; the engine refused the update itself, no PMIC node → no temperature, rails impossible); then
+  `bind` of edt_ft5x06 succeeded: `input: generic ft5x06 (86)`. **GPIO72 powers the touch controller.** Stock
+  keeps GPIO72 high permanently (V1 `mt_gpio` 072 `0111010110`).
+- Fix (DT, image 338403b7…): the GPIO72 regulator is `regulator-boot-on` + `regulator-always-on` (as stock),
+  and the touch node names it as `vcc-supply`. Static check in `test_mtk_eink.py`.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
