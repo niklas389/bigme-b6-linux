@@ -1,0 +1,33 @@
+--- a/drivers/pinctrl/mediatek/mtk-eint.c
++++ b/drivers/pinctrl/mediatek/mtk-eint.c
+@@ -273,8 +273,16 @@
+ 	err = eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq,
+ 					   &gpio_n, &gpio_c);
+ 	if (err < 0) {
+-		dev_err(eint->dev, "Can not find pin\n");
+-		return err;
++		/*
++		 * EINT with an internal source and no GPIO (e.g. the PMIC interrupt on MT6765): nothing
++		 * to lock or mux. Dual-edge emulation needs the pin level and is refused.
++		 */
++		if (irqd_get_trigger_type(d) == IRQ_TYPE_EDGE_BOTH) {
++			dev_err(eint->dev, "Can not find pin\n");
++			return err;
++		}
++		dev_dbg(eint->dev, "EINT %lu without pin\n", d->hwirq);
++		return 0;
+ 	}
+ 
+ 	err = gpiochip_lock_as_irq(gpio_c, gpio_n);
+@@ -299,8 +307,9 @@
+ 	struct gpio_chip *gpio_c;
+ 	unsigned int gpio_n;
+ 
+-	eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq, &gpio_n,
+-				     &gpio_c);
++	if (eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq, &gpio_n,
++					 &gpio_c) < 0)
++		return;
+ 
+ 	gpiochip_unlock_as_irq(gpio_c, gpio_n);
+ }

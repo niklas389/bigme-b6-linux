@@ -32,16 +32,21 @@
 		bootargs = "ignore_loglevel";
 	};
 
+	/*
+	 * Overlay target "pio" is the real pinctrl node (mt6765.dtsi): the overlay adds only pin-state child nodes
+	 * (incl. TPS65185/VCOM states); nothing here references them and pio has no own pinctrl-0, so none is applied.
+	 */
+
 	/* Overlay target "odm" (LED nodes) at the root: LK looks up /odm/led@N by path. No simple-bus: inert. */
 	odm: odm { };
 
 	/*
-	 * LK applies the stock dtbo_a overlay to whatever DTB it boots (282 fragments, 53 labels besides
-	 * "chosen" and "odm"). These empty nodes give every label a target, so the overlay applies without errors; nothing
+	 * LK applies the stock dtbo_a overlay to whatever DTB it boots (282 fragments, 52 labels besides
+	 * "chosen", "odm" and "pio"). These empty nodes give every label a target, so the overlay applies without errors; nothing
 	 * binds to them (no compatible, children of a non-bus node are not populated). Built with dtc -@.
 	 */
 	dtbo-sink {
-		pio: pio { };
+		i2c0: i2c0 { };
 		i2c1: i2c1 { };
 		i2c3: i2c3 { };
 		i2c6: i2c6 { };
@@ -61,7 +66,6 @@
 		auxadc: auxadc { };
 		md_auxadc: md-auxadc { };
 		pmic_clock_buffer_ctrl: pmic-clock-buffer-ctrl { };
-		i2c0: i2c0 { };
 		i2c4: i2c4 { };
 		i2c5: i2c5 { };
 		i2c7: i2c7 { };
@@ -130,4 +134,57 @@
 	mediatek,eye-vrt = <4>;		/* RG_USB20_VRT_VREF_SEL */
 	mediatek,eye-term = <4>;	/* RG_USB20_TERM_VREF_SEL */
 	mediatek,pre-emphasis = <1>;	/* RG_USB20_PHY_REV6 / ACR6[31:30] */
+};
+
+/*
+ * MT6357 PMIC. Read-only as far as possible: no "regulators" node, so every regulator registers without
+ * constraints and the core never changes a voltage or switches a rail (regulator_ignore_unused on top). The keys
+ * driver writes the long-press reset configuration: stock values (mode 1 = power key, debounce 0) keep the
+ * hardware long-press reset enabled, as the stock driver does at every boot. PMIC interrupt: EINT 144 (stock).
+ */
+&pwrap {
+	status = "okay";
+
+	pmic: pmic {
+		compatible = "mediatek,mt6357";
+		interrupts-extended = <&pio 144 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		rtc {
+			compatible = "mediatek,mt6357-rtc";
+		};
+
+		keys {
+			compatible = "mediatek,mt6357-keys";
+			mediatek,long-press-mode = <1>;
+			power-off-time-sec = <0>;
+
+			power-key {
+				linux,keycodes = <KEY_POWER>;
+				wakeup-source;
+			};
+		};
+	};
+};
+
+/*
+ * Touch: FocalTech FT5x46 at 0x38 (stock "focaltech,fts"), interrupt EINT 0 = GPIO0 level low, reset GPIO90
+ * (stock pin states: both function 0). The touch area is 1072 x 1520; the display covers y < 1448, the five
+ * soft keys (stock focaltech,keys) lie below it and arrive as touches.
+ */
+/* Bus settings as the stock overlay sets them for i2c0 (fragment 32): 400 kHz, push-pull. */
+&i2c_ap0 {
+	clock-frequency = <400000>;
+	mediatek,use-push-pull;
+	status = "okay";
+
+	touchscreen@38 {
+		compatible = "focaltech,ft5426";
+		reg = <0x38>;
+		interrupts-extended = <&pio 0 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&pio 90 GPIO_ACTIVE_LOW>;
+		touchscreen-size-x = <1072>;
+		touchscreen-size-y = <1520>;
+	};
 };

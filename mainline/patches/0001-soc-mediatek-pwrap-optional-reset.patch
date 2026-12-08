@@ -1,0 +1,25 @@
+--- a/drivers/soc/mediatek/mtk-pmic-wrap.c
++++ b/drivers/soc/mediatek/mtk-pmic-wrap.c
+@@ -2495,7 +2495,11 @@
+ 		return PTR_ERR(wrp->base);
+ 
+ 	if (HAS_CAP(wrp->master->caps, PWRAP_CAP_RESET)) {
+-		wrp->rstc = devm_reset_control_get(wrp->dev, "pwrap");
++		/*
++		 * Only pwrap_init() uses the reset, and it is skipped when the bootloader has initialized the
++		 * wrapper; SoCs without a described reset controller (MT6765) can boot that way.
++		 */
++		wrp->rstc = devm_reset_control_get_optional_exclusive(wrp->dev, "pwrap");
+ 		if (IS_ERR(wrp->rstc)) {
+ 			ret = PTR_ERR(wrp->rstc);
+ 			dev_dbg(wrp->dev, "cannot get pwrap reset: %d\n", ret);
+@@ -2534,6 +2538,9 @@
+ 	 * Skip initialization here in this case.
+ 	 */
+ 	if (!pwrap_readl(wrp, PWRAP_INIT_DONE2)) {
++		if (HAS_CAP(wrp->master->caps, PWRAP_CAP_RESET) && !wrp->rstc)
++			return dev_err_probe(wrp->dev, -ENODEV,
++					     "not initialized by the bootloader and no reset\n");
+ 		ret = pwrap_init(wrp);
+ 		if (ret) {
+ 			dev_dbg(wrp->dev, "init failed with %d\n", ret);

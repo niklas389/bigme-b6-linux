@@ -2,12 +2,14 @@
 /*
  * MediaTek MT6765 (Helio P35 / G35) SoC, minimal tree for mainline bring-up on the Bigme B6.
  * Values from the stock 4.19 device tree (analysis/boot_a-dtb.dts); mainline compatibles where a driver exists
- * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy).
+ * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy). M3: pinctrl/EINT, PMIC wrapper, I2C0.
  */
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/phy/phy.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 
 / {
 	compatible = "mediatek,mt6765";
@@ -138,12 +140,67 @@
 			#clock-cells = <1>;
 		};
 
+		/*
+		 * Register bases in the stock order (reg_bases: gpio, io_cfg lt/lm/lb/bl/rr/rb/rt) + EINT
+		 * (stock pinctrl@1000b000, SPI 171). The driver changes no pin until a consumer asks; EINT init
+		 * masks all external interrupts.
+		 */
+		pio: pinctrl@10005000 {
+			compatible = "mediatek,mt6765-pinctrl";
+			reg = <0 0x10005000 0 0x1000>, <0 0x10002000 0 0x200>, <0 0x10002200 0 0x200>,
+			      <0 0x10002400 0 0x200>, <0 0x10002600 0 0x200>, <0 0x10002800 0 0x200>,
+			      <0 0x10002a00 0 0x200>, <0 0x10002c00 0 0x200>, <0 0x1000b000 0 0x1000>;
+			reg-names = "iocfg0", "iocfg1", "iocfg2", "iocfg3", "iocfg4", "iocfg5", "iocfg6",
+				    "iocfg7", "eint";
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pio 0 0 179>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts = <GIC_SPI 171 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		/*
+		 * PMIC wrapper (LK initializes it; the driver then skips its init, mainline/patches/0001 makes the
+		 * unused reset optional). Mainline does not model the stock gate ifr_pmic_ap: the fixed 26 MHz clock
+		 * stands in, the real gates stay as LK left them.
+		 */
+		pwrap: pwrap@1000d000 {
+			compatible = "mediatek,mt6765-pwrap";
+			reg = <0 0x1000d000 0 0x1000>;
+			reg-names = "pwrap";
+			interrupts = <GIC_SPI 179 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&clk26m>, <&clk26m>;
+			clock-names = "spi", "wrap";
+			status = "disabled";
+		};
+
 		sysirq: interrupt-controller@10200a80 {
 			compatible = "mediatek,mt6765-sysirq", "mediatek,mt6577-sysirq";
 			interrupt-controller;
 			#interrupt-cells = <3>;
 			interrupt-parent = <&gic>;
 			reg = <0 0x10200a80 0 0x50>;
+		};
+
+		/*
+		 * I2C controllers: the stock driver's register dump names LTIMING, DMA_FSM_DEBUG and MCU_INTR, i.e.
+		 * the v2 register layout of mt8183 (strong evidence). Second reg = AP DMA channel (stock). i2c1 (EPD
+		 * PMIC TPS65185, ICN6211) is deliberately not described. i2c2 has a channel offset (0x100, shared
+		 * with the camera CCU) and is left out until that is understood. Labels i2c_apN, not i2cN: the stock
+		 * overlay targets "i2cN" (its own clients, e.g. a "focaltech,fts" node at 0x38) and is kept on the
+		 * empty sink nodes; the board DTS describes the clients and bus settings itself.
+		 */
+		i2c_ap0: i2c@11007000 {
+			compatible = "mediatek,mt8183-i2c";
+			reg = <0 0x11007000 0 0x1000>, <0 0x11000080 0 0x80>;
+			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
+			clock-names = "main", "dma";
+			clock-div = <5>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
 		};
 
 		/*

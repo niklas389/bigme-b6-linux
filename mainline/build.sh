@@ -9,7 +9,8 @@
 # Image: arm64 defconfig with every platform but MediaTek off + mainline/b6.config, no modules;
 #        DTB mt6765-bigme-b6 (dtc -@: LK applies the stock dtbo_a overlay); initramfs = mainline/init-test.c;
 #        cmdline keeps the stock "bootopt" (LK reads it) + ignore_loglevel printk.devkmsg=on (init report not
-#        rate-limited) panic=10.
+#        rate-limited) clk_ignore_unused pd_ignore_unused regulator_ignore_unused (nothing LK left on is switched
+#        off) panic=10. Kernel patches: mainline/patches/*.patch.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 KVER=${KVER:-7.3.8}
@@ -22,6 +23,14 @@ export PATH=$REPO/tools/hostbin:$PATH   # bc stand-in (timeconst.h)
 MK=(make -C "$KSRC" O="$O" ARCH=arm64 CROSS_COMPILE="$CROSS" -j"$(nproc)")
 [ -f "$KSRC/Makefile" ] || { echo "kernel source missing: $KSRC" >&2; exit 1; }
 mkdir -p "$O" "$REPO/work/mainline"
+
+# Kernel patches (mainline/patches/*.patch, -p1), applied once: skipped when they already reverse-apply
+for p in "$REPO"/mainline/patches/*.patch; do
+	[ -e "$p" ] || continue
+	if patch -d "$KSRC" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then continue; fi
+	patch -d "$KSRC" -p1 -s -N < "$p" || { echo "patch failed: $p" >&2; exit 1; }
+	echo "applied $(basename "$p")"
+done
 
 # Device tree: our files into the tree, built with the kernel's dtc and includes; -@ for __symbols__
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
@@ -65,6 +74,6 @@ python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" 
 	--dev /dev/console:c:5:1:600 --dev /dev/kmsg:c:1:11:644 --dev /dev/null:c:1:3:666
 
 python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --kernel "$O/arch/arm64/boot/Image.gz" --dtb "$DTB" \
-	--ramdisk "$REPO/work/mainline/initramfs.cpio.gz" --cmdline "bootopt=64S3,32N2,64N2 ignore_loglevel printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=10"
+	--ramdisk "$REPO/work/mainline/initramfs.cpio.gz" --cmdline "bootopt=64S3,32N2,64N2 ignore_loglevel printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=10"
 "$REPO/tools/avb_footer.sh" "$TEMPLATE" "$OUT"
 echo "$OUT: Linux $(cat "$O/include/config/kernel.release")"
