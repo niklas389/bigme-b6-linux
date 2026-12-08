@@ -66,6 +66,34 @@ GLR16, not the null GLD16 slot.
 Frame rate for timing: 85 Hz (`eink_fresh_hz`), so GC16 at 21–24 °C (47 frames) ≈ 0.55 s (strong evidence).
 Helper for further disassembly: `work/re/kdis.py SYMBOL` (stock Image + kallsyms, not committed: it reads only local files).
 
+## Output path to the panel (reverse engineered 2026-12-08)
+
+Sources: disassembly of `init_eink_ctrl_data_std`, `calc_wavedata_single`, `sw_calc_regular_index_5bit`,
+`decode_one_frame`, `write_rdma`, `write_rdma_idle_frame`, the ICN6211 `lcm_get_params`/`lcm_init`; DT `/eink`
+timing. Helper `work/re/kdis.py`. Confidence certain for the values read, unless marked.
+
+**The SoC display engine is a plain scanout; the e-ink TCON is software.** Every panel frame is a CPU-built
+RGB888 image that the display engine (RDMA, decoupled mode) sends over DSI video mode; the ICN6211 turns it into
+the parallel bus, and the panel's source/gate control lines are bits inside the image.
+
+| Item | Value |
+|---|---|
+| DSI mode (`lcm_get_params`, ICN6211 board) | active **432 × 1089**, RGB888, HSA/HBP/HFP 6/10/10, VSA/VBP/VFP 6/10/10, 2 lanes, PLL 273 MHz; 85 Hz → ≈ 43.4 MHz pixel clock, ≈ 521 Mbit/s per lane (strong evidence for the rate) |
+| ICN6211 init (I²C, `lcm_init`) | 0x20=0xb0 0x21=0x41 0x22=0x41 (432/1089), 0x23..0x29 = 10,6,10,0,10,6,10 (porches), 0x34=0x80 0x36=0x0a 0x86=0x29 0xb5=0xa0 0x5c=0xff 0x2a=0x01 0x56=0x90 0x6b=0x71 0x69=0x36 0x10=0x45 0x11=0xa8 0xb6=0x20 0x51=0x20 0x09=0x10, after 100 ms |
+| Panel timing (DT) | line = lsl 18 + lbl 12 + ldl 362 + lel 40 = **432 clocks** (LTL); frame = fsl 1 + fbl 4 + fdl 1072 + fel 12 = **1089 lines** (FTL); 362 data clocks × 4 px = 1448 |
+| Image byte 1 | source data: **4 pixels per clock, 2 bits each, MSB first** (pixel x in bits 7..6 … x+3 in bits 1..0); value = waveform drive (0 none, 1 black, 2 white) |
+| Image byte 0 | unused with the 8-bit bus (`__calc_wavedata_5bit_8data`); the 16-bit variant (8 px per clock) uses bytes 0+1 |
+| Image byte 2, bits 0..5 | control lines from a template (`init_eink_ctrl_data_std`), per line y and clock x: 0x04 = x < lsl in data lines (source latch, likely SDLE); 0x08 = x in [lsl+lbl, +ldl) in data lines (source data enable, likely SDCE/SDOE); 0x10 = x in [lsl+gdck_sta, +lgonl) for y < fsl+fbl+fdl (gate clock, likely GDCK); 0x20 = start pulse around lines 0–2 (likely GDSP); 0x02, 0x01 = output enables switched at the frame end (likely GDOE/SDOE). Positions certain, signal names **guesses** from standard EPD TCON signals |
+| Per-pixel index | `old5 << 5 | new5` (u16, both levels quantized 8→5 bit); the "last image" keeps the new value quantized to 16 levels (`& 0xf0`). The drive for frame f = waveform table[f][index]; entries 0–3 of the frame table are forced to 31→0, 0→31, 31→0, 31→31 (special pixel states). The packed index buffer read by the decode loop (2 px per u32) is a further transform, not yet resolved |
+| Mask | per pixel byte, 0x03 = keep the pixel's previous drive bits (pixels outside the update) |
+| Frame output | ring of 10 frame buffers (`frame % 10`) + an idle frame (buffer 11, written between updates); each frame `decouple_update_rdma_config` points the RDMA at the next buffer; decoding is split over 3 threads (`decode_one_frame`) |
+
+Consequence for a port (strong evidence): no special display hardware is needed. A standard DSI video mode
+(432×1089 @ 85 Hz) through the ICN6211 plus CPU-built frames reproduces the stock output; in mainline this is the
+MediaTek DSI/DRM driver + `chipone-icn6211` + an e-ink engine (kernel or user space) that page-flips one frame
+per refresh. Still open for a safe first run: the TPS65185 power-up/down and VCOM sequence around updates, the
+temperature source, and the idle/power-off frames (DC balance) — all observable on the stock kernel first.
+
 ## Licence key
 
 `/vendor/system/eink_key` (5,493,408 bytes, on the read-only vendor partition) is **not a cryptographic key** but a

@@ -256,7 +256,12 @@ The e-ink reverse engineering (waveform format and "decryption", update/TCON pat
 same work for B and C, so it is not lost if the source arrives later or the target changes. Order:
 1. **Done 2026-12-08** (`tools/awf_dump.py`, format in `docs/eink-driver.md`): `decrypt_waveform` (kernel and LK) → a host tool that decodes our `waveform` partition copy; self-contained
    and checkable (sane tables, mode count matches the driver's modes). Output never committed.
-2. The update path (`eink_pre_process`, frame generation, DSI commit) decompiled into a written spec.
+2. The update path (`eink_pre_process`, frame generation, DSI commit) decompiled into a written spec. **Largely done 2026-12-08**
+   (`docs/eink-driver.md` "Output path to the panel"): the display engine is a plain DSI scanout of CPU-built
+   frames (432×1089 RGB888 @ 85 Hz, 4 px per clock in byte 1, control lines in byte 2), so the "software TCON"
+   needs no special hardware. Open: TPS65185 sequence, temperature, idle/power-off frames, index packing.
+   This raises the odds for "e-ink image on mainline" (earlier 35–45 %) to roughly 55–65 % (guess); the
+   SoC-level gaps (suspend, WiFi, gauge) are unchanged.
 3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
    register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
