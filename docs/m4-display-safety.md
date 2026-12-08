@@ -1062,6 +1062,20 @@ V1 → mainline warm reboot and the fix is a reset/power sequence or a later pro
 - Fix (DT, image 338403b7…): the GPIO72 regulator is `regulator-boot-on` + `regulator-always-on` (as stock),
   and the touch node names it as `vcc-supply`. Static check in `test_mtk_eink.py`.
 
+## E3a-3 trial (2026-12-08, image 338403b7…, commit c075c28, `work/device/e3a3/`) — E3a complete
+
+Touch probes at boot (`generic ft5x06 (86)` at 0.67 s, GPIO72 high). einkd: KMS backend, soft-key zone on.
+Niklas, all as expected: INIT → white; einkterm; `echo hi` + Enter typed **on the on-screen keyboard**; soft key 3
+(middle) brought `echo hi` back (zone → KEY_BACK → Up); GL16 auto clean after the pauses ("more redraws than on V1,
+as expected"). `einkctl sleep`: display off after 17 ms, rails down (ENABLE 0x20, PG 0x00), GPIO72 stays high;
+Niklas tapped keys repeatedly while asleep: touch IRQs 410 → 1515, no update, nothing on the panel. `einkctl
+resume` + one key: one full GC16 with the character, then the GL16 redraw. 22 updates, all `ok`, PMIC INT1
+0x00 / INT2 0x00–0x01, no kernel warnings.
+
+**E3a done.** Open from E3a: drain on CRTC disable not exercised on the device (einkd never has a queued update
+at sleep; a b6e2 step can force it); typing latency (~0.43 s per update with the 200 ms off gap → E4); Niklas:
+cleaning quality to revisit on both kernels (V1 Quick Settings text looked worse after the stock clean).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
