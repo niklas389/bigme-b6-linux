@@ -75,6 +75,8 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6i2cget"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6kms" "$REPO/initramfs/b6kms.c"
 "${CROSS}strip" "$R/bin/b6kms"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6du" "$REPO/initramfs/b6du.c"
+"${CROSS}strip" "$R/bin/b6du"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6empty" "$REPO/initramfs/b6empty.c"
 "${CROSS}strip" "$R/bin/b6empty"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6peek" "$REPO/initramfs/b6peek.c"
@@ -82,6 +84,12 @@ cp "$BUSYBOX" "$R/bin/busybox"
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
 mkdir -p "$R/frames"
 python3 "$REPO/tools/eink_frames.py" template -o "$R/frames/template.raw"
+# M4-4: DU square frames (generator) and the DU drive sequences per temperature range (stock waveform; panel data:
+# only in the image, which stays in work/). WAVEFORM overrides the waveform dump.
+WAVEFORM=${WAVEFORM:-$REPO/dumps/waveform.bin}
+python3 "$REPO/tools/eink_frames.py" square --area 200,848,327,975 --drive 1 -o "$R/frames/du_black.raw"
+python3 "$REPO/tools/eink_frames.py" square --area 200,848,327,975 --drive 2 -o "$R/frames/du_white.raw"
+python3 "$REPO/tools/eink_frames.py" du-seq "$WAVEFORM" -o "$R/frames/du_seq.txt"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \

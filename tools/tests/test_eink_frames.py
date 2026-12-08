@@ -92,6 +92,32 @@ def main():
     tf = E.template_frame()
     assert len(tf) == 432 * 1089 * 3 and tf == E.frame(bytes(1024), array("H", bytes(2 * E.LW * E.LH)))
     assert not any(tf[0::3]) and not any(tf[1::3]) and all(v & 0xc0 == 0 for v in tf[2::3]) and any(tf[2::3])
+    # square frame (M4-4): equals the general generator for old white / new black-square images with a table
+    # that drives index W2B; drive only inside the aligned area, no pad clocks, template and byte 0 intact
+    area = (203, 848, 330, 975)                                  # aligns to 200..335
+    for d in (1, 2):
+        sq = E.square_frame(area, d)
+        old = bytes([0xff]) * (E.LW * E.LH)
+        new = bytearray(old)
+        for y in range(848, 976):
+            new[y * E.LW + 200:y * E.LW + 336] = bytes(136)
+        gi, _ = E.index_map(bytes(v & 0xf0 for v in old), bytes(new))
+        tf2 = [0] * 1024
+        tf2[E.W2B] = d
+        assert sq == E.frame(tf2, gi, area=area)
+        assert drive_at(sq, 848, 200) == d and drive_at(sq, 975, 335) == d and drive_at(sq, 847, 200) == 0
+        assert drive_at(sq, 900, 199) == 0 and drive_at(sq, 900, 336) == 0 and drive_at(sq, 976, 250) == 0
+        assert sq[2::3] == C.template() and not any(sq[0::3])
+        r = C.check_frame(sq, 0, C.template())
+        assert r["ctrl_mismatch"] == 0 and r["drive_outside"] == 0 and r["drive_pad"] == 0, r
+        vals = {(b >> s) & 3 for b in sq[1::3] for s in (0, 2, 4, 6)}
+        assert vals == {0, d}, vals
+        assert sum(drive_at(sq, y, x) == d for y in (848, 900, 975) for x in range(190, 345)) == 3 * 136
+    try:
+        E.square_frame((1440, 0, 1450, 10), 1)
+        raise AssertionError("area outside the layer accepted")
+    except ValueError:
+        pass
     print("eink_frames self-test OK")
 
 

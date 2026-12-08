@@ -29,6 +29,13 @@ Usage:
   eink_frames.py template -o OUT
       One raw DSI frame (432*1089*3 bytes, no header) with the control-line template and drive 0 everywhere:
       what every pixel outside an update area gets (mainline M4-2, rails off: `b6kms HOLD OUT`).
+  eink_frames.py square --area L,T,R,B --drive 1|2 -o OUT
+      One raw DSI frame: drive 1 (black) or 2 (white) in every pixel of the update area (layer coordinates,
+      aligned like the driver), drive 0 elsewhere, pad clocks 0 (partial update), control template. The frame
+      of one DU frame step for a uniform square (mainline M4-4).
+  eink_frames.py du-seq WAVEFORM -o OUT
+      DU drive sequences for white->black (index 30<<5|0) and black->white (0<<5|31) for every temperature
+      index, plus the temperature breakpoints: the client picks the row for the measured temperature.
 Frames and images built from device captures are panel data: keep them in work/.
 """
 import argparse
@@ -132,6 +139,38 @@ def template_frame():
     out = bytearray(ltl * ftl * 3)
     out[2::3] = template()
     return bytes(out)
+
+
+W2B = (30 << 5) | 0          # index white (last 0xf0 -> 30) -> black
+B2W = (0 << 5) | 31          # index black -> white
+SQUARE_IDLE = (30 << 5) | 31  # white -> white, drive 0 in DU
+
+
+def square_frame(area, drive):
+    """Raw DSI frame with drive (1 or 2) in the aligned update area, 0 elsewhere: frame() with an index map
+    that gives the area one transition and a one-entry table."""
+    if drive not in (1, 2):
+        raise ValueError("drive must be 1 or 2")
+    if not (0 <= area[0] <= area[2] < LW and 0 <= area[1] <= area[3] < LH):
+        raise ValueError("area outside the layer")
+    l, t, r, b = align(area)
+    idx = array("H", [SQUARE_IDLE]) * (LW * LH)
+    for y in range(t, b + 1):
+        idx[y * LW + l:y * LW + r + 1] = array("H", [W2B]) * (r - l + 1)
+    tab_f = [0] * 1024
+    tab_f[W2B] = drive
+    return frame(tab_f, idx, area=area)
+
+
+def du_sequences(wf):
+    """[(temp_index, w2b, b2w)] as strings of drive digits, and the temperature breakpoints."""
+    w = A.parse(wf)
+    rows = []
+    for ti in range(14):
+        tab = table(wf, "DU", ti)
+        rows.append((ti, "".join(str(tab[f][W2B]) for f in range(len(tab))),
+                     "".join(str(tab[f][B2W]) for f in range(len(tab)))))
+    return rows, w["temps"]
 
 
 def write_b6tr(frames, path):
@@ -283,7 +322,27 @@ def main(argv=None):
     v.add_argument("--area", help="update area left,top,right,bottom (layer, from the driver's 'update image' log)")
     t = sp.add_parser("template")
     t.add_argument("-o", "--output", required=True)
+    q = sp.add_parser("square")
+    q.add_argument("--area", required=True)
+    q.add_argument("--drive", type=int, required=True, choices=(1, 2))
+    q.add_argument("-o", "--output", required=True)
+    d = sp.add_parser("du-seq")
+    d.add_argument("waveform")
+    d.add_argument("-o", "--output", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "square":
+        open(a.output, "wb").write(square_frame(tuple(int(v) for v in a.area.split(",")), a.drive))
+        print("square frame drive %d area %s -> %s" % (a.drive, align(tuple(int(v) for v in a.area.split(","))),
+                                                       a.output))
+        return 0
+    if a.cmd == "du-seq":
+        rows, temps = du_sequences(A.load(open(a.waveform, "rb").read()))
+        with open(a.output, "w") as o:
+            o.write("temps " + " ".join(str(v) for v in temps) + "\n")
+            for ti, w2b, b2w in rows:
+                o.write("%d %s %s\n" % (ti, w2b, b2w))
+        print("DU sequences for %d temperature ranges -> %s" % (len(rows), a.output))
+        return 0
     if a.cmd == "template":
         open(a.output, "wb").write(template_frame())
         print("template frame (drive 0) -> %s" % a.output)

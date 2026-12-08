@@ -436,6 +436,40 @@ panel: no visible change (certain for what the eye resolves; a sub-visible effec
   stays harmless. Open: dump ATF's view (stock `exp_type`/`wdt_status` 0x6 in the RAM console after a
   watchdog reset).
 
+## M4-4 review and plan (2026-12-08): first drive data, DU square
+
+**What is new**: drive values 1 (toward black) and 2 (toward white) reach the source driver with the rails on.
+Everything else is the verified M4-3c path (`b6empty`: same modeset, flip timing gate, PMIC sequence, window,
+OFF directly after the last flip).
+
+| Hazard | Mitigation |
+|---|---|
+| Wrong frame content (drive outside the area, drive 3, wrong byte lanes) | frames only from the generator (`eink_frames.py square`, same `frame()` as the byte-exact stock check; `test_eink_frames.py` checks it against the general path). `b6du` re-checks every byte on the device: byte 0 = 0, byte 2 = the template, drive exactly 1 / 2 in exactly the 128 × 128 square, 0 elsewhere; buffers compared before and after |
+| Wrong number of frames (temperature range) | sequences from the stock DU table (`du-seq`), range by the stock rule (breakpoint i < t ≤ i+1, clamp 1..48) from the TPS65185 NTC; ≤ 20 frames (DU ≥ 18 °C), 0..50 °C; at 28 °C range 9 = 13 drive frames + 1 empty (stock DU capture at 26–27 °C: range 8, 15 + 1, certain) |
+| DC imbalance | update 2 (black → white) drives the same pixels for the same number of frames with the opposite value, as stock DU does for a black-and-back sequence; `b6du` refuses a table whose black and white rows differ in driven frames. Residual: stock also takes the battery temperature (min of both); missing on mainline, PMIC 28 vs battery ~27 °C in earlier runs → same or next range (guess: within one range) |
+| Drive with the rails off | dry run uses the template frame instead of the square frames (stock never sends drive without rails) |
+| Hang mid-update | PMIC window 500 ms (hard IRQ, GPIO drop); watchdog reset ≤ ~17 s; `para` pre-armed |
+| Old image under the square unknown | the area shows whatever LK's boot screen left (assumed white; a black or grey area gives a different but harmless result: DU W→B drives an already black pixel further toward black for 13 frames, as stock does when its last image is stale) |
+
+Deviation from R5 ("new frame paths first checked with the rails off by scanout dump"): the scanout path is
+data-agnostic and was shown byte-exact (M4-1 trial 4, M4-2); the drive frames are checked as buffers, not as a
+rails-off scanout, because sending drive data without rails is not stock behaviour.
+
+**Square position**: layer x 200..327, rows 848..975 → portrait screen x 96..223, y 200..327 from the top-left
+(rotation as einkd, `layer_to_screen`; strong evidence: reconstructed stock screens read correctly). 128 px ≈
+11 mm.
+
+**Trial M4-4 (Niklas watching; image after commit; `para` pre-armed)**
+0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A.
+1. Boot checks: "WDT_MODE 0x… at probe" (open question from M4-3d), PMIC probe, temperature.
+2. `b6du black`. Expected: a black square ~11 mm near the top-left; ON ~35 ms, 14 + 2 flips, rails ~0.23 s,
+   status off. Niklas reports what he sees.
+3. ~10 s later `b6du white`. Expected: the square disappears (a faint DU ghost is normal).
+4. Pass = both updates as expected, no other visible change, PMIC fault bits clear (registers before / after).
+   **Stop** (no further drive step) on: drive anywhere else, stripes or lines, a square in the wrong colour, flicker
+   of the whole panel, a window trip or any PMIC fault bit.
+5. `reboot -f` → LK (cycles the panel, F2) → V1 from slot B; no watchdog test in this trial.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

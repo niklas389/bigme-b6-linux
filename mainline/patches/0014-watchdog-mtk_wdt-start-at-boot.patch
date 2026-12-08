@@ -5,11 +5,11 @@ The B6 boot loader (LK) hands over with the TOPRGU watchdog stopped, so a
 hang before user space opens /dev/watchdog is never reset. With the DT
 property "mediatek,start-at-boot" the driver starts the watchdog in probe
 and marks it running; the watchdog core then feeds it until user space
-takes over.
+takes over. The mode register is logged at probe.
 
 ---
---- a/drivers/watchdog/mtk_wdt.c	2026-12-08 17:07:27.850809757 +0100
-+++ b/drivers/watchdog/mtk_wdt.c	2026-12-08 17:07:27.859400920 +0100
+--- a/drivers/watchdog/mtk_wdt.c	2026-12-08 17:36:13.131908580 +0100
++++ b/drivers/watchdog/mtk_wdt.c	2026-12-08 17:36:13.139979719 +0100
 @@ -285,6 +285,8 @@
  	return 0;
  }
@@ -19,7 +19,12 @@ takes over.
  static void mtk_wdt_init(struct watchdog_device *wdt_dev)
  {
  	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
-@@ -295,6 +297,17 @@
+@@ -292,9 +294,22 @@
+ 
+ 	wdt_base = mtk_wdt->wdt_base;
+ 
++	dev_info(wdt_dev->parent, "WDT_MODE 0x%08x at probe\n",
++		 readl(wdt_base + WDT_MODE));
  	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
  		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
  		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
