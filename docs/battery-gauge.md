@@ -93,3 +93,8 @@ plugged + Full: -45..-57 mA (charger terminated, system partly from the battery)
 -167..-243 mA, 4.27-4.28 V; replugged: Charging +224 mA, Full after ~2 s. Current sign and status certain.
 Observations: idle draw on battery ~175 mA on mainline (no idle/suspend work yet; guess: CPU idle states);
 coulomb count not yet validated (needs a long discharge; capacity 2162 mAh vs stock `charge_full` 2946 mAh open).
+
+Capacity (Niklas, 2026-12-09): the battery is 2100 mAh. Fits the profile's Qmax 2162 mAh at 25 C (rated
+capacity is usually a little below Qmax); the stock `charge_full` 2946 mAh is therefore not the real capacity.
+The driver keeps 2162 mAh (MediaTek's Qmax, the value its OCV tables are built on); the discharge run checks it.
+Status bar showed 100 % on mainline (Niklas, 2026-12-09).
