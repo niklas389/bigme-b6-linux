@@ -153,7 +153,7 @@ GC16 clean after fast modes, follow-up rects, policies) stays.
 3. **Mode map** (phase-1 scope): FAST → du, EXTREME (A2) → du, HD → gc16, REGAL → glr16 (no `eink_key`
    needed on mainline), GC16 → gc16, start-up full refresh → gc16 full; INIT only when einkd starts with `-i`
    "init" (never by default: the kernel forces INIT on the first update after boot anyway).
-4. **Dithering (decision needed, D1):** stock dithers grey content for DU/A2 (dither 3) in the kernel; ours does
+4. **Dithering (D1: Bayer now):** stock dithers grey content for DU/A2 (dither 3) in the kernel; ours does
    not. Recommendation: einkd dithers the rect itself for du updates on the KMS backend (ordered 4 × 4 Bayer to
    black/white, only when `anti_flicker` is on, as the stock switch), and writes the true greys for every gc16/glr16
    commit, so the delayed GC16 clean restores the greys. Alternative: plain threshold until the stock dither types
@@ -174,9 +174,8 @@ GC16 clean after fast modes, follow-up rects, policies) stays.
 and einkterm in the initramfs; shell as today): einkd with the KMS backend + einkterm (typing via einkctl/shell),
 soft-key zone, power key → sleep/resume. Checks: einkd `-v` log vs engine reports (`b6eink/last`), PMIC INT bits,
 sleep with a queued update (drain), rails off after sleep. Niklas watches: terminal text, DU typing, GC16 clean.
-**E3b — mainline userland** (decision needed, D2): boot the Alpine root on mainline with OpenRC: p50 read-only +
-overlayfs with a tmpfs upper layer (V1's root stays untouched, changes are lost at reboot), a mainline service
-profile (no Android chroot: no `fuelgauged`/WiFi; `uname -r` 7.x selects it); einkd, status bar, launcher,
+**E3b — mainline userland** (D2): boot an Alpine root on p42 (`b6test`, writable, own state) with OpenRC, a
+mainline service profile (no Android chroot: no `fuelgauged`/WiFi; `uname -r` 7.x selects it); einkd, status bar, launcher,
 KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline), WiFi, suspend.
 
 ### Hazards (E3)
@@ -194,10 +193,12 @@ KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline)
   sleep = last commit + ACTIVE 0, backend selection.
 - Static test of the drain in `test_mtk_eink.py`.
 
-### Decisions needed
-- **D1 dithering:** einkd Bayer dither for DU (recommended) or plain threshold until E5.
-- **D2 userland for E3b:** overlayfs over p50 with tmpfs (recommended for E3) or a separate writable root for
-  mainline (needs a partition decision).
+### Decisions (Niklas, 2026-12-08)
+- **D1 dithering:** einkd ordered 4 × 4 Bayer dither for DU on the KMS backend now; the stock dither types are
+  reverse-engineered later (E5) and replace it in the same einkd function.
+- **D2 userland for E3b:** a separate writable root for mainline on p42 (`super`, 12 GiB, ext4 `b6test`, set aside
+  for test-kernel roots on 2026-12-08): an Alpine image from `rootfs/build.sh` with the mainline service profile,
+  written with Niklas's approval (`super` is an "ask" partition). V1's root (p50) is not used by mainline.
 
 ## Generation speed (2026-12-08, `mainline/eink/eink_bench.c`, log `work/device/e0b/bench-v1.txt`)
 
