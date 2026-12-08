@@ -128,3 +128,11 @@ preloader very likely does not verify LK (strong evidence; not tested). That mak
 | Live with it | — | Vol-Down / USB at every cold boot |
 
 Do not try any of these before the log from step 1 shows where the loop happens.
+
+## LK patch: no VCOM EEPROM programming (2026-12-08)
+
+Both `lk_a` and `lk_b` carry a 2-byte patch (`tools/lk_vcom_patch.py`): LK 0x4802b534 `ldrb.w r2,[r9,#8]` →
+`b.n 0x4802b598`, which skips the TPS65185 PROG write (VCOM2 | 0x40) and the PRGC poll in the VCOM set function
+(0x4802b474). The register writes before it stay. The function is identical in both builds. The preloader loads
+the modified LK (SBC off; LK certificates not enforced: certain since this test). Restore: write the original
+dump while the other slot is active (the eMMC write-protects the active slot's LK).

@@ -29,7 +29,12 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 calibration: 100"** (electrical characteristics). With the Android lifetime plus our trial boots (two LK boots per
 trial) the count is very likely past 100 already (strong evidence): the stored power-up default is no longer
 guaranteed. It is used only when the chip leaves SLEEP (WAKEUP low → registers reset to the NVM default, 8.4.1);
-LK writes the registers directly on every boot. Mainline must never set PROG. Idea (deferred, Niklas 2026-12-08): "write only if different" would need an LK patch; `lk` is on the never-write list, so only with an explicit exception and its own risk review. | certain (log); bit meaning per datasheet |
+LK writes the registers directly on every boot. Mainline must never set PROG. **Fixed 2026-12-08** (Niklas: exception for the LK partitions for this fix, then back to the never-write
+list): both LKs patched with `tools/lk_vcom_patch.py` (2 bytes at LK 0x4802b534: `b.n` over the PROG write and
+the PRGC poll); VCOM1/VCOM2 are still written on every boot, the EEPROM is no longer programmed. Verified in the
+LK logs of both slots (`work/device/lk-vcom-{1,2}/`): reg 3 = 0x1c, reg 4 = 0x01, no `reg = 0x4, data 0x41`, no
+INT_STATUS1 poll, "set vcom success", kernel started. The stock kernel has the same PROG code
+(`tps65185_module_vcom_set`) but does not call it at boot (only via debugfs `vcom`, forbidden by safety rule 6). | certain (log); bit meaning per datasheet |
 | F11 | **M4-0**: after LK (software reboot from V1, and cold boot) mainline sees GPIO19 PWRUP out low, GPIO45 WAKEUP out high, **GPIO43 VCOM_CTRL out high** (stock idle: low), GPIO25 mode 3; unchanged from 0.7 s to 130 s under mainline. LK leaves VCOM_CTRL high (strong evidence: common to both boot types); with the rails in STANDBY VCOM is **not driven** (datasheet SLVSAQ8G: VCOM amplifier supplied from VCOM_PWR
 "From VN (–17 V)", Fig. 21; "VCOM driver [is] dependent on the … inverting buck-boost", 8.3.2; VN shuts down
 100 ms after the last power-down strobe, 8.3.1; with VCOM_CTRL high the sequencer disables VCOM at STROBE1,

@@ -22,7 +22,7 @@ byte, and a known-image capture (grey ramps) from the images alone.
 CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). M2
 reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). M3 in
 progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (stock year base 1968 mapped, read verified), touch
-controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5 work. Open in M3: none. Next: M4 display; panel-safety review done (`docs/m4-display-safety.md`), M4-0 done (EPD pin levels after LK; LK re-programs the VCOM EEPROM every boot). Next: M4-1 (MT6765 display path, rails off). Verified with Niklas (M3e): touch, soft keys, power key, frontlight (cold/warm, full range); charger charges under mainline.
+controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5 work. Open in M3: none. Next: M4 display; panel-safety review done (`docs/m4-display-safety.md`), M4-0 done (EPD pin levels after LK). LK patched on both slots 2026-12-08: no more VCOM EEPROM programming per boot (`tools/lk_vcom_patch.py`). Next: M4-1 (MT6765 display path, rails off). Verified with Niklas (M3e): touch, soft keys, power key, frontlight (cold/warm, full range); charger charges under mainline.
 
 ## Verified
 

@@ -17,6 +17,10 @@
    slot B, prove it with a deliberately failing image.
 4. **Never write** `preloader`, `lk` (`lk_a`/`lk_b`: fastboot lives there), `seccfg`, `nvram`, `nvdata`, `proinfo`, `otp`,
    `protect*`, `md1img`, `tee`, `gz`, `scp`, `sspm`, `spmfw` during porting.
+   **LK is patched since 2026-12-08** (both slots, VCOM EEPROM fix, `docs/m4-display-safety.md` F10):
+   `lk_a` sha256 `b344d374…`, `lk_b` `f4a6c81a…`; originals in `dumps/2026-12-06/full/lk_{a,b}.bin`
+   (`tools/lk_vcom_patch.py check|unpatch`). The eMMC write-protects the **active** slot's LK (write protection
+   violation, `ro` = 1): an LK can only be written while the other slot is active.
 5. Boot loop = LK's persistent dm-verity state (`docs/boot-flow.md`), fixed 2026-12-06. **Any watchdog
    reset re-arms it** (e.g. a test kernel that hangs). Recovery: `01 00 00 00` → `para`+0x1000 via mtkclient
    (LK then clears the state itself), or hold the right-most soft key at power-on.
