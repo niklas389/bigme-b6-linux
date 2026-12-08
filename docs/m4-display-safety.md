@@ -276,6 +276,19 @@ Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
 | M4-4 | One small DU area (e.g. 64 × 64 black square), frames from the generator; Niklas watches | on ≈ 0.2 s |
 | M4-5 | Full GC16, then the update interface for einkd | on per update |
 
+## M4-2 (2026-12-08): control-line template frame, drive 0, rails off
+
+Image 549a530d… (commit c0d4edc), slot A trial boot. Logs: `work/device/m4-2-1/` (first attempt: frame file not
+visible in the shell chroot, nothing scanned out; fixed by the `/run/b6frames` bind) and `work/device/m4-2-2/`.
+- `b6kms 20 /run/b6frames/template.raw`: frame from `tools/eink_frames.py template` (FNV-1a 64 f5b67b8ecae8c79f, equal
+  to the host value), accepted by the no-drive check, buffer equal to the frame before the modeset and unchanged
+  after 20 s of scanout; rc 0. ICN6211 24/24; PSCTRL 2c030510, MEM_CON 0x110, MEM_START 0xfe200000, pitch 1296,
+  DSI MODE 2. EPD pins 19/25/43/45 unchanged; no DRM errors. Panel unchanged (no rails).
+- With the byte-order result (trial 4) this means: a generator frame placed in a mainline buffer reaches the
+  ICN6211 through registers equal to stock. What the ICN6211 outputs cannot be observed with the rails off.
+- Watchdog (m4-2-1): `mtk-wdt` reports timeout 31 s; `WATCHDOG_SYSFS` is off, so armed/pinged state is unknown
+  (M4-3, R10).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
