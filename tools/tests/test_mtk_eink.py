@@ -95,6 +95,10 @@ def check_engine():
     # ring: buffer of frame f reused only when frame f - 1 is latched (E0 rule)
     assert "irq_get(e, &e->latched) >= f)" in body(code, "eink_stream")
     assert re.search(r"#define WDOG_MS\s+25\b", code) and "msecs_to_jiffies(WDOG_MS)" in code
+    # watchdog = no vblank for WDOG_MS: the timeout restarts on every handled vblank (E2a run 1)
+    w = code[code.index("#define eink_wait"):code.index("__r; })")]
+    assert "irq_vblanks(e) != __v" in w and "for (;;)" in w and "!__t && irq_vblanks(e) == __v" in w
+    assert "drm_mode_set_crtcinfo(adj, 0);" in body(code, "eink_mode_fixup")
     # one update: frames generated and hashed before power on; power off right after streaming or on failure
     up = body(code, "eink_update")
     assert up.index("eink_generate(") < up.index("eink_power_on(") and up.index("fnv64_add") < up.index("eink_power_on(")

@@ -265,6 +265,7 @@ static bool eink_mode_fixup(void *ctx, const struct drm_display_mode *mode, stru
 	if (mode->hdisplay != SW || mode->vdisplay != SH)
 		return false;
 	drm_mode_copy(adj, &e->hw);
+	drm_mode_set_crtcinfo(adj, 0);		/* crtc_* timing: vblank timestamps (trial E2a run 1: dotclock = 0) */
 	return true;
 }
 
@@ -491,11 +492,42 @@ static int irq_get(struct mtk_eink *e, int *field)
 	return v;
 }
 
-/* engine watchdog: cond within WDOG_MS, else -ETIMEDOUT; -ECANCELED when the run left S_ACTIVE */
+static u64 irq_vblanks(struct mtk_eink *e)
+{
+	unsigned long flags;
+	u64 v;
+
+	spin_lock_irqsave(&e->irq_lock, flags);
+	v = e->vblanks;
+	spin_unlock_irqrestore(&e->irq_lock, flags);
+	return v;
+}
+
+/*
+ * Wait for cond. Engine watchdog: -ETIMEDOUT when no vblank was handled for WDOG_MS (the timeout restarts on
+ * every vblank: one wait may span several frames, trial E2a run 1); -ECANCELED when the run left S_ACTIVE.
+ */
 #define eink_wait(e, cond) ({									\
-	long __r = wait_event_timeout((e)->wq, (cond) || irq_get(e, &(e)->state) != S_ACTIVE,	\
-				      msecs_to_jiffies(WDOG_MS));					\
-	!__r ? -ETIMEDOUT : irq_get(e, &(e)->state) != S_ACTIVE ? -ECANCELED : 0; })
+	int __r;										\
+	for (;;) {										\
+		u64 __v = irq_vblanks(e);							\
+		long __t = wait_event_timeout((e)->wq, (cond) ||				\
+					      irq_get(e, &(e)->state) != S_ACTIVE ||		\
+					      irq_vblanks(e) != __v, msecs_to_jiffies(WDOG_MS));	\
+		if (irq_get(e, &(e)->state) != S_ACTIVE) {					\
+			__r = -ECANCELED;							\
+			break;									\
+		}										\
+		if (cond) {									\
+			__r = 0;								\
+			break;									\
+		}										\
+		if (!__t && irq_vblanks(e) == __v) {						\
+			__r = -ETIMEDOUT;							\
+			break;									\
+		}										\
+	}											\
+	__r; })
 
 static void eink_fill(struct mtk_eink *e, int f, s64 *copy_max)
 {

@@ -821,6 +821,28 @@ self-tests pass; kernel build without warnings.
 `status ok` except the two fault steps, power ons = offs, no kernel warnings; **no change on the panel**. Logs to
 `work/device/e2a/`.
 
+## E2a trial run 1 (2026-12-08, image 269d7cb7…, commit d0ba04b, `work/device/e2a/`): mode split and frames ok, watchdog bug
+
+- Boot: `panel-b6-eink` "hardware 432x1089, user mode 1072x1448"; engine attached on CRTC 0, "power stub (rails
+  stay off)"; `b6-epd-pmic` read-only, no `/dev/b6-epd-pmic`. Two procedural details: the reboot from V1 must be
+  detached (`setsid sh -c "sleep 1; reboot"`; the backgrounded one died with the SSH session), and the test shell's
+  root is p50, so `b6e2` reads the waveform from `B6E2_WF=/tmp/wf.bin` (copied from `mmcblk0p39`, sha256 equal to
+  the file the kernel loaded).
+- **Mode split works (certain):** user mode 1072 × 1448 28 Hz, latch intervals 12130–12131 µs (hardware timing).
+- **Frames byte-identical (certain):** INIT r13, 51 frames, FNV `38fd51abc56873df` = the model's. Generation 189 ms
+  for 51 frames (3.7 ms/frame, 3 threads), copy ≤ 1.05 ms/frame; damage copy from the WC dumb buffer up to 84 ms
+  for a full XRGB plane.
+- Faults: skip-copy → underrun abort after 5 latches; CRTC disable waited 689 ms for the running update, then power
+  off; power ons = offs (+1 for the disable).
+- **Bug 1 (design error, certain):** the 25 ms watchdog was applied per wait, but a wait can span up to 3 vblanks
+  (first fill, final "idle latched → done"); every update ended "engine watchdog", so the first INIT never
+  completed and every later update was forced INIT. Fix: timeout restarts on every handled vblank ("no vblank for
+  25 ms", as specified in H1); static test.
+- **Bug 2:** `adjusted_mode` without `crtc_*` fields → "Can't calculate constants, dotclock = 0" per commit. Fix:
+  `drm_mode_set_crtcinfo` in `mode_fixup`.
+- **Bug 3 (b6e2):** range read from the wrong field. Fixed.
+- Back on V1: `para` consumed, `seccfg` 0, slot B active. Rebuilt: image 99571c68….
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

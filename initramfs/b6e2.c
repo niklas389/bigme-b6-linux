@@ -552,7 +552,7 @@ static int report_check(const char *name, const struct expect *x, int temp_from_
 	CHECK(getf(rep, "area", 0) == x->area.l && getf(rep, "area", 1) == x->area.t &&
 	      getf(rep, "area", 2) == x->area.r && getf(rep, "area", 3) == x->area.b,
 	      "%s: area, expected %d %d %d %d", name, x->area.l, x->area.t, x->area.r, x->area.b);
-	CHECK(getf(rep, "temp", 1) == x->range, "%s: range %lld, expected %d (temp %d)", name, getf(rep, "temp", 1),
+	CHECK(getf(rep, "range", 0) == x->range, "%s: range %lld, expected %d (temp %d)", name, getf(rep, "range", 0),
 	      x->range, temp_from_report);
 	CHECK(getf(rep, "frames", 0) == x->n, "%s: frames %lld, expected %d", name, getf(rep, "frames", 0), x->n);
 	p = strstr(rep, " fnv ");
