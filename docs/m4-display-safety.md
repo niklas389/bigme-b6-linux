@@ -1023,6 +1023,26 @@ Findings:
 - **Drain not exercised through einkd:** einkd waits 1.2 s after its last flush before switching off, so the
   kernel had nothing queued; covered by the static test only (a b6e2 step can force it).
 
+## E3a-2 trial (2026-12-08, image c5f70338…, `work/device/e3a2/`)
+
+**Auto clean (einkd GL16 after 400 ms idle) verified on the panel:** typing via einkterm's FIFO, 66 DU updates
+and 5 cleans (one after each typing pause and after each command output), all `ok`, PMIC clean. Niklas: "Line was
+redrawn without a black flash. Text looks very crisp after the redrawing." Open (Niklas): on V1 the stock clean
+made nicely drawn Quick Settings text (colour/sharpness) look worse; revisit the cleaning on both kernels later.
+
+**Touch diagnostics** (mainline): the controller NACKs every read at 0x38 (chip id 0xa3, 0xa6, 0xa8, 0x00); a scan
+of i2c0 (0x03–0x77 without 0x62/0x68) finds **no device at all**; reset GPIO90 output high (released), INT GPIO0
+input high (idle); re-binding the driver (second 5 ms reset + 300 ms) fails the same way. LDO states (VIO18/VIO28
+on, VLDO28/VFE28/VIBR/… off) equal M3, when touch worked.
+V1 (stock, same evening): touch works; the stock driver gets **dummy** regulators (`vdd`, `vcc_i2c`), resets
+with 200 ms and reads chip id **0x5452 (FT5452)**; vldo28 is disabled there too. So the controller is powered by
+a rail nobody switches in software (or switched before Linux). GPIO72 (ICN6211 switch) as the cause is refuted:
+in the good boot M4-1-1 it was also low at 0.69 s. Stock pin rows: GPIO0 `0001001111` (input, pull-up),
+GPIO72 `0111010110` (out high), GPIO90 `0111000100` (out high).
+Remaining candidates (guess): i2c0 pin setup (mode/pull) differing from stock, a controller latch-up that only a
+power cycle clears (test: cold power-on into slot A), or a rail switched by LK/another GPIO. Next: compare the
+full i2c0 pin rows stock vs mainline (read-only), then a cold boot.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
