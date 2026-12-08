@@ -985,6 +985,31 @@ Pre-arm `para`, write `boot_a`, set slot A for one try, reboot (as E2b). In the 
 Abort criteria: any update status fail with the rails on, PMIC fault bits, a power-on without PG, or anything
 unexpected on the panel → stop einkd, reboot to V1.
 
+## E3a trial (2026-12-08, image 3bff25ab…, commit 40c664e, `work/device/e3a/`) — passed without touch
+
+einkd chose the KMS backend by itself. 11 updates, all `status ok`, 0 underruns, PG after 9 polls, PMIC INT1 0x00
+/ INT2 0x00–0x01 after every step, no kernel warnings. Niklas watched every step:
+1. einkd start: forced INIT, full screen (51 frames) → plain white. ✔
+2. einkterm: focus GC16 (full) + DU over the text area → prompt at the top, keyboard at the bottom. ✔
+3. `echo hi` + Enter through einkterm's input FIFO (one key per 300 ms): 7 DU updates, then one merged DU with
+   the output line → both lines shown. ✔ Updates went out every ~425 ms (14 DU frames ≈ 170 ms + power on +
+   200 ms off gap), so the engine merged the backlog (never more than one pending). Peak ≈ 2.4 rails cycles/s.
+4. `einkctl sleep`: CRTC off 13 ms after the request (nothing queued), engine disabled, PMIC STANDBY (ENABLE
+   0x20, PG 0x00). `einkctl resume` + one key: the enabling commit carried the key as one full GC16 (29
+   frames) → one flash with the character. ✔
+5. einkd stopped: plane off, rails off, last image stays.
+
+Findings:
+- **Touch does not probe on mainline** (`edt_ft5x06 0-0038: touchscreen probe failed`) on every boot since
+  M4-3a, including E2a/E2b; it worked in M3e and M4-1-1. No touch-related DT or config change in between
+  (git diff 150a907..bae3aa8). Cause unknown (guess: the controller's supply or sleep state as V1 leaves it at
+  reboot). The soft-key zone and on-screen typing are therefore not yet tried on the device.
+- **No clean after DU updates on mainline:** with `auto_clean` einkd relies on the stock driver's `clean_a2`;
+  einkd's own clean runs only for `clean_every`. The E3 plan's statement "already implemented" was wrong. Fix:
+  on the KMS backend einkd runs the delayed GC16 over the dirty area itself when `auto_clean` is on.
+- **Drain not exercised through einkd:** einkd waits 1.2 s after its last flush before switching off, so the
+  kernel had nothing queued; covered by the static test only (a b6e2 step can force it).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
