@@ -10,9 +10,12 @@
 2. **Do not relock the bootloader** while any non-stock image is flashed, and not
    before the complete stock firmware (including both LK slots) is restored.
    Relocking with modified partitions can hard-brick (AVB failure in LK).
-3. **Experiment on the inactive slot only** (`boot_b`), keep slot A as working
-   Android. Switch with `fastboot --set-active=b` / back to `a`.
-4. **Never write** `preloader`, `lk`, `seccfg`, `nvram`, `nvdata`, `proinfo`, `otp`,
+3. **Slot B is the working Linux (V1); slot A is the test slot** (since 2026-12-08, Niklas: Android retired,
+   full backups exist, BROM/mtkclient is the emergency path, no IMEI/modem on the device). `boot_a`,
+   `dtbo_a`, `vbmeta_a` and `super` may be written, each write approved. A failed test boot: right-most
+   soft key at power-on → fastboot → `fastboot set_active b`. Before relying on LK's automatic fallback to
+   slot B, prove it with a deliberately failing image.
+4. **Never write** `preloader`, `lk` (`lk_a`/`lk_b`: fastboot lives there), `seccfg`, `nvram`, `nvdata`, `proinfo`, `otp`,
    `protect*`, `md1img`, `tee`, `gz`, `scp`, `sspm`, `spmfw` during porting.
 5. Boot loop = LK's persistent dm-verity state (`docs/boot-flow.md`), fixed 2026-12-06. **Any watchdog
    reset re-arms it** (e.g. a test kernel that hangs). Recovery: `01 00 00 00` → `para`+0x1000 via mtkclient

@@ -26,11 +26,13 @@ Then the doc for the step you work on.
   `para`+0x1000 (`docs/boot-flow.md`). Workaround until then: hold the right-most soft key at power-on.
   (`docs/bootloader.md`). For steps that need button presses, tell Niklas what to press
   and wait for confirmation before continuing.
-- Prefer **RAM boot** (`fastboot boot`) over flashing. Never flash slot A; experiments
-  go to slot B only, and only after Niklas confirmed a working mtkclient restore path.
+- Slot B = the working Linux system (V1). **Slot A = test slot** (mainline research): Android is retired
+  (Niklas 2026-12-08: full backups exist, BROM/mtkclient is the emergency path, no IMEI/modem to lose).
+  `boot_a`, `dtbo_a`, `vbmeta_a` and `super` may be written, each write with Niklas's approval
+  (`.claude/settings.json` "ask"). `fastboot boot` (RAM boot) does not work on this LK.
 - Every command that changes device state (flash, set-active, oem, reboot, mtk) needs
   explicit approval; `.claude/settings.json` enforces ask/deny rules. Do not work around them.
-- Never write: preloader, lk, seccfg, nv*, proinfo, otp, protect*, super; never `flashing lock`
+- Never write: preloader, lk, seccfg, nv*, proinfo, otp, protect*; never `flashing lock`
   or `oem key` (see `docs/safety.md`).
 - Never drive the EPD PMIC (TPS65185, I²C 0x68) or panel timing directly from userspace;
   use only the stock driver's interfaces. Wrong voltages can damage the panel.
