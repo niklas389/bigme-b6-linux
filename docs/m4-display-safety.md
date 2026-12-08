@@ -89,6 +89,39 @@ does that, LK apparently not) (strong evidence). The upstream TPS65185 probe dri
 | M4-4 | First rails-on update: one small DU area with the kernel timer, notifiers and idle frame; Niklas watches | on ≤ 0.2 s |
 | M4-5 | Full GC16, then the update interface for einkd (frames from user space or in-kernel generator: decide after M4-4) | on per update |
 
+## M4-1 findings: MT6765 display routing (2026-12-08)
+
+Sources: LK `platform/mt6765/ddp_path.c` tables (lk_a: MOUT table 0x480a18fc, SOUT 0x480a179c, SEL_IN 0x480a17f4,
+register init 0x4800a614, mutex name switch 0x4800cd16) and a live snapshot under the stock kernel during an
+e-ink frame (`kmod/b6regdump`, read-only, kprobe on `write_rdma`; log `work/device/regdump-1/`). Tables, route
+names and live values agree (strong evidence).
+
+| mmsys reg | Name | Inputs / outputs (value) | Live |
+|---|---|---|---|
+| 0xf3c | OVL0_MOUT_EN | bit0 PATH0_SEL(RDMA0), bit1 OVL0_2L, bit2 WDMA0_SEL, bit3 RSZ0_SEL | 0x4 |
+| 0xf40 | OVL0_2L_MOUT_EN | bit0 PATH0_SEL, bit1 WDMA0_SEL, bit2 RSZ0_SEL | 0x4 |
+| 0xf44 | RSZ0_MOUT_EN | bit0 PATH0_SEL, bit1 OVL0, bit2 OVL0_2L, bit3 RDMA0_RSZ0_SEL, bit4 WDMA0_SEL | 0x2 |
+| 0xf48 | RDMA0_RSZ0_IN_SOUT_SEL | 0 bypass, 1 RSZ0 | 0 |
+| 0xf4c | RDMA0_SOUT_SEL | 0 DSI0_SEL, 1 COLOR0, 2 COLOR0_OUT_SEL | 0 |
+| 0xf50 | DITHER0_MOUT_EN | bit0 DSI0_SEL, bit1 WDMA0_SEL | 0 |
+| 0xf54 | PATH0_SEL_IN (→ RDMA0) | 0 OVL0, 1 OVL0_2L, 2 RSZ0 | 0 |
+| 0xf58 | RSZ0_SEL_IN | 0 OVL0, 1 OVL0_2L, 2 RDMA0 | 1 |
+| 0xf60 | RDMA0_RSZ0_SEL_IN | 0 bypass, 1 RSZ0 | 0 |
+| 0xf64 | COLOR0_OUT_SEL_IN | 0 COLOR0, 1 RDMA0_SOUT | 0 |
+| 0xf68 | DSI0_SEL_IN | 0 RDMA0_SOUT, 1 DITHER0 | 0 |
+| 0xf6c | WDMA0_SEL_IN | 0 DITHER0, 1 OVL0, 2 OVL0_2L, 3 RSZ0 | 1 |
+
+- The e-ink scanout path is **RDMA0 → DSI0** (LK scenario `primary_rdma0_disp`) with all its route registers 0
+  (0xf48, 0xf60, 0xf4c, 0xf68). The OVL0_2L → RSZ0 → OVL0 → WDMA0 chain is Android's memory composition.
+- Mutex: MT8183 register layout (EN 0x20 + 0x20·n, SOF 0x2c + 0x20·n, MOD 0x30 + 0x20·n; SOF DSI0 = 1, EOF = SOF << 6).
+  Mutex 0 live: EN 1, SOF 0x41 (DSI0/DSI0), MOD 0x90200. MT6765 MOD bits: 0 mdp_rdma0, 1 mdp_ccorr0, 2 mdp_rsz0,
+  3 mdp_rsz1, 4 mdp_wdma0, 5 mdp_wrot0, 6 mdp_tdshp, 7 ovl0, 8 ovl0_2l, **9 rdma0**, 10 wdma0, 11 color0,
+  12 ccorr0, 13 aal0, 14 gamma0, 15 dither0, **16 dsi0**, 17 rsz0, 18 img_dl_ready, **19 disp_pwm0**.
+- mmsys CG_CON0 (0x100) during a frame: 0xcf84005f (1 = gated); SPM PWR_STATUS bit 3 (DIS) set.
+- For mainline: MT8183 is the template (same mmsys route scheme, mutex layout, DSI/MIPI-TX candidates); MT6765
+  needs its own route table (one entry pair: RDMA0 → DSI0 with value 0) and mutex module table.
+  The RDMA0/DSI0/MIPI-TX snapshot is kept for comparison with the MT8183 driver layouts (next).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
