@@ -101,6 +101,38 @@ leaves rails on; no regulator may be switched off before its consumer is known),
 frontlight, charger status. Before that: a persistent workflow (init that mounts `p50` and switches root, so the
 shell has the Alpine tools) is worth more than further reports.
 
+## M3 progress (2026-12-08)
+
+- **Shell in Alpine**: the test init chroots the USB shell into `p50`, mounted read-only (`noload`); V1 state is
+  never written. Alpine has `strace`, not `i2c-tools`/`evtest`/`python3`.
+- **pinctrl/EINT** (certain): register bases in the stock order + EINT block 0x1000b000 (SPI 171). The stock
+  overlay targets `pio` with pin-state children only (incl. TPS65185/VCOM states); none is referenced, pio has
+  no `pinctrl-0`: nothing applied.
+- **PMIC** (certain): pwrap probes after `mainline/patches/0001` (reset optional: only `pwrap_init` uses it,
+  skipped because LK initialized the wrapper). The PMIC interrupt is EINT 144, which has no GPIO; mainline's EINT
+  code wants one: `mainline/patches/0002`. MT6357 core, RTC, `mtk-pmic-keys` (stock long-press settings: mode 1,
+  debounce 0 = hardware long-press reset stays enabled) work.
+- **Regulators**: registered without constraints (no `regulators` node) = read-only view; the core never
+  switches or sets them; `regulator_ignore_unused` on top. On at boot (LK): VEMC 3.0 V (eMMC; the fixed
+  stand-in matches), VCORE, VPROC, VMODEM, VSRAM_*, VIO18, VIO28, VUSB33, VXO22, VS1, VAUX18, VAUD28. VDRAM reads
+  "disabled" (hardware-controlled; never touch). `work/device/mainline-m3a-1/regulators-mainline.txt`.
+- **RTC year base differs** (certain): mainline reads 2086-12-07 08:06:18 where the true (stock) time is
+  2026-12-08 08:06:18. Mainline must not write the RTC (`hwclock -w`, NTP sync to RTC) until the encoding is
+  mapped; reading only sets mainline's system clock.
+- **Sound off**: defconfig's MediaTek sound drivers select the MT6357/MT6358 codecs, which program PMIC
+  registers.
+- **I²C** (live stock map, certain): i2c0 0x11007000 touch 0x38; i2c1 0x11008000 ICN6211, **TPS65185**, SYV776A;
+  i2c2 0x11009000 LM3630A 0x36, sensors, cameras; i2c3 0x1100f000 RT9465 charger; i2c5 0x11016000 MT6370 0x34,
+  Type-C. Register layout v2 = `mediatek,mt8183-i2c` (stock dump strings LTIMING/DMA_FSM_DEBUG/MCU_INTR; strong
+  evidence, confirmed on i2c0: touch identifies). **i2c1 is not described** (no controller, no traffic near the EPD
+  PMIC). i2c2 has a channel offset 0x100 (shared with the camera CCU): open.
+- The stock overlay targets `i2cN` with its own clients (e.g. `focaltech,fts` at 0x38, merged before ours):
+  real controllers are labelled `i2c_apN`, the `i2cN` labels stay on sink nodes, bus settings copied (i2c0:
+  400 kHz, push-pull).
+- **Touch**: FT5x46 = `focaltech,ft5426` (edt-ft5x06), EINT 0 / GPIO0 level low, reset GPIO90; touch area
+  1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. Identifies; events not yet
+  verified (needs a finger on the screen).
+
 ## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
 
 1. `mainline/build.sh` → `work/mainline/b6-mainline.img`.
