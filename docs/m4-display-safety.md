@@ -554,6 +554,74 @@ our updates do not change them). Baseline for later trials: compare dot position
 
 Return with `reboot -f`: see `after.txt` (`para`, `seccfg`).
 
+## E0 review and plan (2026-12-08): kernel scanout hook, rails off
+
+Step E0 of `docs/eink-engine.md`: first in-kernel frame path. The engine core (E1, `mainline/eink/`) runs in the
+kernel for the first time and streams its frames through a hook in mediatek-drm into RDMA0, one per vblank.
+**The rails stay off by construction**; Niklas's check is only that nothing changes on the panel.
+
+### Facts the design rests on
+| Fact | Source | Confidence |
+|---|---|---|
+| MT6765 has no CMDQ client and no shadow registers in our DT/driver data → `mtk_crtc_ddp_irq` writes the plane registers (RDMA `MEM_START_ADDR`, pitch, format) directly in the vblank IRQ; this is the path every `b6play` flip used | `mtk_crtc.c` 7.3.8, patch 0010 (`mt6765_mmsys_driver_data` without `shadow_register`), DT without `mboxes` | certain |
+| An address written in vblank IRQ N is scanned from the next frame on: 53/53 and 31/31 flips with 12.13 ms intervals, no repeats, in M4-5 | `work/device/m4-5b/` | strong evidence |
+| A write-only copy of one frame (1.41 MB) into a write-combined buffer takes ≤ 1.1 ms; any read-back of such a buffer misses the vblank | M4-5 attempt 1 / result | certain |
+| CMA is 32 MiB (`cma=32M`): ring of 3 + 1 idle buffer = 5.6 MiB | DT bootargs | certain |
+
+### Design (patch 0015 + `mtk_eink` spike, Kconfig `DRM_MEDIATEK_EINK`)
+1. **Hook in `mtk_crtc`** (~60 lines): `mtk_crtc_set_scanout_hook(crtc, ops, ctx)` / `…_clear`. In
+   `mtk_crtc_ddp_irq`, while a hook is set, the hook returns the next buffer (DMA address, pitch 1296, BGR888)
+   and the IRQ writes it to layer 0 with `mtk_ddp_comp_layer_config` (same 4 register writes as a user flip);
+   user plane configs stay pending and are not written. Page-flip events complete as before. Clearing the hook
+   re-marks plane 0 as pending, so the next vblank restores the user's buffer. `atomic_disable` clears the hook
+   first. Everything under the existing `config_lock`.
+2. **Engine spike `mtk_eink.c`**: attaches to CRTC 0; waveform via `request_firmware("b6/waveform.bin")`
+   (initramfs `/lib/firmware`, generated from `dumps/waveform.bin` at build time, never committed); test images
+   `white` and `ramp16` computed in the kernel (same formula as `eink_frames.named_image`); `eink_core.c`
+   compiled in unchanged.
+   - Run = (slot, temperature range, old image, new image), as the M4-5 files. All frames are generated first
+     into vmalloc (≤ 51 × 1.41 MB, cached memory), FNV-1a 64 over all frames computed there; generation time
+     per frame measured (input for E4).
+   - Scanout: a kthread (SCHED_FIFO) copies the next frame write-only into the free ring buffer; the IRQ hook
+     only picks a ready buffer. No buffer ready at a vblank = **underrun** (in E2 with rails: abort → idle
+     frame → OFF; here: counted, run marked failed). After the last frame: the all-zero idle buffer, then the
+     hook is cleared.
+   - Two modes: `rt` = one frame per vblank (timing test); `verify` = each frame held for 4 vblanks, then read
+     back from the scanout buffer and hashed (the read is outside any deadline; repeats are harmless with the
+     rails off).
+   - Interface: debugfs `/sys/kernel/debug/b6eink/run` (write `MODE NAME`, e.g. `rt gc16_up_r9`), `result`
+     (frames, FNV of the generated frames, read-back mismatches, interval min/max from vblank timestamps,
+     underruns, copy and generation time max).
+3. **No power path**: the E0 image is built with `CONFIG_B6_EPD_PMIC_POWER=n` (the ON ioctl is not compiled; the
+   PMIC driver keeps STANDBY, notifiers and STATUS); `mtk_eink.c` has no reference to the PMIC driver. Static
+   test: no `b6_epd`/`B6EPD_IOC_ON` symbol in `mtk_eink.c`, config check, hook only in IRQ + clear paths.
+4. **User tool `b6e0`**: idle modeset with the template buffer (as `b6empty`), keeps the CRTC active, runs the
+   debugfs commands, compares each run's FNV with `/run/b6frames/play/manifest.txt` (the M4-5 files, made by
+   `eink_frames.py`), afterwards does one user flip and waits for its event (restore check), prints results.
+
+### Hazards and mitigations
+| Hazard | Mitigation |
+|---|---|
+| Rails come on during E0 | impossible by construction: ON ioctl not compiled, engine has no PMIC reference, `b6play`/`b6du` cannot power (static test + PMIC STATUS before/after each run) |
+| Wrong address in RDMA (freed or foreign buffer) | buffers allocated once per run from the DRM DMA device, freed only after the hook is cleared and one more vblank has passed; with the rails off a wrong scanout has no panel effect (requirement 1) |
+| Hook left active (user flips lost) | `atomic_disable` and run end clear it; `b6e0` checks the restore flip |
+| Kernel crash / lockup in the new code | panic + watchdog reset as before (R10); rails off |
+| Work in IRQ context | the IRQ only selects a prepared buffer and writes the same registers as today; generation and copies run in process context |
+| Waveform data in the image | only in the test image (like the M4-5 frames), from `work/`/`dumps/`, never committed |
+
+### Trial E0 (Niklas watching; `para` pre-armed)
+0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A. PMIC STATUS = off.
+1. `b6e0 verify init_r13`, `verify gc16_up_r9`, `verify gc16_down_r9`: FNV = manifest, 0 read-back
+   mismatches.
+2. `b6e0 rt` for all nine M4-5 files: FNV = manifest, N + 1 intervals all 10..14 ms, 0 underruns, restore flip
+   completes.
+3. PMIC STATUS off after every run, no window trip.
+4. Expected on the panel: **no change at all** (Bigme logo and "Loading...." stay). Any change → stop.
+5. `reboot -f` → V1; check `para` and `seccfg`.
+
+Pass = all of 1–4. Then E2 adds the power path (the in-kernel PMIC interface with the same window and notifiers)
+and a separate rails-on review.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
