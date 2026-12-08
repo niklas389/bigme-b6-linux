@@ -1,9 +1,8 @@
-# On-reader e-ink engine for mainline (plan, 2026-12-08)
+# E-ink engine for mainline: kernel driver (plan, 2026-12-08)
 
-Goal: replace the stock kernel driver's update path on mainline, so that einkd (V1 display server) can run on the
-mainline kernel with a new hardware backend. Input = what einkd hands the stock driver today (`hw_send`: Y8
-image, update area, mode code, dither); output = waveform frames on the panel, as M4-4/M4-5 did with
-precomputed frames. Status: plan, nothing built. Safety rules: `docs/m4-display-safety.md` (R1–R12) stay in force.
+Goal: an e-ink engine in a mainline kernel driver that turns KMS updates (grey image, damage, waveform mode)
+into waveform frames on the panel, as M4-4/M4-5 did with precomputed frames; user space on top (einkd or a
+general Debian stack, decision 2). Status: plan, nothing built. Safety rules: `docs/m4-display-safety.md` (R1–R12) stay in force.
 
 ## What exists (verified)
 
@@ -17,20 +16,57 @@ precomputed frames. Status: plan, nothing built. Safety rules: `docs/m4-display-
 | Modes on the panel: DU partial, INIT, GC16 full | M4-4, M4-5 (Niklas) | |
 | einkd mode codes → stock tables | certain (disassembly + measurement) | `docs/eink-driver.md` mode tables |
 
-## Decision 1: where the engine runs
+## Decisions (Niklas, 2026-12-08)
 
-| | A: user space (recommended) | B: kernel DRM driver |
+1. **Kernel driver** (not user space). The power safety (window, notifiers, watchdog) stays as built; the engine
+   joins it in the kernel.
+2. Open: einkd backend first, or a general Debian user space — see "User space on top" below.
+3. Phase 1 scope agreed: GC16, DU, INIT, GL16, GLR16 (REGAL) from the waveform file; HD falls back to GC16 until
+   the GLX16 builder is reverse-engineered; A2 only after a stock A2 capture.
+
+## Kernel driver design
+
+**UAPI: plain KMS, no custom ioctl.** User space sees one DRM device with a 1072 × 1448 (portrait) plane in a
+grey format (R8; XRGB8888 accepted and converted), and draws with dumb buffers or any KMS client. The driver
+learns *what changed* from `FB_DAMAGE_CLIPS` on each atomic commit and *how to refresh* from driver properties:
+- plane/CRTC property `waveform mode` (enum: auto, gc16, du, a2, gl16, glr16, init; HD → gc16 for now);
+- a "full refresh" (flash) request property; `auto` lets the driver choose (fast mode for small, frequent
+  updates; GC16 after N fast updates, like Bigme's auto clean).
+This is the model of the out-of-tree `rockchip-ebc` driver of the PineNote (Debian and GNOME/Sway run on it
+there; from memory, strong evidence, to be checked before the UAPI is fixed). Any KMS client (einkd, a Wayland
+compositor, KOReader through fbdev emulation) can drive the panel; e-ink awareness is optional for clients.
+
+**Engine inside the driver**: waveform from the `waveform` partition (request through `firmware` loading or a
+DT reference to the partition), per-pixel last image (16 levels), index map per damage rect, frame generation
+into a ring of scanout buffers, temperature from the PMIC driver, power through the PMIC driver's in-kernel
+interface (same window and notifiers), all in a kernel thread with deadlines per vblank.
+
+**How the engine reaches the scanout — the main design question (spike E0):** the physical pipeline (RDMA0 →
+DSI0 → ICN6211) is already a mediatek-drm CRTC. Options:
+| | Idea | For | Against |
+|---|---|---|---|
+| a | own DRM device for user space; drives the mediatek-drm CRTC as an in-kernel client (dumb buffers + page flips, what `b6play` does from user space) | no change to mediatek-drm; clean split | two DRM devices; the internal CRTC must be hidden from user space; in-kernel page flip with events needs care |
+| b | e-ink mode inside mediatek-drm: the CRTC seen by user space is the logical panel; the commit path runs the engine and points RDMA at frame buffers per vblank | one device; closest to Bigme's stock design (`decouple_update_rdma_config` writes RDMA per frame) | invasive in mediatek-drm; hard to upstream |
+| c | engine as a DRM bridge/panel-side helper | — | bridges do not own frame buffers; does not fit |
+Recommendation: E0 spike on (a) first (least invasive), fall back to (b).
+
+**Portable C core**: waveform parser, mode map, index/last, frame generator written once without kernel or libc
+dependencies; compiled into the driver and into a host test binary that is checked byte for byte against
+`eink_frames.py` (which matches the stock captures).
+
+## User space on top (decision 2, open)
+
+With a KMS driver, einkd's job shrinks: its stock-kernel backend uses the Bigme ioctl; a mainline backend is a
+KMS client (atomic commit with damage clips and the waveform property). Two directions:
+| | A: einkd + KOReader appliance | B: general Debian user space |
 |---|---|---|
-| Shape | static C library `libb6epd` + einkd backend; uses DRM (dumb buffers, page flips) and `/dev/b6-epd-pmic` | own DRM/KMS driver (like the out-of-tree rockchip-ebc for the PineNote): waveform, frame generation and PMIC in the kernel, damage from user space |
-| Safety | power stays guarded in the kernel (window, notifiers, watchdog), independent of the engine; an engine crash closes the PMIC file → rails off | all in the kernel: a bug can hang the kernel mid-update (watchdog bound ~17 s) |
-| Timing | needs real-time scheduling for the frame loop (SCHED_FIFO, locked memory); M4-5 showed 0 missed vblanks with a plain process | kernel thread, easier deadlines |
-| Iteration | rebuild + copy a binary; tests on the host against the Python reference | kernel rebuild + boot image per change |
-| Upstream | not upstreamable as is | possible long-term |
+| Stack | einkd (own protocol, our KOReader backend, einkterm) with a KMS backend | a Wayland compositor (Sway / cage / Phosh-like) on KMS; apps unmodified; KOReader via SDL/Wayland |
+| E-ink control | per-update mode from the app (KOReader picks refresh types today) | mostly driver `auto`; per-app hints need compositor support |
+| Same on both kernels | yes: einkd runs on V1 (stock) and mainline | mainline only (stock kernel has no KMS for the panel) |
+| Effort | small backend | compositor tuning for e-ink (damage, no animations), input/OSK |
+Both run on the same kernel driver; the choice only decides the first client. Debian fits either.
 
-Recommendation A now (fast to verify, the safety layer is already in the kernel); B stays an option once the
-engine is proven, by moving the same C core into a driver.
-
-## Engine components (option A)
+## Engine components
 
 1. **Waveform**: read the `waveform` partition (plain AWF on this device), parse blocks and temperature ranges
    (port of `awf_dump.parse`), expand a (mode, range) table on demand to `frames × 1024` drive values; cache.
@@ -47,7 +83,8 @@ engine is proven, by moving the same C core into a driver.
    Budget 12.13 ms per frame; estimate for a full frame (1.55 M pixels, one table lookup + pack each) on the
    A53 cores: ~3–6 ms single-threaded (guess; to be measured), 2–3 threads like stock if needed.
    Phase 1 generates all frames of an update before the rails go on (latency ~0.1–0.2 s, ≤ 72 MB RAM; same
-   streaming as `b6play`); phase 2 pipelines generation 2–3 frames ahead of scanout.
+   streaming as `b6play`); phase 2 pipelines generation 2–3 frames ahead of scanout (kernel thread, NEON via
+   `kernel_neon_begin` if needed).
 5. **Per-frame invariants** before each copy (byte 0 = 0, byte 2 = template, no drive 3, drive only inside the
    aligned area): ~1 ms in cached memory, kept in every phase.
 6. **Updates in flight**: phase 1 serialises updates (einkd already coalesces damage; a new update waits for the
@@ -71,17 +108,18 @@ engine is proven, by moving the same C core into a driver.
 
 | Step | Content | Device |
 |---|---|---|
-| E1 | `libb6epd` core: waveform parser, mode map, index/last, frame generator; host tests vs Python | none |
-| E2 | `b6epd` CLI on mainline: `b6epd show IMAGE.pgm --mode gc16 [--area …]`; precompute + stream; rails-off hash check vs M4-5 files, then GC16 / DU / A2 / INIT trials with real images (text page) | trials |
-| E3 | einkd mainline backend (`hw_send` → engine), einkd + einkterm on mainline | trial |
-| E4 | pipelined generation, rails kept on across queued updates (driver extend ioctl), latency measurement vs stock | trial |
-| E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants; per-pixel merging of overlapping updates | RE first, trials |
+| E0 | spike: scanout coupling (option a / b) with a fixed test pattern through the kernel path, rails off | trial |
+| E1 | portable C core: waveform parser, mode map, index/last, frame generator; host tests vs Python | none |
+| E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; rails-off hash check against the M4-5 files, then GC16 / DU / INIT / GL16 / GLR16 trials with real images | trials |
+| E3 | first client: einkd KMS backend (A) or a Wayland compositor (B) | trial |
+| E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
+| E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates | RE first |
 
 ## Open questions
 
 1. A2 on the stock kernel uses a separate fast path (8-bit code, frame-table entries 0–3 forced to fixed
    black/white shortcuts, `docs/eink-driver.md`): our model covers it only through the general index path. A
    stock A2 capture (b6trace on V1, read-only module, approval) is needed before A2 on mainline.
-2. Real-time behaviour under load (einkd + KOReader running): SCHED_FIFO frame thread, memory locked; to be
-   measured in E2/E3.
+2. Frame deadlines in a kernel thread under load (one frame per 12.13 ms vblank); measured in E2.
+4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. Battery temperature on mainline (fuel gauge) — separate mainline item.
