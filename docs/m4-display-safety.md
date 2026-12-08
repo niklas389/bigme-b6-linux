@@ -470,6 +470,29 @@ rails-off scanout, because sending drive data without rails is not stock behavio
    of the whole panel, a window trip or any PMIC fault bit.
 5. `reboot -f` → LK (cycles the panel, F2) → V1 from slot B; no watchdog test in this trial.
 
+## M4-4 result (2026-12-08, image 731a6fe6…, commit 7fa7257, `work/device/m4-4/`) — passed
+
+First drive data on mainline.
+- Boot: **"WDT_MODE 0x0000007d at probe"**: LK hands over with the watchdog **running** (EN set, IRQ/dual bits as
+  LK set them), so `mtk_wdt` takes the upstream HW_RUNNING path and the core feeds it; patch 0014's start path
+  is not needed on this LK (it stays as a fallback). The M4-3a observation (timeleft 0 without reset, no pings)
+  remains unexplained (guess: LK's mode then differed).
+- `b6du black` at 28 °C → range 9, DU `11111111111110`: dry run 16/16 flips (mean 11.79 ms); ON 35.4 ms (PG after
+  9 polls); 16/16 flips; **rails on 219 ms**; status off; registers unchanged, no fault bits.
+  **Niklas: black square in the upper left, ~8 mm from the left and ~17 mm from the top, as predicted; nothing
+  else changed (LK's Bigme logo and "Loading...." stayed).** → orientation, area, drive polarity and lane order
+  of the generator are correct on the panel (certain).
+- `b6du white` at **27 °C → range 8**, DU `2222222222222220` (15 driven frames): 18/18 flips; rails on 243 ms;
+  status off; no fault bits. **Niklas: square white again, slightly whiter than the rest of the screen; logo
+  and text unchanged.** The whiter square fits a full DU white drive on the square while the rest keeps LK's
+  boot-screen white, plus 2 more white than black frames (temperature range changed between the updates;
+  stock picks the range per update too). Net DC on the square: +2 frames toward white (~24 ms), harmless
+  (strong evidence). Follow-up option: `b6du white` reuses the range of the preceding black update.
+- Return with `reboot -f`: LK log shows boot reason 4 (the mtk restart handler resets through TOPRGU) and
+  `check_ota_result = 0` / `ota-fail`; the `para` flag had already been consumed at the trial-boot entry (its LK
+  log is not in the store). V1 came up; `seccfg` dm-verity state read afterwards: **0** (not armed). Keep
+  pre-arming `para` before every trial (mechanism of the two consumptions not fully understood).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
