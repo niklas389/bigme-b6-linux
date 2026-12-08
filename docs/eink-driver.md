@@ -94,6 +94,21 @@ MediaTek DSI/DRM driver + `chipone-icn6211` + an e-ink engine (kernel or user sp
 per refresh. Still open for a safe first run: the TPS65185 power-up/down and VCOM sequence around updates, the
 temperature source, and the idle/power-off frames (DC balance) — all observable on the stock kernel first.
 
+### Panel power (TPS65185), reverse engineered 2026-12-08 — reference only, never driven from user space
+
+Sources: disassembly of `papyrus_probe`, `papyrus_hw_power_req`, `papyrus_hw_send_powerdown`,
+`tps65185_module_*`, `set_eink_power_state`, `power_down_work`, `wait_for_eink_power_off`; DT pin states
+(`dtbo_a.dts` `tps65185int/wk/pwr/vcom`). The driver is Rockchip's EBC PMIC driver (`papyrus_*`,
+`register_ebc_pwr_ops`; Rockchip's GPL `tps65185.c` is a public reference) (strong evidence). Register names from the
+TI TPS65185 datasheet.
+
+| Step | What the stock driver does | Confidence |
+|---|---|---|
+| Probe | pin sequence wake/pwrup with 2/110/2/50/2 ms waits; reads REVID (0x10); defaults VADJ (0x02) = 0x03, UPSEQ0 (0x09) = 0xe1, UPSEQ1 (0x0a) = 0x00, DWNSEQ0 (0x0b) = 0x1e, DWNSEQ1 (0x0c) = 0x00; power-down delay thread (SCHED_FIFO 95) | certain (values); register meaning per datasheet |
+| Power on (per update) | write VADJ, UPSEQ0/1, DWNSEQ0/1; ENABLE (0x01) = **0xaf** (ACTIVE, V3P3, VDDH, VPOS, VEE, VNEG; VCOM via pin); poll PG (0x0f) every 2 ms, up to 100 times, until `(PG & 0x5a) == 0x5a`; 2.5 ms; VCOM pin state; then `primary_display_start` (DSI scanout) | certain |
+| Power off | `power_down_work` after the last frame: clear frame buffers, release pipes, `primary_display_stop`, then TPS65185 power down: pin state, ENABLE = **0x6f** (STANDBY instead of ACTIVE), 2 ms; waiters time out after 500 ms ("power off timeout") | certain |
+| VCOM | `tps65185_module_vcom_set`: pin toggles with waits, then VCOM1/VCOM2 (0x03/0x04); our value −2840 mV (`vcom` partition) | certain (path); register encoding per datasheet |
+
 ## Licence key
 
 `/vendor/system/eink_key` (5,493,408 bytes, on the read-only vendor partition) is **not a cryptographic key** but a

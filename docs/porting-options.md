@@ -259,7 +259,9 @@ same work for B and C, so it is not lost if the source arrives later or the targ
 2. The update path (`eink_pre_process`, frame generation, DSI commit) decompiled into a written spec. **Largely done 2026-12-08**
    (`docs/eink-driver.md` "Output path to the panel"): the display engine is a plain DSI scanout of CPU-built
    frames (432×1089 RGB888 @ 85 Hz, 4 px per clock in byte 1, control lines in byte 2), so the "software TCON"
-   needs no special hardware. Open: TPS65185 sequence, temperature, idle/power-off frames, index packing.
+   needs no special hardware. TPS65185 sequence: read 2026-12-08 (Rockchip EBC driver, public GPL reference).
+   Open: temperature source, idle/power-off frames (DC balance), index packing; then a side-by-side trace on the
+   stock kernel before any own code powers the panel.
    This raises the odds for "e-ink image on mainline" (earlier 35–45 %) to roughly 55–65 % (guess); the
    SoC-level gaps (suspend, WiFi, gauge) are unchanged.
 3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
