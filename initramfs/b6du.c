@@ -16,6 +16,10 @@
  * (white), and its black and white rows drive the same number of frames (DC pair).
  * Temperature: TPS65185 NTC (B6DU_TEMP, default the driver's sysfs file), 0..50 C, clamped to 1..48 for the range
  * as stock (stock also takes the battery temperature; not available on mainline yet).
+ * DC pairing (after M4-4, where 28 -> 27 C between the two updates gave 13 black but 15 white frames): once the
+ * rails are on, `black` stores its temperature range in B6DU_STATE (default /run/b6du.pair); the next `white`
+ * uses that range instead of the measured one and removes the file once its rails are on, so the pair drives
+ * the same number of frames.
  *
  * Sequence (as b6empty, M4-3c): idle modeset, 1 s; dry run with the rails off using the template in place of the
  * square frames (flip timing gate: each <= 25 ms, mean 10..14 ms); PMIC STATUS off; ON (kernel window 500 ms);
@@ -247,6 +251,8 @@ int main(int argc, char **argv)
 	const char *tpath = getenv("B6DU_TEMP") ? getenv("B6DU_TEMP") : "/sys/bus/i2c/devices/1-0068/temperature";
 	const char *dev = getenv("B6DU_DEV") ? getenv("B6DU_DEV") : "/dev/dri/card0";
 	const char *pdev = getenv("B6DU_PMIC") ? getenv("B6DU_PMIC") : "/dev/b6-epd-pmic";
+	const char *spath = getenv("B6DU_STATE") ? getenv("B6DU_STATE") : "/run/b6du.pair";
+	int paired = 0;
 	struct drm_mode_card_res res = { 0 };
 	uint32_t crtcs[8], conns[8], encs[8], fbs[MAX_FRAMES], dry[MAX_FRAMES];
 	struct drm_mode_modeinfo modes[16], mode;
@@ -303,6 +309,20 @@ int main(int argc, char **argv)
 		ti++;
 	if (ti > 13)
 		ti = 13;
+	fclose(f);
+	if (!black && (f = fopen(spath, "r"))) {
+		int v;
+
+		if (fscanf(f, "%d", &v) == 1 && v >= 0 && v <= 13) {
+			ti = v;
+			paired = 1;
+		}
+		fclose(f);
+	}
+	if (!(f = fopen(path, "r")) || !fgets(line, sizeof(line), f)) {
+		fprintf(stderr, "b6du: %s unreadable\n", path);
+		return 1;
+	}
 	while (fgets(line, sizeof(line), f)) {
 		int i;
 		char a[64], b[64];
@@ -322,7 +342,8 @@ int main(int argc, char **argv)
 	seq = black ? w2b : b2w;
 	int n = (int)strlen(seq);
 
-	printf("%s: %d C -> range %d, DU %s (%d frames, %d driven)\n", argv[1], temp, ti, seq, n, k1);
+	printf("%s: %d C -> range %d%s, DU %s (%d frames, %d driven)\n", argv[1], temp, ti,
+	       paired ? " (paired with the last black update)" : "", seq, n, k1);
 
 	drm = open(dev, O_RDWR | O_CLOEXEC);
 	if (drm < 0) {
@@ -419,6 +440,13 @@ int main(int argc, char **argv)
 	t_on = now_us();
 	done = sequence(fbs, n, idle.fb, &mean, &maxw);
 	xioctl(pm, B6EPD_IOC_OFF, NULL);
+	if (black) {
+		f = fopen(spath, "w");
+		if (!f || fprintf(f, "%d\n", ti) < 0 || fclose(f))
+			fprintf(stderr, "b6du: warning: range not stored in %s (white will measure)\n", spath);
+	} else if (paired) {
+		unlink(spath);
+	}
 	t_off = now_us();
 	if (xioctl(pm, B6EPD_IOC_STATUS, &st))
 		st = 0xffffffff;

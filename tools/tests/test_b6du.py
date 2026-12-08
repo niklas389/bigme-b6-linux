@@ -4,7 +4,8 @@ before the PMIC is opened, OFF directly after the rails-on flips, square constan
 BGR888. Host build with frames from tools/eink_frames.py (no waveform: synthetic sequence table): the real
 square frames pass; tampered frames (drive outside, drive 3, swapped colours, byte 0, control byte, size),
 out-of-range temperatures and bad sequence tables are refused (exit 2) before any device is opened; valid input
-reaches the DRM open (exit 1, no device) after printing the chosen temperature range."""
+reaches the DRM open (exit 1, no device) after printing the chosen temperature range; DC pairing: `white` takes
+the range stored by the last `black` (written only after its rails phase)."""
 import os
 import re
 import shutil
@@ -97,6 +98,20 @@ def main():
             p = subprocess.run([exe, "black"], env=dict(os.environ, **setup(name, files, seq, temp)),
                                capture_output=True, text=True)
             assert p.returncode == code_ and text in p.stdout + p.stderr, (name, p.returncode, p.stdout + p.stderr)
+        # DC pairing: white uses the range stored by the last black update; black ignores it; bad files ignored
+        for name, arg, state, text in [("pw", "white", "8\n", "range 8 (paired with the last black update)"),
+                                       ("pb", "black", "8\n", "range 9, DU"),
+                                       ("px", "white", "99\n", "range 9, DU"),
+                                       ("pn", "white", None, "range 9, DU")]:
+            env = setup(name, {})
+            env["B6DU_STATE"] = os.path.join(env["B6DU_FRAMES"], "pair")
+            if state is not None:
+                open(env["B6DU_STATE"], "w").write(state)
+            p = subprocess.run([exe, arg], env=dict(os.environ, **env), capture_output=True, text=True)
+            assert p.returncode == 1 and text in p.stdout, (name, p.stdout + p.stderr)
+            if state is not None:
+                assert open(env["B6DU_STATE"]).read() == state       # only changed once the rails were on
+        assert re.search(r"xioctl\(pm, B6EPD_IOC_OFF, NULL\);\n\tif \(black\) \{", m)  # stored after OFF
         for args in ([], ["grey"], ["black", "x"]):
             p = subprocess.run([exe, *args], capture_output=True, text=True)
             assert p.returncode == 2 and "usage" in p.stderr

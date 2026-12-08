@@ -487,7 +487,7 @@ First drive data on mainline.
   and text unchanged.** The whiter square fits a full DU white drive on the square while the rest keeps LK's
   boot-screen white, plus 2 more white than black frames (temperature range changed between the updates;
   stock picks the range per update too). Net DC on the square: +2 frames toward white (~24 ms), harmless
-  (strong evidence). Follow-up option: `b6du white` reuses the range of the preceding black update.
+  (strong evidence). Fixed after the trial: `b6du black` stores its range in `/run/b6du.pair` once its rails were on; the next `b6du white` uses it ("paired with the last black update") and removes the file (`test_b6du.py`).
 - Return with `reboot -f`: LK log shows boot reason 4 (the mtk restart handler resets through TOPRGU) and
   `check_ota_result = 0` / `ota-fail`; the `para` flag had already been consumed at the trial-boot entry (its LK
   log is not in the store). V1 came up; `seccfg` dm-verity state read afterwards: **0** (not armed). Keep
