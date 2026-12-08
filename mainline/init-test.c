@@ -7,6 +7,8 @@
  * "noload" (no journal replay: nothing is written) to list its root. No identifiers (CID, serial) are logged.
  * M2b: then sets up a configfs USB gadget (CDC ACM) and runs a busybox shell on /dev/ttyGS0, respawned when
  * it exits. If no USB host configures the gadget within 120 s, it reboots as in M1 (back to slot B).
+ * The shell runs chrooted in the Alpine partition, mounted read-only with "noload" at /alpine (/dev, /proc, /sys
+ * bound in, tmpfs on /tmp and /run): Alpine tools without touching the V1 system. Falls back to busybox.
  * Static, libc only.
  */
 #include <dirent.h>
@@ -218,6 +220,34 @@ static int gadget(char *udc, size_t len)
 	return 0;
 }
 
+/* Alpine root for the shell: read-only, nothing written; 0 when usable */
+static int alpine(void)
+{
+	char dev[64];
+	static const char *const bind[] = { "dev", "proc", "sys" };
+	unsigned i;
+	if (!find_part("linux", dev, sizeof(dev)))
+		return -1;
+	mkdir("/alpine", 0755);
+	if (mount(dev, "/alpine", "ext4", MS_RDONLY, "noload")) {
+		say("alpine: mount %s failed (%m)\n", dev);
+		return -1;
+	}
+	for (i = 0; i < sizeof(bind) / sizeof(bind[0]); i++) {
+		char src[16], dst[32];
+		snprintf(src, sizeof(src), "/%s", bind[i]);
+		snprintf(dst, sizeof(dst), "/alpine/%s", bind[i]);
+		if (mount(src, dst, NULL, MS_BIND | MS_REC, NULL))
+			say("alpine: bind %s failed (%m)\n", dst);
+	}
+	mount("tmpfs", "/alpine/tmp", "tmpfs", 0, "mode=1777");
+	mount("tmpfs", "/alpine/run", "tmpfs", 0, "mode=755");
+	say("alpine: %s read-only at /alpine, shell chrooted\n", dev);
+	return 0;
+}
+
+static int have_alpine;
+
 static pid_t shell(void)
 {
 	pid_t pid = fork();
@@ -237,6 +267,8 @@ static pid_t shell(void)
 		setenv("HOME", "/", 1);
 		setenv("TERM", "vt100", 1);
 		setenv("PS1", "b6-mainline# ", 1);
+		if (have_alpine && !chroot("/alpine") && !chdir("/"))
+			execl("/bin/sh", "sh", (char *)NULL);
 		execl("/bin/busybox", "sh", (char *)NULL);
 		_exit(127);
 	}
@@ -315,6 +347,7 @@ int main(void)
 		}
 		report("before shell/reboot");
 		if (up) {
+			have_alpine = !alpine();
 			say("serial shell on ttyGS0; leave with 'reboot -f'\n");
 			for (;;) {
 				pid_t pid = shell();
