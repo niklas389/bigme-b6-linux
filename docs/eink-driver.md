@@ -84,15 +84,19 @@ the parallel bus, and the panel's source/gate control lines are bits inside the 
 | Image byte 1 | source data: **4 pixels per clock, 2 bits each, MSB first** (pixel x in bits 7..6 … x+3 in bits 1..0); value = waveform drive (0 none, 1 black, 2 white) |
 | Image byte 0 | unused with the 8-bit bus (`__calc_wavedata_5bit_8data`); the 16-bit variant (8 px per clock) uses bytes 0+1 |
 | Image byte 2, bits 0..5 | control lines from a template (`init_eink_ctrl_data_std`), per line y and clock x: 0x04 = x < lsl in data lines (source latch, likely SDLE); 0x08 = x in [lsl+lbl, +ldl) in data lines (source data enable, likely SDCE/SDOE); 0x10 = x in [lsl+gdck_sta, +lgonl) for y < fsl+fbl+fdl (gate clock, likely GDCK); 0x20 = start pulse around lines 0–2 (likely GDSP); 0x02, 0x01 = output enables switched at the frame end (likely GDOE/SDOE). Positions certain, signal names **guesses** from standard EPD TCON signals |
-| Per-pixel index | `old5 << 5 | new5` (u16, both levels quantized 8→5 bit); the "last image" keeps the new value quantized to 16 levels (`& 0xf0`). The drive for frame f = waveform table[f][index]; entries 0–3 of the frame table are forced to 31→0, 0→31, 31→0, 31→31 (special pixel states). The packed index buffer read by the decode loop (2 px per u32) is a further transform, not yet resolved |
+| Per-pixel index | u16 per pixel, bits 0..9 = `old5 << 5 | new5` (both quantized 8→5 bit, `sw_calc_regular_index_5bit`); drive in frame f = waveform table[f][index]. The general decoder (`__calc_wavedata_5bit_8data`, unrolled, 32 px per pass) masks the index with 0x3ff and packs 4 px per clock MSB-first into byte 1, byte 0 = 0 (certain for the index, strong evidence for the pixel order). The "last image" keeps the new value quantized to 16 levels (`& 0xf0`). A separate A2/DU fast path uses an 8-bit code (bits 8..15 + bit 4) with frame-table entries 0–3 forced to 31→0, 0→31, 31→0, 31→31 (black/white shortcuts) (certain) |
 | Mask | per pixel byte, 0x03 = keep the pixel's previous drive bits (pixels outside the update) |
 | Frame output | ring of 10 frame buffers (`frame % 10`) + an idle frame (buffer 11, written between updates); each frame `decouple_update_rdma_config` points the RDMA at the next buffer; decoding is split over 3 threads (`decode_one_frame`) |
+
+| Idle frame | buffer 11 is all zeros: no drive data **and no control lines** (only buffers 0–10 get the control template). After the last waveform frame the frame thread sends one idle frame, then calls `power_down_work` unless another update is pending (certain) |
+| DC balance | only a counter threshold is active (`dc_count`: `dc_threadhold=100,cnt1=54000,cnt2=108000,cnt3=…`); the per-pixel DC functions (`update_dc_balance_neon`, `calc_dc_for_du/a2`, `search_index_from_dc`) have no direct callers in this build and the `dc_balance` file is not created. Balance comes from the waveforms themselves (strong evidence; a trace on the stock kernel would confirm) |
+| Temperature | `eink_get_temperature_thread`, every 10 s: TPS65185 NTC (TMST1 0x0d = 0x80 starts a conversion, poll for 0x20, read TMST_VALUE) and battery temperature; panel temperature = min(PMIC, battery), battery alone if the PMIC reads 0; clamped to 1..48 °C (OED panels 1..40); a value written to debugfs `temperature` overrides it. The "x6 board" path (2200×1650, estimated room temperature) does not apply to the B6. Measured 2026-12-08: PMIC 27, battery 26.7 → driver 26 (certain) |
 
 Consequence for a port (strong evidence): no special display hardware is needed. A standard DSI video mode
 (432×1089 @ 85 Hz) through the ICN6211 plus CPU-built frames reproduces the stock output; in mainline this is the
 MediaTek DSI/DRM driver + `chipone-icn6211` + an e-ink engine (kernel or user space) that page-flips one frame
-per refresh. Still open for a safe first run: the TPS65185 power-up/down and VCOM sequence around updates, the
-temperature source, and the idle/power-off frames (DC balance) — all observable on the stock kernel first.
+per refresh. Before a first own run: compare against the stock kernel (frame buffers and TPS65185 traffic
+during an update), which needs a small read-only kernel module (no `/dev/mem`: `CONFIG_DEVMEM` is off).
 
 ### Panel power (TPS65185), reverse engineered 2026-12-08 — reference only, never driven from user space
 
