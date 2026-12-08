@@ -1,12 +1,16 @@
 /*
- * b6kms: M4-1 scanout test for the mainline display path (RDMA0 -> DSI0 -> ICN6211), rails off.
+ * b6kms: M4-1/M4-2 scanout test for the mainline display path (RDMA0 -> DSI0 -> ICN6211), rails off.
  *
- * Puts up ONE all-zero frame buffer (= the stock idle frame: no drive data and no control lines,
- * docs/eink-driver.md) for HOLD seconds, then disables the CRTC. Nothing else is ever scanned out.
+ * Puts up ONE frame buffer for HOLD seconds, then disables the CRTC. Nothing else is ever scanned out.
+ *   b6kms HOLD          all-zero frame (= the stock idle frame: no drive data, no control lines)
+ *   b6kms HOLD FRAME    a raw 432*1089*3-byte frame file (`tools/eink_frames.py template`), accepted only with
+ *                       NO drive data: byte 0 and byte 1 (source data) zero in every pixel, byte 2 only control
+ *                       bits 0..5 (docs/eink-driver.md frame model). This tool can never send a drive frame.
  * Refuses unless the device has exactly one connected connector whose mode is 432 x 1089 (the e-ink timing).
- * The buffer is checked to be all zero right before the modeset.
+ * The buffer is compared with the intended frame byte for byte right before the modeset and again before the
+ * scanout is switched off; FNV-1a 64 of the frame is printed.
  *
- * Usage: b6kms HOLD       HOLD 1..60 s. Exit: 0 ok, 1 I/O failure, 2 usage or refused.
+ * HOLD 1..60 s. Exit: 0 ok, 1 I/O failure, 2 usage or refused, 3 buffer changed during scanout.
  * B6KMS_DEV overrides /dev/dri/card0 (self-test).
  */
 #include <drm/drm.h>
@@ -24,6 +28,36 @@
 
 #define W 432
 #define H 1089
+#define FRAME_SIZE (W * H * 3)
+
+static unsigned char frame[FRAME_SIZE];
+
+/* 0 = frame has no drive data (bytes 0/1 zero, byte 2 control bits 0..5 only); else 1-based offending offset */
+static long no_drive(const unsigned char *f)
+{
+	for (long i = 0; i < FRAME_SIZE; i += 3)
+		if (f[i] || f[i + 1] || (f[i + 2] & 0xc0))
+			return i + 1;
+	return 0;
+}
+
+static unsigned long long fnv(const unsigned char *f, long n)
+{
+	unsigned long long h = 0xcbf29ce484222325ULL;
+
+	for (long i = 0; i < n; i++)
+		h = (h ^ f[i]) * 0x100000001b3ULL;
+	return h;
+}
+
+/* buffer (pitch per line) equals frame? */
+static int same(const unsigned char *p, uint32_t pitch)
+{
+	for (int y = 0; y < H; y++)
+		if (memcmp(p + (size_t)y * pitch, frame + (size_t)y * W * 3, W * 3))
+			return 0;
+	return 1;
+}
 
 static int xioctl(int fd, unsigned long req, void *arg)
 {
@@ -51,10 +85,33 @@ int main(int argc, char **argv)
 	long hold;
 	int fd, found = 0;
 
-	if (argc != 2 || (hold = strtol(argv[1], &end, 10), *end) || hold < 1 || hold > 60) {
-		fprintf(stderr, "usage: b6kms HOLD (1..60 s)\n");
+	if (argc < 2 || argc > 3 || (hold = strtol(argv[1], &end, 10), *end) || hold < 1 || hold > 60) {
+		fprintf(stderr, "usage: b6kms HOLD [FRAME] (HOLD 1..60 s)\n");
 		return 2;
 	}
+	if (argc == 3) {
+		FILE *f = fopen(argv[2], "rb");
+		long bad;
+
+		if (!f) {
+			fprintf(stderr, "b6kms: %s: %s\n", argv[2], strerror(errno));
+			return 1;
+		}
+		size_t n = fread(frame, 1, FRAME_SIZE, f);
+		int extra = fgetc(f) != EOF;
+
+		fclose(f);
+		if (n != FRAME_SIZE || extra) {
+			fprintf(stderr, "b6kms: refused: frame file must be exactly %d bytes\n", FRAME_SIZE);
+			return 2;
+		}
+		bad = no_drive(frame);
+		if (bad) {
+			fprintf(stderr, "b6kms: refused: drive data or non-control bits at byte %ld\n", bad - 1);
+			return 2;
+		}
+	}
+	printf("frame %s fnv64 %016llx\n", argc == 3 ? argv[2] : "(zero)", fnv(frame, FRAME_SIZE));
 	fd = open(dev, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
 		fprintf(stderr, "b6kms: %s: %s\n", dev, strerror(errno));
@@ -115,13 +172,18 @@ int main(int argc, char **argv)
 		fprintf(stderr, "b6kms: mmap: %s\n", strerror(errno));
 		return 1;
 	}
+	if (cd.pitch < W * 3 || (uint64_t)cd.pitch * H > cd.size) {
+		fprintf(stderr, "b6kms: refused: pitch %u size %llu\n", cd.pitch, (unsigned long long)cd.size);
+		return 2;
+	}
 	memset(p, 0, cd.size);
-	for (uint64_t i = 0; i < cd.size; i++)
-		if (p[i]) {
-			fprintf(stderr, "b6kms: refused: buffer not zero at %llu\n", (unsigned long long)i);
-			return 2;
-		}
-	printf("buffer %ux%u pitch %u size %llu: all zero\n", W, H, cd.pitch, (unsigned long long)cd.size);
+	for (int y = 0; y < H; y++)
+		memcpy(p + (size_t)y * cd.pitch, frame + (size_t)y * W * 3, W * 3);
+	if (!same(p, cd.pitch) || no_drive(frame)) {
+		fprintf(stderr, "b6kms: refused: buffer differs from the frame\n");
+		return 2;
+	}
+	printf("buffer %ux%u pitch %u size %llu: equals frame\n", W, H, cd.pitch, (unsigned long long)cd.size);
 	fb.width = W;
 	fb.height = H;
 	/*
@@ -145,15 +207,16 @@ int main(int argc, char **argv)
 		fprintf(stderr, "b6kms: SETCRTC: %s\n", strerror(errno));
 		return 1;
 	}
-	printf("scanout on: zero frame, %ld s\n", hold);
+	printf("scanout on: %s frame, %ld s\n", argc == 3 ? "template" : "zero", hold);
 	fflush(stdout);
 	sleep((unsigned int)hold);
+	int changed = !same(p, cd.pitch);
 	memset(&sc, 0, sizeof(sc));
 	sc.crtc_id = crtcs[0];
 	if (xioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc)) {
 		fprintf(stderr, "b6kms: disable: %s\n", strerror(errno));
 		return 1;
 	}
-	printf("scanout off\n");
-	return 0;
+	printf("scanout off; buffer %s during scanout\n", changed ? "CHANGED" : "unchanged");
+	return changed ? 3 : 0;
 }

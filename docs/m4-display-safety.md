@@ -231,10 +231,17 @@ Read-only review after M4-1. Sources: mainline 7.3.8 `drivers/regulator/tps65185
 | Rails on without frames / DC bias | PG timeout leaves rails up (F14); consumer crash | own power code: any error → VCOM_CTRL low + STANDBY at once (R11) | none known |
 | Wrong rail order or timing | strobe registers at reset values (F15) | write VADJ/UPSEQ/DWNSEQ = stock before every power on, read back, abort on mismatch (R11) | none |
 | Wrong VCOM | VCOM regs reset to EEPROM (correct, F10) or never set | verify VCOM1/2 = 0x1c/0x01 before every power on; never PROG (R4) | none |
-| Last drive frame repeated | kernel hang mid-update (F17) with no working watchdog (F18) | kernel on-time cap (R2) works only while the kernel runs; lockup detectors + panic → notifier WAKEUP low (R3); watchdog verified (R10) | a total hang (no timer, no panic) until the hardware watchdog or a long press; size of the damage unknown (guess: ghosting recoverable by INIT/GC16, permanent damage needs much longer DC) |
+| Last drive frame repeated | kernel hang mid-update (F17) with no working watchdog (F18) | kernel on-time cap (R2) works only while the kernel runs; lockup detectors + panic → notifier WAKEUP low (R3); watchdog verified (R10) | a total hang (no timer, no panic) until the hardware watchdog or a long press. Seconds to minutes: DC imbalance → ghosting / image retention, usually cleared by refreshes (mechanism strong evidence, tolerance of this panel unknown). Hours (unattended hang, until the battery is empty): permanent damage possible (burn-in, stuck pixels, electrode corrosion) — the real worst case, hence R10 is mandatory |
 | User space stalls mid-update | einkd killed / blocked | kernel cap ≤ 2 s forces VCOM low + STANDBY regardless of user space (R2, R12) | ≤ 2 s of one repeated frame |
 | Scanout of a wrong frame | byte order, template | M4-1 trial 4 (path register-equal to stock), M4-2 template frames checked rails off (R5) | none known |
 | Overheating / temperature | updates outside 0–50 °C | TPS65185 hwmon temperature before each update (R7) | none |
+
+**Stock comparison (correction 2026-12-08):** the hang exposure is a property of the hardware (free-running
+scanout), but the stock kernel bounds it: `mtk_wdt` plus MediaTek hang detection (`CONFIG_MTK_HANG_DETECT`,
+`hang_detect_thread`) and AEE are built in (certain); that they are armed and the timeout (~30 s) are guesses.
+After the reset LK drops the rails ~3.9 s after start (F2). Mainline today has no such bound (F18). Niklas
+accepted the residual risk (2026-12-08) on the condition that R10 brings mainline at least to the stock bound.
+Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
 
 ### Additional requirements
 

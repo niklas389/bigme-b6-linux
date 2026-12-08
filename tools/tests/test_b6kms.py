@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for initramfs/b6kms.c (host build): usage errors exit 2 before any device is opened; a missing DRM
 device exits 1; a non-DRM file is refused at GETRESOURCES (exit 1); source uses BGR888 (stock RDMA swap) and
-probes the connector. Real modesets need the device."""
+probes the connector; frame files with drive data, non-control bits or a wrong size are refused before the
+device is opened. Real modesets need the device."""
 import os
 import shutil
 import subprocess
@@ -27,7 +28,29 @@ def main():
             return
         plain = os.path.join(t, "plain")
         open(plain, "w").write("x")
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import eink_frames as E
+        tf = E.template_frame()
+        frames = {}
+        for name, data in [("tmpl", tf), ("short", tf[:-3]), ("long", tf + b"\0")]:
+            frames[name] = os.path.join(t, name)
+            open(frames[name], "wb").write(data)
+        for name, off, val in [("drive", 3 * 5000 + 1, 0x40), ("b0", 3 * 7, 1), ("bit6", 3 * 9 + 2, 0x48)]:
+            d = bytearray(tf)
+            d[off] = val
+            frames[name] = os.path.join(t, name)
+            open(frames[name], "wb").write(d)
+        nodev = {"B6KMS_DEV": os.path.join(t, "nope")}
         cases = [
+            (("5", frames["tmpl"]), nodev, 1, "No such file"),     # accepted, then no device
+            (("5", frames["drive"]), nodev, 2, "drive data"),
+            (("5", frames["b0"]), nodev, 2, "drive data"),
+            (("5", frames["bit6"]), nodev, 2, "drive data"),
+            (("5", frames["short"]), nodev, 2, "exactly"),
+            (("5", frames["long"]), nodev, 2, "exactly"),
+            (("5", os.path.join(t, "none")), nodev, 1, "No such file"),
+            (("5", frames["tmpl"], "x"), nodev, 2, "usage"),
             ((), {}, 2, "usage"),
             (("0",), {}, 2, "usage"),
             (("61",), {}, 2, "usage"),

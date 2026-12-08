@@ -5,6 +5,7 @@ byte 0, the 24 px overrun into the next row for full-width updates only, area ma
 and build -> b6trace_check -> verify round trip through the CLI with a synthetic waveform."""
 import io
 import os
+from array import array
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -87,6 +88,10 @@ def main():
         # screen (200..259, 100..139) -> layer px = cy, row = 1071 - cx: drive "toward black" (1) in frame 0
         # unchanged white is index 30->31 (last = new & 0xf0), which the synthetic table drives toward white (2)
         assert drive_at(fr0, E.LH - 1 - 230, 120) == 1 and drive_at(fr0, E.LH - 1 - 100, 120) == 2
+    # template frame (M4-2): equals a waveform frame whose drive is 0 everywhere; only control bits 0..5 in byte 2
+    tf = E.template_frame()
+    assert len(tf) == 432 * 1089 * 3 and tf == E.frame(bytes(1024), array("H", bytes(2 * E.LW * E.LH)))
+    assert not any(tf[0::3]) and not any(tf[1::3]) and all(v & 0xc0 == 0 for v in tf[2::3]) and any(tf[2::3])
     print("eink_frames self-test OK")
 
 

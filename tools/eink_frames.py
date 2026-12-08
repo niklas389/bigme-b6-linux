@@ -26,6 +26,9 @@ Usage:
   eink_frames.py build WAVEFORM OLD.pgm NEW.pgm --slot GC16 --temp-index 8 -o OUT
       Frames for one full update (PGM: 1448x1072 layer, or 1072x1448 portrait screen, rotated like einkd);
       OUT has the b6trace format (B6FR headers), so b6trace_check.py reads it.
+  eink_frames.py template -o OUT
+      One raw DSI frame (432*1089*3 bytes, no header) with the control-line template and drive 0 everywhere:
+      what every pixel outside an update area gets (mainline M4-2, rails off: `b6kms HOLD OUT`).
 Frames and images built from device captures are panel data: keep them in work/.
 """
 import argparse
@@ -121,6 +124,14 @@ def update(tab, idx, tail=None, area=None):
     fr = [(0, frame(tab[f], idx, tail, area)) for f in range(len(tab))]
     fr.append((1, bytes(len(fr[0][1]))))
     return fr
+
+
+def template_frame():
+    """Raw frame: byte 0 = 0, byte 1 (drive) = 0, byte 2 = control template."""
+    ltl, ftl = C.dims()
+    out = bytearray(ltl * ftl * 3)
+    out[2::3] = template()
+    return bytes(out)
 
 
 def write_b6tr(frames, path):
@@ -270,7 +281,13 @@ def main(argv=None):
     v.add_argument("--new", help="known new image (PGM)")
     v.add_argument("--old-last", action="store_true", help="--old is already the driver's 16-level last image")
     v.add_argument("--area", help="update area left,top,right,bottom (layer, from the driver's 'update image' log)")
+    t = sp.add_parser("template")
+    t.add_argument("-o", "--output", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "template":
+        open(a.output, "wb").write(template_frame())
+        print("template frame (drive 0) -> %s" % a.output)
+        return 0
     return verify(a) if a.cmd == "verify" else build(a)
 
 
