@@ -1,8 +1,8 @@
 # E-ink engine for mainline: kernel driver (plan, 2026-12-08)
 
 Goal: an e-ink engine in a mainline kernel driver that turns KMS updates (grey image, damage, waveform mode)
-into waveform frames on the panel, as M4-4/M4-5 did with precomputed frames; user space on top (einkd or a
-general Debian stack, decision 2). Status: plan, nothing built. Safety rules: `docs/m4-display-safety.md` (R1–R12) stay in force.
+into waveform frames on the panel, as M4-4/M4-5 did with precomputed frames; einkd and Qt apps on top
+("Target architecture"). Status: plan, nothing built. Safety rules: `docs/m4-display-safety.md` (R1–R12) stay in force.
 
 ## What exists (verified)
 
@@ -20,7 +20,8 @@ general Debian stack, decision 2). Status: plan, nothing built. Safety rules: `d
 
 1. **Kernel driver** (not user space). The power safety (window, notifiers, watchdog) stays as built; the engine
    joins it in the kernel.
-2. Open: einkd backend first, or a general Debian user space — see "User space on top" below.
+2. User space: the PocketBook model — einkd + Qt 6 with an own platform plugin, no Wayland (see "Target
+   architecture"). Mainline first, apps afterwards.
 3. Phase 1 scope agreed: GC16, DU, INIT, GL16, GLR16 (REGAL) from the waveform file; HD falls back to GC16 until
    the GLX16 builder is reverse-engineered; A2 only after a stock A2 capture.
 
@@ -48,23 +49,37 @@ DSI0 → ICN6211) is already a mediatek-drm CRTC. Options:
 | a | own DRM device for user space; drives the mediatek-drm CRTC as an in-kernel client (dumb buffers + page flips, what `b6play` does from user space) | no change to mediatek-drm; clean split | two DRM devices; the internal CRTC must be hidden from user space; in-kernel page flip with events needs care |
 | b | e-ink mode inside mediatek-drm: the CRTC seen by user space is the logical panel; the commit path runs the engine and points RDMA at frame buffers per vblank | one device; closest to Bigme's stock design (`decouple_update_rdma_config` writes RDMA per frame) | invasive in mediatek-drm; hard to upstream |
 | c | engine as a DRM bridge/panel-side helper | — | bridges do not own frame buffers; does not fit |
-Recommendation: E0 spike on (a) first (least invasive), fall back to (b).
+Decision (Niklas, 2026-12-08, after the maintenance question): **(b)**, split into a hardware-independent engine
+library (the bulk; unaffected by mediatek-drm changes, possible generic helper for software-TCON panels), a small
+hook in mediatek-drm (DT flag marks the CRTC as e-ink; its primary plane takes the grey frame buffer; the commit
+path hands frame buffer + damage to the engine; the engine points RDMA at its frame buffers per vblank through
+the component interface) and power through `b6-epd-pmic`'s in-kernel interface. (a) is rejected: a second,
+hidden DRM device is not how DRM is used (compositors and logind open every card). No e-ink driver exists in
+mainline DRM (7.3.8, certain), so there is no in-tree model.
 
 **Portable C core**: waveform parser, mode map, index/last, frame generator written once without kernel or libc
 dependencies; compiled into the driver and into a host test binary that is checked byte for byte against
 `eink_frames.py` (which matches the stock captures).
 
-## User space on top (decision 2, open)
+## Target architecture (Niklas, 2026-12-08): the PocketBook model, no Wayland
 
-With a KMS driver, einkd's job shrinks: its stock-kernel backend uses the Bigme ioctl; a mainline backend is a
-KMS client (atomic commit with damage clips and the waveform property). Two directions:
-| | A: einkd + KOReader appliance | B: general Debian user space |
-|---|---|---|
-| Stack | einkd (own protocol, our KOReader backend, einkterm) with a KMS backend | a Wayland compositor (Sway / cage / Phosh-like) on KMS; apps unmodified; KOReader via SDL/Wayland |
-| E-ink control | per-update mode from the app (KOReader picks refresh types today) | mostly driver `auto`; per-app hints need compositor support |
-| Same on both kernels | yes: einkd runs on V1 (stock) and mainline | mainline only (stock kernel has no KMS for the panel) |
-| Effort | small backend | compositor tuning for e-ink (damage, no animations), input/OSK |
-Both run on the same kernel driver; the choice only decides the first client. Debian fits either.
+Goal: good-looking apps of our own, a browser, KOReader with full refresh control, small games (chess) — not a
+general Linux desktop. Model: PocketBook's stack (PB1030 dump, `rootfs_a`, certain): Qt 6.10 apps (Widgets,
+Quick, WebView) as separate full-screen programs, own Qt platform plugins (`libqpocketbook2*.so`) on top of an
+e-ink service (`rkebc_server` / `librkebc.so`, Rockchip EBC), the C SDK `libinkview.so` with explicit refresh
+calls (KOReader uses it), no Wayland. reMarkable works the same way (Qt + e-paper platform plugin; from memory,
+strong evidence).
+
+| Layer | B6 |
+|---|---|
+| Kernel (mainline) | this driver: KMS, damage clips, waveform-mode property (option b) |
+| Display service | **einkd** (sole DRM master; surfaces, input routing, status bar; protocol v2 carries damage + refresh class). Backends: stock ioctl (V1) and KMS (mainline, step E3) |
+| App SDK | **Qt 6 + own platform plugin `einkd`** (Widgets raster / Quick software scene graph into an einkd surface, refresh-hint API like inkview); software rendering (no mainline driver for the PowerVR GE8320; strong evidence) |
+| KOReader | existing einkd backend (`koreader/frontend/device/b6`) |
+| Browser, games, launcher, system apps | Qt apps; browser on Qt WebEngine (Debian `qt6-webengine`); Niklas's own PocketBook apps and custom launcher are candidates for reuse |
+| Distribution | Debian: systemd on mainline, sysvinit on the stock kernel |
+
+Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, browser, launcher).
 
 ## Engine components
 
@@ -108,10 +123,10 @@ Both run on the same kernel driver; the choice only decides the first client. De
 
 | Step | Content | Device |
 |---|---|---|
-| E0 | spike: scanout coupling (option a / b) with a fixed test pattern through the kernel path, rails off | trial |
+| E0 | spike: the mediatek-drm hook (option b) with a fixed test pattern through the kernel path, rails off | trial |
 | E1 | portable C core: waveform parser, mode map, index/last, frame generator; host tests vs Python | none |
 | E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; rails-off hash check against the M4-5 files, then GC16 / DU / INIT / GL16 / GLR16 trials with real images | trials |
-| E3 | first client: einkd KMS backend (A) or a Wayland compositor (B) | trial |
+| E3 | einkd KMS backend; einkd, einkterm and KOReader on mainline | trial |
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
 | E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates | RE first |
 

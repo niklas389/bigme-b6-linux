@@ -62,6 +62,14 @@ already supports, gives the target:
    keyboard input to the focused app.
 6. Status bar about 64 px (height to be tried on the panel); only one app visible at a time.
 
+## Target architecture (Niklas, 2026-12-08)
+
+The long-term user space follows PocketBook's model (`docs/eink-engine.md` "Target architecture"): einkd as the
+e-ink display service on both kernels, **Qt 6 apps through an own Qt platform plugin for einkd** (launcher,
+system apps, browser on Qt WebEngine, games), KOReader through its einkd backend, Debian as the distribution; no
+Wayland. The LVGL status bar and launcher below stay on V1 until the Qt apps replace them. Niklas's own
+PocketBook apps and custom launcher are candidates for reuse. Order: mainline first, then this app track.
+
 ## Design draft: einkd display server (approved 2026-12-07; as built: "einkd v2" below)
 
 ### Roles and screen layout
