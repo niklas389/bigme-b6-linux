@@ -159,6 +159,10 @@ shell has the Alpine tools) is worth more than further reports.
   register layout as MT6358): press and release arrive (short press 0.26 s). Long press not tested (hardware reset).
 - Frontlight switched on for the first time (cold 30, then warm 30, each a few seconds) as the recording signal.
 
+## M4 display
+
+Panel-safety review, requirements and step plan: `docs/m4-display-safety.md`.
+
 ## Charger plan (analysis 2026-12-08, not run)
 
 Chip: DEV_INFO 0xf4 = vendor ID 0xF = **MT6371** (mainline `mt6370` MFD handles it like MT6370; certain from the
