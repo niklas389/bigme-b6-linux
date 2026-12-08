@@ -267,8 +267,8 @@ same work for B and C, so it is not lost if the source arrives later or the targ
    **Trace module run on the device 2026-12-08: the spec matches the stock driver** (frame encoding, control
    lines, waveform use, TPS65185 sequence; `docs/eink-driver.md` "Observed on the device").
 3. **Reference generator done 2026-12-08** (`tools/eink_frames.py`): index map + waveform table → DSI frames,
-   byte-exact against all four captured updates (`docs/eink-driver.md` "Frame model"). Open: a capture of a
-   known test image (checks the grey conversion independently), the temperature range rule.
+   byte-exact against all four captured updates and, independently, against a known-image capture (grey ramps
+   A→B, all 512 old/new level pairs; `docs/eink-driver.md` "Frame model"); temperature range rule settled.
    Then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
    register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software

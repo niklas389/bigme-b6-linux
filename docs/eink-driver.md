@@ -124,7 +124,7 @@ TI TPS65185 datasheet.
 | Frames | 85 Hz (11.5–13.5 ms apart); ring buffer `frame % 10`; GC16 at 26–27 °C: 29 frames, dominant drive per frame = waveform table GC16/temperature index 8, white→white sequence exactly; DU partial update: 15 drive frames + 1 empty, each of the 116 changed pixels follows the DU table (61 white→black, 55 black→white), no other pixel driven | certain |
 | Frame encoding | byte 2 (control lines) equal to the template from `init_eink_ctrl_data_std` + DT timing in every frame; byte 0 always 0; idle buffer all 0; no drive value 3 (`tools/b6trace_check.py`) | certain |
 | Line length | the driver fills **368** clocks per line (1472 px = 1448 rounded up to 46×32), 6 clocks after the data-enable window; never latched | certain (observed); harmless (strong evidence) |
-| Temperature range | NTC 27 °C, battery 27.5 °C, yet table index 8 (24–27 °C) used: either an inclusive upper bound or a temperature cached before the change | open |
+| Temperature range | index i for breakpoint i < t ≤ breakpoint i+1: at 27 °C (NTC 27, battery 27.5–27.6, three runs) the driver used index 8 (24..27), the known-image run excludes index 9 completely | strong evidence (lower end not observed) |
 
 **Frame model, checked byte-exact against all four captured updates (2× GC16 full, 2× DU partial; RE step 3,
 `tools/eink_frames.py verify`)** — certain unless marked:
@@ -136,9 +136,12 @@ TI TPS65185 datasheet.
 - Update area: `align_area(…, 8)` → left & ~7, right | 7 (einkd 517..572 → 512..575, observed drive from 512);
   pixels outside the aligned area get no drive (buffers cleared at power off) (strong evidence: only drive-0
   pixels outside were observed).
-- Caveat: the per-pixel index classes are reconstructed from the captures themselves (unique up to the
-  16-level classes of the tables), so this checks encoding, placement, padding, area, control lines and idle
-  frame, not einkd's grey conversion. A capture of a known test image would close that gap.
+- Known images (run 3, `work/device/b6trace-3/`): einkd full-screen GC16 from a horizontal grey ramp (A) to a
+  vertical ramp (B), all 16×32 old/new level pairs: the frames built from A.pgm/B.pgm alone (einkd rotation,
+  `last = A & 0xf0`, `new >> 3`, GC16 index 8) equal the capture byte for byte in all 29 frames + idle,
+  except the last row's 6 pad clocks (memory after the buffer). The REGAL follow-up einkd sends (0xb4 → map
+  0x40) equals the file's GLR16 table the same way (8 frames captured). So the generator is checked
+  independently of the reconstruction (certain).
 
 External cross-reference (2026-12-08): the Bigme HiBreak (MT6765) Android GSI project's HWC shim
 (github.com/abhifx/Hibreak_S_BW_GSI, `hwc-shim/README.md`) uses the same update ioctl `0x40444fe4` and 68-byte

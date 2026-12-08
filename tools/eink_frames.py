@@ -21,6 +21,8 @@ Usage:
       Decode the drive sequences of a b6trace capture (FRAMES from tools/b6trace_check.py's input) to per-pixel
       index classes through the waveform table, regenerate the frames with this model, compare byte for byte.
       --png writes the reconstructed new image (rotated to the portrait screen) for a visual check.
+      --old A.pgm --new B.pgm: build from known images instead (independent check of the grey conversion);
+      the last row's 6 pad clocks are excluded (memory after the index buffer).
   eink_frames.py build WAVEFORM OLD.pgm NEW.pgm --slot GC16 --temp-index 8 -o OUT
       Frames for one full update (PGM: 1448x1072 layer, or 1072x1448 portrait screen, rotated like einkd);
       OUT has the b6trace format (B6FR headers), so b6trace_check.py reads it.
@@ -53,10 +55,10 @@ def table(wf, slot, temp_index):
 
 
 def temp_index(temps, t):
-    """Range of temperature t: breakpoint i <= t < breakpoint i+1 (assumed; the trace at 27 °C used index 8,
-    see docs/eink-driver.md, open question)."""
+    """Range of temperature t: breakpoint i < t <= breakpoint i+1 (trace 2026-12-08: 27 °C on both sensors used
+    index 8 = 24..27; strong evidence, the lower end is not observed)."""
     i = 0
-    while i + 1 < len(temps) and temps[i + 1] <= t:
+    while i + 1 < len(temps) and temps[i + 1] < t:
         i += 1
     return min(i, 13)
 
@@ -196,17 +198,29 @@ def verify(a):
     if len(upd) != len(tab):
         print("capture has %d drive frames, table %d" % (len(upd), len(tab)))
         return 1
-    idx, tail, unknown = reconstruct([f["data"] for f in upd], tab)
+    if a.old or a.new:
+        if not (a.old and a.new):
+            raise SystemExit("--old and --new go together")
+        old = read_pgm(a.old) if a.old_last else bytes(v & 0xf0 for v in read_pgm(a.old))
+        idx, _ = index_map(old, read_pgm(a.new))
+        tail, unknown = None, 0
+    else:
+        idx, tail, unknown = reconstruct([f["data"] for f in upd], tab)
     area = tuple(int(v) for v in a.area.split(",")) if a.area else None
     gen = update(tab, idx, tail, area)
     nframe = len(gen[0][1])
     bad = 0
+    ltl = C.dims()[0]
+    x0, x1, y0, y1 = C.drive_window()
+    last_pad = range(((y1 - 1) * ltl + x1) * 3, ((y1 - 1) * ltl + x1 + READ_W // 4 - (x1 - x0)) * 3)
     for k, f in enumerate(upd):
-        diff = sum(1 for x, y in zip(f["data"][:nframe], gen[k][1]) if x != y)
+        d = f["data"][:nframe]
+        if tail is None:   # known images: the last row's pad reads memory after the buffer, not predictable
+            d = d[:last_pad.start] + gen[k][1][last_pad.start:last_pad.stop] + d[last_pad.stop:]
+        diff = sum(1 for x, y in zip(d, gen[k][1]) if x != y)
         bad += diff
         if diff:
-            pos = [p for p, (x, y) in enumerate(zip(f["data"][:nframe], gen[k][1])) if x != y]
-            ltl = C.dims()[0]
+            pos = [p for p, (x, y) in enumerate(zip(d, gen[k][1])) if x != y]
             print("frame %d: %d bytes differ, first at line %d clock %d byte %d" % (f["frame"], diff,
                   pos[0] // 3 // ltl, pos[0] // 3 % ltl, pos[0] % 3))
     nxt = cap[len(upd)] if len(cap) > len(upd) else None
@@ -252,6 +266,9 @@ def main(argv=None):
     v.add_argument("--first", type=int, default=0, help="index of the first captured record to use")
     v.add_argument("--count", type=int, default=0)
     v.add_argument("--png")
+    v.add_argument("--old", help="known previous image (PGM, layer or portrait screen) instead of reconstruction")
+    v.add_argument("--new", help="known new image (PGM)")
+    v.add_argument("--old-last", action="store_true", help="--old is already the driver's 16-level last image")
     v.add_argument("--area", help="update area left,top,right,bottom (layer, from the driver's 'update image' log)")
     a = ap.parse_args(argv)
     return verify(a) if a.cmd == "verify" else build(a)

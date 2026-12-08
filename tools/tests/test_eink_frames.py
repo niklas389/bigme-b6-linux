@@ -29,7 +29,8 @@ def main():
     idx, last = E.index_map(bytes([0x00, 0xff, 0x80]), bytes([0xff, 0x00, 0x87]))
     assert list(idx) == [31, 31 << 5, (16 << 5) | 16] and last == bytes([0xf0, 0x00, 0x80])
     temps = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 38, 43, 48, 50]
-    assert E.temp_index(temps, 26) == 8 and E.temp_index(temps, 27) == 9 and E.temp_index(temps, 60) == 13
+    assert E.temp_index(temps, 26) == 8 and E.temp_index(temps, 27) == 8 and E.temp_index(temps, 28) == 9
+    assert E.temp_index(temps, 60) == 13
     assert E.align((517, 48, 572, 792)) == (512, 48, 575, 792) and E.align((0, 0, 1447, 1071)) == (0, 0, 1447, 1071)
 
     tab_f = bytes((i % 3) for i in range(1024))              # drive = index % 3
@@ -76,6 +77,12 @@ def main():
         with redirect_stdout(o):
             rc = E.main(["verify", out, wf, "--slot", "GC16", "--temp-index", "0", "--png", os.path.join(t, "s.png")])
         assert rc == 0 and "0 bytes differ, idle frame equal" in o.getvalue(), o.getvalue()
+        o = io.StringIO()
+        with redirect_stdout(o):
+            rc = E.main(["verify", out, wf, "--slot", "GC16", "--temp-index", "0", "--old", old, "--new", new])
+        assert rc == 0 and "0 bytes differ" in o.getvalue(), o.getvalue()
+        with redirect_stdout(io.StringIO()):
+            assert E.main(["verify", out, wf, "--slot", "GC16", "--temp-index", "0", "--old", new, "--new", old]) == 1
         fr0 = next(C.read_frames(open(out, "rb").read()))["data"]
         # screen (200..259, 100..139) -> layer px = cy, row = 1071 - cx: drive "toward black" (1) in frame 0
         # unchanged white is index 30->31 (last = new & 0xf0), which the synthetic table drives toward white (2)
