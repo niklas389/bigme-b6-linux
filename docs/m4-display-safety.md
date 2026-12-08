@@ -1039,9 +1039,13 @@ with 200 ms and reads chip id **0x5452 (FT5452)**; vldo28 is disabled there too.
 a rail nobody switches in software (or switched before Linux). GPIO72 (ICN6211 switch) as the cause is refuted:
 in the good boot M4-1-1 it was also low at 0.69 s. Stock pin rows: GPIO0 `0001001111` (input, pull-up),
 GPIO72 `0111010110` (out high), GPIO90 `0111000100` (out high).
-Remaining candidates (guess): i2c0 pin setup (mode/pull) differing from stock, a controller latch-up that only a
-power cycle clears (test: cold power-on into slot A), or a rail switched by LK/another GPIO. Next: compare the
-full i2c0 pin rows stock vs mainline (read-only), then a cold boot.
+i2c0 pins: GPIO82/83 (SDA0/SCL0) mode 1 on both kernels; stock adds SMT, IES and pull-up, mainline reads SMT 0 /
+IES 0 / no pull. Not the cause on its own (strong evidence): SDA1 (GPIO81) of the working display bus reads the
+same on mainline, and stock sets the same pulls there.
+Remaining candidates (guess): a controller latch-up that only a
+power cycle clears (test: cold power-on into slot A), or a rail switched by LK/another GPIO. Next: a cold power-on into
+slot A (needs the power button; separate approval); if touch works then, the controller latches up across the
+V1 → mainline warm reboot and the fix is a reset/power sequence or a later probe.
 
 ## Open questions
 
