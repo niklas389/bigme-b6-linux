@@ -84,6 +84,22 @@ def main():
         assert rc == 0 and "0 bytes differ" in o.getvalue(), o.getvalue()
         with redirect_stdout(io.StringIO()):
             assert E.main(["verify", out, wf, "--slot", "GC16", "--temp-index", "0", "--old", new, "--new", old]) == 1
+        # raw (M4-5): the concatenated frames of `build` without headers and idle frame; manifest line with FNV
+        rawp, man = os.path.join(t, "u.raw"), os.path.join(t, "man.txt")
+        with redirect_stdout(io.StringIO()):
+            assert E.main(["raw", wf, "--slot", "GC16", "--temp-index", "0", "--old", old, "--new", new, "-o", rawp,
+                           "--manifest", man, "--name", "gc16_t", "--kind", "temp"]) == 0
+        recs = [r["data"] for r in C.read_frames(open(out, "rb").read())]
+        rawd = open(rawp, "rb").read()
+        assert rawd == b"".join(recs[:-1]) and not any(recs[-1])
+        assert open(man).read() == "gc16_t temp 0 %d %016x\n" % (len(recs) - 1, E.fnv64(rawd))
+        try:
+            with redirect_stdout(io.StringIO()):
+                E.main(["raw", wf, "--slot", "GC16", "--temp-index", "0", "--old", "white", "--new", "white", "-o",
+                        rawp, "--manifest", man, "--name", "bad name"])
+            raise AssertionError("bad manifest name accepted")
+        except SystemExit:
+            pass
         fr0 = next(C.read_frames(open(out, "rb").read()))["data"]
         # screen (200..259, 100..139) -> layer px = cy, row = 1071 - cx: drive "toward black" (1) in frame 0
         # unchanged white is index 30->31 (last = new & 0xf0), which the synthetic table drives toward white (2)
@@ -118,6 +134,10 @@ def main():
         raise AssertionError("area outside the layer accepted")
     except ValueError:
         pass
+    assert E.fnv64(b"") == 0xcbf29ce484222325 and E.fnv64(b"a") == 0xaf63dc4c8601ec8c
+    r16 = E.layer_to_screen(E.named_image("ramp16"))               # portrait: black left, white right, 16 bands
+    assert r16[0] == 0 and r16[E.LH - 1] == 255 and len(set(r16[:E.LH])) == 16 and r16[5 * E.LH + 300] == r16[300]
+    assert E.named_image("white") == bytes([255]) * (E.LW * E.LH) and not any(E.named_image("black"))
     print("eink_frames self-test OK")
 
 

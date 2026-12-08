@@ -493,6 +493,31 @@ First drive data on mainline.
   log is not in the store). V1 came up; `seccfg` dm-verity state read afterwards: **0** (not armed). Keep
   pre-arming `para` before every trial (mechanism of the two consumptions not fully understood).
 
+## M4-5 review and plan (2026-12-08): full-screen INIT and GC16
+
+**What is new**: every pixel driven; more frames (INIT 51, GC16 29); grey levels; frames streamed through a
+ring of buffers (51 frames = 72 MB > the 32 MiB CMA). Unchanged: PMIC path, window, OFF directly after.
+
+| Hazard | Mitigation |
+|---|---|
+| Wrong frame content | frames from `eink_frames.py raw` (same `frame()` as the byte-exact stock check; GC16 including the full-screen A → B ramp capture, run 3; `test_eink_frames.py`: raw = `build` frames without headers/idle). `b6play` checks on the device: exactly FRAMES frames, FNV-1a 64 from the manifest, byte 0 = 0, byte 2 = template, no drive value 3; each ring copy compared after the copy |
+| Repeated or dropped frame while streaming (extra drive in one direction) | one copy per frame between flips (1.4 MB, ~1 ms); every frame interval from the flip-event vblank timestamps must be 10..14 ms (85 Hz = 11.8, one repeat = ~23.5): otherwise abort → OFF at once. The dry run (rails off) runs the identical ring/copy/gate path with the template |
+| Abort mid-update | partial update, DC of the frames sent so far; cleared by the next INIT (as after any interrupted stock update). Residual: visible artifacts, no damage expected (strong evidence: bounded to < 1 s of stock waveform drive) |
+| Wrong temperature range | GC16 files for ranges 7..10 (18..33 °C); `b6play` refuses a file whose range differs from the measured one (stock rule); INIT is fixed at range 13 because LK runs exactly that on every boot ("order=0, temp=48, mode=0x1, total=51", all 24 stored LK boots, certain) |
+| Old image unknown (LK logo) | INIT has one sequence for every transition (all 1024 indices equal, checked in the waveform): independent of the old image; afterwards the screen is white, which GC16 `up` assumes; `down` assumes the ramp that `up` drew |
+| Longer rails-on time | window = 40 + (frames + 2) · 14 + 100 ms: INIT 882 ms, GC16 574 ms (cap 2000); expected on-times ~0.67 s / ~0.40 s |
+| INIT frames vs LK's | assumption: LK's INIT uses the same frame format as the kernel driver (same panel timing and waveform file; LK's own frame builder not disassembled) — guess; the visual result is the check |
+
+**Trial M4-5 (Niklas watching; `para` pre-armed)**
+0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A; temperature.
+1. `b6play init_r13`. Expected: full-screen black/white flashing for ~0.6 s like at boot, ending white; the
+   Bigme logo and "Loading...." are gone. 51 + 2 flips, intervals 10..14 ms, status off.
+2. `b6play gc16_up_rN` (N from the temperature: 27 °C → 8, 28 °C → 9). Expected: a short flash, then 16
+   vertical grey bands (each ~5.7 mm), black at the left edge to white at the right.
+3. `b6play gc16_down_rN`. Expected: back to a uniform white screen.
+4. Pass = as expected, no stripes, no partial areas, no PMIC fault bits, no abort. **Stop** on anything else.
+5. `reboot -f` → V1.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

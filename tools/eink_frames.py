@@ -36,6 +36,11 @@ Usage:
   eink_frames.py du-seq WAVEFORM -o OUT
       DU drive sequences for white->black (index 30<<5|0) and black->white (0<<5|31) for every temperature
       index, plus the temperature breakpoints: the client picks the row for the measured temperature.
+  eink_frames.py raw WAVEFORM --slot S --temp-index N --old IMG --new IMG -o OUT [--manifest M --name X
+                    --kind fixed|temp]
+      All waveform frames of one full-screen update, concatenated raw (no headers, no idle frame: the player adds
+      it). IMG = white, black, ramp16 (16 grey bands across the portrait screen, black left) or a PGM.
+      --manifest appends "NAME KIND RANGE FRAMES FNV64" for the device player (mainline M4-5, b6play).
 Frames and images built from device captures are panel data: keep them in work/.
 """
 import argparse
@@ -171,6 +176,32 @@ def du_sequences(wf):
         rows.append((ti, "".join(str(tab[f][W2B]) for f in range(len(tab))),
                      "".join(str(tab[f][B2W]) for f in range(len(tab)))))
     return rows, w["temps"]
+
+
+def named_image(spec):
+    """8-bit layer image: white, black, ramp16 or a PGM path."""
+    if spec == "white":
+        return bytes([255]) * (LW * LH)
+    if spec == "black":
+        return bytes(LW * LH)
+    if spec == "ramp16":
+        return screen_to_layer(bytes(((x * 16) // LH) * 17 for y in range(LW) for x in range(LH)))
+    return read_pgm(spec)
+
+
+def fnv64(data):
+    """FNV-1a 64 (as b6kms / b6play)."""
+    h = 0xcbf29ce484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+    return h
+
+
+def raw_update(wf, slot, temp_index, old, new):
+    """Concatenated frames of one full-screen update (no idle frame)."""
+    tab = table(wf, slot, temp_index)
+    idx, _ = index_map(bytes(v & 0xf0 for v in old), new)
+    return b"".join(frame(tab[f], idx) for f in range(len(tab))), len(tab)
 
 
 def write_b6tr(frames, path):
@@ -326,6 +357,16 @@ def main(argv=None):
     q.add_argument("--area", required=True)
     q.add_argument("--drive", type=int, required=True, choices=(1, 2))
     q.add_argument("-o", "--output", required=True)
+    w = sp.add_parser("raw")
+    w.add_argument("waveform")
+    w.add_argument("--slot", required=True)
+    w.add_argument("--temp-index", type=int, required=True)
+    w.add_argument("--old", required=True)
+    w.add_argument("--new", required=True)
+    w.add_argument("-o", "--output", required=True)
+    w.add_argument("--manifest")
+    w.add_argument("--name")
+    w.add_argument("--kind", choices=("fixed", "temp"), default="temp")
     d = sp.add_parser("du-seq")
     d.add_argument("waveform")
     d.add_argument("-o", "--output", required=True)
@@ -334,6 +375,18 @@ def main(argv=None):
         open(a.output, "wb").write(square_frame(tuple(int(v) for v in a.area.split(",")), a.drive))
         print("square frame drive %d area %s -> %s" % (a.drive, align(tuple(int(v) for v in a.area.split(","))),
                                                        a.output))
+        return 0
+    if a.cmd == "raw":
+        data, n = raw_update(A.load(open(a.waveform, "rb").read()), a.slot, a.temp_index, named_image(a.old),
+                             named_image(a.new))
+        open(a.output, "wb").write(data)
+        h = fnv64(data)
+        if a.manifest:
+            if not a.name or not all(c.isalnum() or c == "_" for c in a.name):
+                raise SystemExit("--name [A-Za-z0-9_]+ required with --manifest")
+            with open(a.manifest, "a") as o:
+                o.write("%s %s %d %d %016x\n" % (a.name, a.kind, a.temp_index, n, h))
+        print("%s range %d: %d frames, fnv64 %016x -> %s" % (a.slot, a.temp_index, n, h, a.output))
         return 0
     if a.cmd == "du-seq":
         rows, temps = du_sequences(A.load(open(a.waveform, "rb").read()))

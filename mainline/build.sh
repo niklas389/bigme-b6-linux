@@ -75,6 +75,8 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6i2cget"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6kms" "$REPO/initramfs/b6kms.c"
 "${CROSS}strip" "$R/bin/b6kms"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6play" "$REPO/initramfs/b6play.c"
+"${CROSS}strip" "$R/bin/b6play"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6du" "$REPO/initramfs/b6du.c"
 "${CROSS}strip" "$R/bin/b6du"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6empty" "$REPO/initramfs/b6empty.c"
@@ -90,6 +92,21 @@ WAVEFORM=${WAVEFORM:-$REPO/dumps/waveform.bin}
 python3 "$REPO/tools/eink_frames.py" square --area 200,848,327,975 --drive 1 -o "$R/frames/du_black.raw"
 python3 "$REPO/tools/eink_frames.py" square --area 200,848,327,975 --drive 2 -o "$R/frames/du_white.raw"
 python3 "$REPO/tools/eink_frames.py" du-seq "$WAVEFORM" -o "$R/frames/du_seq.txt"
+# M4-5: full-screen updates for b6play (gzip; the manifest carries frame count and FNV-1a 64): INIT at range 13
+# (what LK runs on every boot), GC16 white -> 16 grey bands and back for ranges 7..10 (room temperature)
+P=$R/frames/play
+rm -rf "$P" && mkdir -p "$P"
+head -1 "$R/frames/du_seq.txt" > "$P/manifest.txt"
+playraw() {  # name kind slot range old new
+	python3 "$REPO/tools/eink_frames.py" raw "$WAVEFORM" --slot "$3" --temp-index "$4" --old "$5" --new "$6" \
+		-o "$P/$1.raw" --manifest "$P/manifest.txt" --name "$1" --kind "$2"
+	gzip -9 -n "$P/$1.raw"
+}
+playraw init_r13 fixed INIT 13 white white
+for r in 7 8 9 10; do
+	playraw gc16_up_r$r temp GC16 $r white ramp16
+	playraw gc16_down_r$r temp GC16 $r ramp16 white
+done
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \
