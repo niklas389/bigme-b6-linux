@@ -27,7 +27,7 @@ struct kms {
 	int fd, active;
 	uint32_t crtc, conn, plane, mode_blob, fb, pitch;
 	uint8_t *map;
-	uint64_t wf[3];                /* enum values of "eink waveform": KWF_GC16, KWF_DU, KWF_GLR16 */
+	uint64_t wf[4];                /* enum values of "eink waveform": KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16 */
 	struct { uint32_t active, mode_id, crtc_id, fb, pcrtc, sx, sy, sw, sh, cx, cy, cw, ch, damage, wf; } P;
 	struct drm_mode_modeinfo mode;
 	int commits;
@@ -94,11 +94,11 @@ static int kms_open(struct kms *k, const char *path, int w, int h)
 	if (kms_ioctl(k, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) || !pr.count_planes || pr.count_planes > 16) goto no;
 	pr.plane_id_ptr = (uintptr_t)planes;
 	if (kms_ioctl(k, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr)) goto no;
-	static const char *const wf_names[3] = { "gc16", "du", "glr16" };
+	static const char *const wf_names[4] = { "gc16", "du", "glr16", "gl16" };
 	for (uint32_t i = 0; i < pr.count_planes && !k->plane; i++) {
 		struct drm_mode_get_plane gp = { .plane_id = planes[i] };
 		if (!kms_ioctl(k, DRM_IOCTL_MODE_GETPLANE, &gp) && (gp.possible_crtcs & 1) &&
-		    (k->P.wf = kms_prop(k, planes[i], DRM_MODE_OBJECT_PLANE, "eink waveform", wf_names, k->wf, 3)))
+		    (k->P.wf = kms_prop(k, planes[i], DRM_MODE_OBJECT_PLANE, "eink waveform", wf_names, k->wf, 4)))
 			k->plane = planes[i];
 	}
 	if (!k->plane) goto no;        /* a DRM device without the e-ink plane */

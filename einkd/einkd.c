@@ -77,7 +77,8 @@ _Static_assert(EINKD_W == PANEL_H && EINKD_H == PANEL_W, "screen is the rotated 
 #define SCROLL_TAIL_MS 500  /* ... and its content stays in EXTREME this long after release */
 #define COALESCE_MS 20      /* send once no request arrived for this long ... */
 #define MAXLAT_MS   100     /* ... or the oldest pending request is this old */
-#define SPLIT_PX 200000     /* DU/A2: a merged rect above this and twice the parts: sent as parts */
+#define SPLIT_PX 200000
+#define AUTOCLEAN_MS 400    /* self clean after this long without an update (Bigme's hwc clean delay) */     /* DU/A2: a merged rect above this and twice the parts: sent as parts */
 #define REGAL_KEY   "/vendor/system/eink_key"
 
 /* ======================= panel: merge, modes, clean, double buffer ======================= */
@@ -147,12 +148,14 @@ static struct rect to_screen(struct rect p)
 
 /* stock driver code -> mainline waveform (phase 1, docs/eink-engine.md): A2 and DU -> du, HD -> gc16 until the
  * GLX16 builder is known, REGAL -> glr16 (no eink_key needed on mainline) */
-enum { KWF_GC16, KWF_DU, KWF_GLR16 };
+enum { KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16 };
+#define CODE_SELF_CLEAN 0x24u   /* einkd-internal: auto clean on the KMS backend (never sent to the stock driver) */
 static int kms_wf(uint32_t code)
 {
 	switch (code) {
 	case 0xb2: case 0xb3: return KWF_DU;
 	case 0xb4: return KWF_GLR16;
+	case CODE_SELF_CLEAN: return KWF_GL16;
 	default: return KWF_GC16;
 	}
 }
@@ -300,6 +303,8 @@ struct state {
 	long long scroll_end;      /* ... released at this time; EXTREME until SCROLL_TAIL_MS later */
 	struct rect scrolled;      /* drawn in EXTREME because of scrolling: GC16 after the tail */
 	int hold;                  /* asleep: queue, but send nothing */
+	int self_clean;            /* backend without driver auto clean (KMS): einkd cleans fast-mode areas itself */
+	struct rect fastdirty;     /* drawn in FAST/EXTREME since the last clean (self_clean) */
 	int noclean;               /* no delayed clean (going to sleep) */
 	send_fn send;
 	void *ctx;
@@ -313,7 +318,7 @@ static long long mono_us(void)
 	return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
-static void flush(struct state *st, int mode, struct rect c)
+static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_override)
 {
 	if (mode == EINKD_REGAL && !st->regal_ok)
 		mode = EINKD_HD;                /* no key: the kernel would refuse REGAL */
@@ -322,16 +327,20 @@ static void flush(struct state *st, int mode, struct rect c)
 	copy_rotated(st->buf[t], st->screen, c);
 	struct rect p = to_panel(c);
 	long long t0 = st->verbose ? mono_us() : 0;
-	if (st->send(st->ctx, t, MODES[mode].code, MODES[mode].dither, p) < 0)
+	uint32_t code = code_override ? code_override : MODES[mode].code;
+	if (st->send(st->ctx, t, code, code_override ? 0 : MODES[mode].dither, p) < 0)
 		fprintf(stderr, "einkd: update failed: %s\n", strerror(errno));
 	if (st->verbose) {
 		long long t1 = mono_us();
 		fprintf(stderr, "einkd: %lld.%03lld %s buf=%d screen=(%d,%d)-(%d,%d) ioctl=%lldms\n", t0 / 1000000,
-			t0 / 1000 % 1000, einkd_mode_names[mode], t, c.x0, c.y0, c.x1, c.y1, (t1 - t0) / 1000);
+			t0 / 1000 % 1000, code_override ? "clean" : einkd_mode_names[mode], t, c.x0, c.y0, c.x1, c.y1,
+			(t1 - t0) / 1000);
 	}
 	st->cur = t;
 	st->last_sent = p;
 }
+
+static void flush(struct state *st, int mode, struct rect c) { flush_code(st, mode, c, 0); }
 
 static int gray_content(const struct state *st);
 
@@ -342,8 +351,11 @@ static void flush_pending(struct state *st, long long now)
 	flush(st, st->pend_mode, st->pend);
 	if (st->pend_mode == EINKD_GC16) {
 		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
+		if (rect_contains(st->pend, st->fastdirty)) st->fastdirty = EMPTY;
 	} else if (!st->pend_follow) {
 		st->dirty = rect_union(st->dirty, st->pend);
+		if (st->pend_mode == EINKD_FAST || st->pend_mode == EINKD_EXTREME)
+			st->fastdirty = rect_union(st->fastdirty, st->pend);
 		/* counted as Bigme does (CommitPolicy::countFlushLimit): >= 40 % of the screen, >= 800 ms apart;
 		 * menus, the footer and fast series do not count */
 		long long a = (long long)(st->pend.x1 - st->pend.x0 + 1) * (st->pend.y1 - st->pend.y0 + 1);
@@ -444,7 +456,7 @@ static void panel_clean(struct state *st, long long now)
 	flush_pending(st, now);
 	panel_request(st, EINKD_GC16, SCREEN, now);
 	flush_pending(st, now);
-	if (!st->hold) st->dirty = EMPTY;
+	if (!st->hold) st->dirty = st->fastdirty = EMPTY;
 }
 
 /* Run due work; returns the next deadline (LLONG_MAX = none). */
@@ -487,8 +499,18 @@ static long long tick(struct state *st, long long now)
 			return st->scroll_end + SCROLL_TAIL_MS;
 		}
 	}
-	/* no delayed GC16: Bigme's auto clean is the driver's clean_a2 (docs/eink-driver.md "How Bigme
-	 * cleans the screen"), set per app in profile_apply */
+	/* auto clean: on the stock kernel the driver's clean_a2 (docs/eink-driver.md "How Bigme cleans the
+	 * screen"), set per app in profile_apply. Without it (KMS backend) einkd cleans itself: once nothing was
+	 * sent for AUTOCLEAN_MS, the area drawn in FAST/EXTREME since the last clean in GL16 (true greys back, no
+	 * flash on white; the stock clean's waveform is not known) */
+	if (st->self_clean && st->pol.auto_clean && !st->noclean && !rect_empty(st->fastdirty) &&
+	    rect_empty(st->scrolled) && !st->scrolling) {
+		if (now - st->last_flush < AUTOCLEAN_MS) return st->last_flush + AUTOCLEAN_MS;
+		struct rect d = st->fastdirty;
+		st->fastdirty = EMPTY;
+		flush_code(st, EINKD_GC16, d, CODE_SELF_CLEAN);
+		st->last_flush = now;
+	}
 	return LLONG_MAX;
 }
 
@@ -517,7 +539,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 	st->screen = screen;
 	st->buf[0] = b0;
 	st->buf[1] = b1;
-	st->last_sent = st->pend = st->dirty = st->scrolled = st->follow = EMPTY;
+	st->last_sent = st->pend = st->dirty = st->scrolled = st->follow = st->fastdirty = EMPTY;
 	st->pol = PRESETS[EINKD_PROF_DEFAULT];
 	copy_rotated(b0, screen, SCREEN);
 	copy_rotated(b1, screen, SCREEN);
@@ -1989,6 +2011,7 @@ int main(int argc, char **argv)
 	s.p.verbose = verbose;
 	s.p.regal_ok = hw.kms || access(REGAL_KEY, R_OK) == 0;   /* mainline: GLR16 from the file, no key */
 	hw.anti_flicker = &s.p.pol.anti_flicker;
+	s.p.self_clean = hw.kms;
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
@@ -2402,6 +2425,44 @@ int main(void)
 	req(&st, 99, 0, 0, 5, 5, t + 6000);
 	tick(&st, t + 7000);
 	assert(sent.n == before);
+
+	/* self clean (KMS backend): FAST areas get one GL16 clean after AUTOCLEAN_MS without an update */
+	state_profile(&st, EINKD_PROF_DEFAULT, NULL);
+	st.self_clean = 1;
+	t += 10000;
+	tick(&st, t);
+	sent.n = 0;
+	req(&st, EINKD_AUTO, 0, 100, 50, 30, t);
+	tick(&st, t + COALESCE_MS);                       /* DU */
+	assert(sent.n == 1 && sent.code == 0xb2);
+	req(&st, EINKD_AUTO, 500, 900, 20, 20, t + 200);  /* typing on: the clean waits */
+	assert(tick(&st, t + 200 + COALESCE_MS) == t + 200 + COALESCE_MS + AUTOCLEAN_MS && sent.n == 2);
+	assert(tick(&st, t + 500) == t + 220 + AUTOCLEAN_MS && sent.n == 2);
+	tick(&st, t + 220 + AUTOCLEAN_MS);
+	p = to_panel((struct rect){ 0, 100, 519, 919 });  /* union of both, one update, no dither */
+	assert(sent.n == 3 && sent.code == CODE_SELF_CLEAN && sent.dither == 0 && kms_wf(sent.code) == KWF_GL16);
+	assert(sent.p.x0 == p.x0 && sent.p.y0 == p.y0 && sent.p.x1 == p.x1 && sent.p.y1 == p.y1);
+	assert(tick(&st, t + 5000) == LLONG_MAX && sent.n == 3);   /* once */
+	/* a GC16 over the area makes the clean unnecessary */
+	req(&st, EINKD_AUTO, 0, 0, 10, 10, t + 6000);
+	tick(&st, t + 6000 + COALESCE_MS);
+	panel_clean(&st, t + 6100);
+	int nc = sent.n;
+	tick(&st, t + 8000);
+	assert(sent.n == nc);
+	/* no clean with auto_clean off, without self_clean (stock: the driver cleans), or while going to sleep */
+	for (int k = 0; k < 3; k++) {
+		st.pol.auto_clean = k != 0;
+		st.self_clean = k != 1;
+		st.noclean = k == 2;
+		req(&st, EINKD_AUTO, 0, 0, 10, 10, t + 9000 + k * 2000);
+		tick(&st, t + 9000 + k * 2000 + COALESCE_MS);
+		nc = sent.n;
+		tick(&st, t + 10000 + k * 2000);
+		assert(sent.n == nc && sent.code == 0xb2);
+		st.fastdirty = EMPTY;
+	}
+	st.noclean = 0;
 
 	printf("einkd logic self-test OK\n");
 	return 0;

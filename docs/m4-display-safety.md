@@ -1005,8 +1005,12 @@ Findings:
   (git diff 150a907..bae3aa8). Cause unknown (guess: the controller's supply or sleep state as V1 leaves it at
   reboot). The soft-key zone and on-screen typing are therefore not yet tried on the device.
 - **No clean after DU updates on mainline:** with `auto_clean` einkd relies on the stock driver's `clean_a2`;
-  einkd's own clean runs only for `clean_every`. The E3 plan's statement "already implemented" was wrong. Fix:
-  on the KMS backend einkd runs the delayed GC16 over the dirty area itself when `auto_clean` is on.
+  einkd's own clean runs only for `clean_every`. The E3 plan's statement "already implemented" was wrong.
+  **Fixed (host, not yet on the panel):** on the KMS backend (`self_clean`), with `auto_clean` on, einkd sends
+  one **GL16** over the area drawn in Fast/Extreme since the last clean once nothing was sent for 400 ms
+  (Bigme's hwc clean delay); not while asleep or going to sleep, skipped when a GC16 covered the area. GL16
+  instead of GC16: true greys back without flashing a white background at every typing pause (the stock
+  clean's waveform is unknown).
 - **Drain not exercised through einkd:** einkd waits 1.2 s after its last flush before switching off, so the
   kernel had nothing queued; covered by the static test only (a b6e2 step can force it).
 

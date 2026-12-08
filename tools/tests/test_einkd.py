@@ -1044,8 +1044,8 @@ def test_kms_static():
     k = open(os.path.join(SRC, "einkd_kms.h")).read()
     d = open(os.path.join(SRC, "einkd.c")).read()
     assert "NONBLOCK" not in k and "TEST_ONLY" not in k                 # every commit waits for the copy
-    assert "k->wf[modeset ? 0 : wf]" in k and '{ "gc16", "du", "glr16" }' in k
-    assert "KWF_GC16, KWF_DU, KWF_GLR16" in d                           # same order as the names above
+    assert "k->wf[modeset ? 0 : wf]" in k and '{ "gc16", "du", "glr16", "gl16" }' in k
+    assert "KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16" in d                           # same order as the names above
     assert '"eink waveform"' in k and "if (!k->plane) goto no;" in k     # no e-ink plane -> stock backend
     for bad in ("i2c", "I2C", "0x68", "b6_epd", "/sys/", "debug"):
         assert bad not in k, bad
