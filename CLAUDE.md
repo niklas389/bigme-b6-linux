@@ -95,5 +95,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/settings-app.md` | plan: Settings app, quick panel, power-key menu, auto sleep, NTP |
 | `docs/mainline.md` | mainline kernel (path C): upstream state, LK requirements, milestones, trial-boot procedure |
 | `docs/m4-display-safety.md` | mainline display: panel-safety review, requirements, M4 step plan |
+| `docs/eink-engine.md` | plan: on-reader e-ink engine for mainline (frame generator, einkd backend) |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |
