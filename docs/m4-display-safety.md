@@ -406,6 +406,36 @@ directly after → STATUS off, not tripped → buffers unchanged → idle 1 s �
    panic: …" → reboot after 10 s; or (b) no IRQ → hardware reset at ~32 s. Both meet R10; (a) also covers R3 in
    software. Back on V1: pstore, LK log (boot reason), `para` flag.
 
+## M4-3c / M4-3d result (2026-12-08, image 0682f02b…, commit 5456247, `work/device/m4-3c/`)
+
+**M4-3c, first rails on (empty update)** — electrically as planned (certain); visual result: see Niklas's
+observation below.
+- Before: ENABLE 0x20, PG 0, INT1/INT2 0x00/0x01, VCOM1/2 0x1c/0x01, 28 °C.
+- `b6empty /run/b6frames/template.raw 10`: dry run 12/12 flips, mean 11.68 ms, max 12.13 ms (85.6 Hz);
+  ON 35.5 ms (register writes + read-back + **PG after 9 polls**; stock PG ~26 ms after ENABLE); 12/12 flips with
+  the rails on, mean 11.19 ms; **rails on for 170 ms**; OFF → STATUS 0x900 (off, window not tripped).
+- After: ENABLE 0x20, PG 0, INT1 0x00 (no thermal / UVLO fault), INT2 0x01 (bit 0; EOC = end of temperature
+  conversion per the datasheet layout, guess for the label; no undervoltage bits), VCOM_CTRL 0, PWRUP 0.
+  Same values as before the update.
+- Kernel log: "rails on: PG after 9 polls, 28 C, window 500 ms"; no window trip.
+
+**M4-3d, watchdog v2**
+- Boot: `nowayout` 1, `pretimeout` 15, governor panic, `wdt_bark` (SPI 139 via sysirq) registered, 0 interrupts
+  (no storm). **"started at boot" missing**: patch 0014 is in the object, so at probe either WDT_MODE_EN was
+  already set (LK left it running this time; in M4-3a it was not) or the property was not seen. Next image logs
+  WDT_MODE at probe.
+- `kill -STOP` pinger at uptime 48.0 s (timeleft 23, last ping ~8 s earlier) → USB gone **9.7 s** later, i.e.
+  ~17.7 s after the last ping = the dual-mode first stage (16 s), not the final reset (32 s). No kernel message
+  after 36 s (console pstore): **the pretimeout IRQ never reached Linux**, no panic, no notifier.
+  Interpretation (mechanism a guess, matches the stock DT flags 0): SPI 139 is a secure FIQ owned by ATF; its
+  handler resets the system at the first stage (as on stock, AEE path). LK: `para` flag consumed (only done on
+  the warning path after a watchdog reset → strong evidence for boot reason 4); LK log of that boot not stored
+  (empty logstore entry). V1 came up without a key press.
+- Consequence: hang bound **~16–18 s** (better than 31 s), but no software rail drop on a watchdog hang (R3 relies
+  on LK, ~4 s into the next boot, F19 still open). Kept: the interrupt shortens the bound; the panic governor
+  stays harmless. Open: dump ATF's view (stock `exp_type`/`wdt_status` 0x6 in the RAM console after a
+  watchdog reset).
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
