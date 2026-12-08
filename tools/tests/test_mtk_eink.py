@@ -75,7 +75,7 @@ def check_engine():
     assert re.search(r"#if IS_ENABLED\(CONFIG_DRM_MEDIATEK_EINK_FAULTS\) && IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n"
                      r"#error", code)
     on, off = body(code, "eink_power_on"), body(code, "eink_power_off")
-    assert re.search(r"#if IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n\treturn b6_epd_power_on\(window_ms\);\n#else", on)
+    assert re.search(r"#if IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n\treturn b6_epd_power_on\(window_ms, temp\);\n#else", on)
     assert "b6_epd_power_off();" in off
     for f in re.findall(r"^[a-z].*\b(\w+)\(.*\)\n\{", code, re.M):
         if f not in ("eink_power_on", "eink_power_off"):
@@ -99,11 +99,15 @@ def check_engine():
     w = code[code.index("#define eink_wait"):code.index("__r; })")]
     assert "irq_vblanks(e) != __v" in w and "for (;;)" in w and "!__t && irq_vblanks(e) == __v" in w
     assert "drm_mode_set_crtcinfo(adj, 0);" in body(code, "eink_mode_fixup")
+    # H5: the power on's own temperature reading decides; range changed -> rails off, regenerate once
+    up = body(code, "eink_update")
+    assert "r = eink_power_on(e, window, &temp_on);" in up and "if (ti_on == ti)\n\t\t\tbreak;\n\t\teink_power_off(e);" in up
+    assert "if (attempt) {" in up and up.index("eink_power_on(e, window, &temp_on)") < up.index("r = eink_stream(")
     # one update: frames generated and hashed before power on; power off right after streaming or on failure
     up = body(code, "eink_update")
     assert up.index("eink_generate(") < up.index("eink_power_on(") and up.index("fnv64_add") < up.index("eink_power_on(")
     assert re.search(r"r = eink_stream\(e, n, &copy_max\);\n\teink_power_off\(e\);", up)
-    assert re.search(r"if \(r\) \{\n\t\tsnprintf\(why, sizeof\(why\), \"power on failed\"\);\n\t\teink_power_off\(e\);", up)
+    assert re.search(r"if \(r\) \{\n\t+snprintf\(why, sizeof\(why\), \"power on failed[^;]*;\n\t+eink_power_off\(e\);", up)
     assert "min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS)" in up
     assert re.search(r"#define WINDOW_MAX_MS\s+2000\b", code)
     # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
@@ -151,11 +155,14 @@ def check_pmic_panel():
 
 
 def check_config():
+    """Exactly one of two profiles: E2a (rails off, fault injection) or E2b (power path, no fault injection)."""
     cfg = open(CONFIG).read().splitlines()
-    assert "# CONFIG_B6_EPD_PMIC_POWER is not set" in cfg and "CONFIG_B6_EPD_PMIC_POWER=y" not in cfg
-    for want in ("CONFIG_DRM_MEDIATEK_EINK=y", "CONFIG_DRM_MEDIATEK_EINK_FAULTS=y", "CONFIG_DRM_PANEL_B6_EINK=y",
-                 "CONFIG_B6_EPD_PMIC=y"):
+    for want in ("CONFIG_DRM_MEDIATEK_EINK=y", "CONFIG_DRM_PANEL_B6_EINK=y", "CONFIG_B6_EPD_PMIC=y"):
         assert want in cfg, want
+    e2a = "# CONFIG_B6_EPD_PMIC_POWER is not set" in cfg and "CONFIG_DRM_MEDIATEK_EINK_FAULTS=y" in cfg
+    e2b = "CONFIG_B6_EPD_PMIC_POWER=y" in cfg and "# CONFIG_DRM_MEDIATEK_EINK_FAULTS is not set" in cfg
+    assert e2a != e2b, "config is neither the E2a nor the E2b profile"
+    assert not ("CONFIG_B6_EPD_PMIC_POWER=y" in cfg and "CONFIG_DRM_MEDIATEK_EINK_FAULTS=y" in cfg)
 
 
 def main():

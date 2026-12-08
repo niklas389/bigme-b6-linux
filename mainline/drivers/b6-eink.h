@@ -13,7 +13,7 @@ void b6_eink_panel_logical_mode(const struct drm_display_mode *hw, struct drm_di
 
 /* b6-epd-pmic.c: panel temperature (any build); power only with CONFIG_B6_EPD_PMIC_POWER */
 int b6_epd_temperature(int *temp);
-int b6_epd_power_on(u32 window_ms);
+int b6_epd_power_on(u32 window_ms, int *temp);
 void b6_epd_power_off(void);
 u32 b6_epd_status(void);
 

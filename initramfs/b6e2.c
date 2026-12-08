@@ -11,9 +11,19 @@
  * engine (same rules, same portable core eink_core.c, which test_eink_core.py checks against tools/eink_frames.py)
  * and compares b6eink/last: waveform, forced flag, area, range, frame count, FNV of all frames, status, timing.
  *
- *   b6e2 [run]               the script on /dev/dri/card0; exit 0 = all checks passed
+ *   b6e2 [run]               E2a: the script on /dev/dri/card0 (power-stub builds only); exit 0 = all passed
  *   b6e2 model TEMP          the script's expected updates without KMS (host self-test)
- * Env: B6E2_WF waveform (/lib/firmware/b6/waveform.bin), B6E2_DBG (/sys/kernel/debug/b6eink).
+ *   b6e2 steps STEP...       E2b (rails on, Niklas watching): one update per step in one process; before every
+ *                            step after the first it waits for the file B6E2_GO (/tmp/b6e2.go, deleted when
+ *                            taken), after the last one for a final go, then exits (the CRTC is disabled with the
+ *                            frame buffer). Steps: init white ramp (full screen; the first step must be one of
+ *                            them), square unsquare (DU, 200 x 200 black square in the centre / back to white),
+ *                            text textr (GL16 / GLR16, text-like pattern in the lower part). Refuses a fault-
+ *                            injection build, a stub build and /dev/b6-epd-pmic. Per step: report vs model, rails
+ *                            not tripped, PG reached, PMIC INT1/INT2 without fault bits (driver sysfs, read only).
+ *   b6e2 stepmodel TEMP STEP...  the steps' expected updates without KMS (host self-test)
+ * Env: B6E2_WF waveform (/lib/firmware/b6/waveform.bin), B6E2_DBG (/sys/kernel/debug/b6eink), B6E2_GO,
+ *      B6E2_PMIC (/sys/bus/i2c/devices/1-0068/registers).
  */
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
@@ -488,6 +498,16 @@ static void draw(struct buf *b, int x1, int y1, int x2, int y2, int kind)
 			case 0: v = 0xff; break;					/* white */
 			case 1: v = 0x00; break;					/* black */
 			case 2: v = (u8)(((x - x1) * 16 / (x2 - x1)) * 17); break;	/* 16-step ramp */
+			case 4: v = (u8)((y * 16 / SH) * 17); break;			/* 16 bands top to bottom */
+			case 5: case 6: {						/* text-like, black on white */
+				unsigned int cx = (unsigned int)x / 14, cy = (unsigned int)y / 24, gx = x % 14, gy = y % 24;
+				unsigned int h = (cx * 2654435761u) ^ (cy * 40503u) ^ (kind == 6 ? 0x9e37u : 0);
+
+				h ^= h >> 13;
+				v = gx >= 2 && gx < 12 && gy >= 4 && gy < 20 && (h % 7) &&
+				    ((h >> ((gx - 2) / 2 + 5 * ((gy - 4) / 4))) & 1) ? 0x00 : 0xff;
+				break;
+			}
 			default: v = (u8)((x * 7 + y * 3) & 0xff); break;		/* 8-bit noise */
 			}
 			if (b->bpp == 8) {
@@ -654,6 +674,201 @@ static int model_only(int temp)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ E2b steps (rails on) */
+
+struct estep {
+	const char *name;
+	int x1, y1, x2, y2, kind, wf, fullscreen;
+	const char *expect;	/* what Niklas should see */
+};
+
+static const struct estep esteps[] = {
+	{ "init", 0, 0, SW, SH, 0, WF_INIT, 1, "INIT flashing, ends white (whole screen)" },
+	{ "white", 0, 0, SW, SH, 0, WF_GC16, 1, "GC16 to white (whole screen)" },
+	{ "ramp", 0, 0, SW, SH, 4, WF_GC16, 1, "16 grey bands, black at the top to white at the bottom" },
+	{ "square", 436, 624, 636, 824, 1, WF_DU, 0, "DU: black 200 x 200 square in the centre, nothing else" },
+	{ "unsquare", 436, 624, 636, 824, 0, WF_DU, 0, "DU: the square back to white, nothing else" },
+	{ "text", 100, 1080, 972, 1320, 5, WF_GL16, 0, "GL16: text-like black pattern in the lower part" },
+	{ "textr", 100, 1080, 972, 1320, 6, WF_GLR16, 0, "GLR16: the pattern changes, same region" },
+};
+
+static const struct estep *estep_find(const char *n)
+{
+	for (size_t i = 0; i < sizeof(esteps) / sizeof(esteps[0]); i++)
+		if (!strcmp(esteps[i].name, n))
+			return &esteps[i];
+	return NULL;
+}
+
+static int steps_valid(int n, char **names)
+{
+	for (int i = 0; i < n; i++) {
+		const struct estep *s = estep_find(names[i]);
+
+		if (!s) {
+			printf("refused: unknown step %s\n", names[i]);
+			return 0;
+		}
+		if (!i && !s->fullscreen) {
+			printf("refused: the first step must be init, white or ramp\n");
+			return 0;
+		}
+	}
+	return n > 0;
+}
+
+static struct expect estep_model(const struct estep *s, int temp)
+{
+	struct eink_rect area = eink_screen_rect_to_layer((struct eink_rect){ s->x1, s->y1, s->x2 - 1, s->y2 - 1 });
+
+	model_copy(screen, s->x1, s->y1, s->x2, s->y2);
+	return model_update(area, s->wf, 0, temp, 0);
+}
+
+static int stepmodel(int temp, int n, char **names)
+{
+	static struct buf mb8;
+
+	if (!steps_valid(n, names))
+		return 2;
+	mb8.bpp = 8;
+	mb8.pitch = SW;
+	mb8.map = calloc((size_t)SW * SH, 1);
+	if (!mb8.map)
+		return 1;
+	for (int i = 0; i < n; i++) {
+		const struct estep *s = estep_find(names[i]);
+		struct expect x;
+
+		draw(&mb8, s->x1, s->y1, s->x2, s->y2, s->kind);
+		x = estep_model(s, temp);
+		printf("step %d %s: waveform %s%s area %d %d %d %d range %d frames %d fnv %016llx\n", i, s->name,
+		       wf_name[x.wf], x.forced ? " (forced)" : "", x.area.l, x.area.t, x.area.r, x.area.b, x.range, x.n,
+		       x.fnv);
+	}
+	return 0;
+}
+
+/* PMIC registers through the driver's read-only sysfs file: INT1 (0x07) / INT2 (0x08), -1 if unreadable */
+static int pmic_ints(int *int1, int *int2)
+{
+	char b[1024], *p;
+	const char *path = env("B6E2_PMIC", "/sys/bus/i2c/devices/1-0068/registers");
+	int fd = open(path, O_RDONLY), n;
+
+	*int1 = *int2 = -1;
+	if (fd < 0)
+		return -1;
+	n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	b[n] = 0;
+	p = strstr(b, "07: ");
+	if (p)
+		*int1 = (int)strtol(p + 4, NULL, 16);
+	p = strstr(b, "08: ");
+	if (p)
+		*int2 = (int)strtol(p + 4, NULL, 16);
+	return *int1 < 0 || *int2 < 0 ? -1 : 0;
+}
+
+/* INT1: TSD (bit 6), HOT (5), UVLO (2); INT2: every bit but EOC (0) = undervoltage / VCOM fault */
+static int pmic_check(const char *when)
+{
+	int i1, i2;
+
+	if (pmic_ints(&i1, &i2)) {
+		CHECK(0, "%s: PMIC registers not readable", when);
+		return -1;
+	}
+	printf("     PMIC %s: INT1 0x%02x INT2 0x%02x\n", when, i1, i2);
+	CHECK(!(i1 & 0x64) && !(i2 & 0xfe), "%s: PMIC fault bits INT1 0x%02x INT2 0x%02x", when, i1, i2);
+	return 0;
+}
+
+static int wait_go(void)
+{
+	const char *go = env("B6E2_GO", "/tmp/b6e2.go");
+	long long t0 = now_us();
+
+	printf("waiting for %s\n", go);
+	while (now_us() - t0 < 1800LL * 1000000) {
+		if (!unlink(go))
+			return 0;
+		usleep(100000);
+	}
+	printf("no go within 30 min: ending\n");
+	return -1;
+}
+
+static int run_steps(int n, char **names)
+{
+	char st[256], rep[1200];
+	struct stat sb;
+
+	if (!steps_valid(n, names))
+		return 2;
+	if (!stat("/dev/b6-epd-pmic", &sb)) {
+		printf("refused: /dev/b6-epd-pmic exists (a second power owner)\n");
+		return 2;
+	}
+	if (slurp("state", st, sizeof(st)) < 0 || !strstr(st, "faults 0 power on")) {
+		printf("refused: E2b needs the engine with the power path and without fault injection: %s\n", st);
+		return 2;
+	}
+	if (kms_init()) {
+		printf("FAIL: KMS init (%s)\n", strerror(errno));
+		return 1;
+	}
+	put("hash", "1");
+	unlink(env("B6E2_GO", "/tmp/b6e2.go"));
+	pmic_check("before");
+	for (int i = 0; i < n; i++) {
+		const struct estep *s = estep_find(names[i]);
+		struct drm_mode_rect clip = { s->x1, s->y1, s->x2, s->y2 };
+		struct commit c = { .modeset = !i, .wf = s->wf, .b = &b8, .clip = i ? &clip : NULL };
+		long long seq = cur_seq(), pst;
+		struct expect x;
+		int r, temp;
+
+		if (i && wait_go())
+			break;
+		printf("step %d %s: expected on the panel: %s\n", i, s->name, s->expect);
+		draw(&b8, s->x1, s->y1, s->x2, s->y2, s->kind);
+		r = commit(&c);
+		CHECK(!r, "%s: commit %d", s->name, r);
+		if (r || wait_seq(seq + 1, 5000)) {
+			CHECK(0, "%s: update did not finish", s->name);
+			break;
+		}
+		slurp("last", rep, sizeof(rep));
+		temp = (int)getf(rep, "temp", 0);
+		x = estep_model(s, temp);
+		report_check(s->name, &x, temp);
+		pst = -1;
+		{
+			const char *p = strstr(rep, " status 0x");
+
+			if (p)
+				pst = strtoll(p + 8, NULL, 16);
+		}
+		CHECK(pst >= 0 && !(pst & 3) && (pst >> 8) >= 1 && (pst >> 8) <= 100,
+		      "%s: power status 0x%llx (bit 0 on, bit 1 tripped, PG polls from bit 8)", s->name, pst);
+		printf("     power: %s", strstr(rep, "power window_ms") ? strstr(rep, "power window_ms") : "?\n");
+		pmic_check(s->name);
+		printf("step %d %s: %s\n", i, s->name, fails ? "FAIL so far" : "done");
+		if (fails)
+			break;			/* stop at the first failed check: no further rails-on step */
+	}
+	if (!fails)
+		wait_go();
+	slurp("state", st, sizeof(st));
+	printf("state: %s", st);
+	printf("%s: %d failed checks\n", fails ? "FAIL" : "PASS", fails);
+	return fails ? 1 : 0;		/* exit: frame buffer removed -> CRTC disabled -> engine powers off */
+}
+
 static int run_script(void)
 {
 	char st[256], rep[1200];
@@ -778,8 +993,12 @@ int main(int argc, char **argv)
 		return 1;
 	if (argc == 3 && !strcmp(argv[1], "model"))
 		return model_only(atoi(argv[2]));
+	if (argc >= 4 && !strcmp(argv[1], "stepmodel"))
+		return stepmodel(atoi(argv[2]), argc - 3, argv + 3);
+	if (argc >= 3 && !strcmp(argv[1], "steps"))
+		return run_steps(argc - 2, argv + 2);
 	if (argc == 1 || (argc == 2 && !strcmp(argv[1], "run")))
 		return run_script();
-	fprintf(stderr, "usage: b6e2 [run] | b6e2 model TEMP\n");
+	fprintf(stderr, "usage: b6e2 [run] | b6e2 model TEMP | b6e2 steps STEP... | b6e2 stepmodel TEMP STEP...\n");
 	return 2;
 }

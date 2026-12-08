@@ -55,6 +55,14 @@ SCRIPT = [
 ]
 
 
+# the E2b steps of b6e2.c: name, x1, y1, x2, y2, kind, waveform
+ESTEPS = {
+    "init": (0, 0, SW, SH, 0, "init"), "white": (0, 0, SW, SH, 0, "gc16"), "ramp": (0, 0, SW, SH, 4, "gc16"),
+    "square": (436, 624, 636, 824, 1, "du"), "unsquare": (436, 624, 636, 824, 0, "du"),
+    "text": (100, 1080, 972, 1320, 5, "gl16"), "textr": (100, 1080, 972, 1320, 6, "glr16"),
+}
+
+
 def waveform(seed=7):
     rnd = random.Random(seed)
     blocks, slots = [], []
@@ -93,6 +101,14 @@ def pixel(kind, x, y, x1, x2):
         return 0
     if kind == 2:
         return ((x - x1) * 16 // (x2 - x1)) * 17
+    if kind == 4:
+        return (y * 16 // SH) * 17
+    if kind in (5, 6):
+        cx, cy, gx, gy = x // 14, y // 24, x % 14, y % 24
+        h = ((cx * 2654435761) ^ (cy * 40503) ^ (0x9e37 if kind == 6 else 0)) & 0xffffffff
+        h ^= h >> 13
+        on = 2 <= gx < 12 and 4 <= gy < 20 and h % 7 and (h >> ((gx - 2) // 2 + 5 * ((gy - 4) // 4))) & 1
+        return 0 if on else 0xff
     return (x * 7 + y * 3) & 0xff
 
 
@@ -229,6 +245,37 @@ def main():
         assert got["after underrun: du forced gc16"].startswith("waveform gc16 (forced) ")
         assert got["after watchdog: auto forced gc16"].startswith("waveform gc16 (forced) ")
         assert got["full refresh gc16"].startswith("waveform gc16 area 0 0 1447 1071 ")
+
+        # E2b steps: the same independent check (one process, partial steps after a full-screen first step)
+        order = ["init", "ramp", "white", "square", "unsquare", "text", "textr"]
+        out = subprocess.run([b6e2, "stepmodel", str(temp), *order], capture_output=True, text=True, env=env,
+                             check=True).stdout.splitlines()
+        assert len(out) == len(order), out
+        sim = Sim()
+        for i, (name, line) in enumerate(zip(order, out)):
+            x1, y1, x2, y2, kind, wf = ESTEPS[name]
+            sim.draw(sim.b8, x1, y1, x2, y2, kind, False)
+            sim.copy(sim.b8, x1, y1, x2, y2)
+            x = sim.update(rect_layer(x1, y1, x2, y2), wf, 0, temp, 0)
+            o, n, f = (os.path.join(d, k) for k in ("old", "new", "frames"))
+            open(o, "wb").write(x["old"])
+            open(n, "wb").write(x["new"])
+            subprocess.run([host, "frames", wfp, str(SLOT[x["wf"]]), str(x["range"]), o, n, f, *map(str, x["area"])],
+                           capture_output=True, text=True, env=env, check=True)
+            exp = "step %d %s: waveform %s%s area %d %d %d %d range %d frames %d fnv %016x" % (
+                i, name, x["wf"], " (forced)" if x["forced"] else "", *x["area"], x["range"], x["n"],
+                E.fnv64(open(f, "rb").read()))
+            assert line == exp, "\n  b6e2 %s\n  sim  %s" % (line, exp)
+        assert out[3].startswith("step 3 square: waveform du area 624 436 823 635 ")
+        # the text pattern is black/white and not trivial
+        vals = [pixel(5, x, y, 100, 972) for y in range(1080, 1320, 3) for x in range(100, 972, 3)]
+        assert set(vals) == {0, 0xff} and 0.1 < vals.count(0) / len(vals) < 0.5, vals.count(0) / len(vals)
+        for bad in (["square"], ["init", "nosuch"]):
+            r = subprocess.run([b6e2, "stepmodel", "22", *bad], capture_output=True, text=True, env=env)
+            assert r.returncode == 2 and "refused" in r.stdout, (bad, r.stdout)
+        r = subprocess.run([b6e2, "steps", "init"], capture_output=True, text=True, env=env)
+        if not os.path.exists("/dev/b6-epd-pmic"):
+            assert r.returncode == 2 and "refused" in r.stdout, r.stdout     # no engine debugfs here
 
         # a waveform with a drive value 3 is refused before anything else
         bad = bytearray(waveform())

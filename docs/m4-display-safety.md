@@ -857,6 +857,57 @@ slot B active. Procedure note: the reboot from V1 must be its own SSH command
 
 **Next: E2b** (rails on, image with `B6_EPD_PMIC_POWER`, no fault injection), own approval per step.
 
+## E2b safety check and build (2026-12-08, image 01c4c0f0…): the kernel switches the rails
+
+**What changes against E2a** (certain, from the build: `.config`, `System.map`):
+- `CONFIG_B6_EPD_PMIC_POWER=y`: the engine calls the existing `power_on`/`power_off` code of `b6-epd-pmic` (same
+  register writes, verify, window hrtimer first, ENABLE, PG polling, VCOM_CTRL; as M4-3c…M4-5). The only change
+  to it: `b6_epd_power_on(window_ms, &temp)` returns the temperature the power on read.
+- No second power owner: `b6epd_ioctl`/`b6epd_fops` are not in the kernel (`B6EPD_UAPI` = POWER without the
+  engine). No fault injection: `DRM_MEDIATEK_EINK_FAULTS` cannot be selected with POWER (Kconfig + `#error`),
+  `eink_fault_write` absent.
+- Only `b6e2` can cause updates: the test init starts nothing but the chrooted USB shell; no fbdev/fbcon.
+
+**Hazards re-checked with the rails on**
+| # | Bound | Evidence |
+|---|---|---|
+| H1 stall | engine watchdog: no vblank for 25 ms → abort, rails off at once; PMIC window per update (INIT 51 frames → 768 ms, GC16 29 → 501 ms, DU 14 → 319 ms; cap 2000) drops the GPIOs in hard IRQ even if the engine thread hangs; then the hardware watchdog (~17 s) | E2a run 2 (stall fault → "engine watchdog"); M4-3a/b/d |
+| H2 underrun | idle (no-drive) frame + rails off; frames are generated completely before power on, copy ≤ 1.09 ms per 12.13 ms | E2a run 2 (skip-copy fault → "underrun") |
+| H3 frames | all frames generated before power on; byte-identical to the model (core verified against `eink_frames.py`); waveform refused unless every drive value is 0..2; ring buffers written only | E2a runs 1/2, `test_eink_core.py`, `test_b6e2.py` |
+| H4 exit/disable | client exit → DRM removes the frame buffer → CRTC disabled → engine waits for the update (≤ window), rails off before the hardware stops | E2a run 2 (604 ms), `drm_framebuffer.c` |
+| H5 temperature | range from a reading before generation; the power on reads again (0..50 °C refused by the PMIC driver); a different range → rails off (only the idle frame was shown, as M4-3c), regenerate once, else abort | new, static test |
+| H6 old image | first update after boot forced INIT, full screen, range 13 (as M4-5 step 1 / LK); aborted or refused areas → GC16 over them next | E2a run 2 |
+| H10 mode | updates refused unless the CRTC runs 432 × 1089 at the DT clock | E2a (12.13 ms intervals) |
+
+Residual risks (accepted as in M4-4/M4-5): if the vblank IRQ stops mid-update, the last drive frame is repeated
+until the watchdog (≤ 25 ms, ~2 frames) or, if the engine thread hangs too, until the PMIC window ends (≤ 150 ms
+margin, ~12 frames of the same drive values); a DC imbalance of that size is cleared by the next INIT/GC16 (guess,
+no measurement). GL16 and GLR16 run on the panel for the first time (stock tables, used by the stock driver for
+modes 0x20/0x40; strong evidence they are safe); the text pattern is pure black/white. Each check of the report
+happens after the update (the model cannot gate the drive); b6e2 stops at the first failed check, so no further
+rails-on step follows.
+
+**`b6e2 steps`** (one process, `setsid`, log in `/tmp/b6e2.log`): refuses unless the engine reports "faults 0 power
+on", and if `/dev/b6-epd-pmic` exists; first step must be full screen. Before each later step it waits for
+`/tmp/b6e2.go` (Claude creates it after Niklas confirmed the previous result). Per step: report vs model (as E2a),
+power status not tripped and PG reached, PMIC INT1 (TSD/HOT/UVLO) and INT2 (undervoltage/VCOM) without fault bits
+through the driver's read-only `registers` file (labels from the datasheet layout, strong evidence; M4-3c
+baseline INT1 0x00, INT2 0x01 = EOC). Host-checked against the Python rules + reference generator.
+
+**Trial E2b** (Niklas watching; `para` pre-armed): `b6e2 steps init ramp white square unsquare text textr`
+| Step | Expected on the panel | Rails |
+|---|---|---|
+| init | INIT flashing, ends white | ~0.65 s |
+| ramp | 16 grey bands, black at the top to white at the bottom | ~0.4 s |
+| white | back to white | ~0.4 s |
+| square | black 200 × 200 square in the centre, nothing else changes | ~0.2 s |
+| unsquare | the square back to white | ~0.2 s |
+| text | text-like black pattern in the lower part (y 1080–1320) | ~0.4 s |
+| textr | the pattern changes, same region | ~0.4 s |
+Then the final go: b6e2 exits, CRTC disabled, rails stay off. Abort at any surprise: kill `b6e2` (same path as an
+exit) or `reboot -f`. Pass = all steps as expected (Niklas), all checks ok, no PMIC faults, no window trips, latch
+intervals 12.13 ms. The plan's optional step (client killed during a GC16 update) needs its own approval later.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the

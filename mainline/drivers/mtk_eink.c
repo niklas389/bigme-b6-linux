@@ -156,13 +156,14 @@ static struct mtk_eink *the_eink;
 
 /* ------------------------------------------------------------------ power (real or stub) */
 
-static int eink_power_on(struct mtk_eink *e, u32 window_ms)
+/* *temp: the temperature read by the power on (stub: unchanged) */
+static int eink_power_on(struct mtk_eink *e, u32 window_ms, int *temp)
 {
 	e->power_ons++;
 #if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
-	return b6_epd_power_on(window_ms);
+	return b6_epd_power_on(window_ms, temp);
 #else
-	drm_dbg_driver(e->drm, "b6eink: power on (stub, rails stay off), window %u ms\n", window_ms);
+	drm_dbg_driver(e->drm, "b6eink: power on (stub, rails stay off), window %u ms, %d C\n", window_ms, *temp);
 	return 0;
 #endif
 }
@@ -610,7 +611,7 @@ static bool area_bw(struct mtk_eink *e, struct eink_rect a)
 static void eink_update(struct mtk_eink *e)
 {
 	struct eink_rect area;
-	int wf, slot = -1, ti = 0, temp = 0, n = 0, r, latched, underruns, st;
+	int wf, slot = -1, ti = 0, temp = 0, n = 0, r, latched, underruns, st, retemp = 0;
 	const u8 *tabs;
 	u32 commits;
 	bool full, forced = false;
@@ -675,25 +676,51 @@ static void eink_update(struct mtk_eink *e)
 	eink_index(e->idx, e->last, e->cur, &area);	/* last now = the update's target */
 	mutex_unlock(&e->img_lock);
 
-	t0 = ktime_get();
-	r = eink_generate(e, tabs, n, area);
-	gen_us = ktime_us_delta(ktime_get(), t0);
-	if (r) {
-		snprintf(why, sizeof(why), "generation failed");
-		goto aborted;
-	}
-	if (READ_ONCE(e->hash)) {
-		fnv = EINK_FNV_INIT;
-		for (int f = 0; f < n; f++)
-			fnv = eink_fnv64_add(fnv, e->frames[f], EINK_FRAME_SIZE);
-	}
+	/*
+	 * H5: the power on reads the temperature again; if its range differs from the one the frames were
+	 * generated for, rails off (only the idle frame was on the scanout), regenerate for the new range, once.
+	 */
+	for (int attempt = 0;; attempt++) {
+		int temp_on = temp, ti_on;
 
-	window = min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
-	r = eink_power_on(e, window);
-	if (r) {
-		snprintf(why, sizeof(why), "power on failed");
+		t0 = ktime_get();
+		r = eink_generate(e, tabs, n, area);
+		gen_us = ktime_us_delta(ktime_get(), t0);
+		if (r) {
+			snprintf(why, sizeof(why), "generation failed");
+			goto aborted;
+		}
+		if (READ_ONCE(e->hash)) {
+			fnv = EINK_FNV_INIT;
+			for (int f = 0; f < n; f++)
+				fnv = eink_fnv64_add(fnv, e->frames[f], EINK_FRAME_SIZE);
+		}
+
+		window = min_t(u32, (u32)n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
+		r = eink_power_on(e, window, &temp_on);
+		if (r) {
+			snprintf(why, sizeof(why), "power on failed (%d, %d C)", r, temp_on);
+			eink_power_off(e);
+			goto aborted;
+		}
+		ti_on = wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
+		if (ti_on == ti)
+			break;
 		eink_power_off(e);
-		goto aborted;
+		retemp++;
+		if (attempt) {
+			snprintf(why, sizeof(why), "temperature range changed twice (%d C)", temp_on);
+			r = -EAGAIN;
+			goto aborted;
+		}
+		temp = temp_on;
+		ti = ti_on;
+		r = eink_wf_table(&e->wf, slot, ti, &tabs, &n);
+		if (r || n < 1 || n > MAX_FRAMES) {
+			snprintf(why, sizeof(why), "table slot %d range %d: %d frames (%d)", slot, ti, n, r);
+			r = r ? r : -E2BIG;
+			goto aborted;
+		}
 	}
 	r = eink_stream(e, n, &copy_max);
 	eink_power_off(e);				/* directly after the idle frame, or at once on abort */
@@ -736,12 +763,12 @@ report:
 
 	mutex_lock(&e->rep_lock);
 	scnprintf(e->report, sizeof(e->report),
-		  "seq %u commits %u\nwaveform %s%s slot %d\narea %d %d %d %d\ntemp %d range %d\n"
+		  "seq %u commits %u\nwaveform %s%s slot %d\narea %d %d %d %d\ntemp %d range %d retemp %d\n"
 		  "frames %d fnv %016llx\ngen_us %lld copy_in_us %lld copy_us_max %lld\n"
 		  "power window_ms %u ons %d offs %d status 0x%x\nlatched %d underruns %d state %s\n"
 		  "interval_us %lld %lld\nreason %s\nstatus %s\n",
 		  e->seq, commits, wf_names[wf].name, forced ? " (forced)" : "", slot,
-		  area.l, area.t, area.r, area.b, temp, ti, n, fnv, gen_us, copy_in, copy_max,
+		  area.l, area.t, area.r, area.b, temp, ti, retemp, n, fnv, gen_us, copy_in, copy_max,
 		  window, e->power_ons, e->power_offs, pstat, latched, underruns, state_name[st],
 		  iv_min, iv_max, why[0] ? why : "-", !r && latched == n + 1 ? "ok" : "fail");
 	e->busy = false;

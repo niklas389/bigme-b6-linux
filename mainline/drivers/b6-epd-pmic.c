@@ -14,7 +14,7 @@
  *   panic / reboot notifiers and .shutdown: GPIO only (no I2C, safe in panic context): VCOM_CTRL low,
  *          PWRUP low, WAKEUP low (SLEEP: the chip sequences every rail down).
  * In-kernel interface (one power owner at a time):
- *   b6_epd_temperature() always; b6_epd_power_on(window ms) / b6_epd_power_off() / b6_epd_status() only with
+ *   b6_epd_temperature() always; b6_epd_power_on(window ms, &temp) / b6_epd_power_off() / b6_epd_status() only with
  *   CONFIG_B6_EPD_PMIC_POWER (the e-ink engine, mtk_eink.c, calls them).
  * Only with CONFIG_B6_EPD_PMIC_POWER and without the e-ink engine (test tools b6empty/b6du/b6play):
  *   /dev/b6-epd-pmic, ioctl ON(window ms <= 2000) / OFF / STATUS; one opener; closing the file powers off.
@@ -172,7 +172,7 @@ static void trip_work_fn(struct work_struct *w)
 	dev_warn(&e->client->dev, "power window expired: rails dropped (WAKEUP low)\n");
 }
 
-static int power_on(struct b6epd *e, u32 ms)
+static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 {
 	int i, v, temp, ret;
 
@@ -196,6 +196,8 @@ static int power_on(struct b6epd *e, u32 ms)
 	ret = read_temp_locked(e, &temp);
 	if (ret)
 		goto fail;
+	if (temp_out)
+		*temp_out = temp;
 	if (temp < TEMP_MIN || temp > TEMP_MAX) {
 		dev_err(&e->client->dev, "temperature %d C outside %d..%d\n", temp, TEMP_MIN, TEMP_MAX);
 		ret = -ERANGE;
@@ -253,11 +255,12 @@ static void power_off(struct b6epd *e)
 }
 
 /* in-kernel power interface (e-ink engine) */
-int b6_epd_power_on(u32 window_ms)
+/* rails on for at most window_ms; *temp = the temperature this power on read (checked 0..50 C) */
+int b6_epd_power_on(u32 window_ms, int *temp)
 {
 	struct b6epd *e = READ_ONCE(the_epd);
 
-	return e ? power_on(e, window_ms) : -ENODEV;
+	return e ? power_on(e, window_ms, temp) : -ENODEV;
 }
 EXPORT_SYMBOL_GPL(b6_epd_power_on);
 
@@ -318,7 +321,7 @@ static long b6epd_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 	case B6EPD_IOC_ON:
 		if (get_user(v, (u32 __user *)arg))
 			return -EFAULT;
-		return power_on(e, v);
+		return power_on(e, v, NULL);
 	case B6EPD_IOC_OFF:
 		power_off(e);
 		return 0;
