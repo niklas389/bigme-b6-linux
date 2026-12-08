@@ -224,7 +224,10 @@ Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.med
 1. Guard rules: `.claude/settings.json` moves `super`, `boot_a`, `dtbo_a`, `vbmeta_a`/`_system_a`/`_vendor_a`
    from deny to ask; CLAUDE.md and `docs/safety.md` change "never flash slot A" to "slot A = test slot".
    `preloader`, `lk*`, `seccfg`, `nv*`, `proinfo`, `otp`, `protect*` stay denied.
-2. Power menu: drop "Reboot to Android" (b6-power, overlay).
+2. Power menu: "Reboot to Android" becomes **"Slot A"** (`b6-power slot-a`), Niklas 2026-12-08: kept so the
+   test slot can be started from the UI; later the test system gets its own switch back to slot B. **Done**
+   (needs a rootfs rebuild or deploy to reach the device).
+   Guard rules (step 1): **done 2026-12-08**. `userdata` (step 4): Niklas 2026-12-08: extra test space for now.
 3. `super` (p42, 12 GiB): ext4, label `b6test`: root filesystem for mainline test kernels.
 4. Android's `userdata` (p47, 15 GiB): ext4 for Linux (use to decide: data/books, or more test space).
 5. Test slot procedure: test images to `boot_a` (AVB footer as for `boot_b`), slot A active; first prove that
@@ -232,3 +235,29 @@ Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.med
    Until then the way back is: right-most soft key at power-on → fastboot → `fastboot set_active b`.
    Risk: a hanging test kernel ends in watchdog resets, which re-arm LK's dm-verity state (boot loop of
    2026-12-06; fix in `docs/boot-flow.md`).
+
+### Without the GPL source: reverse engineering (2026-12-08)
+
+Starting position (certain unless marked):
+- The stock `Image` has full kallsyms (61761 symbols, 174 with "eink"), read from our running Linux; the
+  e-ink ioctl ABI is known because einkd uses it (`docs/eink-driver.md`).
+- `CONFIG_MODULES=y`, `MODVERSIONS=y`, `# CONFIG_MODULE_SIG is not set` → **our own kernel modules can load**
+  into the stock kernel (vendor connsys modules already do), built against 4.19.191 with this config. The
+  symbol CRCs are not in kallsyms; they must come from the image's `__kcrctab` section or the vendor `.ko`
+  files' `__versions` (strong evidence for the approach, untested).
+
+| Path | Gives | Cannot give | Effort | Confidence |
+|---|---|---|---|---|
+| A. Own modules for the stock kernel | new drivers/fixes (e.g. backlight-class wrapper, gauge in kernel) | `DEVTMPFS`, `FHANDLE`, `USER_NS`, `VT` are core code, not modules → systemd stays blocked | small–medium | strong evidence |
+| B. Rebuild 4.19 from another vendor's public MT6765 GPL tree + our DT; Bigme-only drivers rewritten from disassembly | own config (systemd → Debian/Arch), every fix possible | — | large: the e-ink driver is the bulk; LM3630A and FocalTech touch are small (public drivers, known ABI) | moderate; a matching public MT6765 4.19 tree: guess, to check |
+| C. Mainline | long-term | suspend, WiFi, gauge (see above) | very large | — |
+
+The e-ink reverse engineering (waveform format and "decryption", update/TCON path, TPS65185 sequence) is the
+same work for B and C, so it is not lost if the source arrives later or the target changes. Order:
+1. `decrypt_waveform` (kernel and LK) → a host tool that decodes our `waveform` partition copy; self-contained
+   and checkable (sane tables, mode count matches the driver's modes). Output never committed.
+2. The update path (`eink_pre_process`, frame generation, DSI commit) decompiled into a written spec.
+3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185
+   register sequence, timing) before the first real run (panel safety, `docs/safety.md`).
+Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
+Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.
