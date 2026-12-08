@@ -40,6 +40,8 @@ cp "$REPO/mainline/drivers/mtk_eink.c" "$REPO/mainline/eink/eink_core.c" "$REPO/
 	"$KSRC/drivers/gpu/drm/mediatek/"
 cp "$REPO/mainline/drivers/panel-b6-eink.c" "$KSRC/drivers/gpu/drm/panel/"
 cp "$REPO/mainline/drivers/b6-eink.h" "$KSRC/include/linux/"
+# Fuel gauge (docs/battery-gauge.md; patch 0016 adds Kconfig/Makefile entries)
+cp "$REPO/mainline/drivers/mt6357-fg.c" "$KSRC/drivers/power/supply/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"

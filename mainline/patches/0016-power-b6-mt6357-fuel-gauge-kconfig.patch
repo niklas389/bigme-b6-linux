@@ -1,0 +1,26 @@
+--- a/drivers/power/supply/Kconfig	2026-12-09 00:22:37.120301426 +0100
++++ b/drivers/power/supply/Kconfig	2026-12-09 00:22:37.128461015 +0100
+@@ -716,6 +716,13 @@
+ 	  Average Input Current Regulation, Battery Temperature Sensing,
+ 	  Over-Temperature Protection, DPDM Detection for BC1.2.
+ 
++config BATTERY_B6_MT6357_FG
++	tristate "Bigme B6 MT6357 fuel gauge (coulomb counter)"
++	depends on MFD_MT6397 && IIO && OF
++	help
++	  Battery capacity from the MT6357 PMIC's coulomb counter for the
++	  Bigme B6 (battery data from a simple-battery node).
++
+ config CHARGER_MT6370
+ 	tristate "MediaTek MT6370 Charger Driver"
+ 	depends on MFD_MT6370
+--- a/drivers/power/supply/Makefile	2026-12-09 00:22:37.121295158 +0100
++++ b/drivers/power/supply/Makefile	2026-12-09 00:22:37.128504096 +0100
+@@ -94,6 +94,7 @@
+ obj-$(CONFIG_CHARGER_MP2629)	+= mp2629_charger.o
+ obj-$(CONFIG_CHARGER_MT6360)	+= mt6360_charger.o
+ obj-$(CONFIG_CHARGER_MT6370)	+= mt6370-charger.o
++obj-$(CONFIG_BATTERY_B6_MT6357_FG)	+= mt6357-fg.o
+ obj-$(CONFIG_CHARGER_QCOM_SMBB)	+= qcom_smbb.o
+ obj-$(CONFIG_BATTERY_PM8916_BMS_VM)	+= pm8916_bms_vm.o
+ obj-$(CONFIG_CHARGER_PM8916_LBC)	+= pm8916_lbc.o
