@@ -145,8 +145,25 @@ NONSEC_CON (0x380 + 4·port): `3 3 3 3 b 9 9 9`.
   included, goes through the M4U under the stock kernel. Port 2 = DISP_RDMA0 follows the stock M4U port
   order (guess).
 - Consequence for mainline (no MT6765 IOMMU driver): RDMA0's port must be in physical mode (bit 0 = 0), and
-  the SMI common/larb0 clocks must be held on while RDMA0 fetches. Mainline has neither for MT6765 yet; no
-  scanout (`b6kms`) until both are settled. Next trial reads the larb0 state that LK leaves (guarded).
+  the SMI common/larb0 clocks must be held on while RDMA0 fetches. Trial 2 showed LK leaves both in place (see below).
+
+## M4-1 trial 2 (2026-12-08): guarded reads, no freeze
+
+Image c533904b… (commit d88f494), slot A trial boot, rails off. Logs: `work/device/m4-1-2/`. Same probe result as trial 1.
+State LK leaves (read with `b6peek` after the kernel booted; nothing had run a modeset):
+- SPM PWR_STATUS 000fdf4c: DIS on. mmsys CG_CON0 cf85fa7f: RDMA0 (10), DSI0 (17, 28), SMI (19–22) clocks on.
+- Routes 0xf48/0xf4c/0xf60/0xf68 all 0 (RDMA0 → DSI0, as decoded). Mutex0 EN 1, SOF 0x41, MOD 0x90380
+  (OVL0, OVL0_2L, RDMA0, DSI0, PWM0).
+- RDMA0 size 0x1b0 × 0x441 (432 × 1089), GLOBAL_CON 0x101, MEM_START 0xf00 = 0 (guess: fed from OVL0, not memory).
+- DSI0 started (0x00 = 1), MODE 2, PSCTRL 2c030510, VSA/VBP/VFP 6/10/10, SIZE 044101b0, SHADOW 6: same as stock.
+- MIPI-TX PLL_CON0 54000000 (546 Mbps), same as stock.
+- smi_larb0 NONSEC_CON ports 0–3 = 0 (physical), 4–7 = 1 (MMU). Strong evidence: LK leaves the display ports,
+  RDMA0 included (port order guess), in physical mode; the stock kernel switches them to the M4U later. Mainline can
+  use CMA buffers as long as larb0 is not reset and the SMI clocks stay on (now only through `clk_ignore_unused`).
+- ICN6211 unpowered (icn6211-vcc off, GPIO72/GPIO26 output low): its registers can only be compared after the
+  bridge driver enables it at a modeset.
+- The larb0 read that was blamed for trial 1 works with the same clock state, so trial 1's hang has no known cause
+  (guess: the serial `--push` left the shell stuck rather than freezing the SoC; USB stayed up, no watchdog reset).
 
 ## Open questions
 
