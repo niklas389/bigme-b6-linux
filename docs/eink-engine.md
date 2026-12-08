@@ -124,7 +124,7 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
 | Step | Content | Device |
 |---|---|---|
 | E0 | spike: the mediatek-drm hook (option b) with a fixed test pattern through the kernel path, rails off | trial |
-| E1 | portable C core: waveform parser, mode map, index/last, frame generator; host tests vs Python | none |
+| E1 | portable C core: waveform parser, mode map, index/last, frame generator; host tests vs Python. **Done 2026-12-08**: `mainline/eink/eink_core.{c,h}` + host harness `eink_host.c`; `tools/tests/test_eink_core.py` byte-identical to `eink_frames.py` on a synthetic waveform (all tables, full / partial / full-width-band areas, last image, template, rotation, mode map, refusals; ASan/UBSan) and, with `B6_WAVEFORM`, on the real file (GC16 r8 ramp, DU r9 square); mutation checks fail as expected. Not yet built as kernel code (E2); frame generation is per pixel, not optimised | none |
 | E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; rails-off hash check against the M4-5 files, then GC16 / DU / INIT / GL16 / GLR16 trials with real images | trials |
 | E3 | einkd KMS backend; einkd, einkterm and KOReader on mainline | trial |
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |

@@ -1,0 +1,100 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Portable e-ink engine core for the Bigme B6 (docs/eink-engine.md, step E1): waveform parser, mode map,
+ * temperature range, control-line template, per-pixel index / last image and waveform frame generation.
+ * No kernel or libc dependencies beyond fixed-width types and memset/memcpy, so the same file builds into the
+ * kernel driver and into the host test harness, which checks it byte for byte against tools/eink_frames.py
+ * (itself byte-exact against the stock captures).
+ *
+ * Coordinates: the driver layer (landscape) LW x LH, row = DSI data line, column = pixel along the line
+ * (docs/eink-driver.md, frame model). The portrait screen maps to it with eink_screen_to_layer().
+ */
+#ifndef EINK_CORE_H
+#define EINK_CORE_H
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
+#include <stddef.h>
+#include <stdint.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+#endif
+
+#define EINK_LW		1448	/* layer width (pixels per data line) */
+#define EINK_LH		1072	/* layer height (data lines) */
+#define EINK_READ_W	1472	/* pixels the stock decoder emits per line (368 clocks) */
+#define EINK_FW		432	/* DSI frame: clocks per line (lsl + lbl + ldl + lel) */
+#define EINK_FH		1089	/* DSI frame: lines (fsl + fbl + fdl + fel) */
+#define EINK_FRAME_SIZE	(EINK_FW * EINK_FH * 3)
+#define EINK_TAB	1024	/* drive values per waveform frame: index old5 << 5 | new5 */
+
+/* DT /eink timing (stock DT, analysis/boot_a-dtb.dts) */
+struct eink_timing {
+	int lsl, lbl, ldl, lel, gdck_sta, lgonl, fsl, fbl, fdl, fel;
+};
+extern const struct eink_timing eink_b6_timing;
+
+/* waveform slots, in file order (tools/awf_dump.py SLOTS) */
+enum eink_slot {
+	EINK_INIT, EINK_GC16, EINK_GC4, EINK_DU, EINK_A2, EINK_GC16_LOCAL, EINK_GC4_LOCAL, EINK_A2_IN,
+	EINK_A2_OUT, EINK_GL16, EINK_GLR16, EINK_GLD16, EINK_GCC16, EINK_GCCU16, EINK_NSLOTS
+};
+
+struct eink_wf {
+	const u8 *p;		/* plain payload (MTK partition header stripped) */
+	u32 len;
+	u8 version;
+	int ntemps;
+	u8 temps[32];		/* temperature breakpoints, deg C */
+	u32 block[EINK_NSLOTS];	/* block offsets, 0 = slot absent */
+};
+
+struct eink_rect {
+	int l, t, r, b;		/* inclusive, layer coordinates */
+};
+
+/* error codes (negative), kernel-compatible values */
+#define EINK_EINVAL	(-22)
+#define EINK_ENOENT	(-2)
+#define EINK_EOPNOTSUPP	(-95)
+
+/* Parse a waveform partition / .awf file. Obfuscated files (version byte not 4/5) are refused. */
+int eink_wf_parse(struct eink_wf *wf, const u8 *data, u32 len);
+/* Table of slot at temperature range ti: *frames -> nframes x 1024 drive values. 0 or a negative error. */
+int eink_wf_table(const struct eink_wf *wf, int slot, int ti, const u8 **frames, int *nframes);
+/* Stock temperature rule: clamp to 1..48 C, range i with breakpoint i < t <= breakpoint i+1, at most 13. */
+int eink_temp_range(const struct eink_wf *wf, int temp_c);
+/* Bigme / einkd mode code -> slot, phase 1 (docs/eink-engine.md): HD falls back to GC16, A2 not yet. */
+int eink_mode_slot(u32 mode);
+
+/* Control-line template, one byte per clock (EINK_FW x EINK_FH), as init_eink_ctrl_data_std builds it. */
+void eink_template(const struct eink_timing *t, u8 *ctrl);
+/* Driver alignment of an update area: left & ~7, right | 7 (clamped to the layer). */
+struct eink_rect eink_align(struct eink_rect a);
+int eink_rect_valid(const struct eink_rect *a);
+
+/*
+ * Per-pixel index for one update inside the (aligned) area: idx = (last >> 3) << 5 | new >> 3, then
+ * last = new & 0xf0 (the driver keeps 16 levels). idx and last are EINK_LW x EINK_LH; img is the new layer
+ * image (8-bit grey). Pixels outside the area are not touched.
+ */
+void eink_index(u16 *idx, u8 *last, const u8 *img, const struct eink_rect *area);
+
+/*
+ * One DSI frame (EINK_FRAME_SIZE bytes) for waveform frame tab (1024 drive values): byte 0 = 0, byte 1 =
+ * drive, 4 px per clock MSB first, byte 2 = ctrl. area = NULL for the full screen; pixels outside the aligned
+ * area get drive 0. Full-width updates read 1472 px per line at stride 1448 (the 24 pad pixels are the next
+ * row's first 24; last row: 0), partial ones have pad 0 (stock behaviour, frame model).
+ */
+void eink_frame(u8 *out, const u8 *ctrl, const u8 *tab, const u16 *idx, const struct eink_rect *area);
+
+/* Portrait screen (EINK_LH wide x EINK_LW high) -> layer: screen (cx, cy) = layer (cy, EINK_LH - 1 - cx). */
+void eink_screen_to_layer(u8 *layer, const u8 *screen);
+struct eink_rect eink_screen_rect_to_layer(struct eink_rect s);
+
+/* FNV-1a 64 (checks, as b6play / eink_frames.py) */
+unsigned long long eink_fnv64(const u8 *p, unsigned long n);
+
+#endif
