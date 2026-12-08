@@ -205,6 +205,70 @@ observed with the rails off; the ICN6211 table is already equal).
 - Other differences that do not reorder data: DSI HSA/HBP/HFP split (same total), SHADOW 3 vs 6 (shadow
   register commit), mutex MOD keeps LK's extra bits.
 
+## Rails-on review (2026-12-08, before M4-2 … M4-4)
+
+Read-only review after M4-1. Sources: mainline 7.3.8 `drivers/regulator/tps65185.c` and its binding, stock overlay
+`tps65185@68` (`analysis/dtbo_a.dts`), stock power trace (`docs/eink-driver.md`), trials M4-1 1–4, mainline `.config`.
+
+### Findings
+
+| # | Finding | Confidence |
+|---|---|---|
+| F12 | Upstream `tps65185` probe: PWRUP (`enable-gpios`, optional) out low, WAKEUP out high, VCOM_CTRL out low (= stock idle; LK leaves it high, F11), writes INT_EN2 bit 0 (temperature IRQ); no other register write. VCOM only through regulator constraints; never PROG. | certain (code) |
+| F13 | It **requires a `pwr-good` GPIO** with an IRQ. Stock has none: it polls PG (0x0f) over I²C until `(PG & 0x5a) == 0x5a` (2 ms steps, up to 100). The stock overlay names GPIO25 "tps65185int" (output states only); what GPIO25 is wired to is unknown. Without a patch the driver does not probe. | certain (code, DT); wiring unknown |
+| F14 | Upstream power on: PWRUP pin or ENABLE ACTIVE bit, then waits ≤ 200 ms for PG; **on timeout it returns an error and leaves the rails requested on** (PWRUP high / ACTIVE set, no STANDBY). Power off sets the STANDBY bit by read-modify-write (ENABLE reads 0x3f when on → writes 0x7f, VCOM_EN set); stock writes **0x6f** after VCOM_CTRL low. | certain (code); 0x7f vs 0x6f effect unknown |
+| F15 | Upstream never writes VADJ or the strobe registers. Stock writes VADJ 0x03, UPSEQ0 0xe1, UPSEQ1 0x00, DWNSEQ0 0x1e, DWNSEQ1 0x00 **before every power on**. The chip reset values differ (UPSEQ0 0xe4, UPSEQ1 0x55, DWNSEQ1 0xe0, read 2026-12-08) and return after every SLEEP (WAKEUP low). Rail order and timing are panel-specific: stock values must be written. | certain |
+| F16 | Nothing upstream couples DRM scanout and the EPD PMIC: rails on → PG → VCOM → frames → idle frame → VCOM low → STANDBY needs a B6 component. | certain |
+| F17 | **Hang hazard.** RDMA0 → DSI is free-running video mode: if the CPU stops, the hardware keeps scanning the last buffer (strong evidence: decoupled scanout, no CPU per frame). A hang during an update with the rails on therefore repeats the last *drive* frame until the rails drop. | strong evidence |
+| F18 | **The watchdog did not end the trial-1 hang** (several minutes, USB still enumerated, no reset). `mtk_wdt` with `WATCHDOG_HANDLE_BOOT_ENABLED` pings only a watchdog LK left running, from a kernel worker; soft/hard lockup detectors are off. Either LK does not leave it armed, or the kernel was alive and only the shell was stuck. A hang with rails on is currently ended only by Niklas (long press). | certain (config, observation); cause unknown |
+| F19 | What a SoC reset does to GPIO45/43 (WAKEUP/VCOM_CTRL) before LK reconfigures them is unknown; LK powers the panel down ~3.9 s after it starts (F2). | unknown |
+| F20 | Stock precedent for "rails on, no drive": every stock update sends frames with the control-line template and drive 0 for unchanged pixels (DU partial: 116 driven pixels, all others 0) and ends with one all-zero idle frame while the rails are still on. A whole frame of drive 0 with the rails on is therefore normal stock operation. | certain (traces) |
+
+### Hazards and mitigations
+
+| Hazard | Cause | Mitigation (requirement) | Residual |
+|---|---|---|---|
+| Rails on without frames / DC bias | PG timeout leaves rails up (F14); consumer crash | own power code: any error → VCOM_CTRL low + STANDBY at once (R11) | none known |
+| Wrong rail order or timing | strobe registers at reset values (F15) | write VADJ/UPSEQ/DWNSEQ = stock before every power on, read back, abort on mismatch (R11) | none |
+| Wrong VCOM | VCOM regs reset to EEPROM (correct, F10) or never set | verify VCOM1/2 = 0x1c/0x01 before every power on; never PROG (R4) | none |
+| Last drive frame repeated | kernel hang mid-update (F17) with no working watchdog (F18) | kernel on-time cap (R2) works only while the kernel runs; lockup detectors + panic → notifier WAKEUP low (R3); watchdog verified (R10) | a total hang (no timer, no panic) until the hardware watchdog or a long press; size of the damage unknown (guess: ghosting recoverable by INIT/GC16, permanent damage needs much longer DC) |
+| User space stalls mid-update | einkd killed / blocked | kernel cap ≤ 2 s forces VCOM low + STANDBY regardless of user space (R2, R12) | ≤ 2 s of one repeated frame |
+| Scanout of a wrong frame | byte order, template | M4-1 trial 4 (path register-equal to stock), M4-2 template frames checked rails off (R5) | none known |
+| Overheating / temperature | updates outside 0–50 °C | TPS65185 hwmon temperature before each update (R7) | none |
+
+### Additional requirements
+
+10. **Watchdog proven before any rails-on step**: in a rails-off trial, read the watchdog state and timeout, then
+    let it expire (stop pinging `/dev/watchdog`) and see the reset. Enable `SOFTLOCKUP_DETECTOR`,
+    `HARDLOCKUP_DETECTOR` (buddy), `BOOTPARAM_SOFTLOCKUP_PANIC`, `BOOTPARAM_HARDLOCKUP_PANIC`,
+    `DETECT_HUNG_TASK` + panic so that a lockup becomes a panic (notifiers run) instead of a silent hang.
+11. **Power code mirrors the stock sequence byte for byte**: VADJ 0x03, UPSEQ0 0xe1, UPSEQ1 0x00, DWNSEQ0 0x1e,
+    DWNSEQ1 0x00, read back; VCOM check (R4); ENABLE = 0xaf; PG over I²C until `(PG & 0x5a) == 0x5a` (2 ms
+    steps, ≤ 200 ms); VCOM_CTRL high; frames. Off: idle frame, VCOM_CTRL low, ENABLE = 0x6f. Any I²C error or
+    PG timeout: VCOM_CTRL low and ENABLE = 0x6f immediately, then report.
+12. **Drive frames only inside a kernel-armed power window**: the window opens with the power on (R11) and
+    closes on the cap timer, an error, or the end of the update; when it closes the rails go off first, the
+    scanout is reset to the idle frame second (rails off never waits for the display).
+
+### Design choice for the power code (decision for Niklas)
+
+- **A (recommended): own small B6 driver for the TPS65185** (i2c 0x68, GPIO19/43/45): exactly the stock
+  sequence (R11), PG by I²C poll, cap timer, panic/reboot/shutdown notifiers, hwmon temperature, one ioctl
+  `power(on, frames)` for the e-ink client. ~300 lines; everything in one place that this review can check.
+- B: patch the upstream regulator driver (optional PG GPIO → I²C poll, STANDBY = 0x6f, error path, sequence
+  registers from DT) plus a separate consumer for cap timer and notifiers. Upstream-friendlier, but the safety
+  logic is split over two drivers and the regulator core (enable counts, deferred disables) sits in between.
+
+### Revised step plan (rails-on part)
+
+| Step | Content | Rails |
+|---|---|---|
+| M4-2 | Frames with the control-line template and drive 0 (`tools/eink_frames.py`), scanned out and read back from the buffer, compared byte-exact to the generator | off |
+| M4-3 | PMIC driver probe without power on: REVID 0x66, VCOM read, sequence registers read, temperature; watchdog expiry test and lockup-to-panic config (R10); notifier test: panic → WAKEUP/VCOM_CTRL low seen after reboot in ramoops | off |
+| M4-3b | **First rails on = "empty update"**: power on (R11) → 10 template frames with drive 0 → idle frame → off. Stock-equivalent (F20); expected: **no visible change**; log PG timing vs stock (~26 ms) | on ≈ 0.15 s |
+| M4-4 | One small DU area (e.g. 64 × 64 black square), frames from the generator; Niklas watches | on ≈ 0.2 s |
+| M4-5 | Full GC16, then the update interface for einkd | on per update |
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
