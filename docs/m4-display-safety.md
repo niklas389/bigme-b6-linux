@@ -548,8 +548,9 @@ pattern. They stay **at the same positions after a second INIT** (every pixel dr
 cycles) → fixed panel or cover-layer features, not drive residue (strong evidence). Not known whether they
 existed before (no earlier flashlight check). Against a cause in our updates (strong evidence): stock waveforms,
 stock frame counts and timing, no PMIC faults, and every dot position got the same drive as its neighbours (a
-data fault would follow the square, a band edge or a column). Follow-up: compare under the same light on V1 /
-stock, and note the dot positions as a baseline for all later trials.
+data fault would follow the square, a band edge or a column). **Checked on V1 the same day (Niklas): the dots are
+still there, also through LK's own boot INIT** → fixed panel features independent of our updates (certain that
+our updates do not change them). Baseline for later trials: compare dot positions under a flashlight.
 
 Return with `reboot -f`: see `after.txt` (`para`, `seccfg`).
 
