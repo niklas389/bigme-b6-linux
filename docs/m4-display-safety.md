@@ -663,6 +663,20 @@ the window. Effect with the rails on would be a frame repeated until the 2 s PMI
 the reference (and E2's rails-on review must treat "no vblank" as an abort condition). Fix: `drm_crtc_vblank_get`
 before the hook, `put` after the final waits; image a4c6cef2… (test asserts the order).
 
+## E0 result (2026-12-08, image a4c6cef2…, commit 467775e, `work/device/e0b/`) — passed
+
+Trial 1: Niklas saw no change on the panel (as expected, rails off). Rerun with the vblank reference:
+| Run | Result |
+|---|---|
+| `verify` init_r13, gc16_up_r9, gc16_down_r9 | **pass**: FNV = manifest; 51 + 29 + 29 frames read back from the scanout buffer after scanout, all equal; idle latched, state done |
+| `rt` init_r13 + gc16 up/down r7–r10 (9 runs) | **pass**: FNV = manifest; all frames + idle latched; intervals 12.127–12.134 ms; 0 underruns; copy ≤ 1.2 ms |
+| restore flip, pins, power interface | ok; GPIO19/43/45 unchanged; no `/dev/b6-epd-pmic`; no kernel warnings |
+
+E0 shows (certain for these 12 updates): the E1 core in the kernel generates byte-identical frames, the scanout
+hook latches exactly one frame per vblank, and the display returns to the user's buffer afterwards.
+Generation was 29.1 ms per frame in this boot (46.5 ms in trial 1; same code — likely CPU frequency, not
+checked): still > 1 frame period, so E4 needs faster generation (NEON / per-row table lookup) or ≥ 3 cores.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
