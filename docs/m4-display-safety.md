@@ -328,6 +328,21 @@ Static self-test `tools/tests/test_b6_epd_pmic.py` checks the properties below i
    fix is applied from V1 (with approval).
 3. Pass = R10 met for "kernel stops pinging" (the lockup detectors cover "kernel alive but stuck").
 
+## M4-3a result (2026-12-08, image 72bcce09…, commit bae3aa8, `work/device/m4-3a/`)
+
+- Probe: REVID 0x66; registers after LK: ENABLE 0x20 (V3P3 only, rails off), VADJ 0x03, VCOM1/2 0x1c/0x01,
+  UPSEQ0/1 e1/00, DWNSEQ0/1 1e/00 (LK wrote the stock set), PG 0x00, TMST1 0x20, REVID 0x66. "rails off; no power
+  interface"; `/dev/b6-epd-pmic` absent (certain).
+- Pins after probe: WAKEUP high, VCOM_CTRL **low** (LK left it high), PWRUP low. Temperature 27, 27, 27 °C.
+- **Panic test passed**: `sysrq c` → "b6-epd-pmic: panic: VCOM_CTRL 0 PWRUP 0 WAKEUP 0" in the console and dmesg
+  pstore records (pins read back), reboot after 10 s, LK, V1 from slot B; no boot loop (certain).
+- **Watchdog not running under mainline** (strong evidence): sysfs state "inactive", timeout 31 s; `timeleft` counted
+  31 → 0 and stayed 0 for 16 s without a reset (`wdt-timeleft.txt`). `WATCHDOG_HANDLE_BOOT_ENABLED` only pings a
+  watchdog that is already running; LK evidently hands over with it stopped (guess for the mechanism). Explains
+  F18 (trial-1 hang without reset). R10 fix: start the watchdog in user space early (test init opens
+  `/dev/watchdog` and pings every 10 s from a separate process); M4-3b then stops that pinger and expects the
+  hardware reset after ~31 s.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
