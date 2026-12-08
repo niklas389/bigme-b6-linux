@@ -227,7 +227,7 @@ Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.med
 2. Power menu: "Reboot to Android" becomes **"Slot A"** (`b6-power slot-a`), Niklas 2026-12-08: kept so the
    test slot can be started from the UI; later the test system gets its own switch back to slot B. **Done**
    (needs a rootfs rebuild or deploy to reach the device).
-   Guard rules (step 1): **done 2026-12-08**. `userdata` (step 4): Niklas 2026-12-08: extra test space for now.
+   Guard rules (step 1), formatting `super`/`userdata` (steps 3, 4; labels `b6test`, `b6scratch`): **done 2026-12-08**. `userdata` (step 4): Niklas 2026-12-08: extra test space for now.
 3. `super` (p42, 12 GiB): ext4, label `b6test`: root filesystem for mainline test kernels.
 4. Android's `userdata` (p47, 15 GiB): ext4 for Linux (use to decide: data/books, or more test space).
 5. Test slot procedure: test images to `boot_a` (AVB footer as for `boot_b`), slot A active; first prove that

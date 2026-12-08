@@ -80,7 +80,21 @@ LK boots both slots with the new table; Android sees `/dev/block/by-name/linux` 
 The mtkclient file `gpt_backup.bin` is a copy of the **primary** GPT, not the backup at the end of the disk.
 Restore: write the old images back (`dd` from our Linux, or `mtk wo 0 0x4400 …` / at LBA 122126303 from BROM).
 
-## super layout (certain, `lpextract.py --list` on the real dump)
+## Slot A retired (2026-12-08)
+
+Niklas 2026-12-08: Android retired, slot A = test slot (`docs/porting-options.md`). Formatted from our Linux
+(log `work/device/2026-12-08_retire_a/`): before, `super` showed the LP metadata magic `gDla` at 4 KiB and
+`userdata` only encrypted data (certain).
+
+| Partition | Now | Use |
+|---|---|---|
+| p42 `super` (12 GiB) | ext4, label `b6test` | root filesystems for test kernels (mainline research) |
+| p47 `userdata` (15 GiB) | ext4, label `b6scratch` | extra test space |
+
+`boot_a` still holds the stock Android boot image; without `super` it cannot boot Android any more. Restore:
+`super` from `dumps/2026-12-06/full/`; `userdata` has no dump (Android would re-create it after a factory reset).
+
+## super layout before 2026-12-08 (certain, `lpextract.py --list` on the real dump)
 
 LP metadata v10.2, 3 metadata slots, groups `main_a` / `main_b`. Active slot: **a**.
 
