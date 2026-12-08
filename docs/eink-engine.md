@@ -130,6 +130,46 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
 | E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates | RE first |
 
+## Generation speed (2026-12-08, `mainline/eink/eink_bench.c`, log `work/device/e0b/bench-v1.txt`)
+
+Budget: one frame per vblank = 12.13 ms (generation pipelined 2–3 frames ahead, E4). Stock Bigme: ring of 10
+buffers, decode split over 3 threads (`decode_one_frame`, `docs/eink-driver.md`).
+Full-screen GC16 white → ramp16, range 8, 29 frames, user space on V1 (stock kernel, big cores at 1.22 GHz,
+little at 0.4 GHz under Android's governor; not pinned):
+| Variant | Mean per frame | Max |
+|---|---|---|
+| `eink_frame` (E0 path: memset + per-pixel + control bytes every frame) | 19.9 ms | 24.6 ms |
+| `eink_frame_rows`, 1 thread (template written once per buffer; 4 lookups per output byte) | 9.7–9.8 ms | 14.2 ms |
+| 2 threads | 7.7 ms | 11.5 ms |
+| 3 threads | 5.5–5.7 ms | 9.3–11.6 ms |
+| 4 threads | 5.3–5.4 ms | 9.4–10.1 ms |
+Output identical to `eink_frame` in every variant (FNV), and `test_eink_core.py` checks the fast path byte for byte
+against `eink_frames.py` (all tables, partial areas over a dirty buffer, real waveform; mutation-checked).
+E0 on mainline measured 29–47 ms for `eink_frame` in the kernel (CPU clock as LK left it; mainline has no
+cpufreq for MT6765 yet — guess, not checked). Conclusion (strong evidence): real-time generation fits with 3
+kernel threads on the big cores at the current clock, with a margin of ~2× in the mean but not in the max;
+remaining levers: CPU clock (2.3 GHz max, cpufreq for MT6765), damage-only rows (partial updates touch only
+their rows), pinning to the big cluster, NEON. GPU generation is not needed (see below).
+
+## GPU (2026-12-08)
+
+The MT6765 GPU is a PowerVR GE8320 (Rogue, Series 8XE; `docs/hardware.md`).
+- Mainline (7.3.8 source, certain): `drivers/gpu/drm/imagination` binds GX6250 (MT8173, R-Car), GE7800 (R-Car),
+  AXE-1-16M (TI AM62), BXM-4-64 (TH1520), BXS-4-64 (TI AM62P/J721S2) — no GE8xxx. It needs per-core firmware
+  from Imagination (linux-firmware) and the SoC's MFG power domains/clocks, which MT6765 mainline also lacks.
+- Closest related core: GE8300 (same 8XE family) in Renesas R-Car D3 — DT patches posted to dri-devel in 2026;
+  Mesa lists GE8300 as "unsupported, not under active development" (driver loads, nothing guaranteed). So a
+  mainline GE8320 needs Imagination firmware for our core's BVNC plus driver/Mesa work (guess: not before
+  Imagination supports 8XE upstream).
+- Third-party `img-pvr` (Mesa PowerVR Vulkan, tested only on a GE8320 in a Redmi 9C, a MediaTek phone) runs on
+  the *downstream* DDK 1.11 kernel driver — the kind of driver our stock 4.19 kernel has. A possible GPU path
+  for V1 (guess: DDK version of the stock driver not checked).
+- Frame generation on the GPU: not worth it — the CPU path fits (above), Bigme does the same on the CPU, and a GPU
+  job per frame adds latency and buffer copies. The GPU would matter for app rendering (Qt Quick / WebEngine),
+  which can start with software rendering.
+Sources: Mesa PowerVR docs (docs.mesa3d.org/drivers/powervr.html), Imagination open-source driver page,
+dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
+
 ## Open questions
 
 1. A2 on the stock kernel uses a separate fast path (8-bit code, frame-table entries 0–3 forced to fixed

@@ -36,19 +36,22 @@ def build(d):
     return exe
 
 
-def run(exe, *args, ok=True):
+def run(exe, *args, ok=True, fast=False):
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")   # the CLI exits right after use
+    env.pop("EINK_FAST", None)
+    if fast:
+        env["EINK_FAST"] = "1"                               # eink_frame_init + eink_frame_rows
     r = subprocess.run([exe, *map(str, args)], capture_output=True, text=True, env=env)
     if ok and r.returncode:
         raise AssertionError("%s %s: %d %s" % (exe, args, r.returncode, r.stderr))
     return r
 
 
-def check_update(exe, d, wfpath, wf, slot, ti, old, new, area=None):
+def check_update(exe, d, wfpath, wf, slot, ti, old, new, area=None, fast=False):
     o, n, out = (os.path.join(d, x) for x in ("old", "new", "out"))
     open(o, "wb").write(old)
     open(n, "wb").write(new)
-    r = run(exe, "frames", wfpath, A.SLOTS.index(slot), ti, o, n, out, *(area or ()))
+    r = run(exe, "frames", wfpath, A.SLOTS.index(slot), ti, o, n, out, *(area or ()), fast=fast)
     tab = E.table(wf, slot, ti)
     last = bytes(v & 0xf0 for v in old)
     idx, newlast = E.index_map(last, new)
@@ -60,7 +63,7 @@ def check_update(exe, d, wfpath, wf, slot, ti, old, new, area=None):
         got = data[f * fs:(f + 1) * fs]
         if got != exp:
             i = next(i for i in range(fs) if got[i] != exp[i])
-            raise AssertionError("%s ti %d area %s frame %d differs at byte %d" % (slot, ti, area, f, i))
+            raise AssertionError("%s ti %d area %s fast %s frame %d differs at byte %d" % (slot, ti, area, fast, f, i))
     if area:
         l, t, rr, b = E.align(area)
         m = bytearray(last)
@@ -123,8 +126,12 @@ def main():
                 check_update(exe, d, wfpath, wf, b["slot"], t["temp_index"], old, new)
         gc = "GC16"
         for area in [(517, 48, 572, 792), (0, 100, 1447, 300), (0, 1000, 1447, 1071), (1440, 0, 1447, 1071),
-                     (0, 0, 7, 0), (3, 5, 1446, 1070)]:
+                     (0, 0, 7, 0), (3, 5, 1446, 1070), (0, 0, 1447, 0), (0, 1071, 1447, 1071)]:
             check_update(exe, d, wfpath, wf, gc, 0, old, new, area)
+            check_update(exe, d, wfpath, wf, gc, 0, old, new, area, fast=True)    # fast path, stale buffer
+        for b in info["blocks"]:
+            for t in b["tables"]:
+                check_update(exe, d, wfpath, wf, b["slot"], t["temp_index"], old, new, fast=True)
 
         # refusals
         o, n = os.path.join(d, "old"), os.path.join(d, "new")
@@ -157,6 +164,8 @@ def main():
             white = bytes([0xff]) * (E.LW * E.LH)
             check_update(exe, d, real, rwf, "GC16", 8, white, ramp)
             check_update(exe, d, real, rwf, "DU", 9, ramp, white, (200, 848, 327, 975))
+            check_update(exe, d, real, rwf, "GC16", 8, white, ramp, fast=True)
+            check_update(exe, d, real, rwf, "DU", 9, ramp, white, (200, 848, 327, 975), fast=True)
             print("real waveform: GC16 r8 and DU r9 match")
     print("ok")
 

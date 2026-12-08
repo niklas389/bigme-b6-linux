@@ -90,6 +90,14 @@ void eink_index(u16 *idx, u8 *last, const u8 *img, const struct eink_rect *area)
  */
 void eink_frame(u8 *out, const u8 *ctrl, const u8 *tab, const u16 *idx, const struct eink_rect *area);
 
+/*
+ * Fast path, same output as eink_frame(): eink_frame_init() once per scanout buffer (byte 0 = 0, byte 1 = 0,
+ * byte 2 = ctrl), then per waveform frame eink_frame_rows() for layer rows [r0, r1) (split across threads by
+ * row range). It rewrites every drive byte of those rows, so no clearing is needed between frames or areas.
+ */
+void eink_frame_init(u8 *out, const u8 *ctrl);
+void eink_frame_rows(u8 *out, const u8 *tab, const u16 *idx, const struct eink_rect *area, int r0, int r1);
+
 /* Portrait screen (EINK_LH wide x EINK_LW high) -> layer: screen (cx, cy) = layer (cy, EINK_LH - 1 - cx). */
 void eink_screen_to_layer(u8 *layer, const u8 *screen);
 struct eink_rect eink_screen_rect_to_layer(struct eink_rect s);

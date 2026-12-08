@@ -10,7 +10,8 @@
  *   eink_host rotate SCREEN OUT          portrait screen image -> layer image
  *   eink_host frames WAVEFORM SLOT TI OLD NEW OUT [L T R B]
  *                                        OLD/NEW = layer images (1448 x 1072 bytes); OUT = all frames of the
- *                                        update; prints "frames N last FNV" (FNV of the new last image)
+ *                                        update; prints "frames N last FNV" (FNV of the new last image);
+ *                                        EINK_FAST=1 uses eink_frame_init + eink_frame_rows instead of eink_frame
  * Output may contain waveform-derived data: write it only to temporary or work/ paths.
  */
 #include <stdio.h>
@@ -150,8 +151,18 @@ int main(int argc, char **argv)
 			perror(argv[7]);
 			return 2;
 		}
+		int fast = getenv("EINK_FAST") != NULL;
+
+		if (fast && out) {
+			/* dirty every drive byte with a full-screen frame first: stale data must be overwritten */
+			eink_frame_init(out, ctrl);
+			eink_frame_rows(out, tab + (size_t)(n - 1) * EINK_TAB, idx, NULL, 0, EINK_LH);
+		}
 		for (int i = 0; i < n; i++) {
-			eink_frame(out, ctrl, tab + (size_t)i * EINK_TAB, idx, ap);
+			if (fast)
+				eink_frame_rows(out, tab + (size_t)i * EINK_TAB, idx, ap, 0, EINK_LH);
+			else
+				eink_frame(out, ctrl, tab + (size_t)i * EINK_TAB, idx, ap);
 			if (fwrite(out, 1, EINK_FRAME_SIZE, f) != EINK_FRAME_SIZE) {
 				perror(argv[7]);
 				return 2;

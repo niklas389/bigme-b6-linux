@@ -223,6 +223,70 @@ void eink_frame(u8 *out, const u8 *ctrl, const u8 *tab, const u16 *idx, const st
 		out[i * 3 + 2] = ctrl[i];
 }
 
+void eink_frame_init(u8 *out, const u8 *ctrl)
+{
+	memset(out, 0, EINK_FRAME_SIZE);
+	for (int i = 0; i < EINK_FW * EINK_FH; i++)
+		out[i * 3 + 2] = ctrl[i];
+}
+
+void eink_frame_rows(u8 *out, const u8 *tab, const u16 *idx, const struct eink_rect *area, int r0, int r1)
+{
+	const struct eink_timing *t = &eink_b6_timing;
+	int x0 = t->lsl + t->lbl, y0 = t->fsl + t->fbl;
+	struct eink_rect a = { 0, 0, EINK_LW - 1, EINK_LH - 1 };
+	int full_width = 1;
+
+	if (area) {
+		a = eink_align(*area);
+		full_width = a.l == 0 && a.r == EINK_LW - 1;
+	}
+	if (r0 < 0)
+		r0 = 0;
+	if (r1 > EINK_LH)
+		r1 = EINK_LH;
+	for (int y = r0; y < r1; y++) {
+		u8 *o = out + ((size_t)(y0 + y) * EINK_FW + x0) * 3 + 1;
+		const u16 *row = idx + (size_t)y * EINK_LW;
+		int in = y >= a.t && y <= a.b, c, c0, c1;
+
+		if (!in) {
+			/* row outside the area: only its pad clocks can carry the next row's first pixels */
+			for (c = 0; c < EINK_READ_W / 4; c++)
+				o[c * 3] = 0;
+			if (full_width && y + 1 == a.t)
+				for (c = EINK_LW / 4; c < EINK_READ_W / 4; c++) {
+					const u16 *p = row + EINK_LW + (c * 4 - EINK_LW);
+
+					o[c * 3] = (u8)((tab[p[0] & 1023] & 3) << 6 | (tab[p[1] & 1023] & 3) << 4 |
+							(tab[p[2] & 1023] & 3) << 2 | (tab[p[3] & 1023] & 3));
+				}
+			continue;
+		}
+		/* clocks fully inside the aligned area (l and r + 1 are multiples of 8, so of 4) */
+		c0 = a.l / 4;
+		c1 = (a.r + 1) / 4;
+		for (c = 0; c < c0; c++)
+			o[c * 3] = 0;
+		for (c = c0; c < c1; c++) {
+			const u16 *p = row + c * 4;
+
+			o[c * 3] = (u8)((tab[p[0] & 1023] & 3) << 6 | (tab[p[1] & 1023] & 3) << 4 |
+					(tab[p[2] & 1023] & 3) << 2 | (tab[p[3] & 1023] & 3));
+		}
+		for (; c < EINK_LW / 4; c++)
+			o[c * 3] = 0;
+		/* pad clocks: next row's first 24 pixels, full-width updates only, if that row is in the area */
+		for (c = EINK_LW / 4; c < EINK_READ_W / 4; c++) {
+			const u16 *p = row + EINK_LW + (c * 4 - EINK_LW);
+
+			o[c * 3] = full_width && y + 1 <= a.b ?
+				(u8)((tab[p[0] & 1023] & 3) << 6 | (tab[p[1] & 1023] & 3) << 4 |
+				     (tab[p[2] & 1023] & 3) << 2 | (tab[p[3] & 1023] & 3)) : 0;
+		}
+	}
+}
+
 void eink_screen_to_layer(u8 *layer, const u8 *screen)
 {
 	for (int py = 0; py < EINK_LH; py++)
