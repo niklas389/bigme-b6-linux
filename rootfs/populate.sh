@@ -65,10 +65,18 @@ add() {
 	done
 }
 add sysinit devfs dmesg sysfs mdevd mdevd-init
-add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
-add default b6-usb b6light b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay fuelgauged b6-battlog b6-wifi b6-ntp b6slot
+if [ "${PROFILE:-v1}" = mainline ]; then
+	# Mainline (E3b): the init made the USB gadget (2 ACM) and runs the watchdog pinger; no b6-usb (MTP), no
+	# b6keys (power key unused for now), no b6light (stock /dev/lm3630a), no fuelgauged/WiFi (Android chroot),
+	# no b6slot (slot A must stay a trial boot: LK falls back to V1)
+	add boot bootmisc hostname sysctl syslog seedrng b6-resize
+	add default b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay
+else
+	add boot bootmisc hostname sysctl syslog seedrng b6keys b6-resize
+	add default b6-usb b6light b6net b6-time dropbear einkd einkterm b6-statusbar b6-launcher b6-overlay fuelgauged b6-battlog b6-wifi b6-ntp b6slot
+fi
 add shutdown killprocs mount-ro savecache
 
 # ext4 without orphan_file (kernel >= 5.15); the stock kernel is 4.19
 rm -f "$OUT"
-mke2fs -q -t ext4 -O ^orphan_file -L b6root -d "$R" "$OUT" "${SIZE_MIB}M"
+mke2fs -q -t ext4 -O ^orphan_file -L "${LABEL:-b6root}" -d "$R" "$OUT" "${SIZE_MIB}M"

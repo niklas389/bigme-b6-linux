@@ -13,6 +13,10 @@
  * "b6wdping" opens /dev/watchdog and takes over (ping every 10 s, timeout 31 s, nowayout). If the pinger stops,
  * exits or is killed (close without effect: nowayout), or the kernel hangs, the pretimeout IRQ at ~16 s panics
  * (panic notifiers drop the EPD rails) and the hardware resets at ~32 s at the latest. Test: `kill -STOP`.
+ * E3b: the gadget has a second ACM port (ttyGS1: b6net, IP over USB). If partition "super" (p42) holds an ext4
+ * root marked as the mainline root (/etc/b6-mainline and /sbin/init present), init moves /dev, /proc and /sys
+ * into it and switches to its /sbin/init (Alpine, OpenRC; its own shell on ttyGS0). The watchdog pinger keeps
+ * running across the switch. Without that root, or on any failure, the test shell above as before.
  * Static, libc only.
  */
 #include <dirent.h>
@@ -208,7 +212,8 @@ static int gadget(char *udc, size_t len)
 	mkdir(G "/strings/0x409", 0755);
 	mkdir(G "/configs/c.1", 0755);
 	mkdir(G "/configs/c.1/strings/0x409", 0755);
-	if (mkdir(G "/functions/acm.GS0", 0755) && errno != EEXIST) {
+	if ((mkdir(G "/functions/acm.GS0", 0755) && errno != EEXIST) ||
+	    (mkdir(G "/functions/acm.GS1", 0755) && errno != EEXIST)) {
 		say("gadget: acm function failed (%m)\n");
 		return -1;
 	}
@@ -220,6 +225,7 @@ static int gadget(char *udc, size_t len)
 	wr(G "/strings/0x409/serialnumber", "b6-mainline");
 	wr(G "/configs/c.1/strings/0x409/configuration", "acm");
 	symlink(G "/functions/acm.GS0", G "/configs/c.1/acm.GS0");
+	symlink(G "/functions/acm.GS1", G "/configs/c.1/acm.GS1");	/* E3b: b6net */
 	if (wr(G "/UDC", udc))
 		return -1;
 	say("gadget: CDC ACM bound to %s\n", udc);
@@ -261,6 +267,49 @@ static int alpine(void)
 }
 
 static int have_alpine;
+
+/* E3b: switch to the mainline root on "super" (p42); returns only on failure (nothing changed then) */
+static void mainroot(void)
+{
+	char dev[64];
+	static const char *const mv[] = { "/dev", "/proc", "/sys" };
+	unsigned i;
+
+	if (!find_part("super", dev, sizeof(dev)))
+		return;
+	mkdir("/newroot", 0755);
+	if (mount(dev, "/newroot", "ext4", 0, NULL)) {
+		say("mainroot: mount %s failed (%m): test shell\n", dev);
+		return;
+	}
+	if (access("/newroot/etc/b6-mainline", F_OK) || access("/newroot/sbin/init", X_OK)) {
+		say("mainroot: %s is not a mainline root: test shell\n", dev);
+		umount("/newroot");
+		return;
+	}
+	for (i = 0; i < sizeof(mv) / sizeof(mv[0]); i++) {
+		char dst[32];
+
+		snprintf(dst, sizeof(dst), "/newroot%s", mv[i]);
+		mkdir(dst, 0755);
+		if (mount(mv[i], dst, NULL, MS_MOVE, NULL)) {
+			say("mainroot: move %s failed (%m): test shell\n", mv[i]);
+			while (i-- > 0) {		/* back as it was */
+				snprintf(dst, sizeof(dst), "/newroot%s", mv[i]);
+				mount(dst, mv[i], NULL, MS_MOVE, NULL);
+			}
+			umount("/newroot");
+			return;
+		}
+	}
+	say("mainroot: switching to %s\n", dev);
+	if (kmsg >= 0)
+		close(kmsg);
+	if (chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"))
+		_exit(1);			/* half switched: no way back; panic -> reset -> V1 */
+	execl("/sbin/init", "init", (char *)NULL);
+	_exit(1);
+}
 
 static pid_t shell(void)
 {
@@ -402,6 +451,7 @@ int main(void)
 		char udc[64], st[64] = "";
 		int i, up = 0;
 		if (!gadget(udc, sizeof(udc))) {
+			mainroot();		/* E3b: gadget bound; returns only without a usable mainline root */
 			for (i = 0; i < 120 && !up; i++) {
 				udc_state(udc, st, sizeof(st));
 				up = !strcmp(st, "configured");

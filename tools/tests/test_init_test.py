@@ -32,6 +32,18 @@ def main():
     mn = code[code.find("int main(void)"):]
     check("started before the first report", 0 <= mn.find("wdt_pinger();") < mn.find('report("at init")'))
     check("frames bound into the chroot", '"/alpine/run/b6frames"' in code)
+    # E3b: handover to the mainline root on p42 only with its marker, after the gadget (2 ACM) is bound and the
+    # watchdog pinger runs (it keeps running in the new root); /dev, /proc, /sys moved, then /sbin/init
+    mr = re.search(r"static void mainroot\(void\)\n\{(.*?)\n\}\n", code, re.S)
+    mrb = mr.group(1) if mr else ""
+    check("mainroot: partition super, marker /etc/b6-mainline and /sbin/init required",
+          '"super"' in mrb and '"/newroot/etc/b6-mainline"' in mrb and '"/newroot/sbin/init"' in mrb
+          and mrb.index('"/newroot/etc/b6-mainline"') < mrb.index("MS_MOVE"))
+    check("mainroot: moves /dev /proc /sys, then chroot + exec /sbin/init",
+          '"/dev", "/proc", "/sys"' in mrb and mrb.index("chroot(\".\")") < mrb.index('execl("/sbin/init"'))
+    check("mainroot after the pinger and the gadget bind",
+          mn.find("wdt_pinger();") < mn.find("gadget(udc") < mn.find("mainroot();"))
+    check("gadget: two ACM ports (shell, b6net)", '"/functions/acm.GS1"' in code and "acm.GS0" in code)
     root = os.path.join(os.path.dirname(SRC), "..")
     patch = open(os.path.join(root, "mainline", "patches", "0014-watchdog-mtk_wdt-start-at-boot.patch")).read()
     check("patch 0014 starts the watchdog in probe and marks it running",

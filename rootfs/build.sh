@@ -3,6 +3,9 @@
 # without root (docs/rootfs.md).
 #
 # Usage: rootfs/build.sh [out.img]          (default work/alpine-rootfs.img, plus .img.gz)
+#        PROFILE=mainline rootfs/build.sh   root for the mainline kernel on p42 "super" (E3b, docs/rootfs.md
+#        "Mainline root"): default work/alpine-mainline.img, label b6main, marker /etc/b6-mainline, no vendor
+#        data (no eink_key, no Android chroot), mainline service set
 # Env:   BRANCH (default edge), MIRROR, SIZE_MIB (default 1024; grown on the device at first boot),
 #        EXTRA_PKGS, TIMEZONE (default Europe/Berlin), FONT, EINK_KEY (as initramfs/build.sh),
 #        AUTH_KEYS (default work/ssh/authorized_keys: SSH key login only)
@@ -15,7 +18,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 WORK=$REPO/work/rootfs
-OUT=${1:-$REPO/work/alpine-rootfs.img}
+PROFILE=${PROFILE:-v1}
+case $PROFILE in
+	v1) OUT=${1:-$REPO/work/alpine-rootfs.img}; LABEL=b6root ;;
+	mainline) OUT=${1:-$REPO/work/alpine-mainline.img}; LABEL=b6main ;;
+	*) echo "PROFILE: v1 or mainline"; exit 1 ;;
+esac
 MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 BRANCH=${BRANCH:-edge}
 SIZE_MIB=${SIZE_MIB:-1024}
@@ -93,7 +101,7 @@ case $FONT in
 esac
 # The kernel reads the Regal licence file from the current root (docs/eink-driver.md)
 EINK_KEY=${EINK_KEY:-$REPO/work/super/vendor/system/eink_key}
-if [ -f "$EINK_KEY" ]; then
+if [ "$PROFILE" = v1 ] && [ -f "$EINK_KEY" ]; then
 	mkdir -p "$STAGE/vendor/system"
 	install -m 0644 "$EINK_KEY" "$STAGE/vendor/system/eink_key"
 	echo "eink_key included: this image contains vendor data; do not share it."
@@ -131,10 +139,20 @@ if [ -s "$AUTH_KEYS" ]; then
 	echo "ssh: $(grep -c . "$AUTH_KEYS") authorized key(s), key login only"
 fi
 # Android chroot (fuelgauged, connsys/WiFi daemons, modules, firmware) from the super dump (rootfs/android-chroot.sh)
-if [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then
+if [ "$PROFILE" = mainline ]; then
+	echo "mainline profile: no Android chroot (no fuelgauged, no WiFi)"
+elif [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then
 	bash "$HERE/android-chroot.sh" "$STAGE/opt/android"
 else
 	echo "no work/super system+vendor: image without fuelgauged (battery capacity stays -1)"
+fi
+
+# Mainline root: marker for the mainline init's handover (mainline/init-test.c), own hostname
+if [ "$PROFILE" = mainline ]; then
+	echo "mainline root for slot A (docs/rootfs.md)" > "$STAGE/etc/b6-mainline"
+	echo "b6-mainline" > "$STAGE/etc/hostname"
+	printf '%s\n' "# mainline root: p42 \"super\", mounted read-write by the mainline init (mainline/init-test.c)" \
+		"/dev/mmcblk0p42	/	ext4	rw,noatime	0 1" > "$STAGE/etc/fstab"
 fi
 
 # Local repositories for @b6 packages
@@ -154,7 +172,7 @@ done
 
 # 3. Install packages, configure, make the ext4 image (inside a user namespace)
 # binfmt may be registered without the F flag: then the interpreter must exist inside the chroot
-QEMU=$(command -v qemu-aarch64-static) B6_PKGS="$B6_PKGS" unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
+QEMU=$(command -v qemu-aarch64-static) B6_PKGS="$B6_PKGS" PROFILE=$PROFILE LABEL=$LABEL unshare --map-root-user --map-auto --mount -- sh "$HERE/populate.sh" \
 	"$WORK/root" "$WORK/keys" "$MIRROR" "$BRANCH" "$STAGE" "$OUT" "$SIZE_MIB" "$TIMEZONE" $PKGS
 gzip -1 -c "$OUT" > "$OUT.gz"
 ls -l "$OUT" "$OUT.gz"
