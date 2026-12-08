@@ -116,9 +116,12 @@ shell has the Alpine tools) is worth more than further reports.
   switches or sets them; `regulator_ignore_unused` on top. On at boot (LK): VEMC 3.0 V (eMMC; the fixed
   stand-in matches), VCORE, VPROC, VMODEM, VSRAM_*, VIO18, VIO28, VUSB33, VXO22, VS1, VAUX18, VAUD28. VDRAM reads
   "disabled" (hardware-controlled; never touch). `work/device/mainline-m3a-1/regulators-mainline.txt`.
-- **RTC year base differs** (certain): mainline reads 2086-12-07 08:06:18 where the true (stock) time is
-  2026-12-08 08:06:18. Mainline must not write the RTC (`hwclock -w`, NTP sync to RTC) until the encoding is
-  mapped; reading only sets mainline's system clock.
+- **RTC year base** (certain, M3d-1): the stock kernel and LK store YEA = year - 1968 (2026 = 58). Upstream
+  `rtc-mt6397` reads YEA as years since 1900 and windows 0..67 to 2028..2095 (128-year offset in seconds), hence
+  2086-12-07 for 2026-12-08 (reproduced exactly). `mainline/patches/0003` adds `mediatek,year-base = <1968>`
+  (constant offset, range 1968..2095, time and alarm). Verified: mainline time = stock time = host UTC, alarm
+  2026-05-13 15:50:15 on both. Writing is not tested yet: `CONFIG_RTC_SYSTOHC` off; no `hwclock -w` until a
+  write/read-back test under V1 is planned.
 - **Sound off**: defconfig's MediaTek sound drivers select the MT6357/MT6358 codecs, which program PMIC
   registers.
 - **I²C** (live stock map, certain): i2c0 0x11007000 touch 0x38; i2c1 0x11008000 ICN6211, **TPS65185**, SYV776A;

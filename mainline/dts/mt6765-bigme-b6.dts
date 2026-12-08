@@ -151,8 +151,13 @@
 		interrupt-controller;
 		#interrupt-cells = <2>;
 
+		/*
+		 * Year register counted from 1968 as the stock kernel and LK write it (certain: the upstream encoding
+		 * reads stock 2026-12-08 as 2086-12-07; mainline/patches/0003).
+		 */
 		rtc {
 			compatible = "mediatek,mt6357-rtc";
+			mediatek,year-base = <1968>;
 		};
 
 		keys {

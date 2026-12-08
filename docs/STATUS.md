@@ -21,9 +21,9 @@ byte, and a known-image capture (grey ramps) from the images alone.
 **Path C (mainline) chosen 2026-12-08** (`docs/mainline.md`): Linux 7.3.8 boots from slot A (M1 reached:
 CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). M2
 reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). M3 in
-progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (read-only: year base differs), touch
+progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (stock year base 1968 mapped, read verified), touch
 controller on i2c0 and frontlight controller (LM3630A, brightness 0) on i2c2 probe and read reliably. Open in M3:
-touch/soft-key/power-key events (needs Niklas), visible frontlight check, RTC year mapping, charger (MT6370).
+touch/soft-key/power-key events (needs Niklas), visible frontlight check, RTC write test, charger (MT6370).
 
 ## Verified
 
