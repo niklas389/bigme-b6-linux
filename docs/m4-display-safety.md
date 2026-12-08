@@ -677,6 +677,90 @@ hook latches exactly one frame per vblank, and the display returns to the user's
 Generation was 29.1 ms per frame in this boot (46.5 ms in trial 1; same code — likely CPU frequency, not
 checked): still > 1 frame period, so E4 needs faster generation (NEON / per-row table lookup) or ≥ 3 cores.
 
+## E2 review and plan (2026-12-08): KMS e-ink driver with the in-kernel power path
+
+E2 turns the E0 spike into the driver of `docs/eink-engine.md`: user space sees a normal KMS display with a grey
+plane, damage clips and a waveform-mode property; the engine generates the frames, owns the scanout through the
+E0 hook and switches the rails through `b6-epd-pmic`. **New compared with every earlier step: the kernel, not a
+test tool, decides when the rails go on**, driven by any KMS client. E2 is therefore split: E2a with the rails off
+by construction (as E0), E2b with the power path, one trial per step with Niklas watching.
+
+### What is already proven (and reused unchanged)
+| Item | Evidence |
+|---|---|
+| PMIC sequence, VCOM set/verify (never PROG), PG polling, OFF, window hrtimer (GPIO drop in hard IRQ), panic/reboot/shutdown notifiers, watchdog reset of hangs (R10) | M4-3a…d, used by every rails-on update in M4-4/M4-5 |
+| Frame format, waveform tables, temperature-range rule, INIT independent of the old image, GC16/DU sequences | M4-4, M4-5 on the panel (Niklas) |
+| E1 core and fast path byte-identical to `eink_frames.py`; in-kernel frames byte-identical; hook latches one frame per 12.13 ms vblank, 0 underruns | `test_eink_core.py`, E0 |
+
+### Design decisions for E2
+1. **Logical mode vs hardware mode (main technical risk, E2a):** user space must see the panel (1072 × 1448
+   portrait, grey), the pipeline runs 432 × 1089 (DSI timing). `mtk_crtc_mode_set_nofb` programs the components
+   from `crtc->mode` (the user-visible mode). Plan: in e-ink mode the connector reports the logical mode; a
+   `mode_fixup` in the e-ink path gives the 432 × 1089 timing as `adjusted_mode`, and the e-ink CRTC programs the
+   hardware from `adjusted_mode` (patch to `mtk_crtc.c`, only for the e-ink CRTC). Fallback: keep the hardware
+   mode and let the e-ink primary plane bypass the plane-inside-CRTC check. Decided by an E2a experiment.
+2. **UAPI:** primary plane formats R8 (grey) and XRGB8888 (converted, Y = (76R + 150G + 29B) / 256 like stock);
+   `FB_DAMAGE_CLIPS` (no clips = full screen); plane property `eink waveform` (enum gc16, du, init, gl16, glr16,
+   auto; default auto) and `eink full refresh` (bool, one-shot). `auto`: DU when the damage is all black/white in
+   old and new image, else GC16 (refined in E3; stock "auto clean" variants later). A2 and HD are not offered
+   (HD → GC16 internally only for the einkd mode codes). The plane's buffer is never scanned out: layer 0 belongs
+   to the engine for the CRTC's whole life (hook set at enable, cleared at disable).
+3. **Update path (phase 1, no real-time generation):** commit → copy damage of the new image (rotated to layer
+   coordinates) → per-pixel index/last → all frames generated (fast path, 3 threads, cached memory, ≤ 72 MB) →
+   checks → power on → stream (ring 3 + idle, E0 code) → idle frame latched → power off. Latency ≈ generation
+   (~6 ms/frame → GC16 ~0.2 s) + update. A commit during an update is queued: one pending slot, damage united,
+   newest image (per pixel consistent because `last` changes only when an update is generated). Real-time
+   pipelining = E4.
+4. **First update after boot is forced to INIT, full screen** (old image unknown: LK logo; INIT is valid for
+   every old image, as LK itself does it).
+5. **Power interface in the kernel:** `b6-epd-pmic` exports `b6_epd_power_on(window_ms, *temp)`,
+   `b6_epd_power_off()`, `b6_epd_temperature()` — the existing `power_on`/`off_locked` code, unchanged. The user
+   ioctl interface (`/dev/b6-epd-pmic`) is compiled out in E2 builds (one power owner: the engine). Kconfig:
+   `B6_EPD_PMIC_POWER` (in-kernel API) and `B6_EPD_PMIC_UAPI` (ioctl, test tools only), never both in one image.
+
+### Hazards and mitigations (E2b)
+| # | Hazard | Mitigation |
+|---|---|---|
+| H1 | Scanout stops or stalls with the rails on (E0 found one: no vblank reference) | vblank reference held for the CRTC's whole e-ink life; **engine watchdog**: if no frame is latched for 2 frame periods (25 ms, hrtimer) → idle frame + power off; independent backstop: PMIC window per update = frames · 12.13 ms + 150 ms (cap 2000 ms), GPIO drop in hard IRQ |
+| H2 | Frame not ready (underrun) → previous frame repeated = extra drive | phase 1 generates every frame before power on; the IRQ only switches prepared buffers; the copy (≤ 1.6 ms measured) has 10 ms slack; an underrun aborts (idle + off), counted and logged |
+| H3 | Wrong frame content | the core is byte-identical (tests + E0); at waveform load every table value is checked to be 0..2 (no drive 3 anywhere); ring buffers get the control template once and only drive bytes are written afterwards (static test); E2a compares every update's FNV with `eink_frames.py` for scripted updates |
+| H4 | CRTC disabled, suspend or client exit during an update | the hook's `disabled` callback (process context, before the hardware stops) powers off synchronously, then aborts; tested in E2a (rails off) and once in E2b |
+| H5 | Wrong temperature range | PMIC NTC read before generation; `b6_epd_power_on` reads it again and the update is regenerated once if the range differs, else refused; outside 0..50 °C refused (stock rule, PMIC only: battery temperature not available on mainline, measured 0.3 °C apart on V1) |
+| H6 | Wrong old image (DC imbalance across updates) | `last` per pixel exactly as stock (16 levels); forced INIT first (D4); an aborted update marks the area "unknown" → the next update there is forced to GC16 full area (stock clears with GC16 too) |
+| H7 | Any KMS client can trigger updates (rate, size) | one update at a time; rails off between updates (stock keeps them on briefly; ours is the safer variant); mode set restricted to the phase-1 list; rails-on time per update bounded by the window |
+| H8 | Two power owners (ioctl + engine) | UAPI compiled out (D5), static test |
+| H9 | Kernel crash, hang, reboot, watchdog reset with the rails on | unchanged: panic/reboot notifiers and .shutdown (GPIO drop), watchdog ~17 s, LK powers down after a reset (F2) |
+| H10 | Mode split wrong (hardware programmed with the user mode) | E2a scanout check: frames are only accepted if the RDMA size equals 432 × 1089 (debugfs read of the CRTC state and the guarded register read used in M4-1); otherwise the engine refuses to power on |
+
+### Steps
+**E2a — driver, rails off by construction** (image without `B6_EPD_PMIC_POWER`; the engine calls a stub that
+logs "would power on, window N ms"):
+1. Mode split (D1) and the plane/properties (D2); `modetest`-style check: connector shows 1072 × 1448, hardware
+   runs 432 × 1089 (12.13 ms vblanks).
+2. Test client `b6e2` (KMS atomic, dumb R8 buffer): scripted updates — INIT, GC16 white → ramp16 → white, DU
+   square (partial, damage clip), GL16 and GLR16 on a text-like pattern, XRGB input, an update queued during
+   another one. The driver reports per update (debugfs `b6eink/last`): mode, area, range, frames, FNV,
+   latch stats, stub window. Host-side expected FNVs from `eink_frames.py` (extended for areas and the new
+   images), checked in `b6e2`.
+3. Fault injection (debugfs, E2a only): skip a frame copy (→ underrun abort), CRTC disable mid-update (→ "power
+   off" stub called before the hardware stops), no vblank for 50 ms (→ engine watchdog). Each must end with the
+   idle frame and the stub OFF.
+4. Pass = all FNV equal, all faults handled, no warnings; Niklas: no change on the panel.
+
+**E2b — rails on** (image with `B6_EPD_PMIC_POWER`, without UAPI and without fault injection), Niklas watching,
+expected result stated before each step, `para` pre-armed:
+1. `b6e2 init` → as M4-5 step 1. 2. `b6e2 gc16 ramp` / `gc16 white` → bands and back. 3. `b6e2 du square` /
+   back. 4. `b6e2 gl16 text`, `glr16 text`. 5. Optional, separate approval: client killed during a GC16 update →
+   rails off at once, partial bands, the next INIT clears them.
+Pass = as expected; PMIC fault bits clear; no window trips; latch intervals 10..14 ms; generated FNVs equal.
+
+**Then E3:** einkd's KMS backend on this driver.
+
+### Open points before E2a code
+- The exact way to report the logical mode (connector mode from the panel node vs. a fixed e-ink mode in the CRTC)
+  — decided by the E2a experiment (D1).
+- `auto` mode heuristics beyond "DU when black/white" — kept minimal in E2, einkd sends explicit modes.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
