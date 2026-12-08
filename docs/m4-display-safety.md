@@ -843,6 +843,20 @@ self-tests pass; kernel build without warnings.
 - **Bug 3 (b6e2):** range read from the wrong field. Fixed.
 - Back on V1: `para` consumed, `seccfg` 0, slot B active. Rebuilt: image 99571c68….
 
+## E2a result (2026-12-08, image 99571c68…, commit 5246787, `work/device/e2a/`) — passed
+
+`b6e2`: **PASS, 0 failed checks**, all 15 updates as the model (waveform, forced flag, area, range 9 at 28 °C / 13
+for INIT, frame count, FNV of all frames, latched = frames + 1, intervals 12.13 ms). Faults: skip-copy → "underrun",
+100 ms vblank stall → "engine watchdog (no vblank for 25 ms)", both followed by a forced GC16 over the unknown area;
+CRTC disable during a GC16 update waited 604 ms for it, then power off; re-enable → whole-plane GC16; TEST_ONLY
+refuses a scaled plane and waveform 9. No "dotclock" errors, no kernel warnings. Generation (3 threads): GC16 r9
+29 frames 14–42 ms partial, ~107 ms full screen; INIT 51 frames 354 ms (first update incl. frame buffer setup).
+Frame copy ≤ 1.09 ms. Niklas: no change on the panel in runs 1 and 2. Back on V1: `para` consumed, `seccfg` 0,
+slot B active. Procedure note: the reboot from V1 must be its own SSH command
+(`sync; setsid sh -c "sleep 1; reboot" </dev/null >/dev/null 2>&1 &`), not chained after `b6slot`.
+
+**Next: E2b** (rails on, image with `B6_EPD_PMIC_POWER`, no fault injection), own approval per step.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
