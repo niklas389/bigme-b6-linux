@@ -130,6 +130,75 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
 | E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates | RE first |
 
+## E3 plan (2026-12-08, not started): einkd on the KMS driver
+
+Goal: the existing einkd (composition, refresh policies, merging, delayed clean, input, sleep) drives the panel on
+mainline through the E2 driver; einkterm, the LVGL status bar/launcher and KOReader run unchanged on top (their
+einkd socket protocol does not change). One einkd binary for both kernels.
+
+### What einkd needs from the hardware layer (from `einkd/einkd.c`)
+`hw_send(buf, code, dither, rect)` per flush (stock: ION double buffer in landscape layer coordinates + update
+ioctl), two debugfs switches (`anti_flicker`, `clean_a2`), the touch device `fts_ts_b6` (soft keys as key
+events), and a fixed 1200 ms settle before sleep. Everything above it (screen composition in portrait, merging,
+GC16 clean after fast modes, follow-up rects, policies) stays.
+
+### Design
+1. **Backend selection at start:** `/dev/dri/card0` with a plane that has the `eink waveform` property → KMS
+   backend; else `/dev/mtk_disp_mgr` → stock backend (today's code, unchanged). `-F` (fake) stays for host tests.
+2. **KMS backend:** einkd is DRM master; one R8 dumb buffer in screen coordinates (1072 × 1448 portrait, no
+   rotation in user space: the driver rotates); modeset once at start. A flush writes the rect into the buffer and
+   makes one **blocking** atomic commit with `FB_DAMAGE_CLIPS` = the rect and `eink waveform` = the mapped mode
+   (`eink full refresh` for einkd's full GC16). The driver copies the damage during the commit, so after the
+   ioctl returns the buffer may be reused: one buffer is enough (stock needs two because the kernel reads later).
+3. **Mode map** (phase-1 scope): FAST → du, EXTREME (A2) → du, HD → gc16, REGAL → glr16 (no `eink_key`
+   needed on mainline), GC16 → gc16, start-up full refresh → gc16 full; INIT only when einkd starts with `-i`
+   "init" (never by default: the kernel forces INIT on the first update after boot anyway).
+4. **Dithering (decision needed, D1):** stock dithers grey content for DU/A2 (dither 3) in the kernel; ours does
+   not. Recommendation: einkd dithers the rect itself for du updates on the KMS backend (ordered 4 × 4 Bayer to
+   black/white, only when `anti_flicker` is on, as the stock switch), and writes the true greys for every gc16/glr16
+   commit, so the delayed GC16 clean restores the greys. Alternative: plain threshold until the stock dither types
+   are reverse-engineered (E5).
+5. **Auto clean (`clean_a2`):** the stock driver cleans DU/A2 updates itself; on mainline einkd's own delayed GC16
+   clean covers it (already implemented); the switch is a no-op on the KMS backend.
+6. **Sleep and exit:** einkd commits the sleep image, then `ACTIVE = 0`. Kernel change (small): the CRTC disable
+   **drains** the engine: it waits for the running update and then also runs the pending one (≤ 2 updates,
+   bounded by the PMIC windows), then rails off. Today the pending one is dropped. So "sleep image shown, rails
+   off" needs no new UAPI and no fixed settle time. Resume: modeset again (the engine keeps its last image; no INIT).
+7. **Input on mainline:** touch is `edt-ft5x06` (name differs; einkd accepts both names or `-i`), area 1072 × 1520
+   with the soft keys as touches at y ≥ 1448 (M3e: x centres 160 / 352 / 562 / 739 / 970): einkd maps a tap in that
+   zone to soft key 1..5 and never passes it to an app. Power key: `mtk-pmic-keys` `KEY_POWER` → einkd sleep
+   (screen off only: system suspend on mainline is not available yet).
+
+### Steps
+**E3a — einkd KMS backend in the test environment** (image with the E2b kernel + drain-on-disable, einkd, einkctl
+and einkterm in the initramfs; shell as today): einkd with the KMS backend + einkterm (typing via einkctl/shell),
+soft-key zone, power key → sleep/resume. Checks: einkd `-v` log vs engine reports (`b6eink/last`), PMIC INT bits,
+sleep with a queued update (drain), rails off after sleep. Niklas watches: terminal text, DU typing, GC16 clean.
+**E3b — mainline userland** (decision needed, D2): boot the Alpine root on mainline with OpenRC: p50 read-only +
+overlayfs with a tmpfs upper layer (V1's root stays untouched, changes are lost at reboot), a mainline service
+profile (no Android chroot: no `fuelgauged`/WiFi; `uname -r` 7.x selects it); einkd, status bar, launcher,
+KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline), WiFi, suspend.
+
+### Hazards (E3)
+| Hazard | Mitigation |
+|---|---|
+| Many rails on/off cycles (one per update; einkd may flush every ~20–100 ms while scrolling or typing) | engine runs one update at a time and merges the rest; E3a measures cycles per minute; keeping the rails on across queued updates is E4. Stock keeps them on between updates; frequent cycling is within the TPS65185 sequencing spec (guess, to be checked against the datasheet before E3a) |
+| A second DRM client | einkd holds DRM master; the test image has no other client (E2b) |
+| Sleep image lost / rails left on at sleep | drain-on-disable (static test + E3a check) |
+| Dithered values left on the panel | the true-grey GC16 clean (einkd) runs over every fast-mode area |
+| Kernel side | unchanged except the drain; all E2 bounds (window, watchdog, underrun, temperature) stay |
+
+### Tests
+- `test_einkd.py`: KMS backend with a fake DRM layer (commit log: mode, clip, buffer hash): mode map, one commit per
+  flush, full refresh flag, dither (deterministic pattern, only DU, true greys on GC16), soft-key zone mapping,
+  sleep = last commit + ACTIVE 0, backend selection.
+- Static test of the drain in `test_mtk_eink.py`.
+
+### Decisions needed
+- **D1 dithering:** einkd Bayer dither for DU (recommended) or plain threshold until E5.
+- **D2 userland for E3b:** overlayfs over p50 with tmpfs (recommended for E3) or a separate writable root for
+  mainline (needs a partition decision).
+
 ## Generation speed (2026-12-08, `mainline/eink/eink_bench.c`, log `work/device/e0b/bench-v1.txt`)
 
 Budget: one frame per vblank = 12.13 ms (generation pipelined 2–3 frames ahead, E4). Stock Bigme: ring of 10

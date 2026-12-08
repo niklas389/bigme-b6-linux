@@ -925,8 +925,9 @@ intervals 12.13 ms. The plan's optional step (client killed during a GC16 update
   my H5 rule was too strict. **Fix:** regenerate only if the power-on reading differs by more than 2 °C
   (`TEMP_TOL`; stock uses a reading up to 10 s old). Rebuilt: image 2e01a989….
 - Procedure: `b6sh.py --push` failed once: inside the chroot `stty -F /dev/ttyGS0` reports "Not a tty", so the tty
-  stayed in line mode (control bytes in the gzip data consumed, guess); a retry got through (md5 equal). Open;
-  avoided by putting tools into the image.
+  stayed in line mode (control bytes in the gzip data consumed, guess); a retry got through (md5 equal). Second candidate:
+  the USB-C cable (Niklas: possibly broken at one end; a new one arrives 2026-12-09). Open; avoided by putting
+  tools into the image; retest the push with the new cable.
 - Back on V1: `para` consumed, `seccfg` 0, slot B active.
 
 ## E2b result (2026-12-08, image 2e01a989…, commit ebb8191, `work/device/e2b/`) — passed
