@@ -71,11 +71,17 @@ int main(int argc, char **argv)
 	}
 	printf("crtcs %u connectors %u\n", res.count_crtcs, res.count_connectors);
 	for (uint32_t i = 0; i < res.count_connectors; i++) {
+		/* first call with count_modes 0: only then does the kernel probe (detect + mode list) */
+		memset(&c, 0, sizeof(c));
+		c.connector_id = conns[i];
+		if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.count_modes > 16)
+			continue;
+		uint32_t n = c.count_modes;
 		memset(&c, 0, sizeof(c));
 		c.connector_id = conns[i];
 		c.modes_ptr = (uintptr_t)modes;
-		c.count_modes = 16;
-		if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.count_modes > 16)
+		c.count_modes = n;
+		if (n && (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.count_modes > n))
 			continue;
 		printf("connector %u type %u status %u modes %u\n", c.connector_id, c.connector_type, c.connection,
 		       c.count_modes);

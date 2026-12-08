@@ -165,6 +165,23 @@ State LK leaves (read with `b6peek` after the kernel booted; nothing had run a m
 - The larb0 read that was blamed for trial 1 works with the same clock state, so trial 1's hang has no known cause
   (guess: the serial `--push` left the shell stuck rather than freezing the SoC; USB stayed up, no watchdog reset).
 
+## M4-1 trial 3 (2026-12-08): first mainline modeset, zero frame, rails off
+
+Image 941d1ee5… (commit 150a907). Logs: `work/device/m4-1-3/`. CMA 32 MiB at 0xfe000000 (below 4 GB).
+- `b6kms` first refused (connector "unknown", 0 modes): it called GETCONNECTOR with count_modes 16, and the kernel
+  only probes when count_modes is 0. Worked around in this boot with `echo detect > .../card0-DPI-1/status`;
+  b6kms fixed (two-call pattern) for the next image.
+- Modeset 432x1089 (45.5 MHz mode clock), dumb buffer all zero, 20 s scanout, then off; b6kms rc 0. GPIO26/72 high
+  during, low after. EPD pins 19/25/43/45 unchanged from boot (TPS65185 stayed in STANDBY).
+- **ICN6211: all 24 stock-table registers read back from the chip equal (certain; requirement 6 met for this table).**
+- During scanout: RDMA0 MEM_START 0xfe200000 (CMA), pitch 1296, GLOBAL_CON 0x103, MEM_CON 0x10 (RGB888, no swap;
+  stock 0x110), size 432 x 1089. Mutex0 EN 1, MOD 0x90380 (LK's bits kept; mainline ORs in its own).
+  DSI MODE 2, TXRX 0x0c (EoT on), HSA/HBP/HFP 8/38/30 bytes (stock 16/40/20, same 76-byte total), PSCTRL 00030510
+  (stock 2c030510: bits 26, 27, 29 unknown, set by the stock driver), SHADOW 3 (stock 6). MIPI-TX PLL as stock.
+  larb0 ports 0–3 still physical. No DRM errors or timeouts; one warning "HFP + HBP less than d-phy".
+- Open for non-zero frames: RDMA byte swap (MEM_CON 0x100) and the stock PSCTRL bits 26/27/29 decide the byte
+  order the ICN6211 sees; must be settled against the frame generator before any rails-on step.
+
 ## Open questions
 
 - GPIO levels between a reset and LK's power-down (~5 s incl. preloader) are unknown; LK's power-down bounds the
