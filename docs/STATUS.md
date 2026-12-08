@@ -22,7 +22,7 @@ byte, and a known-image capture (grey ramps) from the images alone.
 CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). M2
 reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). M3 in
 progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (stock year base 1968 mapped, read verified), touch
-controller on i2c0 and frontlight controller (LM3630A, brightness 0) on i2c2 probe and read reliably. Open in M3: none. Next: M4 display, starting with a read-only panel-safety review. Verified with Niklas (M3e): touch, soft keys, power key, frontlight (cold/warm, full range); charger charges under mainline.
+controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5 work. Open in M3: none. Next: M4 display, starting with a read-only panel-safety review. Verified with Niklas (M3e): touch, soft keys, power key, frontlight (cold/warm, full range); charger charges under mainline.
 
 ## Verified
 
