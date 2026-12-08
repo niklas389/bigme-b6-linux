@@ -2,7 +2,7 @@
 /*
  * MediaTek MT6765 (Helio P35 / G35) SoC, minimal tree for mainline bring-up on the Bigme B6.
  * Values from the stock 4.19 device tree (analysis/boot_a-dtb.dts); mainline compatibles where a driver exists
- * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy). M3: pinctrl/EINT, PMIC wrapper, I2C0, I2C2.
+ * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy). M3: pinctrl/EINT, PMIC wrapper, I2C0, I2C2, I2C5.
  */
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -214,6 +214,19 @@
 			compatible = "mediatek,mt8183-i2c";
 			reg = <0 0x11009100 0 0xf00>, <0 0x11000180 0 0x80>;
 			interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
+			clock-names = "main", "dma";
+			clock-div = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		/* I2C5 (stock i2c5@11016000; probe log: ch_offset 0, offset_dma 0) */
+		i2c_ap5: i2c@11016000 {
+			compatible = "mediatek,mt8183-i2c";
+			reg = <0 0x11016000 0 0x1000>, <0 0x11000580 0 0x80>;
+			interrupts = <GIC_SPI 130 IRQ_TYPE_LEVEL_LOW>;
 			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
 			clock-names = "main", "dma";
 			clock-div = <1>;

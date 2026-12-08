@@ -3,6 +3,7 @@
  * Bigme B6 e-reader (MT6765). Mainline bring-up, milestone M1 (docs/mainline.md).
  */
 /dts-v1/;
+#include <dt-bindings/iio/adc/mediatek,mt6370_adc.h>
 #include "mt6765.dtsi"
 #include "mt6765-lk-stubs.dtsi"
 
@@ -200,9 +201,8 @@
 /*
  * Frontlight: TI LM3630A at 0x36 on i2c2 (stock fragment 69), enable GPIO20 active high (stock pin states).
  * Bank A = cold, bank B = warm (stock registers BRT_A/BRT_B = the levels V1 last set, 36/14). The mainline driver
- * writes full-scale current 0x1F per bank (= stock, read back) and boost 0x38; stock has 0x78. The values differ
- * in bit 6, by the datasheet the upper over-voltage-select bit, i.e. a lower limit (guess; to check against the
- * datasheet before high brightness). Both banks start at 0 (off). Bus settings as the stock overlay (fragment 34):
+ * writes full-scale current 0x1F per bank (= stock, read back); boost set to the stock 0x78 (mainline/patches/0005).
+ * Both banks start at 0 (off). Bus settings as the stock overlay (fragment 34):
  * 400 kHz, open drain (mainline default; it only knows mediatek,use-push-pull).
  */
 &i2c_ap2 {
@@ -212,6 +212,8 @@
 	led-controller@36 {
 		compatible = "ti,lm3630a";
 		reg = <0x36>;
+		/* boost control as stock (read back: 0x78 = 40 V over-voltage limit); mainline default 0x38 (24 V) */
+		ti,boost-ctrl = <0x78>;
 		enable-gpios = <&pio 20 GPIO_ACTIVE_HIGH>;
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -230,6 +232,39 @@
 			label = "frontlight-warm";
 			default-brightness = <0>;
 			max-brightness = <255>;
+		};
+	};
+};
+
+/*
+ * Sub-PMIC MT6371 (DEV_INFO 0xf4; mainline mt6370 driver) at 0x34 on i2c5: charger + ADC only (docs/mainline.md
+ * "Charger plan"). Interrupt EINT 11 / GPIO11 as the stock kernel uses it (/proc/interrupts: mt-eint 11; the
+ * base DT's intr_gpio 3 is stale); INTB is held low until cleared: level low. Not described: regulators (display
+ * bias rails), backlight, indicator, flashlight, Type-C (the mfd regulator cell has no compatible; its driver
+ * is off in b6.config). Bus as the stock overlay (fragment 37) but 400 kHz instead of 3.4 MHz HS: push-pull.
+ */
+&i2c_ap5 {
+	clock-frequency = <400000>;
+	mediatek,use-push-pull;
+	status = "okay";
+
+	pmic@34 {
+		compatible = "mediatek,mt6370";
+		reg = <0x34>;
+		interrupts-extended = <&pio 11 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+
+		mt6370_adc: adc {
+			compatible = "mediatek,mt6370-adc";
+			#io-channel-cells = <1>;
+		};
+
+		charger {
+			compatible = "mediatek,mt6370-charger";
+			interrupts = <68>, <48>, <6>;
+			interrupt-names = "uvp_d_evt", "attach_i", "mivr";
+			io-channels = <&mt6370_adc MT6370_CHAN_IBUS>;
 		};
 	};
 };

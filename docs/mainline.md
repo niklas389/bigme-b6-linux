@@ -187,6 +187,18 @@ against what mainline writes at probe:
 - Separate step with Niklas's approval; first trial with the charger cable as only power source change, values
   read back via `power_supply` sysfs.
 
+### Charger result (M3e-1, 2026-12-08)
+
+- `mt6370` MFD (MT6371), ADC and charger probe; interrupt EINT 11 level low works (attach event at boot).
+  `power_supply/mt6370-charger`: USB online, Charging/Fast, 900 mA, 4.35 V, input limit 500 mA, precharge
+  150 mA, termination 250 mA. Charging continued under mainline (status "Charging").
+- Registers after LK + mainline probe vs. stock running (`work/device/mainline-m3e-1/charger.txt`): VOREG 4.35 V
+  (stock 4.40 V; stock DT cv 4.35 V), ICHG 900 mA (stock 500 mA), IEOC 250 mA (stock 150 mA; not written by
+  mainline: LK value), CHG_CTRL2 0x0b vs 0x1b: **bit 4 differs** (meaning not in the mainline driver; by the
+  vendor driver probably termination enable: guess, open). CV-limited either way; the vendor charging
+  algorithm (JEITA, temperature steps, termination handling) is not replicated.
+- Mainline bus numbering: i2c0 = 0, i2c2 = 1, i2c5 = 2 (`b6i2cget 2 0x34 ...`).
+
 ## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
 
 1. `mainline/build.sh` → `work/mainline/b6-mainline.img`.

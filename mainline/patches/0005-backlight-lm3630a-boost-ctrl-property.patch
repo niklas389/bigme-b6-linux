@@ -1,0 +1,31 @@
+--- a/drivers/video/backlight/lm3630a_bl.c
++++ b/drivers/video/backlight/lm3630a_bl.c
+@@ -4,6 +4,7 @@
+ * Copyright (C) 2012 Texas Instruments
+ */
+ #include <linux/module.h>
++#include <linux/property.h>
+ #include <linux/slab.h>
+ #include <linux/i2c.h>
+ #include <linux/backlight.h>
+@@ -84,6 +85,7 @@
+ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
+ {
+ 	int rval;
++	u32 boost;
+ 	struct lm3630a_platform_data *pdata = pchip->pdata;
+ 
+ 	usleep_range(1000, 2000);
+@@ -91,8 +93,10 @@
+ 	rval = lm3630a_write(pchip, REG_FILTER_STRENGTH, 0x03);
+ 	/* set Cofig. register */
+ 	rval |= lm3630a_update(pchip, REG_CONFIG, 0x07, pdata->pwm_ctrl);
+-	/* set boost control */
+-	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
++	/* set boost control; "ti,boost-ctrl" overrides (e.g. a board's 40 V over-voltage limit) */
++	if (device_property_read_u32(pchip->dev, "ti,boost-ctrl", &boost) || boost > 0xff)
++		boost = 0x38;
++	rval |= lm3630a_write(pchip, REG_BOOST, boost);
+ 	/* set current A */
+ 	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, 0x1F);
+ 	/* set current B */
