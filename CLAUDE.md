@@ -67,6 +67,7 @@ Then the doc for the step you work on.
 - `tools/gpt_split.py` — shrink a GPT partition and add one behind it (used for the `userdata`/`linux` split).
 - `rootfs/build.sh` — Alpine root filesystem image for p50 `linux` (`docs/rootfs.md`).
 - `rootfs/android-chroot.sh` — Android chroot from `work/super`: `fuelgauged` (battery %), connsys/WiFi daemons + modules + firmware, property shim `rootfs/android/b6prop.c`; built into the image.
+- `tools/awf_dump.py waveform.bin` — decode the e-ink waveform (header, temperature ranges, mode blocks, `--seq` for one transition; key for OTA files via `--key-file work/re/wf_key`).
 - `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`

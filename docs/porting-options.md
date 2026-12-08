@@ -254,7 +254,7 @@ Starting position (certain unless marked):
 
 The e-ink reverse engineering (waveform format and "decryption", update/TCON path, TPS65185 sequence) is the
 same work for B and C, so it is not lost if the source arrives later or the target changes. Order:
-1. `decrypt_waveform` (kernel and LK) → a host tool that decodes our `waveform` partition copy; self-contained
+1. **Done 2026-12-08** (`tools/awf_dump.py`, format in `docs/eink-driver.md`): `decrypt_waveform` (kernel and LK) → a host tool that decodes our `waveform` partition copy; self-contained
    and checkable (sane tables, mode count matches the driver's modes). Output never committed.
 2. The update path (`eink_pre_process`, frame generation, DSI commit) decompiled into a written spec.
 3. Only then code that drives the panel, checked against the stock driver's observed behaviour (TPS65185

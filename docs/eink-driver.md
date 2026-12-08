@@ -1,7 +1,7 @@
 # Stock e-ink driver
 
 All findings from strings in the kernel `Image` (`analysis/kernel-eink-strings.txt`),
-the DT and the LK binary. No disassembly done yet.
+the DT and the LK binary; disassembly of the stock `Image` with kallsyms where noted.
 
 ## Architecture (certain unless marked)
 
@@ -25,6 +25,24 @@ the DT and the LK binary. No disassembly done yet.
   Chunk entropy is only ~0.6–1.5 bit/byte, so the "encryption" is at most weak
   obfuscation or covers a small part (**likely**, not verified).
 - OTA override path: `/data/waveform.bin`.
+
+### Waveform format (reverse engineered 2026-12-08)
+
+Sources: disassembly of the stock `Image` with kallsyms (`decrypt_waveform`, `eink_init_waveform_from_lk`,
+`get_waveform_data`, `get_mode_virt_address`); checked against our partition copy with `tools/awf_dump.py`
+(every table ends inside the file, sizes add up exactly); debugfs `machine_waveform` reports the same file name.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| "Decryption" | byte i ^= key[i mod 11] ^ 0x80, key = an 11-byte ASCII constant in the kernel's rodata (kept in `work/re/wf_key`, not committed). Applied only when the version byte is not 4/5 (e.g. an OTA `/data/waveform.bin`); success = version byte 4/5 afterwards | certain |
+| Our `waveform` partition | **plain** (version 5): no decryption needed; the earlier "low entropy" note is explained | certain |
+| Header | 0x00 version; 0x01..0x7f name; 0x80..0x9f temperature breakpoints (0,3,…,50 °C, 16 values); 0xa0 and 0xc0: two groups of 8 × u32 mode-block offsets | certain |
+| Mode block | 32 × u32 offsets, one per temperature range (14 used); the driver picks the range from the breakpoints and the measured temperature (OED panels: index capped at 14) | certain |
+| Table | u16 frame count, u16 bit width of that count, then frames of **1024 bytes = [old level × 32 + new level]** (5-bit gray, 0 black … 31 white); value 0 = no drive, 1 = toward black, 2 = toward white | certain (layout); strong evidence (polarity: 31→0 ends in 1s, 0→31 in 2s) |
+| Blocks in our file | 0 INIT-like (51–111 frames), 1 and 7 GC-like (29–103, flashing), 5 and 8 GL-like (non-flashing), 2/3/6 DU-like (10–53), 4 A2-like (8–28), 9 null (1 frame, no drive) | layout certain; mode names are **guesses** from behaviour. The driver's mode number → block mapping (jump tables in `get_mode_virt_address`, group 2 for flag bit 0) is step 2 |
+
+Frame rate for timing: 85 Hz (`eink_fresh_hz`), so GC16 at 21–24 °C (47 frames) ≈ 0.55 s (strong evidence).
+Helper for further disassembly: `work/re/kdis.py SYMBOL` (stock Image + kallsyms, not committed: it reads only local files).
 
 ## Licence key
 
