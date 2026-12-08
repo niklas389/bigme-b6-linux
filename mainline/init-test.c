@@ -242,6 +242,10 @@ static int alpine(void)
 	}
 	mount("tmpfs", "/alpine/tmp", "tmpfs", 0, "mode=1777");
 	mount("tmpfs", "/alpine/run", "tmpfs", 0, "mode=755");
+	/* our tools (initramfs /bin: busybox, b6i2cget) at /run/b6bin inside the chroot */
+	mkdir("/alpine/run/b6bin", 0755);
+	if (mount("/bin", "/alpine/run/b6bin", NULL, MS_BIND, NULL))
+		say("alpine: bind /run/b6bin failed (%m)\n");
 	say("alpine: %s read-only at /alpine, shell chrooted\n", dev);
 	return 0;
 }
@@ -263,7 +267,7 @@ static pid_t shell(void)
 		dup2(fd, 2);
 		if (fd > 2)
 			close(fd);
-		setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
+		setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin:/run/b6bin", 1);
 		setenv("HOME", "/", 1);
 		setenv("TERM", "vt100", 1);
 		setenv("PS1", "b6-mainline# ", 1);

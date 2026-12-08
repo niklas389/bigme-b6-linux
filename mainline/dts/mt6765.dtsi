@@ -2,7 +2,7 @@
 /*
  * MediaTek MT6765 (Helio P35 / G35) SoC, minimal tree for mainline bring-up on the Bigme B6.
  * Values from the stock 4.19 device tree (analysis/boot_a-dtb.dts); mainline compatibles where a driver exists
- * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy). M3: pinctrl/EINT, PMIC wrapper, I2C0.
+ * (docs/mainline.md). M1: CPUs (PSCI), GIC, timers, sysirq, UART, watchdog. M2a: clock controllers, eMMC. M2b: USB (MUSB + tphy). M3: pinctrl/EINT, PMIC wrapper, I2C0, I2C2.
  */
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -185,9 +185,10 @@
 
 		/*
 		 * I2C controllers: the stock driver's register dump names LTIMING, DMA_FSM_DEBUG and MCU_INTR, i.e.
-		 * the v2 register layout of mt8183 (strong evidence). Second reg = AP DMA channel (stock). i2c1 (EPD
-		 * PMIC TPS65185, ICN6211) is deliberately not described. i2c2 has a channel offset (0x100, shared
-		 * with the camera CCU) and is left out until that is understood. Labels i2c_apN, not i2cN: the stock
+		 * the v2 register layout of mt8183 (strong evidence). Second reg = AP DMA channel (stock). clock-div
+		 * = 1, not the stock 5: mainline only divides the rate it calculates with by clock-div and programs its
+		 * own internal divider, so 5 made the bus ~5x too fast (trials M3c-1..3: NACKs, unstable data). i2c1 (EPD
+		 * PMIC TPS65185, ICN6211) is deliberately not described. Labels i2c_apN, not i2cN: the stock
 		 * overlay targets "i2cN" (its own clients, e.g. a "focaltech,fts" node at 0x38) and is kept on the
 		 * empty sink nodes; the board DTS describes the clients and bus settings itself.
 		 */
@@ -197,7 +198,25 @@
 			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_LOW>;
 			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
 			clock-names = "main", "dma";
-			clock-div = <5>;
+			clock-div = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		/*
+		 * I2C2 (stock i2c2@11009000: reg 0x1000 + AP DMA 0x11000180 size 0x180, ch_offset_default 0x100,
+		 * ch_offset_ccu 0x200). The controller is shared with the camera CCU: the AP channel registers start
+		 * at +0x100. The vendor probe log gives offset_dma 0x0 for this bus: the AP DMA channel is the first
+		 * one, 0x11000180 (strong evidence; 0x11000200/0x11000280 gave no interrupt in M3c-1..6).
+		 */
+		i2c_ap2: i2c@11009100 {
+			compatible = "mediatek,mt8183-i2c";
+			reg = <0 0x11009100 0 0xf00>, <0 0x11000180 0 0x80>;
+			interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_I2C_AP>, <&infracfg CLK_IFR_AP_DMA>;
+			clock-names = "main", "dma";
+			clock-div = <1>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			status = "disabled";

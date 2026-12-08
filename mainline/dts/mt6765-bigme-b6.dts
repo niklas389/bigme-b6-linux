@@ -173,7 +173,7 @@
  * (stock pin states: both function 0). The touch area is 1072 x 1520; the display covers y < 1448, the five
  * soft keys (stock focaltech,keys) lie below it and arrive as touches.
  */
-/* Bus settings as the stock overlay sets them for i2c0 (fragment 32): 400 kHz, push-pull. */
+/* Bus settings as the stock overlay sets them for i2c0 (fragment 32; stock IO_CONFIG = 0): 400 kHz, push-pull. */
 &i2c_ap0 {
 	clock-frequency = <400000>;
 	mediatek,use-push-pull;
@@ -186,5 +186,42 @@
 		reset-gpios = <&pio 90 GPIO_ACTIVE_LOW>;
 		touchscreen-size-x = <1072>;
 		touchscreen-size-y = <1520>;
+	};
+};
+
+/*
+ * Frontlight: TI LM3630A at 0x36 on i2c2 (stock fragment 69), enable GPIO20 active high (stock pin states).
+ * Bank A = cold, bank B = warm (stock registers BRT_A/BRT_B = the levels V1 last set, 36/14). The mainline driver
+ * writes full-scale current 0x1F per bank (= stock, read back) and boost 0x38; stock has 0x78. The values differ
+ * in bit 6, by the datasheet the upper over-voltage-select bit, i.e. a lower limit (guess; to check against the
+ * datasheet before high brightness). Both banks start at 0 (off). Bus settings as the stock overlay (fragment 34):
+ * 400 kHz, open drain (mainline default; it only knows mediatek,use-push-pull).
+ */
+&i2c_ap2 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	led-controller@36 {
+		compatible = "ti,lm3630a";
+		reg = <0x36>;
+		enable-gpios = <&pio 20 GPIO_ACTIVE_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@0 {
+			reg = <0>;
+			led-sources = <0>;
+			label = "frontlight-cold";
+			default-brightness = <0>;
+			max-brightness = <255>;
+		};
+
+		led@1 {
+			reg = <1>;
+			led-sources = <1>;
+			label = "frontlight-warm";
+			default-brightness = <0>;
+			max-brightness = <255>;
+		};
 	};
 };

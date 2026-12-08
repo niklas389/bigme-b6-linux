@@ -68,6 +68,8 @@ BUSYBOX=${BUSYBOX:-$REPO/work/busybox-static}
 R=$REPO/work/mainline/root
 rm -rf "$R" && mkdir -p "$R"/{dev,proc,sys,bin,sbin,usr/bin,usr/sbin,mnt,tmp}
 cp "$BUSYBOX" "$R/bin/busybox"
+"${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/bin/b6i2cget" "$REPO/initramfs/b6i2cget.c"
+"${CROSS}strip" "$R/bin/b6i2cget"
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \

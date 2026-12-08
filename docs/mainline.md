@@ -124,8 +124,22 @@ shell has the Alpine tools) is worth more than further reports.
 - **I²C** (live stock map, certain): i2c0 0x11007000 touch 0x38; i2c1 0x11008000 ICN6211, **TPS65185**, SYV776A;
   i2c2 0x11009000 LM3630A 0x36, sensors, cameras; i2c3 0x1100f000 RT9465 charger; i2c5 0x11016000 MT6370 0x34,
   Type-C. Register layout v2 = `mediatek,mt8183-i2c` (stock dump strings LTIMING/DMA_FSM_DEBUG/MCU_INTR; strong
-  evidence, confirmed on i2c0: touch identifies). **i2c1 is not described** (no controller, no traffic near the EPD
-  PMIC). i2c2 has a channel offset 0x100 (shared with the camera CCU): open.
+  evidence, confirmed on i2c0 and i2c2). **i2c1 is not described** (no controller, no traffic near the EPD PMIC).
+- **`clock-div` = 1** (certain, trials M3c-1..4): the stock value 5 means something else to mainline (it divides
+  the source rate it calculates with, then programs its own internal divider): the bus ran ~5x too fast; touch
+  reads NACKed 39/40 or returned wrong data. With 1: 40/40 on i2c0 and i2c2. The stock driver logs its bus setup
+  at probe (`[I2C]id:N,freq,div,ch_offset,offset_dma,offset_ccu`); stock i2c0 runs push-pull (IO_CONFIG 0).
+- **i2c2 shared channel** (certain, M3c-7): the controller is shared with the camera CCU (stock `ch_offset_default`
+  0x100, `ch_offset_ccu` 0x200). Mainline: register base 0x11009100 (= base + ch_offset), DMA channel
+  0x11000180 (stock `offset_dma` 0 per the probe log). 0x11000200 and 0x11000280 left the transfer hanging (START
+  set, no interrupt). Stock `MCU_INTR` = 1 needs no handling (tested without: M3c-8). Same clock gates as i2c0
+  (stock clk ftrace: ifr_i2c_ap, ifr_ap_dma, i2c_ck/i2c_sel/univpll3_d2).
+- **Frontlight** (M3c-7/8): `lm3630a_bl` probes; `/sys/class/backlight/frontlight-cold` (bank A) and
+  `frontlight-warm` (bank B), 0..255, start at 0. Registers after init: CTRL 0xc6, CONFIG 0x18, BOOST 0x38 (stock
+  0x78: differs in bit 6, by the datasheet the over-voltage select; to check), BRT 0/0, I_A/I_B 0x1f (= stock),
+  FILTER 0x03. Light not yet switched on (visible check with Niklas).
+- `b6i2cget` (`initramfs/b6i2cget.c`, in the mainline initramfs at `/run/b6bin` in the chroot): read-only SMBus
+  byte dump; refuses 0x68/0x62 and any bus whose controller is 0x11008000 (display bus) or cannot be resolved.
 - The stock overlay targets `i2cN` with its own clients (e.g. `focaltech,fts` at 0x38, merged before ours):
   real controllers are labelled `i2c_apN`, the `i2cN` labels stay on sink nodes, bus settings copied (i2c0:
   400 kHz, push-pull).
