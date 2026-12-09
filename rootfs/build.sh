@@ -140,7 +140,7 @@ if [ -s "$AUTH_KEYS" ]; then
 fi
 # Android chroot (fuelgauged, connsys/WiFi daemons, modules, firmware) from the super dump (rootfs/android-chroot.sh)
 if [ "$PROFILE" = mainline ]; then
-	echo "mainline profile: no Android chroot (no fuelgauged, no WiFi daemons)"
+	echo "mainline profile: no Android chroot (no fuelgauged; WiFi through b6-consys + mt76)"
 	# CONNSYS firmware for b6-consys (W3, docs/wifi-mainline.md): from the device's own vendor partition
 	FW="$REPO/work/super/vendor/firmware"
 	if [ -f "$FW/soc1_0_ram_mcu_1_1_hdr.bin" ]; then

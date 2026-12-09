@@ -1,5 +1,8 @@
 #!/bin/sh
-# b6-wifi: MT6765 connsys WiFi on the stock kernel (docs/hardware.md "WiFi").
+# b6-wifi: MT6765 connsys WiFi on the stock kernel (docs/hardware.md "WiFi") and on the mainline kernel.
+#
+# Mainline (b6-consys present, docs/wifi-mainline.md): "up" = b6-consys "wifi 1" (full CONNSYS start, mt76
+# probes wlan0), "down" = "wifi 0" (mt76 removed, CONNSYS powered off). Same fixed MAC as below.
 #
 # Usage: b6-wifi up | down | status
 #   up      load wmt_drv, run MediaTek's wmt_loader (chip detect + init) and wmt_launcher (firmware
@@ -10,7 +13,7 @@
 #           b6-wifi sets a fixed one: generated once (random, locally administered), kept in $MACFILE.
 #   down    wlan0 down, WiFi function off (modules and launcher stay; wlan0 stays registered)
 #   status  modules, launcher, properties, interface
-# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file).
+# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir).
 R=${B6_ANDROID:-/opt/android}
 M=$R/vendor/lib/modules
 PROPS=$R/data/vendor/b6prop
@@ -28,6 +31,12 @@ wait_for() {   # path, seconds
 	[ -e "$1" ]
 }
 prop() { sed -n "s/^$1=//p" "$PROPS" 2>/dev/null; }
+CONSYS=${B6_CONSYS:-/sys/kernel/debug/b6consys}
+mainline() {
+	[ -d /sys/kernel/debug/b6consys ] || grep -q " /sys/kernel/debug " /proc/mounts ||
+		mount -t debugfs none /sys/kernel/debug 2>/dev/null
+	[ -e "$CONSYS/wifi" ]
+}
 
 # Fixed MAC (see above): 02:xx:xx:xx:xx:xx, generated on the first call
 mac() {
@@ -45,7 +54,32 @@ mounts() {   # the chroot needs /dev, /proc, /sys (also bound by the fuelgauged 
 	done
 }
 
+setmac() {
+	m=$(mac)
+	if [ "$(cat /sys/class/net/wlan0/address)" != "$m" ]; then
+		ip link set wlan0 down
+		ip link set wlan0 address "$m" || log "cannot set MAC $m"
+	fi
+}
+
+up_mainline() {
+	if [ "$(cat "$CONSYS/wifi")" != 1 ]; then
+		echo 1 > "$CONSYS/wifi" || die "WiFi start failed (dmesg b6-consys / mt7622-wmac)"
+	fi
+	wait_for /sys/class/net/wlan0 "$T" || die "no wlan0"
+	setmac
+	# wlan0 registers before the firmware is up: retry until the interface comes up
+	i=0
+	until ip link set wlan0 up 2>/dev/null; do
+		i=$((i + 1))
+		[ $i -ge $((T * 2)) ] && die "wlan0 up failed"
+		sleep 0.5
+	done
+	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), mainline"
+}
+
 up() {
+	if mainline; then up_mainline; return; fi
 	# the stock LK passes firmware_class.path=/vendor/firmware
 	[ -e /vendor/firmware ] || ln -s "$R/vendor/firmware" /vendor/firmware
 	mounts
@@ -80,22 +114,28 @@ up() {
 		sleep 1
 	done
 	wait_for /sys/class/net/wlan0 "$T" || die "no wlan0"
-	m=$(mac)
-	if [ "$(cat /sys/class/net/wlan0/address)" != "$m" ]; then
-		ip link set wlan0 down
-		ip link set wlan0 address "$m" || log "cannot set MAC $m"
-	fi
+	setmac
 	ip link set wlan0 up || die "wlan0 up failed"
 	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), firmware $(prop persist.vendor.connsys.wifi_fw_ver)"
 }
 
 down() {
 	[ -e /sys/class/net/wlan0 ] && ip link set wlan0 down
+	if mainline; then echo 0 > "$CONSYS/wifi"; log "WiFi off (CONNSYS off)"; return; fi
 	[ -e /dev/wmtWifi ] && echo 0 > /dev/wmtWifi
 	log "WiFi off"
 }
 
 status() {
+	if mainline; then
+		echo "b6-consys: wifi $(cat "$CONSYS/wifi"), power $(cat "$CONSYS/power")"
+		if [ -e /sys/class/net/wlan0 ]; then
+			echo "wlan0: $(cat /sys/class/net/wlan0/operstate) $(cat /sys/class/net/wlan0/address)"
+		else
+			echo "wlan0: -"
+		fi
+		return
+	fi
 	for m in wmt_drv wmt_chrdev_wifi wlan_drv_gen4m; do
 		if loaded $m; then echo "module $m: loaded"; else echo "module $m: -"; fi
 	done

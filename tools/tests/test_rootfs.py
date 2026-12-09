@@ -44,8 +44,11 @@ def main():
     assert OURS <= enabled, OURS - enabled
     # mainline profile (E3b): slot A stays a trial boot (no b6slot), no stock-only services
     ml = pop[pop.index('if [ "${PROFILE:-v1}" = mainline ]; then'):pop.index("else", pop.index('"${PROFILE:-v1}" = mainline'))]
-    for bad in ("b6slot", "b6-usb", "fuelgauged", "b6-wifi", "b6keys"):
-        assert bad not in " ".join(re.findall(r"^\s*add (.+)$", ml, re.M)).split(), bad
+    mls = " ".join(re.findall(r"^\s*add (.+)$", ml, re.M)).split()
+    for bad in ("b6slot", "b6-usb", "fuelgauged", "b6keys"):
+        assert bad not in mls, bad
+    # WiFi on mainline through b6-consys + mt76 (no Android chroot), NTP after it
+    assert "b6-wifi" in mls and "b6-ntp" in mls, mls
     assert OURS | NOT_ENABLED == set(os.listdir(initd)), set(os.listdir(initd)) ^ (OURS | NOT_ENABLED)
     assert not NOT_ENABLED & enabled
     assert "/usr/local/sbin/b6-serial" in pop

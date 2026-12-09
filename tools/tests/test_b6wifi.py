@@ -3,7 +3,8 @@
 
 1. Shell syntax; unknown command -> exit 2.
 2. mac(): the first call generates a locally administered unicast MAC (02:xx:xx:xx:xx:xx) and
-   stores it; later calls return the same address; only the address goes to stdout."""
+   stores it; later calls return the same address; only the address goes to stdout.
+3. Mainline: with a b6-consys directory (B6_CONSYS) "status" reports it; up/down use it, not the Android chroot."""
 import os
 import re
 import subprocess
@@ -26,6 +27,18 @@ def main():
         assert re.fullmatch(r"02(:[0-9a-f]{2}){5}", a), runs[0]
         assert a == b == open(mf).read().strip(), (a, b)
         assert "new WiFi MAC" in runs[0].stderr and not runs[1].stderr, runs
+    with tempfile.TemporaryDirectory() as t:
+        for f, v in (("wifi", "0\n"), ("power", "0\n")):
+            open(os.path.join(t, f), "w").write(v)
+        r = subprocess.run(["sh", B6WIFI, "status"], capture_output=True, text=True,
+                           env={**os.environ, "B6_CONSYS": t, "B6_ANDROID": "/nonexistent"})
+        assert r.returncode == 0 and "b6-consys: wifi 0, power 0" in r.stdout and "module" not in r.stdout, r
+    up = src[src.index("up() {"):]
+    assert up.index("if mainline; then up_mainline; return; fi") < up.index("insmod")
+    um = src[src.index("up_mainline() {"):src.index("up() {")]
+    assert um.index('echo 1 > "$CONSYS/wifi"') < um.index("setmac") < um.index("ip link set wlan0 up")
+    dn = src[src.index("down() {"):src.index("status() {")]
+    assert 'echo 0 > "$CONSYS/wifi"' in dn
     print("b6-wifi self-test OK")
 
 
