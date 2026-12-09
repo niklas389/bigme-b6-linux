@@ -95,3 +95,23 @@ it), the three LDOs off; VCN33-BT was at 3.5 V and set to 3.3 V by the constrain
 IDs read 0 (no hang) - the leftover domain was not usable; off worked (bus protection set, power off).
 Cycle 2, cold: `ip_ver 0x10020300` after 2 tries, conf 0x1, HW 0x8a00, FW 0x8a00 = stock values; off again
 clean. Certain. To do: power the leftover domain off at probe (power saving; V1 reboots leave it on).
+
+## W3a: CONNSYS MCU boot from the shared memory (2026-12-09, image e96480401c0b201c…, kernel #47): **passed**
+
+W3 is split: W3a = MCU boot (this), W3b = BTIF driver + STP + minimal WMT (W2 sequence), W3c = WiFi function on.
+
+| Part | Content |
+|---|---|
+| Shared memory | DT `reserved-memory/consys-memory`: 4 MB, `no-map`, 16 MB aligned, `alloc-ranges` 0x40000000-0xc0000000 (the CONN-to-AP remap holds base >> 24). Placed at **0xbf000000**, the stock address. Cleared at probe |
+| Remap | infracfg 0x380 bits 11:0 = base >> 24 (0xbf), 0x388 bits 27:16 = 0x010 (peripheral window), at probe, as `wmt_allocate_connsys_emi` |
+| A-die pins | pins 113-121 mode 1 while on, GPIO mode while off (pinctrl states "on"/"off"; stock `consys_set_if_pinmux`); driving strength not set |
+| ROM patches | `soc1_0_ram_{mcu,bt,wifi}_1_1_hdr.bin` from `/lib/firmware` without their 48-byte header (`struct wmt_rom_patch`), offset = header patch address & 0xffff00: mcu +0x0 (105868 B), bt +0x80000 (571017 B), wifi +0x140000 (196164 B) - sizes equal the W2 trace |
+| MCU start | mcu+0x114 low half = 0x17 (ROM delsel), mcu+0x150 \|= bits 0/15/21, MCU reset released, poll mcu+0x600 for 0x1d1e |
+| Driver | debugfs `b6consys/power` 2 = W1 steps + the above; `ids` shows boot state and the shared-memory base |
+| Firmware | `rootfs/build.sh` (mainline profile) copies the six CONNSYS files from `work/super/vendor/firmware` |
+
+Trial (`work/device/w3a/`): leftover CONN domain from V1 again gave IDs 0 on the first `1` (as in W1); after `0`,
+`2`: `ip_ver 0x10020300` (2 tries), HW/FW 0x8a00, three patches copied, **MCU boot state 0x1d1e after 2 polls**
+(~40 ms); off clean (domain off-0); para/seccfg 00. Certain. No EMI MPU region was needed for the MCU to boot.
+Open: the leftover domain at probe (fix: cycle it off at probe), VCN28 HW mode, 0x18d0 OC unmask.
+Next W3b: BTIF (UART-like FIFO with DMA at 0x1100c000 in the stock DT), STP framing, WMT sequence from W2.

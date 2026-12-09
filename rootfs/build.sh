@@ -140,7 +140,18 @@ if [ -s "$AUTH_KEYS" ]; then
 fi
 # Android chroot (fuelgauged, connsys/WiFi daemons, modules, firmware) from the super dump (rootfs/android-chroot.sh)
 if [ "$PROFILE" = mainline ]; then
-	echo "mainline profile: no Android chroot (no fuelgauged, no WiFi)"
+	echo "mainline profile: no Android chroot (no fuelgauged, no WiFi daemons)"
+	# CONNSYS firmware for b6-consys (W3, docs/wifi-mainline.md): from the device's own vendor partition
+	FW="$REPO/work/super/vendor/firmware"
+	if [ -f "$FW/soc1_0_ram_mcu_1_1_hdr.bin" ]; then
+		mkdir -p "$STAGE/lib/firmware"
+		for f in soc1_0_patch_mcu_1_1_hdr.bin soc1_0_ram_mcu_1_1_hdr.bin soc1_0_ram_bt_1_1_hdr.bin \
+			soc1_0_ram_wifi_1_1_hdr.bin WIFI_RAM_CODE_soc1_0_1_1.bin WMT_SOC.cfg; do
+			cp "$FW/$f" "$STAGE/lib/firmware/"
+		done
+	else
+		echo "no work/super/vendor/firmware: image without CONNSYS firmware"
+	fi
 elif [ -f "$REPO/work/super/vendor/bin/fuelgauged" ] && [ -d "$REPO/work/super/system/system/apex" ]; then
 	bash "$HERE/android-chroot.sh" "$STAGE/opt/android"
 else

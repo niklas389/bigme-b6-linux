@@ -196,7 +196,8 @@ reads it from the current root) → the image must not be shared.
 ## Mainline root (p42, 2026-12-08)
 
 `PROFILE=mainline rootfs/build.sh` → `work/alpine-mainline.img` (label `b6main`, `/etc/b6-mainline` marker,
-fstab on p42, hostname `b6-mainline`, no `eink_key`, no Android chroot). Written to p42 (`super`) with
+fstab on p42, hostname `b6-mainline`, no `eink_key`, no Android chroot; CONNSYS firmware from `work/super/vendor/firmware`
+in `/lib/firmware` for `b6-consys`, `docs/wifi-mainline.md`). Own SSH host key: `HostKeyAlias=b6-mainline` in `work/ssh/known_hosts`. Written to p42 (`super`) with
 `gunzip -c | dd`; `b6-resize` grows it at first boot. The mainline init (`mainline/init-test.c`) switches to it
 when the marker exists (else the test shell). Services: einkd, einkterm, status bar, launcher, overlay, b6net,
 b6-time, dropbear; not b6slot (slot A stays a trial boot), b6keys, b6light, fuelgauged, WiFi, b6-usb (the init

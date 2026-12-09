@@ -5,6 +5,7 @@
 /dts-v1/;
 #include <dt-bindings/iio/adc/mediatek,mt6370_adc.h>
 #include <dt-bindings/iio/adc/mediatek,mt6357-auxadc.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
 #include "mt6765.dtsi"
 #include "mt6765-lk-stubs.dtsi"
 
@@ -490,12 +491,19 @@
 
 / {
 	/*
-	 * CONNSYS (WiFi/BT), step W1: power on/off and chip ID only (mainline/drivers/b6-consys.c). Register bases
-	 * from the stock consys node: MCU config 0x18002000, top_misc_off 0x180b1000. MCU reset = TOPRGU SWSYSRST
-	 * bit 12 (patch 0018).
+	 * CONNSYS (WiFi/BT), steps W1/W3a (mainline/drivers/b6-consys.c). Register bases from the stock consys node:
+	 * MCU config 0x18002000, top_misc_off 0x180b1000. MCU reset = TOPRGU SWSYSRST bit 12 (patch 0018).
+	 * Shared memory as the stock consys-reserve-memory (4 MB, 16 MB aligned, below 0xc0000000: the
+	 * CONN-to-AP remap holds base >> 24). A-die interface pins 113-121 in mode 1 while on, GPIO mode while off
+	 * (stock consys_set_if_pinmux).
 	 */
 	wifi-consys@18002000 {
 		compatible = "bigme,b6-consys";
+		memory-region = <&consys_mem>;
+		mediatek,infracfg = <&infracfg>;
+		pinctrl-names = "on", "off";
+		pinctrl-0 = <&consys_pins_on>;
+		pinctrl-1 = <&consys_pins_off>;
 		reg = <0 0x18002000 0 0x1000>, <0 0x180b1000 0 0x1000>;
 		reg-names = "mcu", "top-misc";
 		power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;
@@ -506,6 +514,20 @@
 		vcn33-supply = <&mt6357_vcn33_bt_reg>;
 	};
 
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		consys_mem: consys-memory {
+			compatible = "bigme,b6-consys-memory";
+			no-map;
+			size = <0 0x400000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+	};
+
 	fuel-gauge {
 		compatible = "bigme,b6-mt6357-fuel-gauge";
 		mediatek,pmic = <&pmic>;
@@ -513,5 +535,23 @@
 		power-supplies = <&mt6370_charger>;
 		io-channels = <&pmic_adc MT6357_AUXADC_BATADC>, <&pmic_adc MT6357_AUXADC_BAT_TEMP>;
 		io-channel-names = "vbat", "temp";
+	};
+};
+
+&pio {
+	consys_pins_on: consys-on-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(113) | 1)>, <(MTK_PIN_NO(114) | 1)>, <(MTK_PIN_NO(115) | 1)>,
+				 <(MTK_PIN_NO(116) | 1)>, <(MTK_PIN_NO(117) | 1)>, <(MTK_PIN_NO(118) | 1)>,
+				 <(MTK_PIN_NO(119) | 1)>, <(MTK_PIN_NO(120) | 1)>, <(MTK_PIN_NO(121) | 1)>;
+		};
+	};
+
+	consys_pins_off: consys-off-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(113) | 0)>, <(MTK_PIN_NO(114) | 0)>, <(MTK_PIN_NO(115) | 0)>,
+				 <(MTK_PIN_NO(116) | 0)>, <(MTK_PIN_NO(117) | 0)>, <(MTK_PIN_NO(118) | 0)>,
+				 <(MTK_PIN_NO(119) | 0)>, <(MTK_PIN_NO(120) | 0)>, <(MTK_PIN_NO(121) | 0)>;
+		};
 	};
 };
