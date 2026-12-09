@@ -323,6 +323,19 @@ def main():
         open(os.path.join(f.run, "b6-screen.off"), "w").close()
         assert f.suspend("auto").returncode == 0 and f.mems == [] and f.text(f.calls) == ""
 
+    # 9b. SYSTEM_SLEEP=no (mainline root): auto and now never write "mem", screen untouched
+    for cmd in ("auto", "now"):
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t)
+            with open(f.conf, "a") as c:
+                c.write("SYSTEM_SLEEP=no\n")
+            r = f.suspend(cmd)
+            assert r.returncode == 0 and f.mems == [] and f.text(f.calls) == "", (r, f.mems, f.text(f.calls))
+            assert "system sleep disabled" in f.text(f.log), f.text(f.log)
+            assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
+    src = open(os.path.join(SBIN, "..", "..", "..", "..", "build.sh")).read()
+    assert "s/^AUTO_SLEEP=.*/AUTO_SLEEP=0/" in src and '"SYSTEM_SLEEP=no"' in src
+
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)

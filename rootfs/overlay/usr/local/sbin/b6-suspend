@@ -14,6 +14,8 @@
 #               Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
 #               WIFI_SLEEP=off: a running b6-wifi service is stopped before the first suspend and
 #               started again (in the background) after the wake.
+#               SYSTEM_SLEEP=no (mainline root: kernel suspend does not resume yet, 2026-12-09): nothing,
+#               "now" and "auto" only log and exit (screen stays on).
 #   watch       while the screen is off: as soon as USB power is gone, run "now" (screen off on USB,
 #               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   auto        idle timeout (einkd): as "now", but nothing if the screen is already off or USB is
@@ -37,6 +39,7 @@ WAKE_ON="mtk-pmic-keys"
 USB_STAY_AWAKE=yes
 ABORT_TIMEOUT=60
 WIFI_SLEEP=off
+SYSTEM_SLEEP=yes
 [ -r "$CONF" ] && . "$CONF"
 
 log() {
@@ -185,6 +188,15 @@ sleep_loop() {
 	done
 	log "cancelled"
 }
+
+case ${1:-now} in
+	auto|now)
+		if [ "$SYSTEM_SLEEP" = no ]; then
+			log "${1:-now}: system sleep disabled (SYSTEM_SLEEP=no), staying awake, battery $(battery)"
+			exit 0
+		fi
+		;;
+esac
 
 case ${1:-now} in
 	pre) pre ;;
