@@ -1,3 +1,26 @@
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/dma.c b/drivers/net/wireless/mediatek/mt76/mt7615/dma.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/dma.c	2026-12-09 13:39:06.820402762 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/dma.c	2026-12-09 13:39:06.835284169 +0100
+@@ -51,6 +51,19 @@
+ 	if (ret)
+ 		return ret;
+ 
++	if (dev->soc_mt6765) {
++		/* MT6765 (gen4m CONNAC1): data and management on TX ring 0, firmware download 3, commands 15; the
++		 * per-AC/MGMT rings 1, 2, 4 of the multi-queue layout are not serviced (W4a trial 7: ring 4 stuck)
++		 */
++		ret = mt76_connac_init_tx_queues(&dev->mphy, 0, MT7615_TX_RING_SIZE,
++						 MT_TX_RING_BASE, NULL, 0);
++		if (ret)
++			return ret;
++
++		return mt76_init_mcu_queue(&dev->mt76, MT_MCUQ_WM, MT7622_TXQ_MCU,
++					   MT7615_TX_MCU_RING_SIZE, MT_TX_RING_BASE);
++	}
++
+ 	if (!is_mt7615(&dev->mt76))
+ 		return mt7622_init_tx_queues_multi(dev);
+ 
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 12:54:16.890933231 +0100
 +++ b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 12:54:16.885497280 +0100

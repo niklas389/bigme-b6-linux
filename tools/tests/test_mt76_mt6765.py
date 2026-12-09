@@ -33,7 +33,7 @@ def added(patch, fname):
 def main():
     p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
     files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
-    assert files == ["eeprom.c", "init.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
+    assert files == ["dma.c", "eeprom.c", "init.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
     removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
     # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
     assert sorted(l[1:].strip() for l in removed) == sorted([
@@ -87,6 +87,12 @@ def main():
     # in the patch: the condition precedes the (unchanged) unsolicited branch of mt7615_mcu_rx_event
     i = p.index("+	    (dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||")
     assert p[i:i + 200].count("!rxd->seq)") == 1 and "mt7615_mcu_rx_unsolicited_event(dev, skb);" in p[i:i + 300]
+    # TX rings as gen4m CONNAC1: data/mgmt 0, FWDL 3 (unchanged), MCU 15; checked before the multi-queue layout
+    dma = added(p, "dma.c")
+    assert "if (dev->soc_mt6765) {" in dma and "mt76_connac_init_tx_queues(&dev->mphy, 0, MT7615_TX_RING_SIZE," in dma
+    assert "mt76_init_mcu_queue(&dev->mt76, MT_MCUQ_WM, MT7622_TXQ_MCU," in dma
+    i = p.index("+	if (dev->soc_mt6765) {\n+		/* MT6765 (gen4m CONNAC1): data")
+    assert p.index("if (!is_mt7615(&dev->mt76))\n 		return mt7622_init_tx_queues_multi(dev);", i) > i
     # trace (bit 2): commands, events and parsed responses, logged only (no behaviour change), off by default
     assert "#define MT6765_TRACE_MCU		BIT(2)" in added(p, "mt7615.h")
     assert mcu.count("mt7615_mt6765_skip(") >= 3 and mcu.count("MT6765_TRACE_MCU") == 3

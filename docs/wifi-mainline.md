@@ -185,6 +185,11 @@ Trials (`work/device/w4a/`):
    gen4m's list. Next image b855061a…: V2 by default on the SoC (quirk bit 4 = V3), PM_STATE_CTRL skipped
    (bit 3, as mt76's V3 path); default quirks 0xb.
 
+7. Image b855061a… (kernel #58, V2, quirks 0xf): **`wlan0` up, no command errors**; `iw scan` completes with
+   0 BSS: TX ring 4 (management) holds 11 frames, none completed; RX data ring 0 received nothing; MCU rings
+   work; txpower 0 dBm (default EEPROM). gen4m CONNAC1 uses TX ring 0 for all data, 3 FWDL, 15 commands →
+   next image 15494479…: TX data/mgmt on ring 0 on the SoC. RX cause open if it persists.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
