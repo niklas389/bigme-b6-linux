@@ -529,6 +529,8 @@
 			compatible = "mediatek,mt6765-wmac";
 			reg = <0 0x18000000 0 0x100000>;
 			interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_LOW>;
+			/* firmware regions with feature bit 7 go into the CONNSYS shared memory (patch 0020) */
+			memory-region = <&consys_mem>;
 		};
 	};
 

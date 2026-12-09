@@ -30,8 +30,7 @@
  *
  * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = + MCU boot, 3 = + BTIF/WMT bring-up, 0 = off;
  * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "wifi" (W4: 1 = create
- * the WiFi MAC device from the child node for mt76 after a complete bring-up, 0 = remove; "low"/"high" = its
- * interrupt trigger type), "btif_irq" (write
+ * the WiFi MAC device from the child node for mt76 after a complete bring-up, 0 = remove), "btif_irq" (write
  * "low"/"high": interrupt trigger type for the next power-on; W3b trial 1: "low" from the DT stormed - the line
  * stayed asserted without RX data, the kernel disabled it after 100000 calls).
  * RX: interrupt, plus polling of LSR data-ready every 1 ms while waiting for an event (works without the interrupt).
@@ -55,7 +54,6 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
-#include <linux/of_irq.h>
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pinctrl/consumer.h>
@@ -165,7 +163,6 @@ struct b6_consys {
 	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
 	/* W4: WiFi MAC (mt76, child node "mediatek,mt6765-wmac"), created on demand */
 	bool wifi_on;
-	bool wifi_irq_high;
 	struct work_struct rx_work;
 	struct mutex tx_lock;		/* BTIF TX; also guards rx_expect for the ack field */
 	bool stp_full;			/* full STP (seq/ack/checksum/CRC) after SET_STP */
@@ -684,7 +681,7 @@ static void wifi_off(struct b6_consys *c)
 static int wifi_on(struct b6_consys *c)
 {
 	struct device_node *np;
-	int irq, ret;
+	int ret;
 
 	if (c->wifi_on)
 		return -EBUSY;
@@ -693,17 +690,16 @@ static int wifi_on(struct b6_consys *c)
 	np = of_get_compatible_child(c->dev->of_node, "mediatek,mt6765-wmac");
 	if (!np)
 		return -ENODEV;
-	irq = of_irq_get(np, 0);
 	of_node_put(np);
-	if (irq <= 0)
-		return irq ?: -EINVAL;
-	/* trigger type for the mt76 request_irq (flags 0 keep it); DT: level low as the stock node */
-	irq_set_irq_type(irq, c->wifi_irq_high ? IRQ_TYPE_LEVEL_HIGH : IRQ_TYPE_LEVEL_LOW);
+	/*
+	 * Trigger type from the DT only (level low as stock; W4a trial 2: works). A runtime override made the
+	 * next populate fail: the DT lookup then sees a type mismatch and maps no IRQ ("IRQ index 0 not found").
+	 */
 	ret = of_platform_populate(c->dev->of_node, NULL, NULL, c->dev);
 	if (ret)
 		return ret;
 	c->wifi_on = true;
-	dev_info(c->dev, "WiFi device created (irq %d, %s)\n", irq, c->wifi_irq_high ? "high" : "low");
+	dev_info(c->dev, "WiFi device created\n");
 	return 0;
 }
 
@@ -936,9 +932,7 @@ static ssize_t btif_irq_write(struct file *f, const char __user *ub, size_t len,
 static const struct file_operations btif_irq_fops = { .owner = THIS_MODULE, .open = simple_open,
 						     .write = btif_irq_write };
 
-/* wifi: write 1 = create the WiFi MAC device (needs power 3 with a complete bring-up), 0 = remove it;
- * "low"/"high" = interrupt trigger type for the next create (only while removed)
- */
+/* wifi: write 1 = create the WiFi MAC device (needs power 3 with a complete bring-up), 0 = remove it */
 static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
@@ -952,10 +946,6 @@ static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, lof
 		ret = wifi_on(c);
 	else if (sysfs_streq(t, "0"))
 		wifi_off(c);
-	else if (c->wifi_on && (sysfs_streq(t, "high") || sysfs_streq(t, "low")))
-		ret = -EBUSY;
-	else if (sysfs_streq(t, "high") || sysfs_streq(t, "low"))
-		c->wifi_irq_high = sysfs_streq(t, "high");
 	else
 		ret = -EINVAL;
 	mutex_unlock(&c->lock);
@@ -965,10 +955,9 @@ static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, lof
 static ssize_t wifi_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
-	char t[24];
+	char t[4];
 
-	return simple_read_from_buffer(ub, len, pos, t, scnprintf(t, sizeof(t), "%d %s\n", c->wifi_on,
-				       c->wifi_irq_high ? "high" : "low"));
+	return simple_read_from_buffer(ub, len, pos, t, scnprintf(t, sizeof(t), "%d\n", c->wifi_on));
 }
 
 static const struct file_operations wifi_fops = { .owner = THIS_MODULE, .open = simple_open,

@@ -156,7 +156,21 @@ Trials (`work/device/w4a/`):
    Full dmesg on the device: `/root/dmesg-w4a-2.txt` (p42). Chip powered off afterwards; ~5 min later the
    reader stopped responding (cause open, possibly unrelated to W4a; see STATUS.md).
 
-Open (next session): why the firmware does not answer FW_START_REQ: event ring/interrupt (4 IRQs: probably the
+3. Image 5f419459… (kernel #54): firmware regions with feature bit 7 (gen4m `FW_FEATURE_DL_TO_EMI`: 0xf0177000
+   480496 B, 0xf01fe000 145200 B) copied by mt76 into the shared memory at `addr & 0xffffff` (WiFi node
+   `memory-region = <&consys_mem>`) instead of FW_SCATTER; start option 0 as gen4m (no delay-cal, no RAM entry).
+   **FW_START_REQ answered, N9 runs** (strong evidence: no timeout, N9_RDY seen). `ip link set wlan0 up`:
+   V3 (offload): MAC_INIT_CTRL answered, then after the first SET_RATE_TX_POWER batch its REG_READ
+   (`MCU_CE_QUERY(REG_READ)` of 0x820c8000, a CONNAC2 address from `mt792x_regs.h`) and every later command
+   (SET_RX_PATH) time out → firmware presumably stuck after that read (guess). V2: the first EXT PM_STATE_CTRL
+   times out (14 earlier init commands answered). Command layouts checked against gen4m: SET_DOMAIN_INFO V2
+   (0x0f) and the per-rate power table (0x5d, 44 + n × 70 B) match. `fw_debug` gave no firmware log.
+   Re-create after removal works now (runtime IRQ trigger override removed: it caused a type mismatch with
+   the DT and "IRQ index 0 not found").
+   Fix for trial 4 (image f51418a6…): module parameter `mt6765_quirks` (runtime), bit 0 (default) skips
+   SET_RATE_TX_POWER and its REG_READ, bit 1 skips SET_CHAN_DOMAIN.
+
+Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
 3 MB region at 0xbe000000; guess), V2 firmware path; fix the re-populate IRQ bug; BTIF IRQ default.

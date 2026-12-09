@@ -33,16 +33,19 @@ def added(patch, fname):
 def main():
     p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
     files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
-    assert files == ["eeprom.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
+    assert files == ["eeprom.c", "init.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
     removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
     # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
-    assert [l[1:].strip() for l in removed] == [
+    assert sorted(l[1:].strip() for l in removed) == sorted([
         "/* Clear firmware own via N9 eint */", "mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);",
         "mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);",
         "mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);",
         "ret = mt7663_load_rom_patch(dev, &n9_firmware);", "if (ret)", "return ret;",
         "if (is_mt7663(&dev->mt76)) {", "/* Reset RGU */",
-        "return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);"], removed
+        "return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);",
+        "ret = mt76_connac_mcu_set_channel_domain(phy->mt76);", "if (ret)", "goto out;",
+        "ret = mt76_connac_mcu_set_rate_txpower(phy->mt76);", "if (ret)", "goto out;",
+        "mt76_connac_mcu_set_channel_domain(mphy);", "mt76_connac_mcu_set_rate_txpower(mphy);"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -64,7 +67,20 @@ def main():
     ee = added(p, "eeprom.c")
     assert "if (dev->soc_mt6765) {" in ee and "return 0;" in ee       # returns before mt7615_efuse_init
     assert "FIELD_PREP(MT_EE_HW_CONF1_TX_MASK, 1)" in ee and "put_unaligned_le16(0x7663, eep);" in ee
+    # DL_TO_EMI regions (feature bit 7, gen4m FW_FEATURE_DL_TO_EMI): copied into the shared memory, not sent
+    assert "#define MT6765_FW_FEATURE_DL_TO_EMI	BIT(7)" in mcu and "#define MT6765_EMI_ADDR_MASK		0xffffff" in mcu
+    i = mcu.index("if (dev->soc_mt6765 && (buf->feature_set & MT6765_FW_FEATURE_DL_TO_EMI)) {")
+    j = mcu.index("mt6765_emi_copy(dev, addr, fw->data + offset, len);", i)
+    assert mcu.index("offset += len;\n\t\t\tcontinue;", j) > j
+    assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
+    assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
+    # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER;" in mcu and "module_param(mt6765_quirks, uint, 0644);" in mcu
+    for f in ("main.c", "init.c"):
+        a = added(p, f)
+        assert "mt7615_mt6765_skip(dev, MT6765_SKIP_CHAN_DOMAIN)" in a and "mt7615_mt6765_skip(dev, MT6765_SKIP_RATE_TXPOWER)" in a, f
     hdr = added(p, "mt7615.h")
+    assert "#define mt7615_mt6765_skip(dev, q)	((dev)->soc_mt6765 && (mt6765_quirks & (q)))" in hdr
     assert '#define MT6765_FIRMWARE_N9		"WIFI_RAM_CODE_soc1_0_1_1.bin"' in hdr and "bool soc_mt6765;" in hdr
 
     # firmware trailer vs mt76 layout (FW_V3_COMMON_TAILER_SIZE 36, region 40 bytes; mt7663_fw_buf)
@@ -80,14 +96,28 @@ def main():
             addr, size, feat = struct.unpack_from("<IIB", b, 16)
             regions.append((addr, size, feat))
         assert sum(s for _, s, _ in regions) <= base - n * 40
-        assert [f & 0x80 for _, _, f in regions] == [0, 0, 0, 0x80, 0x80], regions   # RAM entry regions last
+        assert [f & 0x80 for _, _, f in regions] == [0, 0, 0, 0x80, 0x80], regions   # DL_TO_EMI regions last
+        assert not any(f & 0x20 for _, _, f in regions)                    # no RAM entry: start address 0
+        # EMI regions inside the 4 MB and clear of the ROM patches b6-consys copies (mcu 0, bt 0x80000, wifi 0x140000)
+        fwdir = os.path.dirname(fw)
+        used = []
+        for name in ("soc1_0_ram_mcu_1_1_hdr.bin", "soc1_0_ram_bt_1_1_hdr.bin", "soc1_0_ram_wifi_1_1_hdr.bin"):
+            pd = open(os.path.join(fwdir, name), "rb").read()
+            off = struct.unpack_from("<I", pd, 24)[0] & 0xffff00
+            used.append((off, off + len(pd) - 48))
+        for a, sz, f in regions:
+            if f & 0x80:
+                o = a & 0xffffff
+                assert o + sz <= 0x400000, hex(a)
+                assert all(o >= e or o + sz <= s0 for s0, e in used), (hex(o), used)
+                used.append((o, o + sz))
 
     dts = rd("mainline", "dts", "mt6765-bigme-b6.dts")
     node = dts[dts.index("wifi-consys@18002000 {"):]
     node = node[:node.index("\n\t};\n")]
     child = node[node.index("wifi@18000000 {"):]
     for x in ('compatible = "mediatek,mt6765-wmac";', "reg = <0 0x18000000 0 0x100000>;",
-              "interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_LOW>;"):
+              "interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_LOW>;", "memory-region = <&consys_mem>;"):
         assert x in child, x
     assert "ranges;" in node and "#address-cells = <2>;" in node
     assert "simple-bus" not in node                              # children are not created at boot
@@ -96,7 +126,8 @@ def main():
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
     wo = code[code.index("static int wifi_on"):code.index("static void consys_off")]
     assert "if (c->on != 3 || c->wmt_err || c->wmt_step < 21)" in wo
-    assert wo.index("irq_set_irq_type") < wo.index("of_platform_populate")
+    # no runtime trigger override (W4a trial 2: re-populate then found no IRQ: type mismatch with the DT)
+    assert "irq_set_irq_type" not in code and "wifi_irq_high" not in code
     off = code[code.index("static void consys_off"):code.index("static int load_rom_patches")]
     assert off.index("wifi_off(c);") < off.index("btif_stop(c);") < off.index("pm_runtime_put_sync")
     # MCU and TOP_MISC lie inside the MAC window: mapped, not claimed (W4a trial 1: -EBUSY for mt76)
