@@ -79,6 +79,12 @@ def main():
     for f in ("main.c", "init.c"):
         a = added(p, f)
         assert "mt7615_mt6765_skip(dev, MT6765_SKIP_CHAN_DOMAIN)" in a and "mt7615_mt6765_skip(dev, MT6765_SKIP_RATE_TXPOWER)" in a, f
+    # LP_INFO (0x07, gen4m SLEEPY_INFO) carries the running command's seq: unsolicited on the SoC (W4a trial 5)
+    i = mcu.index("(dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||")
+    assert mcu.index("mt7615_mcu_rx_unsolicited_event(dev, skb);", i) > i
+    # trace (bit 2): commands, events and parsed responses, logged only (no behaviour change), off by default
+    assert "#define MT6765_TRACE_MCU		BIT(2)" in added(p, "mt7615.h")
+    assert mcu.count("mt7615_mt6765_skip(") >= 3 and mcu.count("MT6765_TRACE_MCU") == 3
     hdr = added(p, "mt7615.h")
     assert "#define mt7615_mt6765_skip(dev, q)	((dev)->soc_mt6765 && (mt6765_quirks & (q)))" in hdr
     assert '#define MT6765_FIRMWARE_N9		"WIFI_RAM_CODE_soc1_0_1_1.bin"' in hdr and "bool soc_mt6765;" in hdr

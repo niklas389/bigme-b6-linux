@@ -170,6 +170,15 @@ Trials (`work/device/w4a/`):
    Fix for trial 4 (image f51418a6…): module parameter `mt6765_quirks` (runtime), bit 0 (default) skips
    SET_RATE_TX_POWER and its REG_READ, bit 1 skips SET_CHAN_DOMAIN.
 
+4. Image f51418a6… (kernel #55): quirk 1 (no TX power table): SET_RX_PATH times out; quirk 3 (also no
+   channel domain): link-up fails at once with -EMSGSIZE.
+5. Image 17d581eb… (kernel #56, quirk bit 2 = MCU trace): the firmware sends LP_INFO (0x07, gen4m
+   EVENT_ID_SLEEPY_INFO, payload 1) stamped with the seq of the running command, often before the real EXT
+   answer. mt7615 treats it as that command's answer (only seq 0 counts as unsolicited): SET_RX_PATH took it by
+   chance, UNI DEV_INFO_UPDATE needs ≥ 36 bytes → -EMSGSIZE; afterwards answers are consumed one command late.
+   EXT answers for 0x32 (WTBL_UPDATE) and 0x45 carry status 0xfe (others 0; meaning open). Fix for trial 6:
+   LP_INFO unsolicited on the SoC, as mt7921 does.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
