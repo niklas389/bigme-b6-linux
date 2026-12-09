@@ -220,6 +220,15 @@ as gen4m sends them; BSS deactivated on interface removal. WTBL size 32 on the S
 `WTBL_SIZE 32`; mt76's V2 mode assumed 128, broadcast entry 127 out of range; may explain the 0xfe
 answers to WTBL_UPDATE). Step 2 (connect): SET_BSS_INFO 0x12, UPDATE_STA_RECORD 0x13, CH_PRIVILEGE 0x1c.
 
+10. Trial 10 (image a39821a4…, kernel #62, quirks 0x6f): **first reception on mainline.** BSS_ACTIVATE_CTRL
+    sent (bss 0, omac 1, broadcast WTBL 31); firmware scan answered with scan-done 0x0d; RX ring 0 carries
+    frames (23 after the first scan, 65 after three); false CCA ofdm 18. Each of three scans found the same
+    networks, all on channel 1 (2412 MHz, −74/−75 dBm). Scan-done payload (gen4m EVENT_SCAN_DONE):
+    seq 3, ucCompleteChanCount 39, state 7 → the firmware did visit 39 channels (2.4 + 5 GHz). Only channel 1
+    yields results: cause open (guesses: weak RX without NVRAM/RF settings, TX power 0 dBm for probe
+    requests, 60 ms dwell vs. 102 ms beacon interval). Comparison needed: V1 scan at the same place.
+    Logs `work/device/w4a/run10*.txt`, `/root/dmesg-w4a-10.txt` on p42.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
