@@ -80,8 +80,10 @@ def main():
         a = added(p, f)
         assert "mt7615_mt6765_skip(dev, MT6765_SKIP_CHAN_DOMAIN)" in a and "mt7615_mt6765_skip(dev, MT6765_SKIP_RATE_TXPOWER)" in a, f
     # LP_INFO (0x07, gen4m SLEEPY_INFO) carries the running command's seq: unsolicited on the SoC (W4a trial 5)
-    i = mcu.index("(dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||")
-    assert mcu.index("mt7615_mcu_rx_unsolicited_event(dev, skb);", i) > i
+    assert "(dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||" in mcu
+    # in the patch: the condition precedes the (unchanged) unsolicited branch of mt7615_mcu_rx_event
+    i = p.index("+	    (dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||")
+    assert p[i:i + 200].count("!rxd->seq)") == 1 and "mt7615_mcu_rx_unsolicited_event(dev, skb);" in p[i:i + 300]
     # trace (bit 2): commands, events and parsed responses, logged only (no behaviour change), off by default
     assert "#define MT6765_TRACE_MCU		BIT(2)" in added(p, "mt7615.h")
     assert mcu.count("mt7615_mt6765_skip(") >= 3 and mcu.count("MT6765_TRACE_MCU") == 3
