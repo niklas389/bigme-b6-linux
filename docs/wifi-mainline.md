@@ -228,6 +228,11 @@ answers to WTBL_UPDATE). Step 2 (connect): SET_BSS_INFO 0x12, UPDATE_STA_RECORD 
     yields results: cause open (guesses: weak RX without NVRAM/RF settings, TX power 0 dBm for probe
     requests, 60 ms dwell vs. 102 ms beacon interval). Comparison needed: V1 scan at the same place.
     Logs `work/device/w4a/run10*.txt`, `/root/dmesg-w4a-10.txt` on p42.
+    V1 comparison at the same place (stock driver, `iw scan`, 2 scans; `work/device/w4a/v1-scan.txt`):
+    11 BSS: channel 1 one at −75 dBm (mainline: −74/−75, same), channel 6 four at −58, channel 13 two,
+    5 GHz channels 60/100/120. So mainline's sensitivity on channel 1 matches stock; the other channels
+    were lost in the driver: `mac.c` drops every RX frame whose channel differs from the configured one
+    unless the firmware runs in offload mode (strong evidence). Fixed for the firmware-scan mode.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start

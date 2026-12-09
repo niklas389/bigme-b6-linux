@@ -33,7 +33,7 @@ def added(patch, fname):
 def main():
     p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
     files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
-    assert files == ["dma.c", "eeprom.c", "init.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
+    assert files == ["dma.c", "eeprom.c", "init.c", "mac.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
     removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
     # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
     assert sorted(l[1:].strip() for l in removed) == sorted([
@@ -50,7 +50,8 @@ def main():
         "MT_WPDMA_GLO_CFG_TX_BT_SIZE_BIT21, 0x1);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, 0x3);",
         "mt7615_mcu_set_eeprom(dev);",
         "dev->ops->hw_scan = NULL;", "dev->ops->cancel_hw_scan = NULL;",
-        "wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;", "if (!mt7615_firmware_offload(dev))"]), removed
+        "wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;", "if (!mt7615_firmware_offload(dev))",
+        "if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -95,6 +96,8 @@ def main():
     assert ".filter = cpu_to_le32(0x0000000b)," in body and "u8 rsv[64];" in body
     assert "if (!mt7615_fw_scan(dev))\n\t\treturn 1;" not in mn and "if (!mt7615_fw_scan(dev))" in mn
     assert mn.count("mt6765_mcu_bss_activate(dev, vif, ") == 2
+    # RX: frames of every scanned channel are kept in the firmware-scan mode (trial 10: only channel 1)
+    assert "if (!mt7615_fw_scan(dev) && chfreq != phy->chfreq)" in added(p, "mac.c")
     assert "if (!mt7615_fw_scan(dev)) {\n\t\t\tdev->ops->hw_scan = NULL;" in it
     # EFUSE_BUFFER_MODE skipped on the SoC (gen4m connac downloadBufferBin = NULL)
     assert "#define MT6765_SKIP_EEPROM\t\tBIT(5)" in added(p, "mt7615.h"), "eeprom quirk"

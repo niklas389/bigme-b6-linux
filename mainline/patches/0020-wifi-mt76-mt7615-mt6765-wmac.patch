@@ -165,6 +165,19 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  	}
  
  	mt7615_mutex_release(dev);
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 14:21:31.930414737 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 14:21:31.944863955 +0100
+@@ -500,7 +500,8 @@
+ 		status->phy_idx = phy_idx;
+ 	}
+ 
+-	if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)
++	/* with the firmware-run scan (MT6765) frames arrive from every scanned channel */
++	if (!mt7615_fw_scan(dev) && chfreq != phy->chfreq)
+ 		return -EINVAL;
+ 
+ 	mt7615_get_status_freq_info(dev, mphy, status, chfreq);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wireless/mediatek/mt76/mt7615/main.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 13:08:32.025503627 +0100
 +++ b/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 14:07:18.685895296 +0100
