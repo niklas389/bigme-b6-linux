@@ -1,5 +1,8 @@
 # WiFi on mainline: feasibility study (2026-12-09)
 
+**Decision (Niklas, 2026-12-09): route B** (lean own stack, mt76 for the MAC). Power optimisation is a goal
+after the bring-up: the reader should beat Android on battery life.
+
 Decision context (Niklas, 2026-12-09): native WiFi on mainline, no Android components; study before code.
 Sources: MediaTek connectivity module for 4.19 (`rsuntkOrgs/mtk_connectivity_module`, branch staging-4.19:
 `common/` = WMT/STP, `wlan/core/gen4m`, `wlan/adaptor`; copy in `work/src/mtk-gpl/connectivity`, not committed),
@@ -42,3 +45,29 @@ Both routes share step W1 below; the BTIF/WMT traffic of the stock driver decide
 
 Alternative without CONNSYS (not pursued unless asked): a USB WiFi adapter on USB OTG (needs host mode instead
 of our gadget on the single port, VBUS from the MT6370 OTG boost).
+
+## W2 result: stock cold start traced (2026-12-09, V1, `kmod/b6wmttrace`, `tools/wmt_decode.py`)
+
+Captures: `work/device/w2/` (WiFi off/on), `work/device/w2c/` (cold start after a V1 boot with the WiFi service held
+back once). A first attempt to cold-start by unloading `wmt_drv` hung in the module exit (`kthread_stop` in
+`wmt_lib_deinit`): the stock WMT module cannot be unloaded; V1 needed a reboot (`work/device/w2b/`).
+
+WiFi off/on with the chip powered: only STP PSM sleep/awake (WMT op 0x03) over BTIF; everything else
+(WiFi firmware `WIFI_RAM_CODE_soc1_0`, chip ID 0001 E1, commands) goes over WFDMA in the WiFi driver. Certain.
+
+Cold start, in order (certain unless marked):
+
+| # | Step | Detail |
+|---|---|---|
+| 1 | Shared memory | 4 MB at 0xbf000000 (reserved, cleared); EMI MPU region set (`consys_emi_mpu_set_region_protection`); remap infracfg 0x10001380: 0x00800080 -> 0x008000bf, peri remap 0x00100080 |
+| 2 | Supplies (MT6357, regulator API) | VCN18 1.8 V (en 0x1a58 bit0); VCN33 (BT path) 3.3 V (vsel 0x1c1c bits 9:8 = 1, en 0x1b1c bit0); VCN28 HW mode (0x1b8c = 2, 0x1b94 = 2), 2.8 V, en 0x1b88 bit0. Each enable also clears a bit in 0x18d0 (bits 7/5/6) inside the stock MT6357 regulator driver |
+| 3 | 26 MHz | no `clk_buf_ctrl` call: XO_WCN in hardware mode (strong evidence) |
+| 4 | Power domain | `clk_prepare(pg_conn)` = SPM CONN power-on sequence (mainline: pmdomain data for MT6765 CONN) |
+| 5 | Chip ID | `polling_consys_chipid`: version 0x10020300, HW/FW ver 0x8a00 after 8 retries |
+| 6 | ROM patches into EMI | `soc1_0_ram_mcu_1_1_hdr.bin` -> +0x0, `soc1_0_ram_bt_1_1_hdr.bin` -> +0x80000, `soc1_0_ram_wifi_1_1_hdr.bin` -> +0x140000 (memcpy, no protocol) |
+| 7 | WMT over BTIF | REG_READ 0x80000008/0/4 (0x6632, 0x8a00, 0x8a00); PATCH PDA config (dest 0x0001c000, 26544 B) + raw download of `soc1_0_patch_mcu_1_1_hdr.bin` in 1000-byte chunks; RESET; QUERY/SET_STP (0x01680edb); SET_CHIP_ID 0x6765; QUERY_A_DIE; COEX 0x15; CONFIG 0x10 (03 c0 0e); RF calibration start + get (WiFi result 8 KB in EMI at +0x1729a8, BT 448 B); COEX 0x1e/0x1f/0x20; STRAP FM_COMM; op 0xf0 (time); PSM |
+| 8 | WiFi | `wlan_drv_gen4m`: own EMI 3 MB at 0xbe000000 (second reserved region), MPU; WFDMA, `WIFI_RAM_CODE_soc1_0_1_1.bin` (mt7663-style trailer) |
+
+About 20 WMT commands in total: a minimal WMT client over BTIF is small. Open for W1/W3: EMI MPU on mainline
+(unknown whether needed), the 0x18d0 bits (meaning unknown), BTIF driver (mainline has none; register map from
+the 4.19 BTIF source).
