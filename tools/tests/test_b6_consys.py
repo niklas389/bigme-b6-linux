@@ -185,6 +185,23 @@ def main():
     assert "c->on != 3 || c->wmt_err || c->wmt_step < 21" in pk and "mutex_lock(&c->lock);" in pk
     assert "0x07" not in pk.split("u8 cmd[20] =")[1].split("};")[0][:30]   # no other opcode
     assert "vfree(c->peek);" in src and 'debugfs_create_file("peek", 0600' in src
+    # WiFi off/on: use count; first user runs the full start (with one retry), last user powers CONNSYS off
+    g = src[src.index("static int consys_get("):src.index("static ssize_t wifi_write(")]
+    assert "for (i = 0; i < 2 && c->on != 3; i++) {" in g and "consys_on(c, 3);" in g
+    assert "if (!c->users && c->on)\n\t\tconsys_off(c);" in g
+    ww = src[src.index("static ssize_t wifi_write("):src.index("static ssize_t wifi_read(")]
+    assert ww.index("consys_get(c, CONSYS_USER_WIFI)") < ww.index("ret = wifi_on(c);")
+    assert ww.index("wifi_off(c);") < ww.index("consys_put(c, CONSYS_USER_WIFI);", ww.index("wifi_off(c);"))
+    off = src[src.index("static void consys_off("):]
+    off = off[:off.index("\n}\n")]
+    assert off.index("wifi_off(c);") < off.index("regulator_disable(c->vcn18);") and "c->off_time = ktime_get();" in off
+    assert "#define CONSYS_OFF_SETTLE_MS\t5" in src
+    on = src[src.index("static int consys_on("):]
+    assert on.index("msleep(CONSYS_OFF_SETTLE_MS - since);") < on.index("regulator_enable(c->vcn18);")
+    # MT6631 datasheet: AVDD18 before AVDD28/AVDD33 on; off in reverse
+    assert on.index("regulator_enable(c->vcn18);") < on.index("regulator_enable(c->vcn33);") < \
+        on.index("regulator_enable(c->vcn28);")
+    assert off.index("regulator_disable(c->vcn33);") < off.index("regulator_disable(c->vcn18);")
     print("b6-consys self-test OK")
 
 

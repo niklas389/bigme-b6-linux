@@ -136,6 +136,15 @@ static const char *const rom_patches[] = {
 	"soc1_0_ram_mcu_1_1_hdr.bin", "soc1_0_ram_bt_1_1_hdr.bin", "soc1_0_ram_wifi_1_1_hdr.bin",
 };
 
+/*
+ * CONNSYS users: WiFi (debugfs wifi) and the manual debug control (debugfs power); BT later. The first user powers
+ * CONNSYS up with the full start (W3b sequence), the last one powers it off. Stock keeps CONNSYS on and switches
+ * the WiFi function over WMT; without BT nothing else needs it, and off is the lowest-power state.
+ */
+#define CONSYS_USER_WIFI	BIT(0)
+#define CONSYS_USER_DEBUG	BIT(1)
+#define CONSYS_OFF_SETTLE_MS	5	/* MT6631 datasheet: AVDD18/AVDD33 power-off settling 2-4 ms */
+
 struct b6_consys {
 	struct device *dev;
 	void __iomem *mcu, *misc, *btif;
@@ -184,6 +193,8 @@ struct b6_consys {
 	/* result */
 	int wmt_step, wmt_err;
 	u32 wmt_regs[3];
+	unsigned long users;		/* CONSYS_USER_* bits: CONNSYS stays powered while any is set */
+	ktime_t off_time;		/* last power-off (MT6631 supplies settle in <= 4 ms) */
 	u8 *peek;			/* debugfs peek buffer (vmalloc, PEEK_MAX words) */
 	u32 peek_len;
 	u8 adie[4];
@@ -717,6 +728,8 @@ static void consys_off(struct b6_consys *c)
 	regulator_disable(c->vcn33);
 	regulator_disable(c->vcn18);
 	c->on = 0;
+	c->users = 0;
+	c->off_time = ktime_get();
 	dev_info(c->dev, "off\n");
 }
 
@@ -833,6 +846,10 @@ static int consys_on(struct b6_consys *c, int mode)
 {
 	u32 v;
 	int ret, i;
+	s64 since = ktime_ms_delta(ktime_get(), c->off_time);
+
+	if (c->off_time && since < CONSYS_OFF_SETTLE_MS)
+		msleep(CONSYS_OFF_SETTLE_MS - since);
 
 	ret = regulator_enable(c->vcn18);
 	if (ret)
@@ -928,12 +945,15 @@ static ssize_t power_write(struct file *f, const char __user *ub, size_t len, lo
 	if (want > 3)
 		return -EINVAL;
 	mutex_lock(&c->lock);
-	if (want && !c->on)
+	if (want && !c->on) {
 		ret = consys_on(c, want);
-	else if (!want && c->on)
-		consys_off(c);
-	else
+		if (!ret)
+			c->users |= CONSYS_USER_DEBUG;
+	} else if (!want && c->on) {
+		consys_off(c);		/* debug: off for every user (WiFi device removed first) */
+	} else {
 		ret = -EBUSY;
+	}
 	mutex_unlock(&c->lock);
 	return ret ?: len;
 }
@@ -1012,6 +1032,33 @@ static const struct file_operations btif_irq_fops = { .owner = THIS_MODULE, .ope
 						     .write = btif_irq_write };
 
 /* wifi: write 1 = create the WiFi MAC device (needs power 3 with a complete bring-up), 0 = remove it */
+/* full start for a user; a CONN domain left on by V1 gives chip ID 0 the first time (W1/W3a): off once, retry */
+static int consys_get(struct b6_consys *c, unsigned long user)
+{
+	int i;
+
+	for (i = 0; i < 2 && c->on != 3; i++) {
+		if (c->on)
+			consys_off(c);
+		consys_on(c, 3);
+	}
+	if (c->on != 3 || c->wmt_err || c->wmt_step < 21) {
+		dev_err(c->dev, "start failed: state %d, WMT step %d err %d\n", c->on, c->wmt_step, c->wmt_err);
+		if (!c->users)
+			consys_off(c);
+		return -EIO;
+	}
+	c->users |= user;
+	return 0;
+}
+
+static void consys_put(struct b6_consys *c, unsigned long user)
+{
+	c->users &= ~user;
+	if (!c->users && c->on)
+		consys_off(c);
+}
+
 static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
@@ -1021,12 +1068,24 @@ static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, lof
 	if (copy_from_user(t, ub, min(len, sizeof(t) - 1)))
 		return -EFAULT;
 	mutex_lock(&c->lock);
-	if (sysfs_streq(t, "1"))
-		ret = wifi_on(c);
-	else if (sysfs_streq(t, "0"))
+	if (sysfs_streq(t, "1")) {
+		if (c->wifi_on) {
+			ret = -EBUSY;
+		} else {
+			ret = consys_get(c, CONSYS_USER_WIFI);
+			if (!ret) {
+				ret = wifi_on(c);
+				if (ret)
+					consys_put(c, CONSYS_USER_WIFI);
+			}
+		}
+	} else if (sysfs_streq(t, "0")) {
+		/* mt76 keeps no state in the chip it could reuse: the next WiFi on starts from a powered-off CONNSYS */
 		wifi_off(c);
-	else
+		consys_put(c, CONSYS_USER_WIFI);
+	} else {
 		ret = -EINVAL;
+	}
 	mutex_unlock(&c->lock);
 	return ret ?: len;
 }

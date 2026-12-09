@@ -326,7 +326,18 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   ping 0 % loss, HT MCS7). 5 GHz: the link drops ~4 s after connect and wpa_supplicant reconnects on 2.4 GHz unless
   the channel privilege is kept (quirk bit 8); with it, VHT TX works (MCS8, status 0) and DHCP works, but unicast RX
   fails (ping 100 %): open (guess: bandwidth/channel state after the channel abort).
-- WiFi off/on without a CONNSYS power cycle (`power 0`, then 1/0/3) leaves `ip link set wlan0 up` failing (EIO).
+- WiFi off/on without a CONNSYS power cycle left `ip link set wlan0 up` failing (EIO): mt76 reloads its firmware into
+  a still-running WiFi MCU. Stock keeps CONNSYS on (shared with BT/FM/GPS) and switches the WiFi function over WMT.
+  **Fixed (image #78, trial 30):** b6-consys counts CONNSYS users (WiFi, debug; BT later): `wifi 1` runs the full
+  start itself (one automatic retry for a CONN domain left on by V1, chip ID 0), `wifi 0` removes mt76 and powers
+  CONNSYS off when no user is left; >= 5 ms between off and on (MT6631 datasheet: supply settling <= 4 ms).
+  3 cycles: interface up 1.8-2.1 s after `wifi 1`, connected, DHCP, ping 0 % loss, fully off after `wifi 0`.
+  With BT, WiFi off while BT stays on will need the stock WMT WiFi function off/on (capture on V1 first).
+- MT6631 (A-die, RF only) datasheet and a schematic of another MT6765/MT6631 board (vendor documents, in
+  `dumps/vendor-docs/`, not in git): 1x1 802.11ac, 20/40/80 MHz, VHT80 MCS9 (the RF supports 80 MHz: the 5 GHz RX
+  problem is configuration); supply order AVDD18 before AVDD28/AVDD33 (b6-consys: VCN18 first, off last: matches);
+  supplies 150/30/500 mA; BT 4.1. MAC/baseband (LDPC, rates) are in the MT6765 D-die: not covered. The schematic's
+  WF_CTRL0..2 are MT6631 outputs for an external front end; the stock B6 DT configures no such pins.
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
