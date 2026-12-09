@@ -233,6 +233,11 @@ answers to WTBL_UPDATE). Step 2 (connect): SET_BSS_INFO 0x12, UPDATE_STA_RECORD 
     5 GHz channels 60/100/120. So mainline's sensitivity on channel 1 matches stock; the other channels
     were lost in the driver: `mac.c` drops every RX frame whose channel differs from the configured one
     unless the firmware runs in offload mode (strong evidence). Fixed for the firmware-scan mode.
+11. Trial 11 (image a0b63e74…, kernel #63, quirks 0x6f): **scan works on mainline.** Three scans:
+    10, 11, 13 BSS on channels 1, 6, 13 and 5 GHz 44/60/100/120; best levels within 1–3 dB of V1 (channel 6
+    −57 vs −58, 5 GHz channel 60 −60 vs −60). Mainline found one 5 GHz network more than V1 (channel 44,
+    −94 dBm). W4b step 1 done; next step 2 (connect: SET_BSS_INFO 0x12, UPDATE_STA_RECORD 0x13,
+    CH_PRIVILEGE 0x1c). Logs `work/device/w4a/run11.txt`, `/root/dmesg-w4a-11.txt` on p42.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
