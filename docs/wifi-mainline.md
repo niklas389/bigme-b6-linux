@@ -202,6 +202,14 @@ Trials (`work/device/w4a/`):
    it in buffer mode with the generated default EEPROM, which replaces the chip's own eFuse content in the
    firmware (cause of the dead RX: guess, strong lead). Quirk bit 5 `MT6765_SKIP_EEPROM` (default on,
    default mask now 0x2b, trial mask 0x2f) skips it.
+9. Trial 9 (image 185b301e…, kernel #61, quirks 0x2f): unchanged. TX drains, RX ring 0 empty, scan 0 BSS,
+   false CCA 0/0, txpower 0 dBm. mac80211's software scan sends 21 × (EXT CHANNEL_SWITCH 0x08 + EXT
+   TX_POWER_FEATURE_CTRL 0x58), all answered with status 0. Source (certain): gen4m defines
+   EXT_CMD_ID_CHANNEL_SWITCH but never sends it; the CONNAC1 firmware tunes the radio itself, driven by the
+   gen4 command set (CMD_ID_SCAN_REQ_V2 0x03 = mt76 CE START_HW_SCAN, SET_RX_FILTER 0x0a,
+   BSS_ACTIVATE_CTRL 0x11, SET_BSS_INFO 0x12, UPDATE_STA_RECORD 0x13, CH_PRIVILEGE 0x1c). Conclusion (strong
+   evidence): the firmware acknowledges the EXT channel switch without tuning; the V2 software-scan model
+   does not fit this firmware. Logs `work/device/w4a/run9*.txt`, `/root/dmesg-w4a-9.txt` on p42.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
