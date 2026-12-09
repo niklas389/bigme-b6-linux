@@ -48,7 +48,9 @@ def main():
         "mt76_connac_mcu_set_channel_domain(mphy);", "mt76_connac_mcu_set_rate_txpower(mphy);",
         "if (is_mt7663(&dev->mt76)) {", "mt76_rmw_field(dev, MT_WPDMA_GLO_CFG,",
         "MT_WPDMA_GLO_CFG_TX_BT_SIZE_BIT21, 0x1);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, 0x3);",
-        "mt7615_mcu_set_eeprom(dev);"]), removed
+        "mt7615_mcu_set_eeprom(dev);",
+        "dev->ops->hw_scan = NULL;", "dev->ops->cancel_hw_scan = NULL;",
+        "wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;", "if (!mt7615_firmware_offload(dev))"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -78,7 +80,22 @@ def main():
     assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
     assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
     # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
-    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM;" in mcu
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM | MT6765_FW_SCAN;" in mcu
+    # firmware-run scan with gen4m BSS_ACTIVATE_CTRL / SET_RX_FILTER (W4b step 1)
+    h, mn, it = added(p, "mt7615.h"), added(p, "main.c"), added(p, "init.c")
+    assert "#define MT6765_FW_SCAN\t\t\tBIT(6)" in h
+    assert "if (dev->soc_mt6765)\n\t\treturn MT7663_WTBL_SIZE;" in h, "WTBL 32 on the SoC"
+    assert "#define MCU_CE_CMD_MT6765_SET_RX_FILTER\t\t0x0a" in mcu and "#define MCU_CE_CMD_MT6765_BSS_ACTIVATE_CTRL\t0x11" in mcu
+    i = mcu.index("int mt6765_mcu_bss_activate(")
+    body = mcu[i:mcu.index("\n}\n", i)]
+    fields = [l.strip() for l in body.split("} __packed req")[0].splitlines() if l.strip().startswith("u8 ")]
+    assert fields == ["u8 bss_idx;", "u8 active;", "u8 network_type;\t/* NETWORK_TYPE_AIS = 0 */", "u8 omac_idx;",
+                      "u8 addr[ETH_ALEN];", "u8 bmc_wlan_idx;", "u8 rsv;"], fields   # gen4m CMD_BSS_ACTIVATE_CTRL, 12 bytes
+    assert "&req, sizeof(req), false);" in body and "&filter, sizeof(filter), false);" in body, "no wait, as gen4m"
+    assert ".filter = cpu_to_le32(0x0000000b)," in body and "u8 rsv[64];" in body
+    assert "if (!mt7615_fw_scan(dev))\n\t\treturn 1;" not in mn and "if (!mt7615_fw_scan(dev))" in mn
+    assert mn.count("mt6765_mcu_bss_activate(dev, vif, ") == 2
+    assert "if (!mt7615_fw_scan(dev)) {\n\t\t\tdev->ops->hw_scan = NULL;" in it
     # EFUSE_BUFFER_MODE skipped on the SoC (gen4m connac downloadBufferBin = NULL)
     assert "#define MT6765_SKIP_EEPROM\t\tBIT(5)" in added(p, "mt7615.h"), "eeprom quirk"
     assert "if (!mt7615_mt6765_skip(dev, MT6765_SKIP_EEPROM))\n\t\tmt7615_mcu_set_eeprom(dev);" in added(p, "init.c")

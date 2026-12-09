@@ -211,6 +211,15 @@ Trials (`work/device/w4a/`):
    evidence): the firmware acknowledges the EXT channel switch without tuning; the V2 software-scan model
    does not fit this firmware. Logs `work/device/w4a/run9*.txt`, `/root/dmesg-w4a-9.txt` on p42.
 
+**Mixed mode, step 1 (Niklas 2026-12-09): firmware-run scan on the V2 command set.** Quirk bit 6
+`MT6765_FW_SCAN` (default on; default mask 0x6b, trial mask 0x6f): mac80211 hardware scan through
+mt76's CE START_HW_SCAN (same ID 0x03 and layout as gen4m CMD_SCAN_REQ_V2; scan-done event 0x0d in both);
+on interface add the gen4m commands BSS_ACTIVATE_CTRL 0x11 (bss 0, AIS, own-MAC index 1 as gen4m's
+cnm.c, broadcast WTBL entry) and SET_RX_FILTER 0x0a (directed | multicast | broadcast), both without waiting
+as gen4m sends them; BSS deactivated on interface removal. WTBL size 32 on the SoC (gen4m privacy.h
+`WTBL_SIZE 32`; mt76's V2 mode assumed 128, broadcast entry 127 out of range; may explain the 0xfe
+answers to WTBL_UPDATE). Step 2 (connect): SET_BSS_INFO 0x12, UPDATE_STA_RECORD 0x13, CH_PRIVILEGE 0x1c.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
