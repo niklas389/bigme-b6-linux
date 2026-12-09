@@ -75,7 +75,10 @@ def main():
     assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
     assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
     # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
-    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER;" in mcu and "module_param(mt6765_quirks, uint, 0644);" in mcu
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE;" in mcu
+    # V2 command set by default (V3's UNI commands unanswered, trial 6); PM_STATE_CTRL skipped (never answered)
+    assert "if (mt6765_quirks & MT6765_OFFLOAD) {" in mcu and "if (prefer_offload_fw) {" not in mcu.split("MT6765_FIRMWARE_N9;")[1][:200]
+    assert "if (mt7615_mt6765_skip(dev, MT6765_SKIP_PM_STATE))\n\t\treturn 0;" in mcu and "module_param(mt6765_quirks, uint, 0644);" in mcu
     for f in ("main.c", "init.c"):
         a = added(p, f)
         assert "mt7615_mt6765_skip(dev, MT6765_SKIP_CHAN_DOMAIN)" in a and "mt7615_mt6765_skip(dev, MT6765_SKIP_RATE_TXPOWER)" in a, f

@@ -179,6 +179,12 @@ Trials (`work/device/w4a/`):
    EXT answers for 0x32 (WTBL_UPDATE) and 0x45 carry status 0xfe (others 0; meaning open). Fix for trial 6:
    LP_INFO unsolicited on the SoC, as mt7921 does.
 
+6. Image 08f207ff… (kernel #57): answers pair correctly now. V3: UNI DEV_INFO_UPDATE (0x00020001) never
+   answered (only LP_INFO) → the firmware lacks mt76's UNI command family (strong evidence). V2: EXT
+   PM_STATE_CTRL never answered; the V2 EXT commands (DEVINFO 0x2a, STAREC 0x25, BSSINFO 0x26, WTBL 0x32) are in
+   gen4m's list. Next image b855061a…: V2 by default on the SoC (quirk bit 4 = V3), PM_STATE_CTRL skipped
+   (bit 3, as mt76's V3 path); default quirks 0xb.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
