@@ -177,6 +177,14 @@ def main():
     assert src.index("connlog_setup(c);", i) < src.index("return 0;\n", src.index("connlog_setup(c);", i)) and \
         "connlog_setup(c);" in src[i:i + 200], "log rings set up right after the ROM patches, before the MCU boot"
     assert 'debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);' in src
+    # peek: read-only WMT REG_READ (type 2 = read, as the bring-up reads), bounded, only with WMT up
+    pk = src[src.index("static int wmt_peek_word("):src.index("static const struct file_operations peek_fops")]
+    assert "{ 0x01, 0x08, 0x10, 0x00, 0x02, 0x01, 0x00, 0x01," in pk
+    assert "u8 cmd[20] = { 0x01, 0x08, 0x10, 0x00, 0x02, 0x01, 0x00, 0x01," in src[src.index("static int wmt_bringup("):]
+    assert "!n || n > PEEK_MAX || addr & 3" in pk and "#define PEEK_MAX\t(1 << 18)" in src
+    assert "c->on != 3 || c->wmt_err || c->wmt_step < 21" in pk and "mutex_lock(&c->lock);" in pk
+    assert "0x07" not in pk.split("u8 cmd[20] =")[1].split("};")[0][:30]   # no other opcode
+    assert "vfree(c->peek);" in src and 'debugfs_create_file("peek", 0600' in src
     print("b6-consys self-test OK")
 
 

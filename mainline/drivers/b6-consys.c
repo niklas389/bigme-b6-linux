@@ -53,6 +53,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/vmalloc.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
@@ -183,6 +184,8 @@ struct b6_consys {
 	/* result */
 	int wmt_step, wmt_err;
 	u32 wmt_regs[3];
+	u8 *peek;			/* debugfs peek buffer (vmalloc, PEEK_MAX words) */
+	u32 peek_len;
 	u8 adie[4];
 	int cal_len;
 };
@@ -1039,6 +1042,93 @@ static ssize_t wifi_read(struct file *f, char __user *ub, size_t len, loff_t *po
 static const struct file_operations wifi_fops = { .owner = THIS_MODULE, .open = simple_open,
 						  .read = wifi_read, .write = wifi_write };
 
+/*
+ * peek: MCU-side reads with WMT REG_READ (the ROM's WMT handler reads the address itself, so MCU-local memory such
+ * as the ROM is reachable; the host window at 0x18090000 only reaches the WiFi MAC bus). Read-only: opcode 0x08,
+ * type 2 = read, as the stock bring-up's three reads. Write "ADDR WORDS" (WORDS <= PEEK_MAX, ADDR 4-aligned),
+ * then read the words as little-endian binary; reading stops at the first failed command (count in the kernel log).
+ */
+#define PEEK_MAX	(1 << 18)
+
+static int wmt_peek_word(struct b6_consys *c, u32 addr, u32 *val, u8 *evt)
+{
+	u8 cmd[20] = { 0x01, 0x08, 0x10, 0x00, 0x02, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff };
+	int ret;
+
+	put_unaligned_le32(addr, cmd + 8);
+	ret = stp_send(c, cmd, sizeof(cmd));
+	if (ret)
+		return ret;
+	ret = wmt_wait(c, cmd[1], evt, EVT_MAX, 1000);
+	if (ret < 0)
+		return ret;
+	if (ret < 16 || evt[4])
+		return -EIO;
+	*val = get_unaligned_le32(evt + 12);
+	return 0;
+}
+
+static ssize_t peek_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char t[32] = { };
+	u32 addr, n, i, val;
+	ktime_t t0;
+	u8 *evt;
+	int ret = 0;
+
+	if (copy_from_user(t, ub, min(len, sizeof(t) - 1)))
+		return -EFAULT;
+	if (sscanf(t, "%x %u", &addr, &n) != 2 || !n || n > PEEK_MAX || addr & 3)
+		return -EINVAL;
+	evt = kmalloc(EVT_MAX, GFP_KERNEL);
+	if (!evt)
+		return -ENOMEM;
+	mutex_lock(&c->lock);
+	if (c->on != 3 || c->wmt_err || c->wmt_step < 21) {
+		ret = -ENODEV;
+		goto out;
+	}
+	if (!c->peek) {
+		c->peek = vmalloc(PEEK_MAX * 4);
+		if (!c->peek) {
+			ret = -ENOMEM;
+			goto out;
+		}
+	}
+	t0 = ktime_get();
+	for (i = 0; i < n; i++) {
+		ret = wmt_peek_word(c, addr + 4 * i, &val, evt);
+		if (ret)
+			break;
+		put_unaligned_le32(val, c->peek + 4 * i);
+		if (!(i & 1023))
+			cond_resched();
+	}
+	c->peek_len = 4 * i;
+	dev_info(c->dev, "peek 0x%08x: %u of %u words in %lld ms: %d\n", addr, i, n,
+		 ktime_ms_delta(ktime_get(), t0), ret);
+	ret = i ? 0 : ret;
+out:
+	mutex_unlock(&c->lock);
+	kfree(evt);
+	return ret ?: len;
+}
+
+static ssize_t peek_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	ssize_t ret;
+
+	mutex_lock(&c->lock);
+	ret = c->peek ? simple_read_from_buffer(ub, len, pos, c->peek, c->peek_len) : 0;
+	mutex_unlock(&c->lock);
+	return ret;
+}
+
+static const struct file_operations peek_fops = { .owner = THIS_MODULE, .open = simple_open,
+						  .read = peek_read, .write = peek_write };
+
 /* ---- probe ---- */
 
 /* shared memory and the CONN-to-AP remap, as the stock driver at probe (wmt_allocate_connsys_emi) */
@@ -1169,6 +1259,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 		debugfs_create_u32("patch_gap_us", 0600, c->dbg, &c->patch_gap_us);
 		debugfs_create_file("wifi", 0600, c->dbg, c, &wifi_fops);
 		debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);
+		debugfs_create_file("peek", 0600, c->dbg, c, &peek_fops);
 	}
 	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
 	return 0;
@@ -1193,6 +1284,7 @@ static void b6_consys_shutdown(struct platform_device *pdev)
 	if (c->on)
 		consys_off(c);
 	mutex_unlock(&c->lock);
+	vfree(c->peek);
 }
 
 static const struct of_device_id b6_consys_of_match[] = {

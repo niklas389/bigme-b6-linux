@@ -299,15 +299,35 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
 - Firmware log: gen4m CE 0xc5/0x8d produced no 0x27 events; the stock EMI log rings (EMI +0x36500, header with
   "EMIFWLOG", set up by b6-consys before the MCU boot, debugfs `b6consys/fwlog`) stay empty: routing is decided
   in the ROM; not solved.
-- **Register reads on mainline during the 4-way handshake (trial 19, mt76 debugfs regidx/regval):**
-  PLE `STATION_PAUSE0` (0x8360) = 0, `DIS_STA_MAP0` (0x8260) = 0, AC3 queue-empty (0x8330) bit 6 = 0: the frame
-  waits in station 6's VO queue, the station is neither paused nor disabled. ARB (0x20c00 = MCU 0x820f3000):
-  TQSW0 (+0x100) = 0, TQSW2 (+0x108) = 1: **the WMM-set-0 AC queues are not started**, only the ALTX/management
-  queue (strong evidence; register names from the firmware's own dump strings, layout as mt7603 TX_START).
-  Writing TQSW0 from the host has no effect; ARB +0x110 (the firmware's "Reset TX Queue → Start" target) takes
-  only bit 1. Next: find the firmware path that starts the WMM queues (which host command), e.g. by comparing
-  the same registers on V1 while connected and by reading the ARB writers in the disassembly.
-  Logs `work/device/w4b/run18*.txt`, `run19-*.txt`.
+- **Correction:** trial 19 read ARB TQSW0 (0x20d00) = 0 and called the WMM-0 queues "not started". V1, connected and
+  passing traffic, reads the same (TQSW0 = 0, TQSW2 = 1, +0x110 = 1; `kmod/b6wlanregs`): not the cause (certain).
+- **MCU memory over WMT** (b6-consys debugfs `peek`, WMT REG_READ executed by the MCU; ~7 ms per word): EMI
+  (0xf0140000 matches the patch file), the vector table at 0x0 (NDS32 `j`), RAM blocks 0x0-0x7ff, 0xf400-0xfbff,
+  0x10000, 0x13c00-0x23fff, 0x54000-0x55bff, and after WiFi on the three encrypted firmware regions in decrypted form
+  (0x57000, 0x02010000, 0x40100200) are readable; the **ROM reads back as zeros** (reset target 0xf0c2, call target
+  0x26b8, samples 0x5000-0x53000) while RAM next to it is readable: masked for data reads (strong evidence); no
+  filter found in the MCU RAM patch. The host window (0x0700c base, 64 KB at host 0x90000) reaches only the WiFi MAC
+  bus. Dumps in `work/re/connsys-mem/` (not in git).
+- **V1 vs mainline register diff** (PLE, ARB, DMASHDL, PSE, AGG, TMAC, WTBL-on; WTBL entries deliberately not read:
+  keys): besides mt76's own MAC init values, PLE `INT_ERR_STS` (0x8028) bit 31 set only on mainline; in the newer
+  gen4m PLE maps bit 31 = `DRR_STA_WMMID_ERR` (same layout on MT6765: guess). Cause: mt7615 `add_interface` puts a
+  station in WMM set 1 (`wmm_idx = type != AP`), TXD `q_idx = 1 * 4 + AC`; the firmware keeps the BSS in set 0 (stock
+  `wmm_set = 0`). Fix: gen4 mode `wmm_idx = 0` (image #72): handshake without the ALTX diagnostic, INT_ERR_STS 0.
+- **Rates** (trials 20-23, TX_DONE status 3 = no ACK after all tries): data via the WTBL rate table went out at
+  VHT MCS7 even on 2.4 GHz, 30 tries, no fallback: the firmware does not adapt the WTBL rates with our setup (cause
+  open). Fixed TXD rates work (diagnostic quirk bit 12 + `mt6765_dbg_rate`: OFDM 6M and HT MCS0/3/5/7 0 % loss).
+  Fix: gen4 data frames carry minstrel's primary rate (`sta_rate_tbl_update`) as fixed TXD rate, probes their
+  probe rate, at least 15 tries (#75/#76).
+- **LDPC** (trials 24-28): with minstrel rates every HT/VHT frame failed, also MCS0; `disable_ampdu` and
+  `disable_sgi` no change, `disable_ldpc` → DHCP, 0 % loss, HT MCS7 65 Mbit/s. LDPC TX is not received (strong
+  evidence; V1's STA records carry no LDPC). Fix #77: LDPC caps cleared on MT6765 (HT, VHT RXLDPC) and the TXD LDPC
+  bit never set.
+- **State (image #77, default quirks, no wpa_supplicant overrides):** 2.4 GHz works (DHCP, ping 0 % loss, 1400-byte
+  ping 0 % loss, HT MCS7). 5 GHz: the link drops ~4 s after connect and wpa_supplicant reconnects on 2.4 GHz unless
+  the channel privilege is kept (quirk bit 8); with it, VHT TX works (MCS8, status 0) and DHCP works, but unicast RX
+  fails (ping 100 %): open (guess: bandwidth/channel state after the channel abort).
+- WiFi off/on without a CONNSYS power cycle (`power 0`, then 1/0/3) leaves `ip link set wlan0 up` failing (EIO).
+  Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start

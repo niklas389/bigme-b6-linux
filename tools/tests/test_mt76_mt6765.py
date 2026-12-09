@@ -59,7 +59,9 @@ def main():
         "mt7615_mac_wtbl_update(dev, idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
         "mt7615_mac_wtbl_update(dev, msta->wcid.idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
         "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);",
-        "if (clear) {", "} else if (qid >= MT_TXQ_PSD) {"]), removed
+        "if (clear) {", "} else if (qid >= MT_TXQ_PSD) {",
+        "!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)) {",
+        "if (info->flags & IEEE80211_TX_CTL_LDPC)"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -273,6 +275,46 @@ def main():
     assert inside == ["mcu", "top-misc"], inside
     for nm in inside:
         assert 'consys_map(pdev, "%s")' % nm in code, nm
+
+    # gen4m: data frames in WMM set 0 like the firmware's BSS (set 1 gave PLE DRR_STA_WMMID_ERR, W4b trial 19)
+    mn = added(p, "main.c")
+    i = mn.index("if (dev->mt6765_gen4)\n\t\tmvif->mt76.wmm_idx = 0;")
+    pristine = rd("work", "src", "mainline", "linux-7.3.8", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
+                  "main.c") if os.path.exists(os.path.join(REPO, "work", "src", "mainline")) else None
+    if pristine:
+        assert "mvif->mt76.wmm_idx = vif->type != NL80211_IFTYPE_AP;" in pristine
+    hunk = p[p.index("mvif->mt76.wmm_idx += 2;"):]
+    assert hunk.index("mvif->mt76.wmm_idx = 0;") < hunk.index("vif_mask |= BIT_ULL"), "override after the stock assignment"
+    assert ".wmm_set = mvif->mt76.wmm_idx" in added(p, "mt6765.c")
+
+    # diagnostic: data at fixed OFDM 6M only with quirk bit 12, encoding as mt7615_mac_tx_rate_val (mode 1, idx 11)
+    mc = added(p, "mac.c")
+    assert "(mt6765_quirks & MT6765_DBG_DATA_6M) && ieee80211_is_data(fc)" in mc and (1 << 6 | 11) == 0x4b
+    assert "FIELD_PREP(MT_TXD6_TX_RATE, mt6765_dbg_rate)" in mc
+    assert "unsigned int mt6765_dbg_rate = 0x4b;" in added(p, "mcu.c")
+    assert "#define MT6765_DBG_DATA_6M\t\tBIT(12)" in added(p, "mt7615.h")
+
+    # gen4m data rate: minstrel's primary rate as fixed TXD rate (WTBL rate table not adapted, trials 20/21/23)
+    assert "if (dev->mt6765_gen4 && ieee80211_is_data(hdr->frame_control) && !(rate->idx >= 0 && rate->count)) {" in mc
+    assert "g4_rate = msta->rates[0];" in mc and "g4_rate.count = clamp(n, 1, 15);" in mc
+    assert "(!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) || dev->mt6765_gen4)) {" in mc
+    assert "if (dev->mt6765_gen4 && ieee80211_is_data(fc))\n\t\t\ttx_count = max(tx_count, 15);" in mc
+
+    # no LDPC on MT6765 (trials 24-28): caps cleared after every stream-cap update, TXD bit gated
+    h = added(p, "mt7615.h")
+    for c in ("sband_2g.sband.ht_cap.cap &= ~IEEE80211_HT_CAP_LDPC_CODING;",
+              "sband_5g.sband.ht_cap.cap &= ~IEEE80211_HT_CAP_LDPC_CODING;",
+              "sband_5g.sband.vht_cap.cap &= ~IEEE80211_VHT_CAP_RXLDPC;"):
+        assert c in h, c
+    ini, mn2 = added(p, "init.c"), added(p, "main.c")
+    assert ini.count("mt6765_clear_ldpc(&dev->mphy, dev->soc_mt6765);") == 2
+    assert "mt6765_clear_ldpc(phy->mt76, phy->dev->soc_mt6765);" in ini
+    assert "mt6765_clear_ldpc(phy->mt76, dev->soc_mt6765);" in mn2
+    assert "if ((info->flags & IEEE80211_TX_CTL_LDPC) && !dev->soc_mt6765)" in mc
+    pr = rd("work", "src", "mainline", "linux-7.3.8", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
+            "init.c") if os.path.exists(os.path.join(REPO, "work", "src", "mainline")) else ""
+    if pr:
+        assert pr.count("mt76_set_stream_caps(") == 2       # every pristine call site is followed by the clear
 
     cfg = rd("mainline", "b6.config")
     assert "CONFIG_MT7615E=y" in cfg and "CONFIG_MT7622_WMAC=y" in cfg
