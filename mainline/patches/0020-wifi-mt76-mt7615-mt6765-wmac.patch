@@ -115,8 +115,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wir
  
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wireless/mediatek/mt76/mt7615/init.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 13:08:32.023550571 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 14:07:18.685559456 +0100
-@@ -201,8 +201,10 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 14:43:23.196852865 +0100
+@@ -201,8 +201,14 @@
  				   NL80211_FEATURE_P2P_GO_CTWIN |
  				   NL80211_FEATURE_P2P_GO_OPPPS;
  	} else {
@@ -126,10 +126,14 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
 +			dev->ops->hw_scan = NULL;
 +			dev->ops->cancel_hw_scan = NULL;
 +		}
++		if (dev->mt6765_gen4) {
++			dev->ops->mgd_prepare_tx = mt6765_mgd_prepare_tx;
++			dev->ops->mgd_complete_tx = mt6765_mgd_complete_tx;
++		}
  		dev->ops->sched_scan_start = NULL;
  		dev->ops->sched_scan_stop = NULL;
  		dev->ops->set_rekey_data = NULL;
-@@ -211,7 +213,8 @@
+@@ -211,7 +217,8 @@
  
  		wiphy->max_sched_scan_plan_interval = 0;
  		wiphy->max_sched_scan_ie_len = 0;
@@ -139,7 +143,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  		wiphy->max_sched_scan_ssids = 0;
  		wiphy->max_match_sets = 0;
  		wiphy->max_sched_scan_reqs = 0;
-@@ -318,7 +321,11 @@
+@@ -318,7 +325,11 @@
  
  void mt7615_init_work(struct mt7615_dev *dev)
  {
@@ -152,7 +156,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  	mt7615_mac_init(dev);
  	mt7615_phy_init(dev);
  	mt76_connac_mcu_del_wtbl_all(&dev->mt76);
-@@ -348,8 +355,10 @@
+@@ -348,8 +359,10 @@
  		mt7615_dfs_init_radar_detector(phy);
  
  	if (mt7615_firmware_offload(phy->dev)) {
@@ -180,7 +184,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	mt7615_get_status_freq_info(dev, mphy, status, chfreq);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wireless/mediatek/mt76/mt7615/main.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 13:08:32.025503627 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 14:07:18.685895296 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 14:50:12.422213649 +0100
 @@ -64,13 +64,17 @@
  	}
  
@@ -205,7 +209,20 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	}
  
  	ret = mt7615_mcu_set_chan_info(phy, MCU_EXT_CMD(SET_RX_PATH));
-@@ -237,6 +241,8 @@
+@@ -222,6 +226,12 @@
+ 		goto out;
+ 
+ 	idx = MT7615_WTBL_RESERVED - mvif->mt76.idx;
++	if (dev->mt6765_gen4 && !mvif->mt76.idx) {
++		/* stock layout (captured): broadcast entry 5, the AP gets 6; entries 0-4 unused */
++		for (idx = 0; idx <= 5; idx++)
++			mt76_wcid_mask_set(dev->mt76.wcid_mask, idx);
++		idx = 5;
++	}
+ 
+ 	INIT_LIST_HEAD(&mvif->sta.wcid.poll_list);
+ 	mvif->sta.wcid.idx = idx;
+@@ -237,6 +247,8 @@
  	}
  
  	ret = mt7615_mcu_add_dev_info(phy, vif, true);
@@ -214,7 +231,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  out:
  	mt7615_mutex_release(dev);
  
-@@ -265,6 +271,8 @@
+@@ -265,6 +277,8 @@
  
  	mt76_connac_free_pending_tx_skbs(&dev->pm, &msta->wcid);
  
@@ -223,7 +240,61 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	mt7615_mcu_add_dev_info(phy, vif, false);
  
  	rcu_assign_pointer(dev->mt76.wcid[idx], NULL);
-@@ -1096,7 +1104,7 @@
+@@ -388,11 +402,15 @@
+ 	else {
+ 		if (idx == *wcid_keyidx)
+ 			*wcid_keyidx = -1;
++		if (dev->mt6765_gen4)
++			err = mt6765_set_key(dev, vif, sta, wcid, key, false);
+ 		goto out;
+ 	}
+ 
+ 	mt76_wcid_key_setup(&dev->mt76, wcid, key);
+-	if (mt76_is_mmio(&dev->mt76))
++	if (dev->mt6765_gen4)
++		err = mt6765_set_key(dev, vif, sta, wcid, key, true);
++	else if (mt76_is_mmio(&dev->mt76))
+ 		err = mt7615_mac_wtbl_set_key(dev, wcid, key);
+ 	else
+ 		err = __mt7615_mac_wtbl_set_key(dev, wcid, key);
+@@ -612,8 +630,11 @@
+ 						  info);
+ 	}
+ 
+-	if (changed & BSS_CHANGED_ASSOC)
++	if (changed & BSS_CHANGED_ASSOC) {
+ 		mt7615_mac_set_beacon_filter(phy, vif, vif->cfg.assoc);
++		if (phy->dev->mt6765_gen4 && vif->type == NL80211_IFTYPE_STATION)
++			mt6765_assoc_changed(phy, vif);
++	}
+ 
+ 	if (changed & BSS_CHANGED_MU_GROUPS)
+ 		 mt7615_update_mu_group(hw, vif, info);
+@@ -663,8 +684,9 @@
+ 			return err;
+ 	}
+ 
+-	mt7615_mac_wtbl_update(dev, idx,
+-			       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
++	if (!dev->mt6765_gen4)	/* the firmware owns the WTBL in the gen4m mode */
++		mt7615_mac_wtbl_update(dev, idx,
++				       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
+ 	err = mt7615_mcu_sta_add(&dev->phy, vif, sta, true);
+ 	if (err)
+ 		return err;
+@@ -689,8 +711,9 @@
+ 	mt76_connac_pm_wake(phy->mt76, &dev->pm);
+ 
+ 	mt7615_mcu_sta_add(&dev->phy, vif, sta, false);
+-	mt7615_mac_wtbl_update(dev, msta->wcid.idx,
+-			       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
++	if (!dev->mt6765_gen4)
++		mt7615_mac_wtbl_update(dev, msta->wcid.idx,
++				       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
+ 	if (vif->type == NL80211_IFTYPE_STATION && !sta->tdls)
+ 		mt7615_mcu_add_bss_info(phy, vif, sta, false);
+ 
+@@ -1096,11 +1119,14 @@
  	int err;
  
  	/* fall-back to sw-scan */
@@ -232,9 +303,29 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  		return 1;
  
  	mt7615_mutex_acquire(dev);
+-	err = mt76_connac_mcu_hw_scan(mphy, vif, req);
++	if (dev->mt6765_gen4)
++		err = mt6765_hw_scan(mphy, vif, req);
++	else
++		err = mt76_connac_mcu_hw_scan(mphy, vif, req);
+ 	mt7615_mutex_release(dev);
+ 
+ 	return err;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile b/drivers/net/wireless/mediatek/mt76/mt7615/Makefile
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile	2026-12-09 14:42:55.261763473 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/Makefile	2026-12-09 14:43:23.195107824 +0100
+@@ -9,7 +9,7 @@
+ CFLAGS_trace.o := -I$(src)
+ 
+ mt7615-common-y := main.o init.o mcu.o eeprom.o mac.o \
+-		   debugfs.o trace.o
++		   debugfs.o trace.o mt6765.o
+ mt7615-common-$(CONFIG_NL80211_TESTMODE) += testmode.o
+ 
+ mt7615e-y := pci.o pci_init.o dma.o pci_mac.o mmio.o
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 12:54:16.891114481 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 14:07:33.891446012 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 14:43:23.196186786 +0100
 @@ -6,6 +6,9 @@
   */
  
@@ -292,7 +383,25 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  		if (mt76_poll_msec(dev, MT_CONN_HIF_ON_LPCTL,
  				   MT_CFG_LPCR_HOST_FW_OWN, 0, 50))
  			break;
-@@ -580,6 +594,9 @@
+@@ -492,9 +506,16 @@
+ 	else
+ 		mphy = &dev->mt76.phy;
+ 
++	phy = mphy->priv;
++	if (dev->mt6765_gen4 && dev->mt6765_ch_token) {
++		/* gen4m CH_PRIVILEGE grant for a join (mt6765.c), not a mac80211 remain-on-channel */
++		phy->roc_grant = true;
++		wake_up(&phy->roc_wait);
++		return;
++	}
++
+ 	ieee80211_ready_on_channel(mphy->hw);
+ 
+-	phy = mphy->priv;
+ 	phy->roc_grant = true;
+ 	wake_up(&phy->roc_wait);
+ 
+@@ -580,6 +601,9 @@
  {
  	struct mt7615_mcu_rxd *rxd = (struct mt7615_mcu_rxd *)skb->data;
  
@@ -302,7 +411,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  	if (rxd->ext_eid == MCU_EXT_EVENT_THERMAL_PROTECT ||
  	    rxd->ext_eid == MCU_EXT_EVENT_FW_LOG_2_HOST ||
  	    rxd->ext_eid == MCU_EXT_EVENT_ASSERT_DUMP ||
-@@ -590,6 +607,10 @@
+@@ -590,6 +614,10 @@
  	    rxd->eid == MCU_EVENT_SCAN_DONE ||
  	    rxd->eid == MCU_EVENT_COREDUMP ||
  	    rxd->eid == MCU_EVENT_ROC ||
@@ -313,7 +422,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  	    !rxd->seq)
  		mt7615_mcu_rx_unsolicited_event(dev, skb);
  	else
-@@ -746,6 +767,8 @@
+@@ -746,6 +774,8 @@
  static int
  mt7615_mcu_ctrl_pm_state(struct mt7615_dev *dev, int band, int state)
  {
@@ -322,7 +431,28 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  	return mt76_connac_mcu_set_pm(&dev->mt76, band, state);
  }
  
-@@ -1532,6 +1555,46 @@
+@@ -1040,6 +1070,20 @@
+ 	.set_sta_decap_offload = mt7615_mcu_sta_update_hdr_trans,
+ };
+ 
++/* MT6765 gen4m station mode: BSS, station and block-ack through the gen4m commands (mt6765.c) */
++static const struct mt7615_mcu_ops mt6765_gen4_ops = {
++	.add_beacon_offload = mt7615_mcu_add_beacon_offload,
++	.set_pm_state = mt7615_mcu_ctrl_pm_state,
++	.add_dev_info = mt7615_mcu_add_dev,
++	.add_bss_info = mt6765_mcu_add_bss,
++	.add_tx_ba = mt6765_mcu_ba_nop,
++	.add_rx_ba = mt6765_mcu_ba_nop,
++	.sta_add = mt6765_mcu_sta_add,
++	.set_drv_ctrl = mt7615_mcu_drv_pmctrl,
++	.set_fw_ctrl = mt7615_mcu_fw_pmctrl,
++	.set_sta_decap_offload = mt7615_mcu_sta_update_hdr_trans,
++};
++
+ static int
+ mt7615_mcu_uni_ctrl_pm_state(struct mt7615_dev *dev, int band, int state)
+ {
+@@ -1532,6 +1576,47 @@
  				 sizeof(data), false);
  }
  
@@ -333,7 +463,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
 +#define MT6765_FW_FEATURE_DL_TO_EMI	BIT(7)
 +
 +unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |
-+			     MT6765_SKIP_EEPROM | MT6765_FW_SCAN;
++			     MT6765_SKIP_EEPROM | MT6765_FW_SCAN |
++			     MT6765_GEN4;
 +module_param(mt6765_quirks, uint, 0644);
 +MODULE_PARM_DESC(mt6765_quirks, "MT6765 WMAC: bit 0 skip SET_RATE_TX_POWER, bit 1 skip SET_CHAN_DOMAIN, "
 +		 "bit 2 MCU trace, bit 3 skip PM_STATE_CTRL, bit 4 V3 offload commands (read at firmware load)");
@@ -369,7 +500,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  static int mt7663_load_n9(struct mt7615_dev *dev, const char *name)
  {
  	u32 offset = 0, override_addr = 0, flag = FW_START_DLYCAL;
-@@ -1569,6 +1632,14 @@
+@@ -1569,6 +1654,14 @@
  		addr = le32_to_cpu(buf->img_dest_addr);
  		len = le32_to_cpu(buf->img_size);
  
@@ -384,7 +515,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  		ret = mt76_connac_mcu_init_download(&dev->mt76, addr, len,
  						    mode);
  		if (ret) {
-@@ -1593,6 +1664,9 @@
+@@ -1593,6 +1686,9 @@
  
  	if (override_addr)
  		flag |= FW_START_OVERRIDE;
@@ -394,7 +525,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	dev_info(dev->mt76.dev, "override_addr = 0x%08x, option = %d\n",
  		 override_addr, flag);
-@@ -1664,9 +1738,21 @@
+@@ -1664,9 +1760,23 @@
  		return -EIO;
  	}
  
@@ -409,7 +540,9 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
 +			dev->mcu_ops = &uni_update_ops;
 +		} else {
 +			dev->fw_ver = MT7615_FIRMWARE_V2;
-+			dev->mcu_ops = &sta_update_ops;
++			dev->mt6765_gen4 = (mt6765_quirks & (MT6765_GEN4 | MT6765_FW_SCAN)) ==
++					   (MT6765_GEN4 | MT6765_FW_SCAN);
++			dev->mcu_ops = dev->mt6765_gen4 ? &mt6765_gen4_ops : &sta_update_ops;
 +		}
 +	} else {
 +		ret = mt7663_load_rom_patch(dev, &n9_firmware);
@@ -419,7 +552,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	ret = mt7663_load_n9(dev, n9_firmware);
  	if (ret)
-@@ -1757,6 +1843,48 @@
+@@ -1757,6 +1867,50 @@
  }
  EXPORT_SYMBOL_GPL(mt7615_mcu_exit);
  
@@ -454,6 +587,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
 +	int ret;
 +
 +	memcpy(req.addr, vif->addr, ETH_ALEN);
++	if (enable && dev->mt6765_gen4)
++		mt6765_mcu_infrastructure(dev);	/* stock order: INFRASTRUCTURE, then the activation */
 +	dev_info(dev->mt76.dev, "mt6765: BSS_ACTIVATE_CTRL bss %u active %u omac %u bmc %u\n",
 +		 req.bss_idx, req.active, req.omac_idx, req.bmc_wlan_idx);
 +	ret = mt76_mcu_send_msg(&dev->mt76, MCU_CE_CMD(MT6765_BSS_ACTIVATE_CTRL),
@@ -492,10 +627,674 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c b/drivers/net/wirel
  	dev_dbg(mdev->dev, "ASIC revision: %04x\n", mdev->rev);
  
  	dev->bus_ops = dev->mt76.bus;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	1970-01-01 01:00:00.000000000 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	2026-12-09 14:50:12.421960825 +0100
+@@ -0,0 +1,660 @@
++// SPDX-License-Identifier: ISC
++/*
++ * MT6765 (CONNAC1 SoC WiFi) station mode with the gen4m command set.
++ *
++ * The MT6765 firmware runs scan, channel and connection state itself, driven by the gen4m commands that
++ * MediaTek's own driver uses; it acknowledges mt76's EXT channel switch without tuning. Command layouts and the
++ * constant field values below are taken from a capture of the stock driver connecting (kmod/b6wlantrace,
++ * decoded with tools/gen4m_cmd_decode.py; docs/wifi-mainline.md W4b) and MediaTek's gen4m headers:
++ *   0x09 INFRASTRUCTURE, 0x11 BSS_ACTIVATE_CTRL, 0x0a SET_RX_FILTER, 0x12 SET_BSS_INFO (116 bytes),
++ *   0x13 UPDATE_STA_RECORD (168 bytes), 0x14 REMOVE_STA_RECORD, 0x16 INDICATE_PM_BSS_CONNECTED,
++ *   0x17 INDICATE_PM_BSS_ABORT, 0x1c CH_PRIVILEGE (grant: event 0x10), 0x07 ADD_REMOVE_KEY.
++ * All are sent as gen4m sends them: set, no answer awaited (the associated STA_RECORD excepted).
++ */
++#include "mt7615.h"
++#include "mcu.h"
++
++#define MCU_CE_CMD_MT6765_ADD_REMOVE_KEY	0x07
++#define MCU_CE_CMD_MT6765_INFRASTRUCTURE	0x09
++#define MCU_CE_CMD_MT6765_SET_BSS_INFO		0x12
++#define MCU_CE_CMD_MT6765_UPDATE_STA_RECORD	0x13
++#define MCU_CE_CMD_MT6765_REMOVE_STA_RECORD	0x14
++#define MCU_CE_CMD_MT6765_PM_BSS_CONNECTED	0x16
++#define MCU_CE_CMD_MT6765_PM_BSS_ABORT		0x17
++#define MCU_CE_CMD_MT6765_CH_PRIVILEGE		0x1c
++
++/* gen4m encodings */
++#define G4_MEDIA_CONNECTED	0
++#define G4_MEDIA_DISCONNECTED	1
++#define G4_PHY_HR_DSSS		BIT(0)
++#define G4_PHY_ERP		BIT(1)
++#define G4_PHY_OFDM		BIT(3)
++#define G4_PHY_HT		BIT(4)
++#define G4_PHY_VHT		BIT(5)
++#define G4_PHY_IDX_HR_DSSS	0
++#define G4_PHY_IDX_ERP		1
++#define G4_PHY_IDX_OFDM		3
++#define G4_RATE_OFDM_6M		0x4b	/* TX_MODE_OFDM | PHY_RATE_6M */
++#define G4_RATE_CCK_1M		0x00	/* TX_MODE_CCK | PHY_RATE_1M */
++#define G4_STA_TYPE_LEGACY_AP	0x41	/* captured */
++#define G4_STA_STATE_1		0
++#define G4_STA_STATE_3		2
++#define G4_AUTH_OPEN		0
++#define G4_AUTH_WPA2_PSK	7
++#define G4_ENC_DISABLED		1
++#define G4_ENC3_ENABLED		6	/* CCMP */
++#define G4_CIPHER_TKIP		2
++#define G4_CIPHER_CCMP		4
++#define G4_BAND_2G4		1
++#define G4_BAND_5G		2
++#define G4_DBDC_AUTO		4
++#define G4_CH_REQ_JOIN		0
++#define G4_CH_ACTION_REQ	0
++#define G4_CH_ACTION_ABORT	1
++#define G4_JOIN_INTERVAL_MS	4000	/* AIS_JOIN_CH_REQUEST_INTERVAL */
++#define G4_STA_REC_IDX		0	/* firmware station record of the AP (captured) */
++
++struct g4_bss_rlm {
++	u8 bss_idx;
++	u8 rf_band;
++	u8 primary_ch;
++	u8 rf_sco;
++	u8 erp_prot;
++	u8 ht_prot;
++	u8 gf_op;
++	u8 tx_rifs;
++	__le16 ht_op_info3;
++	__le16 ht_op_info2;
++	u8 ht_op_info1;
++	u8 short_preamble;
++	u8 short_slot;
++	u8 vht_width;
++	u8 vht_s1;
++	u8 vht_s2;
++	__le16 vht_basic_mcs;
++	u8 tx_nss;
++	u8 rx_nss;
++} __packed;
++
++struct g4_set_bss_info {
++	u8 bss_idx;
++	u8 conn_state;
++	u8 op_mode;
++	u8 ssid_len;
++	u8 ssid[32];
++	u8 bssid[ETH_ALEN];
++	u8 is_qbss;
++	u8 version;
++	__le16 op_rate_set;
++	__le16 basic_rate_set;
++	u8 sta_rec_idx_of_ap;
++	u8 pad0;
++	__le16 hw_default_fixed_rate;
++	u8 non_ht_basic_phy;
++	u8 auth_mode;
++	u8 enc_status;
++	u8 phy_type_set;
++	u8 wapi_mode;
++	u8 is_ap_mode;
++	u8 bmc_wlan_idx;
++	u8 hidden_ssid;
++	u8 disconnect_thr;
++	u8 iot_ap_act;
++	u8 pad1[2];
++	__le32 private_data;
++	struct g4_bss_rlm rlm;
++	u8 dbdc_band;
++	u8 wmm_set;
++	u8 dbdc_action;
++	u8 nss;
++	u8 pad2[2];
++	u8 he_op[3];
++	u8 bss_color;
++	__le16 he_basic_mcs;
++	u8 max_bssid_ind;
++	u8 mbssid_idx;
++	u8 pad[12];
++} __packed;
++
++struct g4_sta_record {
++	u8 sta_idx;
++	u8 sta_type;
++	u8 mac[ETH_ALEN];
++	__le16 aid;
++	__le16 listen_interval;
++	u8 bss_idx;
++	u8 desired_phy_type_set;
++	__le16 desired_non_ht_rate_set;
++	__le16 basic_rate_set;
++	u8 is_qos;
++	u8 is_uapsd;
++	u8 sta_state;
++	u8 mcs_set;
++	u8 sup_mcs32;
++	u8 version;
++	u8 rx_mcs_bitmask[10];
++	__le16 rx_highest_rate;
++	__le32 tx_rate_info;
++	__le16 ht_cap_info;
++	__le16 ht_ext_cap;
++	__le32 txbf_cap;
++	u8 ampdu_param;
++	u8 asel_cap;
++	u8 rcpi;
++	u8 need_resp;
++	u8 uapsd_ac;
++	u8 uapsd_sp;
++	u8 wlan_idx;
++	u8 bmc_wlan_idx;
++	__le32 vht_cap_info;
++	__le16 vht_rx_mcs_map;
++	__le16 vht_rx_highest;
++	__le16 vht_tx_mcs_map;
++	__le16 vht_tx_highest;
++	u8 rts_policy;
++	u8 vht_op_mode;
++	u8 traffic_data_type;
++	u8 tx_gf;
++	u8 tx_sgi;
++	u8 tx_stbc;
++	__le16 hw_default_fixed_rate;
++	u8 tx_ampdu;
++	u8 rx_ampdu;
++	u8 align0[2];
++	__le32 fixed_phy_rate;
++	__le16 max_link_speed;
++	__le16 min_link_speed;
++	__le32 flags;
++	u8 tx_ba_size;
++	u8 rx_ba_size;
++	u8 ba_rsv[2];
++	__le16 pfmu_id;
++	u8 bf[27];		/* su_mu .. ibf_nrow: beamforming, unused (0) */
++	u8 pad1[3];
++	u8 tx_amsdu_in_ampdu;
++	u8 rx_amsdu_in_ampdu;
++	u8 pad2[2];
++	__le32 tx_max_amsdu_in_ampdu_len;
++	u8 pad4[32];
++} __packed;
++
++struct g4_ch_privilege {
++	u8 bss_idx;
++	u8 token;
++	u8 action;
++	u8 primary_ch;
++	u8 rf_sco;
++	u8 rf_band;
++	u8 rf_width;
++	u8 s1;
++	u8 s2;
++	u8 req_type;
++	u8 dbdc_band;
++	u8 rsv;
++	__le32 max_interval_ms;
++	u8 rsv2[8];
++} __packed;
++
++struct g4_key {
++	u8 add;
++	u8 tx_key;
++	u8 key_type;		/* 1 pairwise, 0 group */
++	u8 is_authenticator;
++	u8 peer[ETH_ALEN];
++	u8 bss_idx;
++	u8 alg;
++	u8 key_id;
++	u8 key_len;
++	u8 wlan_idx;
++	u8 mgmt_protection;
++	u8 key[32];
++	u8 rsc[16];
++} __packed;
++
++static_assert(sizeof(struct g4_set_bss_info) == 116);
++static_assert(sizeof(struct g4_sta_record) == 168);
++static_assert(sizeof(struct g4_ch_privilege) == 24);
++static_assert(sizeof(struct g4_key) == 64);
++
++static int g4_send(struct mt7615_dev *dev, int cmd, const void *data, int len, bool wait)
++{
++	return mt76_mcu_send_msg(&dev->mt76, cmd, data, len, wait);
++}
++
++/* gen4m rate bitmap (RATE_*_SW_INDEX) from a mac80211 rate mask over sband->bitrates */
++static u16 g4_rate_set(struct mt7615_phy *phy, u32 mask)
++{
++	static const u16 br[] = { 10, 20, 55, 110, 220, 330, 60, 90, 120, 180, 240, 360, 480, 540 };
++	struct ieee80211_supported_band *sband;
++	u16 set = 0;
++	int i, j;
++
++	sband = phy->mt76->hw->wiphy->bands[phy->mt76->chandef.chan->band];
++	for (i = 0; sband && i < sband->n_bitrates; i++) {
++		if (!(mask & BIT(i)))
++			continue;
++		for (j = 0; j < ARRAY_SIZE(br); j++)
++			if (sband->bitrates[i].bitrate == br[j])
++				set |= BIT(j);
++	}
++	return set;
++}
++
++static bool g4_is_2g(struct mt7615_phy *phy)
++{
++	return phy->mt76->chandef.chan->band == NL80211_BAND_2GHZ;
++}
++
++static u8 g4_phy_set(struct mt7615_phy *phy)
++{
++	return g4_is_2g(phy) ? G4_PHY_HR_DSSS | G4_PHY_ERP | G4_PHY_HT : G4_PHY_OFDM | G4_PHY_HT | G4_PHY_VHT;
++}
++
++static void g4_chan(struct mt7615_phy *phy, u8 *band, u8 *sco, u8 *width, u8 *s1)
++{
++	struct cfg80211_chan_def *c = &phy->mt76->chandef;
++	int pri = c->chan->hw_value, center = ieee80211_frequency_to_channel(c->center_freq1);
++
++	*band = g4_is_2g(phy) ? G4_BAND_2G4 : G4_BAND_5G;
++	*sco = 0;
++	*width = 0;
++	*s1 = 0;
++	switch (c->width) {
++	case NL80211_CHAN_WIDTH_40:
++		*sco = center > pri ? 1 : 3;	/* CHNL_EXT_SCA / SCB */
++		break;
++	case NL80211_CHAN_WIDTH_80:
++		/* gen4m: secondary 20 MHz position of the 40 MHz primary pair, VHT width 1, centre segment */
++		*sco = ((pri - (center - 6)) / 4) % 2 ? 3 : 1;
++		*width = 1;
++		*s1 = center;
++		break;
++	default:
++		break;
++	}
++}
++
++static u8 g4_wlan_idx_ap(struct ieee80211_sta *sta)
++{
++	return ((struct mt7615_sta *)sta->drv_priv)->wcid.idx;
++}
++
++static int g4_bss_info(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool connected)
++{
++	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
++	struct ieee80211_bss_conf *bc = &vif->bss_conf;
++	struct g4_set_bss_info req = {
++		.bss_idx = mvif->mt76.idx,
++		.conn_state = connected ? G4_MEDIA_CONNECTED : G4_MEDIA_DISCONNECTED,
++		.is_qbss = 1,
++		.sta_rec_idx_of_ap = connected ? G4_STA_REC_IDX : 0xfe,
++		.bmc_wlan_idx = connected ? mvif->sta.wcid.idx : 0xff,
++		.auth_mode = mvif->mt76.cipher ? G4_AUTH_WPA2_PSK : G4_AUTH_OPEN,
++		.enc_status = mvif->mt76.cipher ? G4_ENC3_ENABLED : G4_ENC_DISABLED,
++		.phy_type_set = g4_phy_set(phy),
++		.dbdc_band = G4_DBDC_AUTO,
++		.nss = 1,
++	};
++	u8 band, sco, width, s1;
++	u16 basic;
++
++	if (vif->cfg.ssid_len <= sizeof(req.ssid)) {
++		req.ssid_len = vif->cfg.ssid_len;
++		memcpy(req.ssid, vif->cfg.ssid, vif->cfg.ssid_len);
++	}
++	memcpy(req.bssid, bc->bssid, ETH_ALEN);
++	basic = g4_rate_set(phy, bc->basic_rates);
++	req.basic_rate_set = cpu_to_le16(basic);
++	if (sta)
++		req.op_rate_set = cpu_to_le16(g4_rate_set(phy, sta->deflink.supp_rates[phy->mt76->chandef.chan->band]));
++	if (g4_is_2g(phy)) {
++		req.hw_default_fixed_rate = cpu_to_le16(G4_RATE_CCK_1M);
++		req.non_ht_basic_phy = (basic & GENMASK(13, 6)) ? G4_PHY_IDX_ERP : G4_PHY_IDX_HR_DSSS;
++	} else {
++		req.hw_default_fixed_rate = cpu_to_le16(G4_RATE_OFDM_6M);
++		req.non_ht_basic_phy = G4_PHY_IDX_OFDM;
++	}
++
++	g4_chan(phy, &band, &sco, &width, &s1);
++	req.rlm.bss_idx = mvif->mt76.idx;
++	req.rlm.rf_band = band;
++	req.rlm.primary_ch = phy->mt76->chandef.chan->hw_value;
++	req.rlm.short_slot = g4_is_2g(phy) ? bc->use_short_slot : 1;
++	req.rlm.vht_basic_mcs = cpu_to_le16(basic);	/* as captured: the basic rate set */
++	req.rlm.tx_nss = 1;
++	req.rlm.rx_nss = 1;
++	if (connected) {
++		u16 op = bc->ht_operation_mode;
++
++		req.rlm.rf_sco = sco;
++		req.rlm.ht_prot = op & IEEE80211_HT_OP_MODE_PROTECTION;
++		req.rlm.gf_op = !!(op & IEEE80211_HT_OP_MODE_NON_GF_STA_PRSNT);
++		req.rlm.tx_rifs = 1;
++		req.rlm.ht_op_info2 = cpu_to_le16(op);
++		req.rlm.ht_op_info1 = sco | (width || sco ? IEEE80211_HT_PARAM_CHAN_WIDTH_ANY : 0);
++		req.rlm.short_preamble = bc->use_short_preamble;
++		req.rlm.vht_width = width;
++		req.rlm.vht_s1 = s1;
++	}
++	return g4_send(phy->dev, MCU_CE_CMD(MT6765_SET_BSS_INFO), &req, sizeof(req), false);
++}
++
++static int g4_sta_record(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool assoc)
++{
++	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
++	enum nl80211_band b = phy->mt76->chandef.chan->band;
++	struct ieee80211_sta_ht_cap *ht = &sta->deflink.ht_cap;
++	struct ieee80211_sta_vht_cap *vht = &sta->deflink.vht_cap;
++	struct g4_sta_record req = {
++		.sta_idx = G4_STA_REC_IDX,
++		.sta_type = G4_STA_TYPE_LEGACY_AP,
++		.bss_idx = mvif->mt76.idx,
++		.desired_phy_type_set = g4_phy_set(phy),
++		.is_qos = sta->wme,
++		.is_uapsd = 1,		/* captured */
++		.sta_state = assoc ? G4_STA_STATE_3 : G4_STA_STATE_1,
++		.need_resp = assoc,
++		.wlan_idx = g4_wlan_idx_ap(sta),
++		.bmc_wlan_idx = 0xff,
++		.rts_policy = 3,	/* RTS_POLICY_LEGACY, captured */
++		.hw_default_fixed_rate = cpu_to_le16(b == NL80211_BAND_2GHZ ? G4_RATE_CCK_1M : G4_RATE_OFDM_6M),
++		.tx_ampdu = 1,
++		.rx_ampdu = 1,
++		.flags = cpu_to_le32(0x10),	/* captured */
++		.tx_ba_size = 0x40,
++		.rx_ba_size = 0x40,
++		.tx_amsdu_in_ampdu = 1,
++		.rx_amsdu_in_ampdu = 1,
++		.tx_max_amsdu_in_ampdu_len = cpu_to_le32(0x2000),
++	};
++
++	memcpy(req.mac, sta->addr, ETH_ALEN);
++	req.desired_non_ht_rate_set = cpu_to_le16(g4_rate_set(phy, sta->deflink.supp_rates[b]));
++	req.basic_rate_set = cpu_to_le16(g4_rate_set(phy, vif->bss_conf.basic_rates));
++	if (assoc) {
++		req.aid = cpu_to_le16(vif->cfg.aid);
++		req.listen_interval = cpu_to_le16(6);	/* captured */
++		req.tx_rate_info = cpu_to_le32(1);	/* captured */
++		if (ht->ht_supported) {
++			req.mcs_set = ht->mcs.rx_mask[0];
++			memcpy(req.rx_mcs_bitmask, ht->mcs.rx_mask, sizeof(req.rx_mcs_bitmask));
++			req.ht_cap_info = cpu_to_le16(ht->cap);
++			req.ampdu_param = ht->ampdu_factor | (ht->ampdu_density << 2);
++		}
++		if (vht->vht_supported) {
++			req.vht_cap_info = cpu_to_le32(vht->cap);
++			req.vht_rx_mcs_map = vht->vht_mcs.rx_mcs_map;
++			req.vht_rx_highest = vht->vht_mcs.rx_highest;
++			req.vht_tx_mcs_map = vht->vht_mcs.tx_mcs_map;
++			req.vht_tx_highest = vht->vht_mcs.tx_highest;
++		}
++	}
++	return g4_send(phy->dev, MCU_CE_CMD(MT6765_UPDATE_STA_RECORD), &req, sizeof(req), assoc);
++}
++
++static int g4_remove_sta(struct mt7615_dev *dev, u8 bss_idx)
++{
++	struct {
++		u8 action;	/* STA_REC_CMD_ACTION_STA */
++		u8 sta_idx;
++		u8 bss_idx;
++		u8 rsv;
++	} __packed req = { .sta_idx = G4_STA_REC_IDX, .bss_idx = bss_idx };
++
++	return g4_send(dev, MCU_CE_CMD(MT6765_REMOVE_STA_RECORD), &req, sizeof(req), false);
++}
++
++static int g4_pm_bss(struct mt7615_dev *dev, struct ieee80211_vif *vif, bool connected)
++{
++	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
++	struct {		/* CMD_INDICATE_PM_BSS_CONNECTED, captured 00 03 03 00 64 00 .. 01 .. */
++		u8 bss_idx;
++		u8 dtim_period;
++		__le16 aid;
++		__le16 beacon_interval;
++		__le16 atim_window;
++		u8 wmm_enable;
++		u8 is_uapsd;
++		u8 rsv[2];
++	} __packed conn = {
++		.bss_idx = mvif->mt76.idx,
++		.dtim_period = vif->bss_conf.dtim_period,
++		.aid = cpu_to_le16(vif->cfg.aid),
++		.beacon_interval = cpu_to_le16(vif->bss_conf.beacon_int),
++		.wmm_enable = 1,
++	};
++	struct {
++		u8 bss_idx;
++		u8 rsv[3];
++	} __packed abort = { .bss_idx = mvif->mt76.idx };
++
++	if (connected)
++		return g4_send(dev, MCU_CE_CMD(MT6765_PM_BSS_CONNECTED), &conn, sizeof(conn), false);
++	return g4_send(dev, MCU_CE_CMD(MT6765_PM_BSS_ABORT), &abort, sizeof(abort), false);
++}
++
++/* channel privilege: request for the join (waits for the grant event 0x10) or release */
++static int g4_ch_privilege(struct mt7615_phy *phy, struct ieee80211_vif *vif, bool request)
++{
++	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
++	struct mt7615_dev *dev = phy->dev;
++	struct g4_ch_privilege req = {
++		.bss_idx = mvif->mt76.idx,
++		.dbdc_band = G4_DBDC_AUTO,
++		.req_type = G4_CH_REQ_JOIN,
++	};
++	int ret;
++
++	if (request) {
++		if (dev->mt6765_ch_token)
++			return 0;
++		dev->mt6765_ch_token = (dev->mt6765_ch_seq++ % 250) + 1;
++		req.action = G4_CH_ACTION_REQ;
++		req.primary_ch = phy->mt76->chandef.chan->hw_value;
++		g4_chan(phy, &req.rf_band, &req.rf_sco, &req.rf_width, &req.s1);
++		req.max_interval_ms = cpu_to_le32(G4_JOIN_INTERVAL_MS);
++	} else {
++		if (!dev->mt6765_ch_token)
++			return 0;
++		req.action = G4_CH_ACTION_ABORT;
++	}
++	req.token = dev->mt6765_ch_token;
++	if (!request)
++		dev->mt6765_ch_token = 0;
++
++	phy->roc_grant = false;
++	ret = g4_send(dev, MCU_CE_CMD(MT6765_CH_PRIVILEGE), &req, sizeof(req), false);
++	if (ret || !request)
++		return ret;
++	if (!wait_event_timeout(phy->roc_wait, phy->roc_grant, HZ)) {
++		dev_warn(dev->mt76.dev, "mt6765: no channel grant (token %u, ch %u)\n", req.token, req.primary_ch);
++		return -ETIMEDOUT;
++	}
++	dev_info(dev->mt76.dev, "mt6765: channel %u granted (token %u)\n", req.primary_ch, req.token);
++	return 0;
++}
++
++/* mt7615_mcu_ops in the gen4m mode */
++int mt6765_mcu_add_bss(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable)
++{
++	if (vif->type != NL80211_IFTYPE_STATION)
++		return 0;
++	return g4_bss_info(phy, vif, sta, false);
++}
++
++int mt6765_mcu_sta_add(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable)
++{
++	if (!sta || vif->type != NL80211_IFTYPE_STATION)
++		return 0;
++	if (!enable)
++		return g4_remove_sta(phy->dev, ((struct mt7615_vif *)vif->drv_priv)->mt76.idx);
++	return g4_sta_record(phy, vif, sta, false);
++}
++
++int mt6765_mcu_ba_nop(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params, bool enable)
++{
++	return 0;	/* the firmware runs block-ack itself (STA record tx/rx_ampdu) */
++}
++
++/* mac80211 mgd_prepare_tx: get the AP's channel from the firmware before auth/assoc frames */
++void mt6765_mgd_prepare_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_prep_tx_info *info)
++{
++	struct mt7615_phy *phy = mt7615_hw_phy(hw);
++
++	mt7615_mutex_acquire(phy->dev);
++	g4_ch_privilege(phy, vif, true);
++	mt7615_mutex_release(phy->dev);
++}
++
++void mt6765_mgd_complete_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_prep_tx_info *info)
++{
++	struct mt7615_phy *phy = mt7615_hw_phy(hw);
++
++	if (info->success && info->subtype != IEEE80211_STYPE_DEAUTH && info->subtype != IEEE80211_STYPE_DISASSOC)
++		return;		/* keep the channel until BSS_CHANGED_ASSOC */
++	mt7615_mutex_acquire(phy->dev);
++	g4_ch_privilege(phy, vif, false);
++	mt7615_mutex_release(phy->dev);
++}
++
++/* BSS_CHANGED_ASSOC, called with the device mutex held */
++void mt6765_assoc_changed(struct mt7615_phy *phy, struct ieee80211_vif *vif)
++{
++	struct mt7615_dev *dev = phy->dev;
++	struct ieee80211_sta *sta;
++	int ret;
++
++	if (!vif->cfg.assoc) {
++		g4_bss_info(phy, vif, NULL, false);
++		g4_pm_bss(dev, vif, false);
++		g4_ch_privilege(phy, vif, false);
++		return;
++	}
++	/* mac80211 calls bss_info_changed under the wiphy mutex, which also guards station removal: the
++	 * station stays valid after the RCU lookup while the (sleeping) commands are sent
++	 */
++	rcu_read_lock();
++	sta = ieee80211_find_sta(vif, vif->bss_conf.bssid);
++	rcu_read_unlock();
++	if (!sta) {
++		dev_warn(dev->mt76.dev, "mt6765: associated without AP station\n");
++		return;
++	}
++	g4_bss_info(phy, vif, sta, true);
++	ret = g4_sta_record(phy, vif, sta, true);
++	g4_ch_privilege(phy, vif, false);
++	g4_pm_bss(dev, vif, true);
++	dev_info(dev->mt76.dev, "mt6765: connected, aid %u, sta record %d\n", vif->cfg.aid, ret);
++}
++
++/* set_key: gen4m ADD_REMOVE_KEY (the firmware owns the WTBL) */
++int mt6765_set_key(struct mt7615_dev *dev, struct ieee80211_vif *vif, struct ieee80211_sta *sta,
++		   struct mt76_wcid *wcid, struct ieee80211_key_conf *key, bool add)
++{
++	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
++	struct g4_key *req;
++	int ret;
++
++	req = kzalloc(sizeof(*req), GFP_KERNEL);
++	if (!req)
++		return -ENOMEM;
++	req->add = add;
++	req->key_type = !!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE);
++	req->tx_key = req->key_type;
++	memcpy(req->peer, sta ? sta->addr : vif->bss_conf.bssid, ETH_ALEN);
++	req->bss_idx = mvif->mt76.idx;
++	switch (key->cipher) {
++	case WLAN_CIPHER_SUITE_CCMP:
++		req->alg = G4_CIPHER_CCMP;
++		break;
++	case WLAN_CIPHER_SUITE_TKIP:
++		req->alg = G4_CIPHER_TKIP;
++		break;
++	default:
++		kfree(req);
++		return -EOPNOTSUPP;
++	}
++	req->key_id = key->keyidx;
++	req->key_len = key->keylen;
++	req->wlan_idx = wcid->idx;
++	if (key->keylen <= sizeof(req->key))
++		memcpy(req->key, key->key, key->keylen);
++	ret = g4_send(dev, MCU_CE_CMD(MT6765_ADD_REMOVE_KEY), req, sizeof(*req), false);
++	kfree_sensitive(req);
++	return ret;
++}
++
++/* hardware scan as mt76_connac_mcu_hw_scan, but with the stock timing: probe delay, dwell time and timeout 0 =
++ * firmware defaults (captured SCAN_REQ_V2). mt76's 60 ms per channel and channels x 60 ms in total ended a
++ * one-channel connect scan before the AP answered (W4b trial 12).
++ */
++int mt6765_hw_scan(struct mt76_phy *phy, struct ieee80211_vif *vif, struct ieee80211_scan_request *scan_req)
++{
++	struct mt76_vif_link *mvif = (struct mt76_vif_link *)vif->drv_priv;
++	struct cfg80211_scan_request *sreq = &scan_req->req;
++	struct mt76_connac_hw_scan_req *req;
++	struct mt76_connac_mcu_scan_channel *chan;
++	struct mt76_dev *mdev = phy->dev;
++	int i, n_ssids = 0, err, n_chan;
++	struct sk_buff *skb;
++
++	if (test_bit(MT76_HW_SCANNING, &phy->state))
++		return -EBUSY;
++
++	skb = mt76_mcu_msg_alloc(mdev, NULL, sizeof(*req));
++	if (!skb)
++		return -ENOMEM;
++
++	set_bit(MT76_HW_SCANNING, &phy->state);
++	mvif->scan_seq_num = (mvif->scan_seq_num + 1) & 0x7f;
++
++	req = (struct mt76_connac_hw_scan_req *)skb_put_zero(skb, sizeof(*req));
++	req->seq_num = mvif->scan_seq_num | mvif->band_idx << 7;
++	req->bss_idx = mvif->idx;
++	req->scan_type = sreq->n_ssids ? 1 : 0;
++	req->probe_req_num = sreq->n_ssids ? 2 : 0;
++	req->version = 1;
++	for (i = 0; i < sreq->n_ssids && n_ssids < ARRAY_SIZE(req->ssids); i++) {
++		if (!sreq->ssids[i].ssid_len)
++			continue;
++		req->ssids[n_ssids].ssid_len = cpu_to_le32(sreq->ssids[i].ssid_len);
++		memcpy(req->ssids[n_ssids].ssid, sreq->ssids[i].ssid, sreq->ssids[i].ssid_len);
++		n_ssids++;
++	}
++	req->ssid_type = n_ssids ? BIT(2) : BIT(0);
++	req->ssids_num = n_ssids;
++	/* probe_delay_time, channel_dwell_time, timeout_value, channel_min_dwell_time: 0 */
++
++	n_chan = min_t(int, sreq->n_channels, ARRAY_SIZE(req->channels));
++	if (sreq->n_channels == 0 || sreq->n_channels > ARRAY_SIZE(req->channels)) {
++		req->channel_type = 0;		/* all channels */
++	} else {
++		req->channel_type = 4;
++		req->channels_num = n_chan;
++		for (i = 0; i < n_chan; i++) {
++			chan = &req->channels[i];
++			chan->band = sreq->channels[i]->band == NL80211_BAND_2GHZ ? 1 : 2;
++			chan->channel_num = sreq->channels[i]->hw_value;
++		}
++	}
++	if (sreq->ie_len > 0 && sreq->ie_len <= sizeof(req->ies)) {
++		memcpy(req->ies, sreq->ie, sreq->ie_len);
++		req->ies_len = cpu_to_le16(sreq->ie_len);
++	}
++	memcpy(req->bssid, sreq->bssid, ETH_ALEN);
++	if (sreq->flags & NL80211_SCAN_FLAG_RANDOM_ADDR) {
++		get_random_mask_addr(req->random_mac, sreq->mac_addr, sreq->mac_addr_mask);
++		req->scan_func |= SCAN_FUNC_RANDOM_MAC;
++	}
++
++	err = mt76_mcu_skb_send_msg(mdev, skb, MCU_CE_CMD(START_HW_SCAN), false);
++	if (err < 0)
++		clear_bit(MT76_HW_SCANNING, &phy->state);
++	return err;
++}
++
++/* interface add: as captured, INFRASTRUCTURE before the BSS activation */
++int mt6765_mcu_infrastructure(struct mt7615_dev *dev)
++{
++	return g4_send(dev, MCU_CE_CMD(MT6765_INFRASTRUCTURE), NULL, 0, false);
++}
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 12:54:16.892220288 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 14:07:18.685410797 +0100
-@@ -50,6 +50,25 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 14:50:12.422086731 +0100
+@@ -50,6 +50,27 @@
  #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
  #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
  #define MT7663_FIRMWARE_N9		"mediatek/mt7663_n9_rebb.bin"
@@ -509,6 +1308,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
 +						 * address) after each batch: the firmware stops answering (W4a) */
 +#define MT6765_SKIP_CHAN_DOMAIN		BIT(1)
 +#define MT6765_TRACE_MCU		BIT(2)	/* log MCU commands, events and parsed responses */
++#define MT6765_GEN4			BIT(7)	/* station mode with the gen4m commands (channel privilege, BSS info,
++						 * station record, keys), as captured from the stock driver (W4b step 2) */
 +#define MT6765_FW_SCAN			BIT(6)	/* firmware-run scan (CE START_HW_SCAN = gen4m SCAN_REQ_V2) on the V2
 +						 * command set, BSS via gen4m BSS_ACTIVATE_CTRL; the firmware
 +						 * acknowledges EXT CHANNEL_SWITCH without tuning (trial 9) */
@@ -521,15 +1322,18 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  
  #define MT7615_EEPROM_SIZE		1024
  #define MT7663_EEPROM_SIZE		1536
-@@ -247,6 +266,7 @@
+@@ -247,6 +268,10 @@
  
  	const struct mt76_bus_ops *bus_ops;
  	struct mt7615_phy phy;
 +	bool soc_mt6765;	/* MT6765 SoC WMAC: MT7663 register map, no PCIe doorbell, no ROM patch, no efuse */
++	bool mt6765_gen4;	/* gen4m station mode (MT6765_GEN4), chosen at firmware load */
++	u8 mt6765_ch_token;	/* granted/requested CH_PRIVILEGE token, 0 = none */
++	u8 mt6765_ch_seq;
  	u64 omac_mask;
  
  	u16 chainmask;
-@@ -412,8 +432,17 @@
+@@ -412,8 +437,17 @@
  	return dev->fw_ver > MT7615_FIRMWARE_V2;
  }
  
@@ -547,11 +1351,21 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  	if (is_mt7663(&dev->mt76) && mt7615_firmware_offload(dev))
  		return MT7663_WTBL_SIZE;
  	else
-@@ -488,6 +517,7 @@
+@@ -488,6 +522,17 @@
  int mt7615_rf_wr(struct mt7615_dev *dev, u32 wf, u32 reg, u32 val);
  int mt7615_mcu_set_dbdc(struct mt7615_dev *dev);
  int mt7615_mcu_set_eeprom(struct mt7615_dev *dev);
 +int mt6765_mcu_bss_activate(struct mt7615_dev *dev, struct ieee80211_vif *vif, bool enable);
++int mt6765_mcu_infrastructure(struct mt7615_dev *dev);
++int mt6765_hw_scan(struct mt76_phy *phy, struct ieee80211_vif *vif, struct ieee80211_scan_request *scan_req);
++int mt6765_mcu_add_bss(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable);
++int mt6765_mcu_sta_add(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable);
++int mt6765_mcu_ba_nop(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params, bool enable);
++void mt6765_mgd_prepare_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_prep_tx_info *info);
++void mt6765_mgd_complete_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_prep_tx_info *info);
++void mt6765_assoc_changed(struct mt7615_phy *phy, struct ieee80211_vif *vif);
++int mt6765_set_key(struct mt7615_dev *dev, struct ieee80211_vif *vif, struct ieee80211_sta *sta,
++		   struct mt76_wcid *wcid, struct ieee80211_key_conf *key, bool add);
  int mt7615_mcu_get_temperature(struct mt7615_dev *dev);
  int mt7615_mcu_set_tx_power(struct mt7615_phy *phy);
  void mt7615_mcu_exit(struct mt7615_dev *dev);

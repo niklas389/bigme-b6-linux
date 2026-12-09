@@ -11,6 +11,7 @@
 import os
 import re
 import struct
+import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
@@ -33,7 +34,8 @@ def added(patch, fname):
 def main():
     p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
     files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
-    assert files == ["dma.c", "eeprom.c", "init.c", "mac.c", "main.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
+    assert files == ["Makefile", "dma.c", "eeprom.c", "init.c", "mac.c", "main.c", "mcu.c", "mmio.c", "mt6765.c", "mt7615.h",
+                     "pci_init.c", "soc.c"], files
     removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
     # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
     assert sorted(l[1:].strip() for l in removed) == sorted([
@@ -51,7 +53,12 @@ def main():
         "mt7615_mcu_set_eeprom(dev);",
         "dev->ops->hw_scan = NULL;", "dev->ops->cancel_hw_scan = NULL;",
         "wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;", "if (!mt7615_firmware_offload(dev))",
-        "if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)"]), removed
+        "if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)",
+        # gen4m station mode (W4b step 2): replaced by gated versions
+        "if (mt76_is_mmio(&dev->mt76))", "if (changed & BSS_CHANGED_ASSOC)",
+        "mt7615_mac_wtbl_update(dev, idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
+        "mt7615_mac_wtbl_update(dev, msta->wcid.idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
+        "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -81,7 +88,7 @@ def main():
     assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
     assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
     # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
-    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM | MT6765_FW_SCAN;" in mcu
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4;" in mcu
     # firmware-run scan with gen4m BSS_ACTIVATE_CTRL / SET_RX_FILTER (W4b step 1)
     h, mn, it = added(p, "mt7615.h"), added(p, "main.c"), added(p, "init.c")
     assert "#define MT6765_FW_SCAN\t\t\tBIT(6)" in h
@@ -96,6 +103,65 @@ def main():
     assert ".filter = cpu_to_le32(0x0000000b)," in body and "u8 rsv[64];" in body
     assert "if (!mt7615_fw_scan(dev))\n\t\treturn 1;" not in mn and "if (!mt7615_fw_scan(dev))" in mn
     assert mn.count("mt6765_mcu_bss_activate(dev, vif, ") == 2
+    # gen4m station mode (W4b step 2): commands and layouts from the stock capture
+    g4 = added(p, "mt6765.c")
+    for x in ("static_assert(sizeof(struct g4_set_bss_info) == 116);", "static_assert(sizeof(struct g4_sta_record) == 168);",
+              "static_assert(sizeof(struct g4_ch_privilege) == 24);", "static_assert(sizeof(struct g4_key) == 64);",
+              "#define MCU_CE_CMD_MT6765_ADD_REMOVE_KEY\t0x07", "#define MCU_CE_CMD_MT6765_SET_BSS_INFO\t\t0x12",
+              "#define MCU_CE_CMD_MT6765_UPDATE_STA_RECORD\t0x13", "#define MCU_CE_CMD_MT6765_CH_PRIVILEGE\t\t0x1c",
+              "#define G4_JOIN_INTERVAL_MS\t4000", "kfree_sensitive(req);"):
+        assert x in g4, x
+    # struct offsets of key fields equal those of the decoder tables (checked against the capture)
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import gen4m_cmd_decode as dec
+
+    def c_offsets(name):
+        body = re.search(r"struct %s \{(.*?)\n\} __packed;" % name, g4, re.S).group(1)
+        offs, o = {}, 0
+        for typ, fld, arr in re.findall(r"^\s*(u8|__le16|__le32|struct g4_bss_rlm)\s+(\w+)(\[\w+\])?;", body, re.M):
+            n = {"u8": 1, "__le16": 2, "__le32": 4, "struct g4_bss_rlm": 22}[typ]
+            if arr:
+                n *= {"ETH_ALEN": 6}.get(arr[1:-1]) or int(arr[1:-1])
+            offs[fld] = o
+            o += n
+        return offs, o
+
+    def t_offsets(table):
+        offs, o = {}, 0
+        for f, sz in table:
+            offs[f] = o
+            o += sz if isinstance(sz, int) else sz[1]
+        return offs, o
+
+    for cname, table, pairs in (
+            ("g4_sta_record", dec.UPDATE_STA_RECORD,
+             [("aid", "aid"), ("sta_state", "sta_state"), ("need_resp", "need_resp"), ("wlan_idx", "wlan_idx"),
+              ("vht_cap_info", "vht_cap_info"), ("hw_default_fixed_rate", "hw_default_fixed_rate"),
+              ("fixed_phy_rate", "fixed_phy_rate"), ("flags", "flags"), ("pfmu_id", "pfmu_id"),
+              ("tx_amsdu_in_ampdu", "tx_amsdu_in_ampdu"), ("tx_max_amsdu_in_ampdu_len", "tx_max_amsdu_in_ampdu_len")]),
+            ("g4_set_bss_info", dec.SET_BSS_INFO,
+             [("bssid", "bssid"), ("sta_rec_idx_of_ap", "sta_rec_idx_of_ap"), ("bmc_wlan_idx", "bmc_wlan_idx"),
+              ("private_data", "private_data"), ("rlm", "rlm.bss_idx"), ("dbdc_band", "dbdc_band"), ("nss", "nss")]),
+            ("g4_ch_privilege", dec.CH_PRIVILEGE, [("token", "token"), ("req_type", "req_type"),
+                                                   ("max_interval_ms", "max_interval_ms")])):
+        co, csize = c_offsets(cname)
+        to, tsize = t_offsets(table)
+        assert csize == tsize, (cname, csize, tsize)
+        for cf, tf in pairs:
+            assert co[cf] == to[tf], (cname, cf, co[cf], to[tf])
+    # wiring: ops chosen at firmware load, grant event not reported to mac80211, keys through the firmware
+    assert "dev->mcu_ops = dev->mt6765_gen4 ? &mt6765_gen4_ops : &sta_update_ops;" in mcu
+    assert "if (dev->mt6765_gen4 && dev->mt6765_ch_token) {" in mcu
+    assert "err = mt6765_set_key(dev, vif, sta, wcid, key, true);" in mn
+    assert "dev->ops->mgd_prepare_tx = mt6765_mgd_prepare_tx;" in it
+    assert "MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4;" in mcu
+    assert "debugfs.o trace.o mt6765.o" in added(p, "Makefile")
+    # scan with the stock timing (captured SCAN_REQ_V2: probe delay, dwell, timeout 0)
+    i = g4.index("int mt6765_hw_scan(")
+    scan = g4[i:g4.index("\n}\n", i)]
+    for f in ("probe_delay_time =", "channel_dwell_time =", "timeout_value =", "channel_min_dwell_time ="):
+        assert f not in scan, f
+    assert "err = mt6765_hw_scan(mphy, vif, req);" in mn
     # RX: frames of every scanned channel are kept in the firmware-scan mode (trial 10: only channel 1)
     assert "if (!mt7615_fw_scan(dev) && chfreq != phy->chfreq)" in added(p, "mac.c")
     assert "if (!mt7615_fw_scan(dev)) {\n\t\t\tdev->ops->hw_scan = NULL;" in it

@@ -239,6 +239,37 @@ answers to WTBL_UPDATE). Step 2 (connect): SET_BSS_INFO 0x12, UPDATE_STA_RECORD 
     −94 dBm). W4b step 1 done; next step 2 (connect: SET_BSS_INFO 0x12, UPDATE_STA_RECORD 0x13,
     CH_PRIVILEGE 0x1c). Logs `work/device/w4a/run11.txt`, `/root/dmesg-w4a-11.txt` on p42.
 
+### W4b step 2: connect with the gen4m command set (2026-12-09)
+
+V1 capture first (`kmod/b6wlantrace`: kprobes on `wlanSendSetQueryCmd`, `wlanSendSetQueryExtCmd`,
+`kalEnqueueCommand`; key material and rekey data blanked in the module; decoder `tools/gen4m_cmd_decode.py`,
+`--mask-mac`). Stock WPA2 connect to a 5 GHz AP, certain (capture `work/device/w4b/v1-connect-*.txt`):
+INFRASTRUCTURE 0x09 → PM_BSS_ABORT 0x17 → SET_BSS_INFO 0x12 (disconnected: conn_state 1, AP record 0xfe,
+bmc 0xff) → REMOVE_STA_RECORD 0x14 → BSS_ACTIVATE 0x11 → CH_PRIVILEGE 0x1c (JOIN, token, band 1/2, 80 MHz:
+sco 1, width 1, s1 = centre, dbdc 4, 4000 ms) → grant event 0x10 → UPDATE_STA_RECORD 0x13 state 0 (record 0,
+type 0x41, AP WTBL 6, bmc 0xff, rts 3, ampdu 1/1, flags 0x10, BA 64/64, amsdu 1/1, 0x2000) → auth/assoc
+frames → WMM 0x1d, 0x7f → SET_BSS_INFO connected (AP record 0, bmc 5, WPA2_PSK 7 / CCMP 6, phy 0x38,
+non-HT basic phy 3, RLM from the AP's HT/VHT operation) → STA_RECORD state 2 (need_resp, aid, HT/VHT caps)
+→ ROAMING 0x30, 0x90 → CH_PRIVILEGE abort → PM_BSS_CONNECTED 0x16. Keys: CE 0x07 CMD_802_11_KEY (64 bytes;
+PTK tx 1 type 1 WTBL 6, GTK tx 0 type 0 keyid 1 WTBL 5, CCMP 4).
+
+Implementation (patch 0020, new `mt7615/mt6765.c`, quirk bit 7 `MT6765_GEN4`, default on, needs FW_SCAN):
+own mcu_ops (BSS info 0x12, station record 0x13/0x14, BA no-op: firmware runs BA), `mgd_prepare_tx` →
+CH_PRIVILEGE request + wait for the grant (roc event handler does not report gen4 grants to mac80211),
+`mgd_complete_tx`/disassoc → abort, BSS_CHANGED_ASSOC → connected BSS info + record state 2 + abort +
+PM_BSS_CONNECTED, set_key → CE 0x07 (no MMIO WTBL writes in this mode), WTBL layout as stock (broadcast 5,
+AP 6), INFRASTRUCTURE before BSS activation; own hw_scan with the stock timing (dwell/probe/timeout 0 =
+firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMING, 0x90.
+
+12. Trial 12 (image 1be3a393…, kernel #64, quirks 0xef): scan as trial 11; `iw connect` (SME connect):
+    the connect's one-channel scan ends after 0.2 s, cfg80211 reports "timed out", no auth sent.
+13. Trial 13 (image 636ee1f2…, kernel #65, stock scan timing): `iw connect` unchanged (cause open: the
+    SME one-channel scan returns no fresh BSS entry; guess). `iw scan freq 2437` then `iw auth … open`:
+    **first authentication on mainline**: channel 6 granted (token 1), auth frame sent (try 1/3), AP answered
+    status 0 within 5 ms. Association not tried: the AP is WPA2, assoc needs wpa_supplicant + PSK on the
+    mainline root (Niklas's decision). Logs `work/device/w4b/run12*.txt`, `run13*.txt`,
+    `/root/dmesg-w4b-12.txt`, `/root/dmesg-w4b-13-auth.txt` on p42.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
