@@ -20,7 +20,7 @@ def main():
     assert "readl(base + blk[b].off + i)" in code
     assert "#define WIFI_BASE\t0x18000000" in src and "#define WIFI_LEN\t0x100000" in src
     blocks = re.findall(r'\{ "(\w+)", (0x[0-9a-f]+), (0x[0-9a-f]+) \}', src)
-    assert [b[0] for b in blocks] == ["ple", "arb", "dmashdl", "pse", "agg", "tmac", "wtblon"], blocks
+    assert [b[0] for b in blocks] == ["ple", "arb", "dmashdl", "pse", "agg", "tmac", "wtblon", "cfg", "rmac", "wfdma"], blocks
     total = 0
     for _, off, ln in blocks:
         off, ln = int(off, 16), int(ln, 16)

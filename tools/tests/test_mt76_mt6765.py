@@ -302,14 +302,27 @@ def main():
 
     # no LDPC on MT6765 (trials 24-28): caps cleared after every stream-cap update, TXD bit gated
     h = added(p, "mt7615.h")
-    for c in ("sband_2g.sband.ht_cap.cap &= ~IEEE80211_HT_CAP_LDPC_CODING;",
-              "sband_5g.sband.ht_cap.cap &= ~IEEE80211_HT_CAP_LDPC_CODING;",
-              "sband_5g.sband.vht_cap.cap &= ~IEEE80211_VHT_CAP_RXLDPC;"):
+    for c in ("sb->ht_cap.cap &= ~IEEE80211_HT_CAP_LDPC_CODING;",
+                            "sb->vht_cap.cap &= ~IEEE80211_VHT_CAP_RXLDPC;"):
         assert c in h, c
+    # MT6631: at most 80 MHz (trial 39: 160 advertised -> mac80211 joined at 160, firmware at 20 MHz)
+    for c in ("IEEE80211_VHT_CAP_SHORT_GI_160 |", "IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK |",
+              "IEEE80211_VHT_CAP_EXT_NSS_BW_MASK);"):
+        assert c in h, c
+    # mac80211 copies bands at register: the fix-up also covers wiphy->bands (trials 44-48)
+    assert "mt6765_fix_sband(wiphy->bands[b]);" in h
+    pi = added(p, "pci_init.c")
+    assert "mt6765_fix_caps(&dev->mphy, dev->soc_mt6765);" in pi  # after mt76_register_device (adds VHT RXLDPC)
+    m6 = added(p, "mt6765.c")
+    assert "req.vht_op_mode = g4_vht_op_mode(sta);" in m6
+    # group-key BSS info update while associated keeps the connected state (trial 41)
+    ab = m6[m6.index("int mt6765_mcu_add_bss("):m6.index("int mt6765_mcu_sta_add(")]
+    assert "if (enable && vif->cfg.assoc) {" in ab and "return g4_bss_info(phy, vif, ap, true);" in ab
+    assert "(cid == 0x11 || cid == 0x12 || cid == 0x13 || cid == 0x1c)" in m6  # trace: never key commands
     ini, mn2 = added(p, "init.c"), added(p, "main.c")
-    assert ini.count("mt6765_clear_ldpc(&dev->mphy, dev->soc_mt6765);") == 2
-    assert "mt6765_clear_ldpc(phy->mt76, phy->dev->soc_mt6765);" in ini
-    assert "mt6765_clear_ldpc(phy->mt76, dev->soc_mt6765);" in mn2
+    assert ini.count("mt6765_fix_caps(&dev->mphy, dev->soc_mt6765);") == 2
+    assert "mt6765_fix_caps(phy->mt76, phy->dev->soc_mt6765);" in ini
+    assert "mt6765_fix_caps(phy->mt76, dev->soc_mt6765);" in mn2
     assert "if ((info->flags & IEEE80211_TX_CTL_LDPC) && !dev->soc_mt6765)" in mc
     pr = rd("work", "src", "mainline", "linux-7.3.8", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
             "init.c") if os.path.exists(os.path.join(REPO, "work", "src", "mainline")) else ""

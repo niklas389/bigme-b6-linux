@@ -338,6 +338,28 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   problem is configuration); supply order AVDD18 before AVDD28/AVDD33 (b6-consys: VCN18 first, off last: matches);
   supplies 150/30/500 mA; BT 4.1. MAC/baseband (LDPC, rates) are in the MT6765 D-die: not covered. The schematic's
   WF_CTRL0..2 are MT6631 outputs for an external front end; the stock B6 DT configures no such pins.
+- **5 GHz VHT80 works (image #88, trials 31-50, 2026-12-09).** Test AP ch 60 (5300 MHz), VHT80, 160-capable.
+  Before: connect, then beacon loss after ~4 s (keep-channel diagnostic: link held, DHCP, but no unicast RX at VHT;
+  HT40 without VHT worked). An RX descriptor log (quirk bit 13) showed only legacy 6 M frames from the AP reaching
+  the host, none rejected by the driver. Three causes, each confirmed by a trial:
+  1. mt7615 advertises 160/80+80 MHz; mac80211 joined at 160 MHz and `g4_chan` has no 160 case: channel privilege
+     and BSS info carried 20 MHz (MT6631: 80 MHz max). Fix: no 160/80+80, short GI 160 or EXT NSS BW for MT6765.
+     The channel fields then match V1 (sco 1, width 1, s1 58).
+  2. The group-key BSS info update (`mt7615_set_key` -> `add_bss_info`) went out as "disconnected": the firmware
+     dropped the link state; beacon loss once the channel grant was released. Fix: connected while associated.
+  3. VHT RX LDPC was advertised; the AP sent LDPC-coded VHT frames that never arrived. Stock ANDs its LDPC/STBC
+     defaults with the firmware's PHY capabilities (`nicCfgChipCapPhyCap`, `docs/vendor-sources.md`) and, as V1's
+     station record shows, runs without LDPC. Our earlier clear had no effect: `ieee80211_register_hw` copies the
+     5 GHz band (VHT EXT NSS BW flag), later changes to mt76's band are not advertised. Fix: the cap fix-up also
+     covers `wiphy->bands[]`.
+  Also `vht_op_mode` in the station record (peer width/NSS, as gen4m; was 0 = 20 MHz). Ruled out: WF DMA DCR0
+  (V1 value set at runtime, no change), A-MPDU/A-MSDU limits, power save (trials 33-35, 46).
+  Result: 0 % ping loss, RX VHT MCS 9 80 MHz short GI (mt76 shows "NSS 2": STBC space-time streams counted as
+  spatial streams; 1x1 chip). Without a band restriction the reader now chooses 5 GHz and stays. 2.4 GHz
+  unchanged (HT MCS 7). Register snapshot extended (`cfg`, `rmac`, `wfdma`; V1 vs mainline at 5 GHz:
+  `work/device/w4b/{v1,ml}-wlanregs-5g.txt`). New diagnostics: quirk bit 13 (RX descriptor log, group 4 left out:
+  addresses), MCU trace (bit 2) prints the payload of BSS_ACTIVATE/BSS_INFO/STA_RECORD/CH_PRIVILEGE in
+  `tools/gen4m_cmd_decode.py` input format (never key commands). Logs `work/device/w4b/run30*.txt` ... `run50.txt`.
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the

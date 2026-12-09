@@ -35,8 +35,11 @@ static const struct { const char *name; u32 off, len; } blk[] = {
 	{ "agg", 0x22000, 0x200 },
 	{ "tmac", 0x24000, 0x200 },
 	{ "wtblon", 0x29000, 0x100 },
+	{ "cfg", 0x20000, 0x100 },	/* LMAC config (mt76 MT7663 map MT_CFG_BASE) */
+	{ "rmac", 0x25000, 0x200 },	/* RX MAC: RX filter (RFCR), MIB */
+	{ "wfdma", 0x27000, 0x100 },	/* WF DMA: DCR0 (max RX length, de-A-MSDU, header translation), RCFR0 */
 };
-#define NWORDS		((0x400 + 0x200 + 0x100 + 0x400 + 0x200 + 0x200 + 0x100) / 4)
+#define NWORDS		((0x400 + 0x200 + 0x100 + 0x400 + 0x200 + 0x200 + 0x100 + 0x100 + 0x200 + 0x100) / 4)
 #define MAXSNAP		8
 
 static void __iomem *base;
