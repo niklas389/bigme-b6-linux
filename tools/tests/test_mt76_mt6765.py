@@ -58,7 +58,8 @@ def main():
         "if (mt76_is_mmio(&dev->mt76))", "if (changed & BSS_CHANGED_ASSOC)",
         "mt7615_mac_wtbl_update(dev, idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
         "mt7615_mac_wtbl_update(dev, msta->wcid.idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
-        "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);"]), removed
+        "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);",
+        "if (clear) {", "} else if (qid >= MT_TXQ_PSD) {"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -162,6 +163,16 @@ def main():
     for f in ("probe_delay_time =", "channel_dwell_time =", "timeout_value =", "channel_min_dwell_time ="):
         assert f not in scan, f
     assert "err = mt6765_hw_scan(mphy, vif, req);" in mn
+    # WMM as captured (0x1d, 44 bytes, ACI order BE BK VI VO), sent before the connected BSS info
+    assert "static_assert(sizeof(struct g4_wmm) == 44);" in g4
+    assert "static const u8 aci[IEEE80211_NUM_ACS] = { 3, 2, 0, 1 };" in g4
+    assert g4.index("g4_wmm(dev, vif);\t/* stock order") < g4.index("g4_bss_info(phy, vif, sta, true);")
+    assert "err = mt6765_conf_tx(dev, vif, queue, params);" in mn
+    # TX count: firmware rate adaptation, no MMIO WTBL rate writes (trial 15: frames queued with count 0, flushed)
+    mc = added(p, "mac.c")
+    assert "sta->rate_count = MT6765_G4_TX_COUNT;" in mc and "if (clear && !dev->mt6765_gen4) {" in mc
+    assert "#define MT6765_G4_TX_COUNT\t\t30" in added(p, "mt7615.h")
+    assert "msta->rate_count = MT6765_G4_TX_COUNT;" in mn
     # RX: frames of every scanned channel are kept in the firmware-scan mode (trial 10: only channel 1)
     assert "if (!mt7615_fw_scan(dev) && chfreq != phy->chfreq)" in added(p, "mac.c")
     assert "if (!mt7615_fw_scan(dev)) {\n\t\t\tdev->ops->hw_scan = NULL;" in it

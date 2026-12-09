@@ -269,6 +269,22 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
     status 0 within 5 ms. Association not tried: the AP is WPA2, assoc needs wpa_supplicant + PSK on the
     mainline root (Niklas's decision). Logs `work/device/w4b/run12*.txt`, `run13*.txt`,
     `/root/dmesg-w4b-12.txt`, `/root/dmesg-w4b-13-auth.txt` on p42.
+14. Trial 14 (kernel #65, WPA2, wpa_supplicant with V1's config copied to p42, mode 600, not in git or logs):
+    association works on 2.4 and 5 GHz (status 0, aid, station record state 2 answered); 4-way handshake
+    times out (AP reason 15). wpa_supplicant (status lines only): message 1 received, message 2 sent each time,
+    TX status ack=0 (certain).
+15. Trial 15 (image f7d589ab…, kernel #66): + gen4m WMM 0x1d (44 bytes, ACI order BE BK VI VO, as captured):
+    unchanged. Firmware TX_DONE events (0x0f) at disconnect, one per message 2: status 5 FLUSHED.
+16. Trial 16 (image 04f9c3bf…, kernel #67): gen4 mode no longer writes WTBL rates by MMIO, TX count 30
+    (gen4m retry limit): unchanged. TX_DONE decoded: WLAN 6, TX count 0, rate 0x4b, TID 7, flush reason 9:
+    frames reach the station's AC queue but are never attempted.
+17. Trial 17 (image 70e5aa32…, kernel #68, runtime diagnostic bits 0x100 keep JOIN channel, 0x200 no
+    PM_BSS_CONNECTED, 0x400 EAPOL through ALTX): **ALTX: WPA2 4-way handshake completes on mainline**
+    (2.4 and 5 GHz, messages 2 and 4 acked, keys through CE 0x07). DHCP/ping fail (data uses the AC queues).
+    Keeping the channel or skipping PM_BSS_CONNECTED changes nothing. Result (strong evidence): the station's
+    AC queues are not scheduled by the MAC/firmware; management/ALTX path and keys work. Next: register
+    comparison V1 vs mainline while connected (WTBL entry 6, PLE/ARB queue state) to find the gate.
+    Logs `work/device/w4b/run14*.txt` … `run17b.txt`.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
