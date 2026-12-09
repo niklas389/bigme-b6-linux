@@ -2,34 +2,53 @@
 /*
  * b6-consys: MT6765 CONNSYS (WiFi/BT) power control for the Bigme B6 (docs/wifi-mainline.md).
  *
- * Steps W1 (power + chip ID) and W3a (CONNSYS MCU boot from the shared memory). Order as the stock driver
- * (wmt_drv mtk_wcn_consys_hw_reg_ctrl + mt6765.c, traced on V1 2026-12-09):
+ * Steps W1 (power + chip ID), W3a (CONNSYS MCU boot from the shared memory) and W3b (BTIF link, STP framing,
+ * WMT bring-up). Order as the stock driver (wmt_drv mtk_wcn_consys_hw_reg_ctrl + mt6765.c, traced on V1
+ * 2026-12-09):
  *   1. VCN18 1.8 V, VCN33 (BT path) 3.3 V; A-die interface pins to CONN mode ("on" pin state); 150 us
  *   2. VCN28 2.8 V                                     (stock: HW mode first; here SW mode, see below)
  *   3. CONNSYS MCU reset asserted (TOPRGU SWSYSRST bit 12)
  *   4. CONN power domain on (SPM + bus protection, mtk-pm-domains), 10 us
  *   5. poll IP version (top_misc_off + 0x10) for 0x10020300, 10 x 20 ms; read conf/HW/FW IDs
- *   W3a only (power = 2):
+ *   W3a (power >= 2):
  *   6. ROM patches into the shared memory (EMI): soc1_0_ram_{mcu,bt,wifi}_1_1_hdr.bin without their 48-byte
  *      header, at the offset from the header's patch address (& 0xffff00): mcu 0, bt 0x80000, wifi 0x140000
  *   7. MCU ROM delsel (mcu + 0x114 low half = 0x17), EMI control bits (mcu + 0x150 |= bits 0, 15, 21)
  *   8. MCU reset released; poll mcu + 0x600 for 0x1d1e (MCU up), 10 x 20 ms
+ *   W3b (power = 3):
+ *   9. BTIF (0x1100c000) in PIO mode as the stock hal_btif_hw_init: TX polled, RX by interrupt
+ *  10. WMT sequence of the stock cold start (W2 trace), STP plain frames until SET_STP, full STP after it;
+ *      the MCU patch goes over BTIF as PDA download (raw, 1000-byte fragments). No PSM (the chip stays awake).
  * At probe: shared memory (reserved, 4 MB, 16 MB aligned) cleared; CONN-to-AP remap in infracfg (0x380 bits 11:0 =
  * base >> 24; 0x388 bits 27:16 = 0x010 for the peripheral window), as the stock driver at probe.
  * Power-off in reverse; the MCU reset is released after the domain is off (as found at boot).
  * CONNSYS registers are accessed only while the power domain is on (pm_runtime active): an access to a
  * powered-off CONNSYS register would hang the bus.
  * Not done: VCN28 HW mode (PMIC op-mode registers 0x1b8c/0x1b94), the A-die pin driving strength, the
- * MT6357 LDO OC-interrupt unmask (0x18d0) of the stock regulator driver, EMI MPU region (stock: region 25 via
- * the 4.19 EMI driver; unknown whether CONNSYS needs it on mainline - W3a shows it).
+ * MT6357 LDO OC-interrupt unmask (0x18d0) of the stock regulator driver, EMI MPU region (not needed for the
+ * MCU boot, W3a), STP retransmission (a missing ack or event fails the step), PSM.
  *
- * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = on + IDs + MCU boot, 0 = off; read = state),
- * "ids" (last result).
+ * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = + MCU boot, 3 = + BTIF/WMT bring-up, 0 = off;
+ * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "btif_irq" (write
+ * "low"/"high": interrupt trigger type for the next power-on; W3b trial 1: "low" from the DT stormed - the line
+ * stayed asserted without RX data, the kernel disabled it after 100000 calls).
+ * RX: interrupt, plus polling of LSR data-ready every 1 ms while waiting for an event (works without the interrupt).
+ * W3b trial 2: "high" never fired, even with RX data; RX by polling worked (REG_READ x3, PDA config), then no event
+ * to RESET after the patch. Debug knobs "btif_tx" (0 = LSR THRE/TEMT as stock, 1 = TEMT + 8 bytes, 2 = TEMT +
+ * 1 byte) and "patch_gap_us" (pause per 1000-byte fragment) test whether patch bytes are lost on TX.
+ * W3b trial 3: modes 0 and 1 lose bytes (no event to RESET), mode 2 works (patch in 43 ms, stock ~50 ms) and is the
+ * default; the sequence then ran to QUERY_STP in full mode, SET_CHIP_ID went out with a repeated seq (fixed).
  */
+#include <linux/clk.h>
+#include <linux/crc16.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
+#include <linux/interrupt.h>
+#include <linux/irq.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
+#include <linux/kfifo.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -41,7 +60,10 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
+#include <linux/timekeeping.h>
 #include <linux/unaligned.h>
+#include <linux/wait.h>
+#include <linux/workqueue.h>
 
 #define TOP_MISC_IP_VER		0x10
 #define TOP_MISC_CONF_ID	0x1c
@@ -64,15 +86,60 @@
 #define PATCH_HDR_LEN		48
 #define PATCH_HDR_ADDR		24		/* u32 LE patch address; EMI offset = addr & 0xffff00 */
 
+/* MCU patch over BTIF (stock mtk_wcn_soc_patch_dwn + mtk_wcn_soc_pda_patch_dwn) */
+#define MCU_PATCH		"soc1_0_patch_mcu_1_1_hdr.bin"
+#define MCU_PATCH_HDR_LEN	30		/* struct WMT_PATCH (28) + 2-byte checksum */
+#define MCU_PATCH_ADDR		24		/* u32 LE; PDA target = addr & ~0xff */
+#define PDA_HDR_LEN		12
+#define PDA_FRAG		1000
+
+/* BTIF, PIO mode (stock btif_priv.h) */
+#define BTIF_RBR		0x00
+#define BTIF_THR		0x00
+#define BTIF_IER		0x04
+#define BTIF_IIR		0x08		/* read */
+#define BTIF_FIFOCTRL		0x08		/* write */
+#define BTIF_FAKELCR		0x0c
+#define BTIF_LSR		0x14
+#define BTIF_DMA_EN		0x4c
+#define BTIF_TRI_LVL		0x60
+#define BTIF_HANDSHAKE		0x6c
+#define BTIF_IER_RXFEN		BIT(0)
+#define BTIF_IER_TXEEN		BIT(1)
+#define BTIF_IIR_RX		BIT(2)
+#define BTIF_IIR_RX_TIMEOUT	(0x11 << 2)
+#define BTIF_LSR_DR		BIT(0)
+#define BTIF_LSR_THRE		BIT(5)
+#define BTIF_LSR_TEMT		BIT(6)
+#define BTIF_FIFOCTRL_CLR_RX	BIT(1)
+#define BTIF_FIFOCTRL_CLR_TX	BIT(2)
+#define BTIF_DMA_EN_RX		BIT(0)
+#define BTIF_DMA_EN_TX		BIT(1)
+#define BTIF_DMA_EN_AUTORST	BIT(2)
+#define BTIF_TRI_LOOP_EN	BIT(7)
+#define BTIF_TX_FIFO		16
+#define BTIF_TX_THRE		8
+#define BTIF_RX_THRE		1
+#define BTIF_TRI_LVL_VAL	((BTIF_TX_THRE & 0xf) | ((BTIF_RX_THRE & 0x7) << 4))
+#define BTIF_TX_TIMEOUT_US	20000
+
+/* STP */
+#define STP_TYPE_WMT		4
+#define STP_MAX_PAYLOAD		2048
+#define EVT_SLOTS		4
+#define EVT_MAX			1024
+
 static const char *const rom_patches[] = {
 	"soc1_0_ram_mcu_1_1_hdr.bin", "soc1_0_ram_bt_1_1_hdr.bin", "soc1_0_ram_wifi_1_1_hdr.bin",
 };
 
 struct b6_consys {
 	struct device *dev;
-	void __iomem *mcu, *misc;
+	void __iomem *mcu, *misc, *btif;
 	struct regulator *vcn18, *vcn28, *vcn33;
 	struct reset_control *rst;
+	struct clk *btif_clk;
+	int btif_irq;
 	struct pinctrl *pins;
 	struct pinctrl_state *pins_on, *pins_off;
 	phys_addr_t emi_base;
@@ -82,6 +149,38 @@ struct b6_consys {
 	int tries, boot_tries;
 	u32 ip_ver, conf_id, hw_id, fw_id, boot_state;
 	struct dentry *dbg;
+
+	/* BTIF + STP */
+	bool btif_on;
+	DECLARE_KFIFO(rx_fifo, u8, 4096);
+	spinlock_t rx_lock;		/* kfifo producer: interrupt and poll */
+	unsigned int rx_dropped, rx_polled, irq_none;
+	u32 irq_snap[8][3];		/* IIR, LSR, IER of the first interrupts without data */
+	bool irq_high;			/* debugfs btif_irq: trigger type override */
+	u32 tx_mode;			/* debugfs btif_tx: 0 LSR THRE/TEMT, 1 TEMT + 8 bytes, 2 TEMT + 1 byte */
+	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
+	struct work_struct rx_work;
+	struct mutex tx_lock;		/* BTIF TX; also guards rx_expect for the ack field */
+	bool stp_full;			/* full STP (seq/ack/checksum/CRC) after SET_STP */
+	u8 tx_seq, rx_expect;		/* tx_seq: seq of the next data frame */
+	u8 sent_seq;			/* seq of the last data frame, for its ack */
+	/* parser, rx_work only */
+	u8 hdr[4];
+	int hlen, plen, got;
+	u8 pbuf[STP_MAX_PAYLOAD + 2];
+	/* to the waiter */
+	spinlock_t evt_lock;
+	wait_queue_head_t evt_wait;
+	bool acked;
+	int evt_head, evt_tail;
+	int evt_len[EVT_SLOTS];
+	u8 evt[EVT_SLOTS][EVT_MAX];
+	unsigned int crc_errors, unsolicited;
+	/* result */
+	int wmt_step, wmt_err;
+	u32 wmt_regs[3];
+	u8 adie[4];
+	int cal_len;
 };
 
 static void pins(struct b6_consys *c, bool on)
@@ -92,8 +191,482 @@ static void pins(struct b6_consys *c, bool on)
 		dev_warn(c->dev, "pin state %s failed\n", on ? "on" : "off");
 }
 
+/* ---- BTIF ---- */
+
+static irqreturn_t btif_irq(int irq, void *data);
+
+static void btif_set(struct b6_consys *c, u32 reg, u32 bits)
+{
+	writel(readl(c->btif + reg) | bits, c->btif + reg);
+}
+
+static void btif_clr(struct b6_consys *c, u32 reg, u32 bits)
+{
+	writel(readl(c->btif + reg) & ~bits, c->btif + reg);
+}
+
+/* stock hal_btif_hw_init, PIO: normal mode, new handshake, FIFOs cleared, trigger levels, no loopback, no DMA */
+static int btif_start(struct b6_consys *c)
+{
+	int ret;
+
+	ret = clk_prepare_enable(c->btif_clk);
+	if (ret)
+		return ret;
+	kfifo_reset(&c->rx_fifo);
+	c->hlen = c->plen = c->got = 0;
+	c->stp_full = false;
+	c->tx_seq = 0;
+	c->sent_seq = 7;
+	c->rx_expect = 0;
+	c->evt_head = c->evt_tail = 0;
+	c->acked = false;
+	c->rx_dropped = c->crc_errors = c->unsolicited = c->rx_polled = c->irq_none = 0;
+	memset(c->irq_snap, 0, sizeof(c->irq_snap));
+	writel(0, c->btif + BTIF_FAKELCR);
+	btif_set(c, BTIF_HANDSHAKE, BIT(0));
+	btif_set(c, BTIF_FIFOCTRL, BTIF_FIFOCTRL_CLR_RX);
+	btif_clr(c, BTIF_FIFOCTRL, BTIF_FIFOCTRL_CLR_RX);
+	btif_set(c, BTIF_FIFOCTRL, BTIF_FIFOCTRL_CLR_TX);
+	btif_clr(c, BTIF_FIFOCTRL, BTIF_FIFOCTRL_CLR_TX);
+	writel(BTIF_TRI_LVL_VAL, c->btif + BTIF_TRI_LVL);
+	btif_clr(c, BTIF_TRI_LVL, BTIF_TRI_LOOP_EN);
+	btif_clr(c, BTIF_DMA_EN, BTIF_DMA_EN_TX | BTIF_DMA_EN_RX);
+	btif_set(c, BTIF_DMA_EN, BTIF_DMA_EN_AUTORST);
+	btif_clr(c, BTIF_IER, BTIF_IER_TXEEN);
+	btif_set(c, BTIF_IER, BTIF_IER_RXFEN);
+	/* requested per start: a fresh request also clears a "nobody cared" disable of an earlier run */
+	ret = request_irq(c->btif_irq, btif_irq, (c->irq_high ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW), "b6-btif", c);
+	if (ret) {
+		btif_clr(c, BTIF_IER, BTIF_IER_RXFEN);
+		clk_disable_unprepare(c->btif_clk);
+		return ret;
+	}
+	c->btif_on = true;
+	return 0;
+}
+
+static void btif_stop(struct b6_consys *c)
+{
+	if (!c->btif_on)
+		return;
+	free_irq(c->btif_irq, c);
+	cancel_work_sync(&c->rx_work);
+	btif_clr(c, BTIF_IER, BTIF_IER_RXFEN | BTIF_IER_TXEEN);
+	clk_disable_unprepare(c->btif_clk);
+	c->btif_on = false;
+}
+
+/* polled PIO TX (stock hal_btif_send_data without the TX interrupt); caller holds tx_lock */
+static int btif_tx(struct b6_consys *c, const u8 *p, int len)
+{
+	u32 lsr;
+	int n, ret;
+
+	u32 ready = c->tx_mode ? BTIF_LSR_TEMT : BTIF_LSR_TEMT | BTIF_LSR_THRE;
+
+	while (len > 0) {
+		ret = readl_poll_timeout_atomic(c->btif + BTIF_LSR, lsr, lsr & ready, 1, BTIF_TX_TIMEOUT_US);
+		if (ret) {
+			dev_err(c->dev, "BTIF TX stuck (LSR 0x%x, %d bytes left)\n", lsr, len);
+			return ret;
+		}
+		if (c->tx_mode == 2)
+			n = 1;
+		else if (c->tx_mode == 1)
+			n = min(len, BTIF_TX_FIFO - BTIF_TX_THRE);
+		else
+			n = min(len, (lsr & BTIF_LSR_TEMT) ? BTIF_TX_FIFO : BTIF_TX_FIFO - BTIF_TX_THRE);
+		len -= n;
+		while (n--)
+			writeb(*p++, c->btif + BTIF_THR);
+	}
+	return 0;
+}
+
+static irqreturn_t btif_irq(int irq, void *data)
+{
+	struct b6_consys *c = data;
+	unsigned int n = 0, k;
+	u8 b;
+
+	spin_lock(&c->rx_lock);
+	while ((readl(c->btif + BTIF_IIR) & (BTIF_IIR_RX | BTIF_IIR_RX_TIMEOUT)) && n < 4096) {
+		b = readb(c->btif + BTIF_RBR);
+		if (!kfifo_put(&c->rx_fifo, b))
+			c->rx_dropped++;
+		n++;
+	}
+	if (!n) {
+		k = c->irq_none++;
+		if (k < ARRAY_SIZE(c->irq_snap)) {
+			c->irq_snap[k][0] = readl(c->btif + BTIF_IIR);
+			c->irq_snap[k][1] = readl(c->btif + BTIF_LSR);
+			c->irq_snap[k][2] = readl(c->btif + BTIF_IER);
+		}
+	}
+	spin_unlock(&c->rx_lock);
+	if (!n)
+		return IRQ_NONE;
+	schedule_work(&c->rx_work);
+	return IRQ_HANDLED;
+}
+
+/* RX by polling (LSR data ready), used while waiting for an event: works without the interrupt */
+static void btif_poll(struct b6_consys *c)
+{
+	unsigned long flags;
+	unsigned int n = 0;
+	u8 b;
+
+	spin_lock_irqsave(&c->rx_lock, flags);
+	while ((readl(c->btif + BTIF_LSR) & BTIF_LSR_DR) && n < 4096) {
+		b = readb(c->btif + BTIF_RBR);
+		if (!kfifo_put(&c->rx_fifo, b))
+			c->rx_dropped++;
+		n++;
+	}
+	c->rx_polled += n;
+	spin_unlock_irqrestore(&c->rx_lock, flags);
+	if (n)
+		schedule_work(&c->rx_work);
+}
+
+/* ---- STP ---- */
+
+static int stp_send_ack(struct b6_consys *c, u8 ack)
+{
+	u8 f[4] = { 0x80 | ack, 0, 0, 0 };
+
+	f[3] = f[0];
+	return btif_tx(c, f, 4);
+}
+
+static void stp_deliver(struct b6_consys *c, const u8 *p, int len)
+{
+	unsigned long flags;
+	int next;
+
+	spin_lock_irqsave(&c->evt_lock, flags);
+	next = (c->evt_head + 1) % EVT_SLOTS;
+	if (next != c->evt_tail) {
+		len = min(len, EVT_MAX);
+		memcpy(c->evt[c->evt_head], p, len);
+		c->evt_len[c->evt_head] = len;
+		c->evt_head = next;
+	}
+	spin_unlock_irqrestore(&c->evt_lock, flags);
+	wake_up(&c->evt_wait);
+}
+
+static void stp_ack_seen(struct b6_consys *c, u8 ack)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&c->evt_lock, flags);
+	if (ack == c->sent_seq)
+		c->acked = true;
+	spin_unlock_irqrestore(&c->evt_lock, flags);
+	wake_up(&c->evt_wait);
+}
+
+/* one complete frame: header c->hdr, payload + 2 CRC bytes in c->pbuf */
+static void stp_frame(struct b6_consys *c)
+{
+	int len = c->plen, type = (c->hdr[1] >> 4) & 7;
+	u8 seq = (c->hdr[0] >> 3) & 7;
+
+	if (!c->stp_full) {
+		if (type == STP_TYPE_WMT)
+			stp_deliver(c, c->pbuf, len);
+		return;
+	}
+	stp_ack_seen(c, c->hdr[0] & 7);
+	if (!len)
+		return;
+	if (crc16(0, c->pbuf, len) != get_unaligned_le16(c->pbuf + len)) {
+		c->crc_errors++;
+		return;			/* no ack: the chip retransmits */
+	}
+	mutex_lock(&c->tx_lock);
+	if (seq == c->rx_expect) {
+		c->rx_expect = (seq + 1) & 7;
+		stp_send_ack(c, seq);
+		mutex_unlock(&c->tx_lock);
+		if (type == STP_TYPE_WMT)
+			stp_deliver(c, c->pbuf, len);
+		return;
+	}
+	stp_send_ack(c, (c->rx_expect - 1) & 7);	/* duplicate */
+	mutex_unlock(&c->tx_lock);
+}
+
+static void stp_rx_work(struct work_struct *w)
+{
+	struct b6_consys *c = container_of(w, struct b6_consys, rx_work);
+	u8 b;
+
+	while (kfifo_get(&c->rx_fifo, &b)) {
+		if (c->hlen < 4) {
+			if (!c->hlen && (b & 0xc0) != 0x80)
+				continue;			/* not a frame start */
+			c->hdr[c->hlen++] = b;
+			if (c->hlen < 4)
+				continue;
+			if (c->stp_full && ((c->hdr[0] + c->hdr[1] + c->hdr[2]) & 0xff) != c->hdr[3]) {
+				/* resync: drop the first byte, rescan the other three */
+				memmove(c->hdr, c->hdr + 1, 3);
+				c->hlen = 3;
+				while (c->hlen && (c->hdr[0] & 0xc0) != 0x80) {
+					memmove(c->hdr, c->hdr + 1, 2);
+					c->hlen--;
+				}
+				continue;
+			}
+			c->plen = ((c->hdr[1] & 0x0f) << 8) | c->hdr[2];
+			c->got = 0;
+			if (c->plen > STP_MAX_PAYLOAD) {
+				c->hlen = 0;
+				continue;
+			}
+			if (c->stp_full && !c->plen) {		/* ack-only frame, no CRC */
+				stp_frame(c);
+				c->hlen = 0;
+			}
+			continue;
+		}
+		c->pbuf[c->got++] = b;
+		if (c->got == c->plen + 2) {
+			stp_frame(c);
+			c->hlen = 0;
+		}
+	}
+}
+
+/* send one WMT command in the current STP mode; caller holds no lock */
+static int stp_send(struct b6_consys *c, const u8 *p, int len)
+{
+	u8 h[4], crc[2] = { 0, 0 };
+	unsigned long flags;
+	int ret;
+
+	mutex_lock(&c->tx_lock);
+	h[0] = c->stp_full ? 0x80 | (c->tx_seq << 3) | ((c->rx_expect - 1) & 7) : 0x80;
+	h[1] = (STP_TYPE_WMT << 4) | ((len >> 8) & 0x0f);
+	h[2] = len & 0xff;
+	h[3] = c->stp_full ? (h[0] + h[1] + h[2]) & 0xff : 0;
+	if (c->stp_full)
+		put_unaligned_le16(crc16(0, p, len), crc);
+	spin_lock_irqsave(&c->evt_lock, flags);
+	c->acked = false;
+	c->sent_seq = c->tx_seq;
+	spin_unlock_irqrestore(&c->evt_lock, flags);
+	if (c->stp_full)
+		c->tx_seq = (c->tx_seq + 1) & 7;
+	ret = btif_tx(c, h, 4);
+	if (!ret)
+		ret = btif_tx(c, p, len);
+	if (!ret)
+		ret = btif_tx(c, crc, 2);
+	mutex_unlock(&c->tx_lock);
+	return ret;
+}
+
+static bool evt_pending(struct b6_consys *c)
+{
+	unsigned long flags;
+	bool r;
+
+	spin_lock_irqsave(&c->evt_lock, flags);
+	r = c->evt_head != c->evt_tail;
+	spin_unlock_irqrestore(&c->evt_lock, flags);
+	return r;
+}
+
+/* wait for the event of opcode op; returns its length (copied to out) or a negative error */
+static int wmt_wait(struct b6_consys *c, u8 op, u8 *out, int max, int tmo_ms)
+{
+	unsigned long end = jiffies + msecs_to_jiffies(tmo_ms), flags;
+	int len;
+
+	for (;;) {
+		while (!wait_event_timeout(c->evt_wait, evt_pending(c), msecs_to_jiffies(1))) {
+			if (time_after(jiffies, end))
+				return -ETIMEDOUT;
+			btif_poll(c);
+		}
+		spin_lock_irqsave(&c->evt_lock, flags);
+		len = min(c->evt_len[c->evt_tail], max);
+		memcpy(out, c->evt[c->evt_tail], len);
+		c->evt_tail = (c->evt_tail + 1) % EVT_SLOTS;
+		spin_unlock_irqrestore(&c->evt_lock, flags);
+		if (len >= 4 && out[0] == 0x02 && out[1] == op)
+			return len;
+		c->unsolicited++;
+		dev_info(c->dev, "WMT: other event %*ph\n", min(len, 16), out);
+		if (time_after(jiffies, end))
+			return -ETIMEDOUT;
+	}
+}
+
+/* command + matching event; status byte (event[4]) must be 0 unless any_status */
+static int wmt_cmd(struct b6_consys *c, const char *name, const u8 *cmd, int len, u8 *evt, int max, int tmo_ms,
+		   bool any_status)
+{
+	int ret;
+
+	ret = stp_send(c, cmd, len);
+	if (ret)
+		return ret;
+	ret = wmt_wait(c, cmd[1], evt, max, tmo_ms);
+	if (ret < 0) {
+		dev_err(c->dev, "WMT %s: no event (%d), acked %d\n", name, ret, c->acked);
+		return ret;
+	}
+	dev_info(c->dev, "WMT %s: %*ph%s\n", name, min(ret, 16), evt, ret > 16 ? " ..." : "");
+	if (!any_status && (ret < 5 || evt[4])) {
+		dev_err(c->dev, "WMT %s: status %d\n", name, ret < 5 ? -1 : evt[4]);
+		return -EIO;
+	}
+	return ret;
+}
+
+#define WMT(name, tmo, ...) do {						\
+		static const u8 _cmd[] = { __VA_ARGS__ };			\
+		ret = wmt_cmd(c, name, _cmd, sizeof(_cmd), evt, EVT_MAX, tmo, false); \
+		if (ret < 0)							\
+			goto out;						\
+		c->wmt_step++;							\
+	} while (0)
+
+/* MCU patch: PDA config command, then 12-byte PDA header and the patch body as raw BTIF data */
+static int wmt_patch(struct b6_consys *c, u8 *evt)
+{
+	u8 cfg[21] = { 0x01, 0x01, 0x11, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2f, 0x02, 0x02, 0x00 };
+	u8 pda[PDA_HDR_LEN] = { };
+	const struct firmware *fw;
+	const u8 *body;
+	ktime_t t0;
+	u32 addr, size, off, n;
+	int ret;
+
+	ret = request_firmware(&fw, MCU_PATCH, c->dev);
+	if (ret)
+		return ret;
+	if (fw->size <= MCU_PATCH_HDR_LEN || memcmp(fw->data + 16, "ALPS", 4)) {
+		ret = -EINVAL;
+		goto out;
+	}
+	addr = get_unaligned_le32(fw->data + MCU_PATCH_ADDR) & ~0xffu;
+	body = fw->data + MCU_PATCH_HDR_LEN;
+	size = fw->size - MCU_PATCH_HDR_LEN;
+	put_unaligned_le32(addr, cfg + 5);
+	put_unaligned_le32(size, cfg + 9);
+	ret = wmt_cmd(c, "PATCH PDA config", cfg, sizeof(cfg), evt, EVT_MAX, 1000, false);
+	if (ret < 0)
+		goto out;
+	put_unaligned_le32(size + PDA_HDR_LEN, pda);
+	t0 = ktime_get();
+	mutex_lock(&c->tx_lock);
+	ret = btif_tx(c, pda, PDA_HDR_LEN);
+	for (off = 0; !ret && off < size; off += n) {
+		n = min_t(u32, size - off, PDA_FRAG);
+		ret = btif_tx(c, body + off, n);
+		if (c->patch_gap_us)
+			usleep_range(c->patch_gap_us, c->patch_gap_us + 100);
+	}
+	mutex_unlock(&c->tx_lock);
+	dev_info(c->dev, "WMT patch %s: %u bytes to 0x%x (built %.15s) in %lld us, btif_tx %u, gap %u us: %d\n",
+		 MCU_PATCH, size, addr, fw->data, ktime_us_delta(ktime_get(), t0), c->tx_mode, c->patch_gap_us, ret);
+out:
+	release_firmware(fw);
+	return ret;
+}
+
+static int wmt_time(struct b6_consys *c, u8 *evt)
+{
+	u8 cmd[13] = { 0x01, 0xf0, 0x09, 0x00, 0x02 };
+	struct timespec64 ts;
+
+	ktime_get_real_ts64(&ts);
+	put_unaligned_le32((u32)ts.tv_sec, cmd + 5);
+	put_unaligned_le32(ts.tv_nsec / NSEC_PER_USEC, cmd + 9);
+	return wmt_cmd(c, "time", cmd, sizeof(cmd), evt, EVT_MAX, 1000, true);
+}
+
+/* the stock cold-start sequence (docs/wifi-mainline.md W2), without PSM */
+static int wmt_bringup(struct b6_consys *c)
+{
+	static const u32 regs[3] = { 0x80000008, 0x80000000, 0x80000004 };
+	u8 cmd[20] = { 0x01, 0x08, 0x10, 0x00, 0x02, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0 };
+	u8 *evt;
+	int ret, i;
+
+	evt = kmalloc(EVT_MAX, GFP_KERNEL);
+	if (!evt)
+		return -ENOMEM;
+	c->wmt_step = 0;
+	for (i = 0; i < 3; i++) {
+		put_unaligned_le32(regs[i], cmd + 8);
+		ret = wmt_cmd(c, "REG_READ", cmd, sizeof(cmd), evt, EVT_MAX, 1000, false);
+		if (ret < 0)
+			goto out;
+		c->wmt_regs[i] = ret >= 16 ? get_unaligned_le32(evt + 12) : 0;
+		c->wmt_step++;
+	}
+	ret = wmt_patch(c, evt);
+	if (ret < 0)
+		goto out;
+	c->wmt_step++;
+	WMT("RESET", 1000, 0x01, 0x07, 0x01, 0x00, 0x04);
+	WMT("QUERY_STP", 1000, 0x01, 0x04, 0x01, 0x00, 0x04);
+	WMT("SET_STP", 1000, 0x01, 0x04, 0x05, 0x00, 0x03, 0xdb, 0x0e, 0x68, 0x01);
+	c->stp_full = true;
+	WMT("QUERY_STP full", 1000, 0x01, 0x04, 0x01, 0x00, 0x04);
+	WMT("SET_CHIP_ID", 1000, 0x01, 0x02, 0x05, 0x00, 0x11, 0x65, 0x67, 0x00, 0x00);
+	WMT("QUERY_A_DIE", 1000, 0x01, 0x02, 0x01, 0x00, 0x12);
+	memcpy(c->adie, evt + 5, 4);
+	WMT("COEX 0x15", 1000, 0x01, 0x10, 0x02, 0x00, 0x15, 0x01);
+	WMT("CONFIG 0x10", 1000, 0x01, 0x02, 0x04, 0x00, 0x10, 0x03, 0xc0, 0x0e);
+	WMT("RF cal start", 5000, 0x01, 0x14, 0x01, 0x00, 0x01);
+	c->cal_len = ret;
+	WMT("RF cal get", 2000, 0x01, 0x14, 0x01, 0x00, 0x03);
+	WMT("COEX 0x1e", 1000, 0x01, 0x10, 0x04, 0x00, 0x1e, 0x00, 0x00, 0x00);
+	WMT("COEX 0x1f", 1000, 0x01, 0x10, 0x04, 0x00, 0x1f, 0x00, 0x00, 0x00);
+	WMT("COEX 0x20", 1000, 0x01, 0x10, 0x04, 0x00, 0x20, 0x00, 0x00, 0x00);
+	WMT("STRAP", 1000, 0x01, 0x05, 0x02, 0x00, 0x02, 0x02);
+	ret = wmt_time(c, evt);
+	if (ret < 0)
+		goto out;
+	c->wmt_step++;
+	{
+		static const u8 f003[] = { 0x01, 0xf0, 0x02, 0x00, 0x03, 0x00 };
+
+		ret = wmt_cmd(c, "0xf0 03", f003, sizeof(f003), evt, EVT_MAX, 1000, true);
+		if (ret < 0)
+			goto out;
+		c->wmt_step++;
+	}
+	ret = wmt_time(c, evt);
+	if (ret < 0)
+		goto out;
+	c->wmt_step++;
+	ret = 0;
+out:
+	c->wmt_err = ret < 0 ? ret : 0;
+	dev_info(c->dev, "WMT bring-up: %d steps, result %d (crc errors %u, other events %u, rx dropped %u, polled %u, "
+		 "irq without data %u, first IIR/LSR/IER 0x%x/0x%x/0x%x)\n", c->wmt_step, c->wmt_err, c->crc_errors,
+		 c->unsolicited, c->rx_dropped, c->rx_polled, c->irq_none, c->irq_snap[0][0], c->irq_snap[0][1],
+		 c->irq_snap[0][2]);
+	kfree(evt);
+	return c->wmt_err;
+}
+
+/* ---- power ---- */
+
 static void consys_off(struct b6_consys *c)
 {
+	btif_stop(c);
 	pm_runtime_put_sync(c->dev);
 	reset_control_deassert(c->rst);
 	regulator_disable(c->vcn28);
@@ -199,6 +772,15 @@ static int consys_on(struct b6_consys *c, int mode)
 	c->boot_tries = min(i + 1, POLL_TRIES);
 	dev_info(c->dev, "MCU boot: state 0x%x (%d tries)%s\n", c->boot_state, c->boot_tries,
 		 c->boot_state == MCU_BOOT_DONE ? "" : " - not up");
+	if (mode < 3 || c->boot_state != MCU_BOOT_DONE)
+		return 0;
+	msleep(20);				/* stock: msleep(20) at the end of the power-on */
+	if (!c->btif || btif_start(c)) {
+		dev_err(c->dev, "no BTIF\n");
+		return 0;
+	}
+	c->on = 3;
+	wmt_bringup(c);
 	return 0;
 
 err_rst:
@@ -213,6 +795,8 @@ err_vcn18:
 	return ret;
 }
 
+/* ---- debugfs ---- */
+
 static ssize_t power_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
@@ -222,7 +806,7 @@ static ssize_t power_write(struct file *f, const char __user *ub, size_t len, lo
 	ret = kstrtouint_from_user(ub, len, 0, &want);
 	if (ret)
 		return ret;
-	if (want > 2)
+	if (want > 3)
 		return -EINVAL;
 	mutex_lock(&c->lock);
 	if (want && !c->on)
@@ -257,10 +841,58 @@ static ssize_t ids_read(struct file *f, char __user *ub, size_t len, loff_t *pos
 	return simple_read_from_buffer(ub, len, pos, t, n);
 }
 
+static ssize_t wmt_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char t[768];
+	int n, i;
+
+	mutex_lock(&c->lock);
+	n = scnprintf(t, sizeof(t),
+		      "steps %d result %d regs 0x%x 0x%x 0x%x adie %4phN cal %d crc_err %u other %u dropped %u full %d\n"
+		      "irq %s, without data %u, polled bytes %u\n",
+		      c->wmt_step, c->wmt_err, c->wmt_regs[0], c->wmt_regs[1], c->wmt_regs[2], c->adie, c->cal_len,
+		      c->crc_errors, c->unsolicited, c->rx_dropped, c->stp_full, c->irq_high ? "high" : "low",
+		      c->irq_none, c->rx_polled);
+	for (i = 0; i < ARRAY_SIZE(c->irq_snap) && i < c->irq_none; i++)
+		n += scnprintf(t + n, sizeof(t) - n, "  IIR 0x%x LSR 0x%x IER 0x%x\n", c->irq_snap[i][0],
+			       c->irq_snap[i][1], c->irq_snap[i][2]);
+	mutex_unlock(&c->lock);
+	return simple_read_from_buffer(ub, len, pos, t, n);
+}
+
 static const struct file_operations power_fops = {
 	.owner = THIS_MODULE, .open = simple_open, .read = power_read, .write = power_write,
 };
 static const struct file_operations ids_fops = { .owner = THIS_MODULE, .open = simple_open, .read = ids_read };
+static const struct file_operations wmt_fops = { .owner = THIS_MODULE, .open = simple_open, .read = wmt_read };
+
+/* btif_irq: "low" (DT, stock) or "high"; applied at the next power-on with BTIF; only while off */
+static ssize_t btif_irq_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char t[8] = { };
+	int ret = len;
+
+	if (copy_from_user(t, ub, min(len, sizeof(t) - 1)))
+		return -EFAULT;
+	mutex_lock(&c->lock);
+	if (c->on)
+		ret = -EBUSY;
+	else if (sysfs_streq(t, "high"))
+		c->irq_high = true;
+	else if (sysfs_streq(t, "low"))
+		c->irq_high = false;
+	else
+		ret = -EINVAL;
+	mutex_unlock(&c->lock);
+	return ret;
+}
+
+static const struct file_operations btif_irq_fops = { .owner = THIS_MODULE, .open = simple_open,
+						     .write = btif_irq_write };
+
+/* ---- probe ---- */
 
 /* shared memory and the CONN-to-AP remap, as the stock driver at probe (wmt_allocate_connsys_emi) */
 static int emi_setup(struct b6_consys *c)
@@ -294,6 +926,26 @@ static int emi_setup(struct b6_consys *c)
 	return ret;
 }
 
+/* BTIF registers, clock and RX interrupt (optional: without them only W1/W3a) */
+static int btif_setup(struct platform_device *pdev, struct b6_consys *c)
+{
+	struct device *dev = &pdev->dev;
+
+	c->btif = devm_platform_ioremap_resource_byname(pdev, "btif");
+	if (IS_ERR(c->btif))
+		return PTR_ERR(c->btif);
+	c->btif_clk = devm_clk_get(dev, "btif");
+	if (IS_ERR(c->btif_clk))
+		return PTR_ERR(c->btif_clk);
+	c->btif_irq = platform_get_irq_byname(pdev, "btif");
+	if (c->btif_irq < 0)
+		return c->btif_irq;
+	INIT_KFIFO(c->rx_fifo);
+	spin_lock_init(&c->rx_lock);
+	INIT_WORK(&c->rx_work, stp_rx_work);
+	return 0;
+}
+
 static int b6_consys_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -305,6 +957,9 @@ static int b6_consys_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	c->dev = dev;
 	mutex_init(&c->lock);
+	mutex_init(&c->tx_lock);
+	spin_lock_init(&c->evt_lock);
+	init_waitqueue_head(&c->evt_wait);
 	c->mcu = devm_platform_ioremap_resource_byname(pdev, "mcu");
 	if (IS_ERR(c->mcu))
 		return PTR_ERR(c->mcu);
@@ -333,14 +988,26 @@ static int b6_consys_probe(struct platform_device *pdev)
 	ret = emi_setup(c);
 	if (ret)
 		dev_warn(dev, "no shared memory (%d): W1 only\n", ret);
+	ret = btif_setup(pdev, c);
+	if (ret) {
+		dev_warn(dev, "no BTIF (%d): no WMT\n", ret);
+		c->btif = NULL;
+	}
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)
 		return ret;
 	platform_set_drvdata(pdev, c);
+	c->tx_mode = 2;		/* W3b trial 3: modes 0 and 1 lose patch bytes, byte-wise TX works */
 	c->dbg = debugfs_create_dir("b6consys", NULL);
 	debugfs_create_file("power", 0600, c->dbg, c, &power_fops);
 	debugfs_create_file("ids", 0400, c->dbg, c, &ids_fops);
-	dev_info(dev, "ready (off), shared memory %pa\n", &c->emi_base);
+	debugfs_create_file("wmt", 0400, c->dbg, c, &wmt_fops);
+	if (c->btif) {
+		debugfs_create_file("btif_irq", 0200, c->dbg, c, &btif_irq_fops);
+		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);
+		debugfs_create_u32("patch_gap_us", 0600, c->dbg, &c->patch_gap_us);
+	}
+	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
 	return 0;
 }
 
@@ -379,5 +1046,5 @@ static struct platform_driver b6_consys_driver = {
 };
 module_platform_driver(b6_consys_driver);
 
-MODULE_DESCRIPTION("Bigme B6 MT6765 CONNSYS power control (W1, W3a)");
+MODULE_DESCRIPTION("Bigme B6 MT6765 CONNSYS power control and WMT bring-up (W1, W3a, W3b)");
 MODULE_LICENSE("GPL");

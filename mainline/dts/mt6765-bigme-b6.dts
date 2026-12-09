@@ -495,7 +495,8 @@
 	 * MCU config 0x18002000, top_misc_off 0x180b1000. MCU reset = TOPRGU SWSYSRST bit 12 (patch 0018).
 	 * Shared memory as the stock consys-reserve-memory (4 MB, 16 MB aligned, below 0xc0000000: the
 	 * CONN-to-AP remap holds base >> 24). A-die interface pins 113-121 in mode 1 while on, GPIO mode while off
-	 * (stock consys_set_if_pinmux).
+	 * (stock consys_set_if_pinmux). BTIF (W3b): stock btif@1100c000, SPI 71 level low, infra BTIF clock; only
+	 * PIO mode, the two AP-DMA channels of the stock node (0x11000880/0x11000900, SPI 132/133) are not used.
 	 */
 	wifi-consys@18002000 {
 		compatible = "bigme,b6-consys";
@@ -504,8 +505,12 @@
 		pinctrl-names = "on", "off";
 		pinctrl-0 = <&consys_pins_on>;
 		pinctrl-1 = <&consys_pins_off>;
-		reg = <0 0x18002000 0 0x1000>, <0 0x180b1000 0 0x1000>;
-		reg-names = "mcu", "top-misc";
+		reg = <0 0x18002000 0 0x1000>, <0 0x180b1000 0 0x1000>, <0 0x1100c000 0 0x1000>;
+		reg-names = "mcu", "top-misc", "btif";
+		interrupts = <GIC_SPI 71 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "btif";
+		clocks = <&infracfg CLK_IFR_BTIF>;
+		clock-names = "btif";
 		power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;
 		resets = <&watchdog 12>;
 		reset-names = "mcu";

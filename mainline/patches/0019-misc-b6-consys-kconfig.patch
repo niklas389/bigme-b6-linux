@@ -1,7 +1,7 @@
 diff -uNr a/drivers/misc/Kconfig b/drivers/misc/Kconfig
 --- a/drivers/misc/Kconfig	2026-12-09 01:42:23.558452147 +0100
 +++ b/drivers/misc/Kconfig	2026-12-09 01:42:23.570480361 +0100
-@@ -583,6 +583,17 @@
+@@ -583,6 +583,18 @@
  	  Only for builds that may drive the panel.
  
  source "drivers/misc/c2port/Kconfig"
@@ -10,11 +10,12 @@ diff -uNr a/drivers/misc/Kconfig b/drivers/misc/Kconfig
 +	depends on OF && PM
 +	depends on RESET_CONTROLLER && REGULATOR
 +	select FW_LOADER
++	select CRC16
 +	select MFD_SYSCON
 +	help
 +	  Switches the MT6765 connectivity subsystem (WiFi/BT) of the Bigme B6
 +	  on and off, reads its chip ID and boots its MCU from the shared
-+	  memory (bring-up steps W1, W3a).
++	  memory and runs the WMT bring-up over BTIF (steps W1, W3a, W3b).
 +
  source "drivers/misc/eeprom/Kconfig"
  source "drivers/misc/cb710/Kconfig"

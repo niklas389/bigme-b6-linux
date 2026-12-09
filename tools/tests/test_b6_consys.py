@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Static self-test for WiFi step W1 (docs/wifi-mainline.md): mainline/drivers/b6-consys.c, the CONN power-domain
+"""Static self-test for WiFi steps W1/W3a/W3b (docs/wifi-mainline.md): mainline/drivers/b6-consys.c, the CONN power-domain
 patch (0017), the TOPRGU reset patch (0018) and the device tree.
 - driver: no MMIO writes of its own (readl only); power-on order as the stock driver (VCN18, VCN33, VCN28, MCU reset,
   power domain); CONNSYS registers read only after the power domain is on; off in reverse;
 - supplies: stock fixed voltages, min == max;
 - power domain: stock CONN values; bus-protection steps as clk-mt6765-pg.c;
-- DT: the CONNSYS node carries no "consys" label (the stock dtbo_a overlay targets that label)."""
+- DT: the CONNSYS node carries no "consys" label (the stock dtbo_a overlay targets that label);
+- W3b: BTIF writes only to the BTIF block; the WMT command sequence equals the stock cold start (W2 trace);
+  STP framing (header checksum, CRC-16 little endian, ack frames) reproduces frames captured from the stock driver."""
 import os
 import re
 
@@ -16,15 +18,86 @@ def rd(*p):
     return open(os.path.join(REPO, *p)).read()
 
 
+def crc16(data, crc=0):
+    """Linux lib/crc16.c (poly 0x8005 reflected)"""
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+
+def stp(payload, seq, ack):
+    """full STP frame as built by stp_send()"""
+    h = [0x80 | (seq << 3) | ack, 0x40 | (len(payload) >> 8), len(payload) & 0xff]
+    h.append(sum(h) & 0xff)
+    return bytes(h) + payload + crc16(payload).to_bytes(2, "little")
+
+
+# WMT commands of the stock cold start after REG_READ x3 and the PDA patch (W2 trace, work/device/w2c)
+W2_CMDS = ["01 07 01 00 04", "01 04 01 00 04", "01 04 05 00 03 db 0e 68 01", "01 04 01 00 04",
+           "01 02 05 00 11 65 67 00 00", "01 02 01 00 12", "01 10 02 00 15 01", "01 02 04 00 10 03 c0 0e",
+           "01 14 01 00 01", "01 14 01 00 03", "01 10 04 00 1e 00 00 00", "01 10 04 00 1f 00 00 00",
+           "01 10 04 00 20 00 00 00", "01 05 02 00 02 02"]
+# frames sent by the stock driver in full STP mode (W2 trace): (seq, ack, frame)
+W2_FRAMES = [(0, 7, "87 40 05 cc 01 04 01 00 04 6c f3"), (7, 6, "be 40 08 06 01 10 04 00 1e 00 00 00 d7 a1"),
+             (0, 7, "87 40 08 cf 01 10 04 00 1f 00 00 00 d6 5d"), (2, 1, "91 40 06 d7 01 05 02 00 02 02 4c c8"),
+             (0, 0, "80 40 05 c5 01 03 01 00 01 ad 84")]
+W2_RX = ["89 40 05 ce 02 02 01 00 00 29 b8", "87 40 06 cd 02 03 02 00 00 02 c5 9b"]
+
+
+def check_w3b(code):
+    cmds = [" ".join("%02x" % int(x, 16) for x in m.split(","))
+            for m in re.findall(r'WMT\("[^"]+", \d+, ([0-9a-fx, ]+)\);', code)]
+    assert cmds == W2_CMDS, cmds
+    seq = re.findall(r'WMT\("([^"]+)"', code)
+    assert seq.index("SET_STP") < seq.index("QUERY_STP full")
+    w = code[code.index("static int wmt_bringup"):code.index("static void consys_off")]
+    assert w.index("wmt_patch(c, evt)") < w.index('WMT("RESET"') and w.index('"SET_STP"') < w.index("c->stp_full = true")
+    assert "0x01, 0x03" not in w                              # no PSM
+    for x in ("{ 0x01, 0x08, 0x10, 0x00, 0x02, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0 }",
+              "0x80000008, 0x80000000, 0x80000004"):
+        assert x in w, x
+    pt = code[code.index("static int wmt_patch"):code.index("static int wmt_time")]
+    assert "0x2f, 0x02, 0x02, 0x00 }" in pt and "size + PDA_HDR_LEN" in pt and "PDA_FRAG" in pt
+    assert re.search(r"#define MCU_PATCH_HDR_LEN\s+30\b", code) and re.search(r"#define PDA_FRAG\s+1000\b", code)
+    # framing in the driver
+    sd = code[code.index("static int stp_send"):code.index("static bool evt_pending")]
+    assert "0x80 | (c->tx_seq << 3) | ((c->rx_expect - 1) & 7)" in sd
+    # seq advances per full-mode data frame, the ack is checked against the frame just sent
+    assert sd.index("c->sent_seq = c->tx_seq;") < sd.index("c->tx_seq = (c->tx_seq + 1) & 7;") < sd.index("btif_tx(c, h, 4)")
+    assert "if (ack == c->sent_seq)" in code and "c->tx_mode = 2;" in code
+    assert "(h[0] + h[1] + h[2]) & 0xff : 0" in sd and "put_unaligned_le16(crc16(0, p, len), crc)" in sd
+    ak = code[code.index("static int stp_send_ack"):code.index("static void stp_deliver")]
+    assert "0x80 | ack, 0, 0, 0" in ak and "f[3] = f[0];" in ak
+    assert "crc16(0, c->pbuf, len) != get_unaligned_le16(c->pbuf + len)" in code
+    # framing model vs frames of the stock driver
+    for s_, a, f in W2_FRAMES:
+        fb = bytes.fromhex(f)
+        assert stp(fb[4:-2], s_, a) == fb, f
+    for f in W2_RX:
+        fb = bytes.fromhex(f)
+        assert crc16(fb[4:-2]) == int.from_bytes(fb[-2:], "little") and sum(fb[:3]) & 0xff == fb[3], f
+    # BTIF: PIO only, stock init values
+    bs = code[code.index("static int btif_start"):code.index("static void btif_stop")]
+    for x in ("writel(0, c->btif + BTIF_FAKELCR)", "BTIF_HANDSHAKE, BIT(0)", "BTIF_TRI_LVL_VAL",
+              "btif_clr(c, BTIF_DMA_EN, BTIF_DMA_EN_TX | BTIF_DMA_EN_RX)", "btif_set(c, BTIF_IER, BTIF_IER_RXFEN)"):
+        assert x in bs, x
+    assert re.search(r"#define BTIF_TRI_LVL\s+0x60\b", code) and re.search(r"#define BTIF_LSR\s+0x14\b", code)
+
+
 def main():
     src = rd("mainline", "drivers", "b6-consys.c")
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
     for bad in ("iowrite", "regmap_write", "regulator_set_voltage", "reset_control_reset"):
         assert bad not in code, bad
-    # MMIO writes: only the two MCU config writes of W3a (ROM delsel, EMI control bits), MCU still in reset
-    writes = re.findall(r"writel\(([^;]*)\);", code)
-    assert len(writes) == 2 and all(w.endswith("c->mcu + MCU_ROM_DELSEL") or w.endswith("c->mcu + MCU_SW_IRQ")
-                                    for w in writes), writes
+    # MMIO writes outside the BTIF block: only the two MCU config writes of W3a (ROM delsel, EMI control bits)
+    writes = re.findall(r"write[lb]\(([^;]*)\);", code)
+    mcu = [w for w in writes if "c->btif" not in w]
+    assert len(mcu) == 2 and all(w.endswith("c->mcu + MCU_ROM_DELSEL") or w.endswith("c->mcu + MCU_SW_IRQ")
+                                 for w in mcu), mcu
+    assert all(re.search(r"c->btif \+ (reg|BTIF_\w+)\)?$", w) for w in writes if "c->btif" in w), writes
+    check_w3b(code)
     # infracfg: only the CONN-to-AP remap fields
     rmw = re.findall(r"regmap_update_bits\(infra, (\w+), (\w+),", code)
     assert rmw == [("INFRA_CONN2AP_REMAP", "0xfff"), ("INFRA_CONN2AP_PERI", "0x0fff0000")], rmw
@@ -63,7 +136,9 @@ def main():
     assert not re.search(r"\bconsys:\s*wifi-consys", node[:80])
     node = node[node.index("wifi-consys@18002000 {"):]
     node = node[:node.index("};")]
-    for x in ('compatible = "bigme,b6-consys";', "memory-region = <&consys_mem>;", 'pinctrl-names = "on", "off";', "power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;",
+    for x in ("<0 0x1100c000 0 0x1000>;", 'reg-names = "mcu", "top-misc", "btif";',
+              "interrupts = <GIC_SPI 71 IRQ_TYPE_LEVEL_LOW>;", "clocks = <&infracfg CLK_IFR_BTIF>;",
+              'compatible = "bigme,b6-consys";', "memory-region = <&consys_mem>;", 'pinctrl-names = "on", "off";', "power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;",
               "resets = <&watchdog 12>;", "vcn33-supply = <&mt6357_vcn33_bt_reg>;"):
         assert x in node, x
 

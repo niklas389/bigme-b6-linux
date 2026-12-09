@@ -115,3 +115,20 @@ Trial (`work/device/w3a/`): leftover CONN domain from V1 again gave IDs 0 on the
 (~40 ms); off clean (domain off-0); para/seccfg 00. Certain. No EMI MPU region was needed for the MCU to boot.
 Open: the leftover domain at probe (fix: cycle it off at probe), VCN28 HW mode, 0x18d0 OC unmask.
 Next W3b: BTIF (UART-like FIFO with DMA at 0x1100c000 in the stock DT), STP framing, WMT sequence from W2.
+
+## W3b: BTIF, STP and the WMT bring-up on mainline (2026-12-09, image 61e0a9747a756830…, kernel #51): **passed**
+
+| Part | Content |
+|---|---|
+| BTIF | 0x1100c000 (DT `reg-names` "btif"), infra clock `CLK_IFR_BTIF`; init as stock `hal_btif_hw_init` (normal mode, new handshake, FIFOs cleared, trigger levels TX 8 / RX 1, no loopback, no DMA, RX interrupt enabled) |
+| TX | polled PIO, **one byte per LSR TEMT** (debugfs `btif_tx` = 2, default). Modes 0 (16/8 bytes by TEMT/THRE as the stock header) and 1 (8 bytes per TEMT) lose bytes: the 26 KB patch then leaves the chip waiting, RESET gets no event (trials 1-3). Byte-wise: patch in 43 ms (stock with DMA ~50 ms) |
+| RX | polling LSR data-ready every 1 ms while waiting for an event (works: chip flow control via the handshake, 460-byte frames arrive complete). The PIO RX interrupt (SPI 71) does not work: "low" (stock DT) fires constantly while IIR = 0x1 (nothing pending) - kernel "nobody cared"; "high" never fires. Stock receives by DMA (guess), so this interrupt was probably never used in PIO mode. Open: interrupt or RX DMA for unsolicited events and power |
+| STP | plain frames (`80 40 len 00`, CRC 00 00) until SET_STP; then full STP: `b0 = 0x80 \| seq << 3 \| ack`, checksum = sum of 3 header bytes, CRC = Linux `crc16()` LE, ack-only frames of 4 bytes; seq advances per data frame (trial 3 bug: repeated seq, the chip acked the duplicate and dropped it) |
+| WMT | the W2 sequence without PSM: REG_READ x3, PDA config + raw patch (12-byte header, 1000-byte fragments; body from file offset 30), RESET, QUERY_STP, SET_STP, QUERY_STP (full), SET_CHIP_ID 0x6765, QUERY_A_DIE, COEX, CONFIG, RF calibration start/get, COEX x3, STRAP, time (0xf0) |
+
+Trial 4 (`work/device/w3b/run4.txt`): all 21 steps, result 0, no CRC errors, no other events, no RX loss. Values as
+stock: regs 0x6632 / 0x8a00 / 0x8a00, A-die `01 8b 31 66`, QUERY_STP after SET_STP `db 0e 68 01`, RF calibration
+event 454 bytes (stock 460 with framing) after 1.09 s; bring-up 1.33 s from power-on. Off clean, para/seccfg 00. Certain.
+Not done yet: the calibration result is not stored (stock backs it up to the EMI for the WiFi driver), no PSM (chip
+stays awake while on), no retransmission. Next W4: the WiFi MAC over WFDMA (mt76 mt7663-style firmware loader,
+`WIFI_RAM_CODE_soc1_0_1_1.bin`), on top of a chip brought up by `power` = 3.
