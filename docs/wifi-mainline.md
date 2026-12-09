@@ -194,6 +194,14 @@ Trials (`work/device/w4a/`):
    in six groups), WPDMA_GLO_CFG (CONNAC layout: multi_dma_en 2, bit 30 clk_gate_dis, bits 22-24 reserved),
    APSRC sleep-protect bit 4 (HIF+0x160), RX pause threshold 2/2 (HIF+0x260). All applied on the SoC; next
    image: TX ring 0 + gen4m DMA setup.
+8. Trial 8 (image 38107004…, kernel #60, quirks 0xf): TX no longer stuck (all five TX queues drained,
+   head = tail 11); RX ring 0 (data) still 0 entries, ring 1 (events) works; active and passive scan 0 BSS,
+   `wlan0` rx/tx_packets 0; false CCA 0/0 (the PHY sees nothing at all). Logs `work/device/w4a/run8*.txt`,
+   `/root/dmesg-w4a-8.txt` on p42. Source finding afterwards (certain): gen4m `connac.c` has
+   `downloadBufferBin = NULL`, so the stock stack never sends EXT EFUSE_BUFFER_MODE on this chip; mt76 sends
+   it in buffer mode with the generated default EEPROM, which replaces the chip's own eFuse content in the
+   firmware (cause of the dead RX: guess, strong lead). Quirk bit 5 `MT6765_SKIP_EEPROM` (default on,
+   default mask now 0x2b, trial mask 0x2f) skips it.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start

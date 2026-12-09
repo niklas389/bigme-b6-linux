@@ -115,8 +115,21 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wir
  
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wireless/mediatek/mt76/mt7615/init.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 13:08:32.023550571 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 13:08:32.039596402 +0100
-@@ -348,8 +348,10 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 13:54:44.534754513 +0100
+@@ -318,7 +318,11 @@
+ 
+ void mt7615_init_work(struct mt7615_dev *dev)
+ {
+-	mt7615_mcu_set_eeprom(dev);
++	/* gen4m CONNAC1 (connac.c downloadBufferBin = NULL) never sends EFUSE_BUFFER_MODE; buffer mode
++	 * would replace the chip's eFuse content with the generated default EEPROM.
++	 */
++	if (!mt7615_mt6765_skip(dev, MT6765_SKIP_EEPROM))
++		mt7615_mcu_set_eeprom(dev);
+ 	mt7615_mac_init(dev);
+ 	mt7615_phy_init(dev);
+ 	mt76_connac_mcu_del_wtbl_all(&dev->mt76);
+@@ -348,8 +352,10 @@
  		mt7615_dfs_init_radar_detector(phy);
  
  	if (mt7615_firmware_offload(phy->dev)) {
@@ -158,7 +171,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	ret = mt7615_mcu_set_chan_info(phy, MCU_EXT_CMD(SET_RX_PATH));
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 12:54:16.891114481 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 13:29:32.623640049 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 13:54:44.535060807 +0100
 @@ -6,6 +6,9 @@
   */
  
@@ -246,7 +259,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  	return mt76_connac_mcu_set_pm(&dev->mt76, band, state);
  }
  
-@@ -1532,6 +1555,45 @@
+@@ -1532,6 +1555,46 @@
  				 sizeof(data), false);
  }
  
@@ -256,7 +269,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
 + */
 +#define MT6765_FW_FEATURE_DL_TO_EMI	BIT(7)
 +
-+unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE;
++unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |
++			     MT6765_SKIP_EEPROM;
 +module_param(mt6765_quirks, uint, 0644);
 +MODULE_PARM_DESC(mt6765_quirks, "MT6765 WMAC: bit 0 skip SET_RATE_TX_POWER, bit 1 skip SET_CHAN_DOMAIN, "
 +		 "bit 2 MCU trace, bit 3 skip PM_STATE_CTRL, bit 4 V3 offload commands (read at firmware load)");
@@ -292,7 +306,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  static int mt7663_load_n9(struct mt7615_dev *dev, const char *name)
  {
  	u32 offset = 0, override_addr = 0, flag = FW_START_DLYCAL;
-@@ -1569,6 +1631,14 @@
+@@ -1569,6 +1632,14 @@
  		addr = le32_to_cpu(buf->img_dest_addr);
  		len = le32_to_cpu(buf->img_size);
  
@@ -307,7 +321,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  		ret = mt76_connac_mcu_init_download(&dev->mt76, addr, len,
  						    mode);
  		if (ret) {
-@@ -1593,6 +1663,9 @@
+@@ -1593,6 +1664,9 @@
  
  	if (override_addr)
  		flag |= FW_START_OVERRIDE;
@@ -317,7 +331,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	dev_info(dev->mt76.dev, "override_addr = 0x%08x, option = %d\n",
  		 override_addr, flag);
-@@ -1664,9 +1737,21 @@
+@@ -1664,9 +1738,21 @@
  		return -EIO;
  	}
  
@@ -368,8 +382,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c b/drivers/net/wirel
  	dev->bus_ops = dev->mt76.bus;
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 12:54:16.892220288 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 13:29:32.623306222 +0100
-@@ -50,6 +50,21 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 13:54:44.534877974 +0100
+@@ -50,6 +50,22 @@
  #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
  #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
  #define MT7663_FIRMWARE_N9		"mediatek/mt7663_n9_rebb.bin"
@@ -383,6 +397,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
 +						 * address) after each batch: the firmware stops answering (W4a) */
 +#define MT6765_SKIP_CHAN_DOMAIN		BIT(1)
 +#define MT6765_TRACE_MCU		BIT(2)	/* log MCU commands, events and parsed responses */
++#define MT6765_SKIP_EEPROM		BIT(5)	/* EXT EFUSE_BUFFER_MODE: stock never sends it (W4a trial 8) */
 +#define MT6765_SKIP_PM_STATE		BIT(3)	/* EXT PM_STATE_CTRL: never answered (W4a trial 6) */
 +#define MT6765_OFFLOAD			BIT(4)	/* V3 offload command set; its UNI commands (DEV_INFO_UPDATE)
 +						 * are not answered (trial 6): default V2 */
@@ -391,7 +406,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  
  #define MT7615_EEPROM_SIZE		1024
  #define MT7663_EEPROM_SIZE		1536
-@@ -247,6 +262,7 @@
+@@ -247,6 +263,7 @@
  
  	const struct mt76_bus_ops *bus_ops;
  	struct mt7615_phy phy;

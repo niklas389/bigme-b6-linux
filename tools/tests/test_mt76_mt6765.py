@@ -47,7 +47,8 @@ def main():
         "ret = mt76_connac_mcu_set_rate_txpower(phy->mt76);", "if (ret)", "goto out;",
         "mt76_connac_mcu_set_channel_domain(mphy);", "mt76_connac_mcu_set_rate_txpower(mphy);",
         "if (is_mt7663(&dev->mt76)) {", "mt76_rmw_field(dev, MT_WPDMA_GLO_CFG,",
-        "MT_WPDMA_GLO_CFG_TX_BT_SIZE_BIT21, 0x1);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, 0x3);"]), removed
+        "MT_WPDMA_GLO_CFG_TX_BT_SIZE_BIT21, 0x1);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, 0x3);",
+        "mt7615_mcu_set_eeprom(dev);"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -77,7 +78,10 @@ def main():
     assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
     assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
     # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
-    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE;" in mcu
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM;" in mcu
+    # EFUSE_BUFFER_MODE skipped on the SoC (gen4m connac downloadBufferBin = NULL)
+    assert "#define MT6765_SKIP_EEPROM\t\tBIT(5)" in added(p, "mt7615.h"), "eeprom quirk"
+    assert "if (!mt7615_mt6765_skip(dev, MT6765_SKIP_EEPROM))\n\t\tmt7615_mcu_set_eeprom(dev);" in added(p, "init.c")
     # V2 command set by default (V3's UNI commands unanswered, trial 6); PM_STATE_CTRL skipped (never answered)
     assert "if (mt6765_quirks & MT6765_OFFLOAD) {" in mcu and "if (prefer_offload_fw) {" not in mcu.split("MT6765_FIRMWARE_N9;")[1][:200]
     assert "if (mt7615_mt6765_skip(dev, MT6765_SKIP_PM_STATE))\n\t\treturn 0;" in mcu and "module_param(mt6765_quirks, uint, 0644);" in mcu
