@@ -188,7 +188,12 @@ Trials (`work/device/w4a/`):
 7. Image b855061a… (kernel #58, V2, quirks 0xf): **`wlan0` up, no command errors**; `iw scan` completes with
    0 BSS: TX ring 4 (management) holds 11 frames, none completed; RX data ring 0 received nothing; MCU rings
    work; txpower 0 dBm (default EEPROM). gen4m CONNAC1 uses TX ring 0 for all data, 3 FWDL, 15 commands →
-   next image 15494479…: TX data/mgmt on ring 0 on the SoC. RX cause open if it persists.
+   gen4m `connac_bus_info` confirms ring 0 only (`tx_ring1_data_idx = 0 /* no used */`). Host-side comparison
+   with gen4m before trial 8 (certain from source): TX DMA scheduler (`asicPcieDmaShdlInit`: only group 0
+   refills, min 3 / max 0xfff, all queues → group 0, PSE limit 0x18; mt76's MT7663 setup reserves 0x40 pages
+   in six groups), WPDMA_GLO_CFG (CONNAC layout: multi_dma_en 2, bit 30 clk_gate_dis, bits 22-24 reserved),
+   APSRC sleep-protect bit 4 (HIF+0x160), RX pause threshold 2/2 (HIF+0x260). All applied on the SoC; next
+   image: TX ring 0 + gen4m DMA setup.
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start

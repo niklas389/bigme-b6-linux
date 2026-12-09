@@ -93,6 +93,14 @@ def main():
     assert "mt76_init_mcu_queue(&dev->mt76, MT_MCUQ_WM, MT7622_TXQ_MCU," in dma
     i = p.index("+	if (dev->soc_mt6765) {\n+		/* MT6765 (gen4m CONNAC1): data")
     assert p.index("if (!is_mt7615(&dev->mt76))\n 		return mt7622_init_tx_queues_multi(dev);", i) > i
+    # DMA setup as gen4m CONNAC1 (asicPcieDmaShdlInit, asicPdmaConfig)
+    for x in ("mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_REFILL), 0xfffe0000);", "FIELD_PREP(MT_DMASHDL_PKT_MAX_SIZE_PSE, 0x18));",
+              "FIELD_PREP(MT_DMASHDL_GROUP_QUOTA_MIN, 0x3) |", "FIELD_PREP(MT_DMASHDL_GROUP_QUOTA_MAX, 0xfff));",
+              "mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_Q_MAP(0)), 0);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, dev->soc_mt6765 ? 0x2 : 0x3);",
+              "mt76_set(dev, MT_WPDMA_GLO_CFG, BIT(30));", "mt76_set(dev, MT_HIF(0x160), BIT(4));",
+              "mt76_wr(dev, MT_HIF(0x260), 0x00020002);"):
+        assert x in dma, x
+    assert dma.index("if (dev->soc_mt6765) {\n\t\tmt6765_dma_sched_init(dev);") < dma.index("} else if (is_mt7663(&dev->mt76)) {")
     # trace (bit 2): commands, events and parsed responses, logged only (no behaviour change), off by default
     assert "#define MT6765_TRACE_MCU		BIT(2)" in added(p, "mt7615.h")
     assert mcu.count("mt7615_mt6765_skip(") >= 3 and mcu.count("MT6765_TRACE_MCU") == 3
