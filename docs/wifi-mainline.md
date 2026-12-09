@@ -286,6 +286,29 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
     comparison V1 vs mainline while connected (WTBL entry 6, PLE/ARB queue state) to find the gate.
     Logs `work/device/w4b/run14*.txt` … `run17b.txt`.
 
+### Firmware analysis (2026-12-09, `WIFI_RAM_CODE_soc1_0_1_1.bin`, scratchpad only, nothing of it in git)
+
+- CPU Andes NDS32 (strong evidence: 2613 `ret5`); `nds32le-elf-binutils` (Arch extra) disassembles it cleanly.
+- Trailer: 5 regions; 3 small encrypted ones (0x57000 0xf50, 0x02010000 0x150, 0x40100200 0x2590; feature 0x7),
+  2 plain (0xf0177000 0x754f0 and 0xf01fe000 0x23730, feature 0x80 = the DL_TO_EMI regions): ~98 % readable;
+  entropy ~6.6 bit/byte (code, not encrypted). ~3000 log strings with function names, each referenced once.
+- `$gp` is set by the ROM; RAM functions are installed into gp-relative ops tables (e.g. 0xf018d020 fills the
+  TX-control table, slot 0x28 = `TxPauseStaAcQ` 0xf018db70: per-WLAN pause-reason bitmap at 0xf0221d9c).
+  Callers through these tables need the gp value (ROM) or runtime data. Logging/levels and part of the logic live in
+  the ROM (not available).
+- Firmware log: gen4m CE 0xc5/0x8d produced no 0x27 events; the stock EMI log rings (EMI +0x36500, header with
+  "EMIFWLOG", set up by b6-consys before the MCU boot, debugfs `b6consys/fwlog`) stay empty: routing is decided
+  in the ROM; not solved.
+- **Register reads on mainline during the 4-way handshake (trial 19, mt76 debugfs regidx/regval):**
+  PLE `STATION_PAUSE0` (0x8360) = 0, `DIS_STA_MAP0` (0x8260) = 0, AC3 queue-empty (0x8330) bit 6 = 0: the frame
+  waits in station 6's VO queue, the station is neither paused nor disabled. ARB (0x20c00 = MCU 0x820f3000):
+  TQSW0 (+0x100) = 0, TQSW2 (+0x108) = 1: **the WMM-set-0 AC queues are not started**, only the ALTX/management
+  queue (strong evidence; register names from the firmware's own dump strings, layout as mt7603 TX_START).
+  Writing TQSW0 from the host has no effect; ARB +0x110 (the firmware's "Reset TX Queue → Start" target) takes
+  only bit 1. Next: find the firmware path that starts the WMM queues (which host command), e.g. by comparing
+  the same registers on V1 while connected and by reading the ARB writers in the disassembly.
+  Logs `work/device/w4b/run18*.txt`, `run19-*.txt`.
+
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
 download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
 (`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the

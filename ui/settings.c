@@ -932,12 +932,14 @@ static void connect_clicked(lv_event_t *e)
 			snprintf(pc, sizeof pc, "SET_NETWORK %d psk \"%s\"", id, pw);
 			ok = ok && wpa_ok(pc) == 0;
 			memset(pc, 0, sizeof pc);
-			if (cur_net.secure == 2) {
-				snprintf(c, sizeof c, "SET_NETWORK %d key_mgmt SAE", id);
-				ok = ok && wpa_ok(c) == 0;
-				snprintf(c, sizeof c, "SET_NETWORK %d ieee80211w 2", id);
-				ok = ok && wpa_ok(c) == 0;
-			}
+			/* newest method both sides support: wpa_supplicant prefers SAE (WPA3) over PSK-SHA256 over PSK
+			 * and drops what the driver or the AP lacks; management frame protection optional, required
+			 * for SAE-only networks (WPA3 mandates it)
+			 */
+			snprintf(c, sizeof c, "SET_NETWORK %d key_mgmt SAE WPA-PSK WPA-PSK-SHA256", id);
+			ok = ok && wpa_ok(c) == 0;
+			snprintf(c, sizeof c, "SET_NETWORK %d ieee80211w %d", id, cur_net.secure == 2 ? 2 : 1);
+			ok = ok && wpa_ok(c) == 0;
 		} else {
 			snprintf(c, sizeof c, "SET_NETWORK %d key_mgmt NONE", id);
 			ok = ok && wpa_ok(c) == 0;

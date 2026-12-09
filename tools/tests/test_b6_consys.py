@@ -164,6 +164,19 @@ def main():
     dtsi = rd("mainline", "dts", "mt6765.dtsi")
     assert "mediatek,infracfg = <&infracfg>;" in dtsi and "power-domain@MT6765_POWER_DOMAIN_CONN" in dtsi
     assert dtsi.count("power-domain@") == 1                 # only CONN is described
+    # firmware log rings (stock connsys debug utility, MT6765 connsys_fw_log_parameter): offsets recomputed here
+    mcu, mcu_sz, wifi_sz, bt_sz, gps_sz = 64, 16 * 1024, 64 * 1024, 64 * 1024, 32 * 1024
+    wifi = mcu + mcu_sz + 32 + 32
+    bt = wifi + wifi_sz + 32 + 32
+    gps = bt + bt_sz + 32 + 32
+    assert "#define CONNLOG_OFF\t\t0x36500" in src and "#define CONNLOG_TOTAL\t\t(192 * 1024)" in src
+    assert "#define CONNLOG_WIFI\t\t(CONNLOG_MCU + CONNLOG_MCU_SIZE + 64)" in src and wifi == 16512
+    assert gps + 32 + gps_sz <= 192 * 1024
+    assert 'memcpy(l + 56, "EMIFWLOG", 8);' in src
+    i = src.index("if (load_rom_patches(c))")
+    assert src.index("connlog_setup(c);", i) < src.index("return 0;\n", src.index("connlog_setup(c);", i)) and \
+        "connlog_setup(c);" in src[i:i + 200], "log rings set up right after the ROM patches, before the MCU boot"
+    assert 'debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);' in src
     print("b6-consys self-test OK")
 
 

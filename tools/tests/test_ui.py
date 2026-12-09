@@ -468,6 +468,7 @@ def run(t):
         time.sleep(0.5)
         assert any("mode=0x4 " in u for u in srv.drain(0.5)), "no full refresh after the keyboard"
         assert "SET_NETWORK 1 ssid 43616665" in wpa.log and 'SET_NETWORK 1 psk "secret12"' in wpa.log, wpa.log
+        assert "SET_NETWORK 1 key_mgmt SAE WPA-PSK WPA-PSK-SHA256" in wpa.log and "SET_NETWORK 1 ieee80211w 1" in wpa.log, wpa.log
         assert wpa.log.index("SELECT_NETWORK 1") < wpa.log.index("ENABLE_NETWORK all") < wpa.log.index("SAVE_CONFIG")
         time.sleep(2.5)                                    # back on the list: Cafe (current), Home, ...
         srv.tap(500, BAR + 476 + 102 + 45)                 # row 2: Home (saved)

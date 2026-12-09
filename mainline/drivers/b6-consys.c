@@ -751,6 +751,81 @@ static int load_rom_patches(struct b6_consys *c)
 	return 0;
 }
 
+/*
+ * Firmware log rings in the shared memory, as the stock connsys debug utility sets them up for MT6765
+ * (connsys_fw_log_parameter: EMI +0x36500, 192 KB; header: per radio base/size, state 1 at +32, "EMIFWLOG"
+ * at +56; per ring read +0, write +4, data +32). The firmware writes, b6consys/fwlog reads and frees.
+ */
+#define CONNLOG_OFF		0x36500
+#define CONNLOG_TOTAL		(192 * 1024)
+#define CONNLOG_MCU		64
+#define CONNLOG_MCU_SIZE	(16 * 1024)
+#define CONNLOG_WIFI		(CONNLOG_MCU + CONNLOG_MCU_SIZE + 64)
+#define CONNLOG_WIFI_SIZE	(64 * 1024)
+#define CONNLOG_BT		(CONNLOG_WIFI + CONNLOG_WIFI_SIZE + 64)
+#define CONNLOG_BT_SIZE		(64 * 1024)
+#define CONNLOG_GPS		(CONNLOG_BT + CONNLOG_BT_SIZE + 64)
+#define CONNLOG_GPS_SIZE	(32 * 1024)
+
+static void connlog_setup(struct b6_consys *c)
+{
+	u8 *l = c->emi + CONNLOG_OFF;
+	static const u32 hdr[] = { CONNLOG_MCU, CONNLOG_MCU_SIZE, CONNLOG_WIFI, CONNLOG_WIFI_SIZE,
+				   CONNLOG_BT, CONNLOG_BT_SIZE, CONNLOG_GPS, CONNLOG_GPS_SIZE, 1 };
+	int i;
+
+	static_assert(CONNLOG_GPS + 32 + CONNLOG_GPS_SIZE <= CONNLOG_TOTAL);
+	memset(l, 0, CONNLOG_TOTAL);
+	for (i = 0; i < ARRAY_SIZE(hdr); i++)
+		put_unaligned_le32(hdr[i], l + 4 * i);
+	memcpy(l + 56, "EMIFWLOG", 8);
+	wmb();
+}
+
+/* new bytes of one ring (read..write), marks them read */
+static size_t connlog_take(struct b6_consys *c, u32 ring, u32 size, char *out, size_t max)
+{
+	u8 *r = c->emi + CONNLOG_OFF + ring;
+	u32 rd = get_unaligned_le32(r), wr = get_unaligned_le32(r + 4);
+	size_t n = 0;
+
+	rmb();
+	if (rd >= size || wr >= size)
+		return scnprintf(out, max, "[ring 0x%x: bad pointers r %u w %u]\n", ring, rd, wr);
+	while (rd != wr && n < max) {
+		out[n++] = r[32 + rd];
+		rd = (rd + 1) % size;
+	}
+	put_unaligned_le32(rd, r);
+	wmb();
+	return n;
+}
+
+static ssize_t fwlog_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	size_t max = CONNLOG_WIFI_SIZE + CONNLOG_MCU_SIZE + 128, n;
+	char *buf;
+	ssize_t ret;
+
+	if (!c->emi)
+		return -ENODEV;
+	if (*pos)
+		return 0;	/* one snapshot per open */
+	buf = kvmalloc(max, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+	n = scnprintf(buf, max, "== wifi\n");
+	n += connlog_take(c, CONNLOG_WIFI, CONNLOG_WIFI_SIZE, buf + n, CONNLOG_WIFI_SIZE);
+	n += scnprintf(buf + n, max - n, "\n== mcu\n");
+	n += connlog_take(c, CONNLOG_MCU, CONNLOG_MCU_SIZE, buf + n, min_t(size_t, max - n, CONNLOG_MCU_SIZE));
+	ret = simple_read_from_buffer(ub, len, pos, buf, n);
+	kvfree(buf);
+	return ret;
+}
+
+static const struct file_operations fwlog_fops = { .owner = THIS_MODULE, .open = simple_open, .read = fwlog_read };
+
 static int consys_on(struct b6_consys *c, int mode)
 {
 	u32 v;
@@ -798,6 +873,7 @@ static int consys_on(struct b6_consys *c, int mode)
 	}
 	if (load_rom_patches(c))
 		return 0;
+	connlog_setup(c);	/* before the MCU boots, as stock */
 	v = readl(c->mcu + MCU_ROM_DELSEL);
 	writel((v & 0xffff0000) | MCU_ROM_DELSEL_VAL, c->mcu + MCU_ROM_DELSEL);
 	writel(readl(c->mcu + MCU_SW_IRQ) | MCU_EMI_CTRL_BITS, c->mcu + MCU_SW_IRQ);
@@ -1092,6 +1168,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);
 		debugfs_create_u32("patch_gap_us", 0600, c->dbg, &c->patch_gap_us);
 		debugfs_create_file("wifi", 0600, c->dbg, c, &wifi_fops);
+		debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);
 	}
 	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
 	return 0;

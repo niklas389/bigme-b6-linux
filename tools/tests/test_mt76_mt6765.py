@@ -173,6 +173,10 @@ def main():
     assert "sta->rate_count = MT6765_G4_TX_COUNT;" in mc and "if (clear && !dev->mt6765_gen4) {" in mc
     assert "#define MT6765_G4_TX_COUNT\t\t30" in added(p, "mt7615.h")
     assert "msta->rate_count = MT6765_G4_TX_COUNT;" in mn
+    # firmware log diagnostics (bit 11): gen4m 0xc5/0x8d, text events 0x27 (DEBUG_MSG_TYPE_ASCII 3)
+    assert "#define MCU_CE_CMD_MT6765_FW_LOG_2_HOST\t\t0xc5" in g4 and "#define MCU_CE_CMD_MT6765_LOG_UI_INFO\t\t0x8d" in g4
+    assert "if (ev->type == 3)\t/* DEBUG_MSG_TYPE_ASCII */" in g4
+    assert "(dev->soc_mt6765 && rxd->eid == MCU_EVENT_DBG_MSG) ||" in mcu
     # RX: frames of every scanned channel are kept in the firmware-scan mode (trial 10: only channel 1)
     assert "if (!mt7615_fw_scan(dev) && chfreq != phy->chfreq)" in added(p, "mac.c")
     assert "if (!mt7615_fw_scan(dev)) {\n\t\t\tdev->ops->hw_scan = NULL;" in it
