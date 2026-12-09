@@ -410,6 +410,20 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   Lead (guess): a stale scan-done event ends the next scan early (mt7615 does not check the scan sequence number);
   afterwards RX frames get the current channel (2412) instead of the scanned one. Next: reproduce without the router
   (authentication to an absent BSSID), MCU trace of the scan events.
+  **Resolved (#93, #94, 2026-12-10):**
+  - Cause of the missing reconnect (MCU trace, `work/device/w4b/trace-run57.txt`): the router's deauthentication is
+    followed by an authentication attempt to the vanished AP; it times out. mac80211 does not call
+    `mgd_complete_tx` on an authentication timeout (`ieee80211_destroy_auth_data(..., NULL)`), so the join channel
+    grant (CH_PRIVILEGE) stayed with the firmware. Later scans: the firmware reports 40 channels done (matching
+    sequence number), but passes only frames of the channel it holds/started with: results from channel 1 only.
+    #94 releases the grant when mac80211 clears the BSSID without association (`mt6765_join_ended`), as gen4m
+    aborts on every join failure. Router test: grant released at once, reconnect as soon as the router is back.
+  - The stale-scan-done theory was wrong for this case (no stale event in the trace); #93 still ignores "done"
+    events with a foreign sequence number, as gen4m's `scnEventScanDone` (cheap protection, never seen firing).
+  - Detection: #93 keeps mac80211's connection monitor (only the vif BEACON_FILTER flag, no CONNECTION_MONITOR):
+    no false disconnects in 3 min idle. Router power pulled: the firmware reported a beacon timeout (reason 3,
+    null-frame threshold) ~1-2 min after the loss, mac80211 disconnected (reason 4), reconnect after the router
+    restart. When the router switches its WiFi off cleanly it deauthenticates the clients first (immediate).
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the

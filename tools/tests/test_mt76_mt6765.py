@@ -336,9 +336,8 @@ def main():
     pn = p.index("+\t\t\tnapi_disable(&dev->mt76.napi[i]);")
     assert p.index(" \tmt76_dma_cleanup(&dev->mt76);", pn) > pn and "+\tif (dev->soc_mt6765) {" in p[pn - 200:pn], "napi order"
     # connection monitoring by the firmware (beacons stop reaching the host ~30 s after connecting)
-    pi = added(p, "pci_init.c")
-    assert "if (dev->soc_mt6765)\n\t\tieee80211_hw_set(mt76_hw(dev), CONNECTION_MONITOR);" in pi
-    assert p.index("ieee80211_hw_set(mt76_hw(dev), CONNECTION_MONITOR);") < p.index("ret = mt76_register_device(&dev->mt76, true, mt76_rates,")
+    # no CONNECTION_MONITOR: mac80211's connection monitor must stay (router-off test: no firmware event)
+    assert "CONNECTION_MONITOR);" not in p
     assert "vif->driver_flags |= IEEE80211_VIF_BEACON_FILTER;" in added(p, "main.c")
     assert "beacon timeout, bss %u reason %u" in added(p, "mcu.c")
     # scan watchdog: armed after START_HW_SCAN, cancelled on scan done, cancelled at stop; cancels a hung scan
@@ -350,6 +349,17 @@ def main():
     mn = added(p, "main.c")
     assert mn.count("cancel_delayed_work_sync(&phy->mt6765_scan_wd);") == 2 and "cancel_delayed_work(&phy->mt6765_scan_wd);" in mn
     assert added(p, "init.c").count("mt6765_scan_wd_work);") == 2
+    # stale scan-done events (cancelled scans) are ignored by sequence number, as gen4m
+    assert "->mt6765_scan_seq = req->seq_num;" in added(p, "mt6765.c")
+    mn = added(p, "main.c")
+    k = mn.index("skb->data[sizeof(*rxd)] != phy->mt6765_scan_seq")
+    assert "dev_kfree_skb(skb);\n\t\t\tcontinue;" in mn[k:k + 300]
+    # failed authentication: mac80211 skips mgd_complete_tx on timeout; the cleared BSSID releases the join grant
+    mn = added(p, "main.c")
+    assert "is_zero_ether_addr(info->bssid))\n\t\tmt6765_join_ended(phy, vif);" in mn
+    je = added(p, "mt6765.c")
+    je = je[je.index("void mt6765_join_ended("):]
+    assert je.index("if (!dev->mt6765_ch_token)") < je.index("g4_ch_privilege(phy, vif, false);")
     print("mt76 MT6765 self-test OK")
 
 
