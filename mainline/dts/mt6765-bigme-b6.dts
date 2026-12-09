@@ -517,6 +517,19 @@
 		vcn18-supply = <&mt6357_vcn18_reg>;
 		vcn28-supply = <&mt6357_vcn28_reg>;
 		vcn33-supply = <&mt6357_vcn33_bt_reg>;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * WiFi MAC (W4): mt76 mt7615 with the MT6765 variant (patch 0020); created by b6-consys (debugfs "wifi")
+		 * after the WMT bring-up, not at boot. Stock wifi@18000000: 1 MB, SPI 268 level low.
+		 */
+		wifi@18000000 {
+			compatible = "mediatek,mt6765-wmac";
+			reg = <0 0x18000000 0 0x100000>;
+			interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_LOW>;
+		};
 	};
 
 	reserved-memory {

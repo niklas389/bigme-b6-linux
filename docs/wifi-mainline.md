@@ -132,3 +132,31 @@ event 454 bytes (stock 460 with framing) after 1.09 s; bring-up 1.33 s from powe
 Not done yet: the calibration result is not stored (stock backs it up to the EMI for the WiFi driver), no PSM (chip
 stays awake while on), no retransmission. Next W4: the WiFi MAC over WFDMA (mt76 mt7663-style firmware loader,
 `WIFI_RAM_CODE_soc1_0_1_1.bin`), on top of a chip brought up by `power` = 3.
+
+## W4a: mt76 on the WiFi MAC (2026-12-09, kernel #53, image 35dc3fb668b3d8da…): **in progress**
+
+Design (Niklas: mt76 variant, option A = mt76 defaults, NVRAM later):
+- `mainline/patches/0020-wifi-mt76-mt7615-mt6765-wmac.patch`: compatible `mediatek,mt6765-wmac` in the MT7622 SoC
+  glue, MT7663 register map, chip id 0x6632 handled as 0x7663; gated by `soc_mt6765`: no PCIe doorbell write, no
+  ROM patch (done by WMT), no "Reset RGU" pulse, no efuse (default EEPROM: chip id, 1 TX chain; random MAC);
+  firmware `WIFI_RAM_CODE_soc1_0_1_1.bin` (offload/V3 by default, `prefer_offload_fw=0` = V2).
+- DT: `wifi@18000000` (1 MB, SPI 268 level low) as a child of the CONNSYS node; b6-consys creates it on demand
+  (debugfs `wifi` 1/0, `low`/`high` trigger) only after a complete bring-up. Test `tools/tests/test_mt76_mt6765.py`.
+
+Trials (`work/device/w4a/`):
+1. Image c1e78ac8…: bring-up passed; mt76 `-EBUSY` on its window: b6-consys claimed `top-misc` (0x180b1000, inside
+   the 1 MB window). Fix: `mcu` and `top-misc` mapped, not claimed. No mt76 register access (certain).
+2. Image 35dc3fb6…: mt76 probes: chip id 0x6632 rev 0, default EEPROM, random MAC, phy0/wlan0 registered, N9
+   firmware tk__000200 / 20230822100728, all 5 regions downloaded (override_addr 0, option 2), then
+   **FW_START_REQ (cmd 0x02, seq 3) timeout** after 20 s → "Failed to start N9 firmware"; `ip link set wlan0 up`
+   = I/O error. WiFi IRQ (SPI 268, low): 4 interrupts. No hang, no bus error.
+   Retry with trigger `high` did not run: re-creating the device after removal failed (`-ENXIO: IRQ index 0 not
+   found`, b6-consys re-populate bug). BTIF IRQ 318 again "nobody cared" (default `low`; disabled by the kernel,
+   bring-up polls, harmless).
+   Full dmesg on the device: `/root/dmesg-w4a-2.txt` (p42). Chip powered off afterwards; ~5 min later the
+   reader stopped responding (cause open, possibly unrelated to W4a; see STATUS.md).
+
+Open (next session): why the firmware does not answer FW_START_REQ: event ring/interrupt (4 IRQs: probably the
+download events, i.e. the IRQ works at least partly; guess), start address/option vs gen4m's connac FW start
+(`wlanImageSectionDownloadStage`/`wlanConfigWifiFunc` in gen4m), DMA reachability of normal memory (stock uses the
+3 MB region at 0xbe000000; guess), V2 firmware path; fix the re-populate IRQ bug; BTIF IRQ default.

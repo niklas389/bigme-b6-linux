@@ -1,0 +1,167 @@
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 02:57:40.490353608 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 02:58:10.525420388 +0100
+@@ -81,6 +81,20 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	if (dev->soc_mt6765) {
++		u8 *eep = dev->mt76.eeprom.data;
++
++		/* no efuse on the SoC (stock: NVRAM file); without "mediatek,eeprom-data": chip id and one
++		 * TX chain (1T1R A-die), everything else zero; MAC address random (mt76_eeprom_override)
++		 */
++		if (get_unaligned_le16(eep) != 0x7663) {
++			put_unaligned_le16(0x7663, eep);
++			eep[MT7663_EE_HW_CONF1] = FIELD_PREP(MT_EE_HW_CONF1_TX_MASK, 1);
++			dev_info(dev->mt76.dev, "MT6765: default EEPROM (no calibration data)\n");
++		}
++		return 0;
++	}
++
+ 	return mt7615_efuse_init(dev, addr);
+ }
+ 
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 02:57:40.489411213 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 02:58:10.525321253 +0100
+@@ -260,9 +260,11 @@
+ 	int err;
+ 
+ 	if (is_mt7663(mdev)) {
+-		/* Clear firmware own via N9 eint */
+-		mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);
+-		mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);
++		/* Clear firmware own via N9 eint; PCIe only (no such window on the MT6765 SoC) */
++		if (!dev->soc_mt6765) {
++			mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);
++			mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);
++		}
+ 
+ 		addr = MT_CONN_HIF_ON_LPCTL;
+ 	} else {
+@@ -303,7 +305,10 @@
+ 		goto out;
+ 
+ 	for (i = 0; i < MT7615_DRV_OWN_RETRY_COUNT; i++) {
+-		mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);
++		if (dev->soc_mt6765)
++			mt76_wr(dev, MT_CONN_HIF_ON_LPCTL, MT_CFG_LPCR_HOST_DRV_OWN);
++		else
++			mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);
+ 		if (mt76_poll_msec(dev, MT_CONN_HIF_ON_LPCTL,
+ 				   MT_CFG_LPCR_HOST_FW_OWN, 0, 50))
+ 			break;
+@@ -1664,9 +1669,21 @@
+ 		return -EIO;
+ 	}
+ 
+-	ret = mt7663_load_rom_patch(dev, &n9_firmware);
+-	if (ret)
+-		return ret;
++	if (dev->soc_mt6765) {
++		/* ROM patch already loaded by the connectivity driver (WMT over BTIF) */
++		n9_firmware = MT6765_FIRMWARE_N9;
++		if (prefer_offload_fw) {
++			dev->fw_ver = MT7615_FIRMWARE_V3;
++			dev->mcu_ops = &uni_update_ops;
++		} else {
++			dev->fw_ver = MT7615_FIRMWARE_V2;
++			dev->mcu_ops = &sta_update_ops;
++		}
++	} else {
++		ret = mt7663_load_rom_patch(dev, &n9_firmware);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = mt7663_load_n9(dev, n9_firmware);
+ 	if (ret)
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c b/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c	2026-12-09 02:57:40.488559668 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c	2026-12-09 02:58:10.525108594 +0100
+@@ -3,6 +3,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pci.h>
+ 
+@@ -206,6 +207,12 @@
+ 	dev->ops = ops;
+ 	mdev->rev = (mt76_rr(dev, MT_HW_CHIPID) << 16) |
+ 		    (mt76_rr(dev, MT_HW_REV) & 0xff);
++	if (of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")) {
++		/* CONNAC1 SoC WMAC, reports 0x6632: handled as MT7663 (same register map and firmware format) */
++		dev_info(mdev->dev, "MT6765 WMAC, chip id 0x%04x rev 0x%02x\n", mdev->rev >> 16, mdev->rev & 0xff);
++		dev->soc_mt6765 = true;
++		mdev->rev = (0x7663 << 16) | (mdev->rev & 0xff);
++	}
+ 	dev_dbg(mdev->dev, "ASIC revision: %04x\n", mdev->rev);
+ 
+ 	dev->bus_ops = dev->mt76.bus;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 02:57:40.487532354 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 02:58:10.525037080 +0100
+@@ -50,6 +50,10 @@
+ #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
+ #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
+ #define MT7663_FIRMWARE_N9		"mediatek/mt7663_n9_rebb.bin"
++/* MT6765 CONNSYS WiFi (CONNAC1 "soc1_0"): the stock Android name; the ROM patch is loaded over WMT/BTIF by the
++ * platform's connectivity driver before this device is created
++ */
++#define MT6765_FIRMWARE_N9		"WIFI_RAM_CODE_soc1_0_1_1.bin"
+ 
+ #define MT7615_EEPROM_SIZE		1024
+ #define MT7663_EEPROM_SIZE		1536
+@@ -247,6 +251,7 @@
+ 
+ 	const struct mt76_bus_ops *bus_ops;
+ 	struct mt7615_phy phy;
++	bool soc_mt6765;	/* MT6765 SoC WMAC: MT7663 register map, no PCIe doorbell, no ROM patch, no efuse */
+ 	u64 omac_mask;
+ 
+ 	u16 chainmask;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/pci_init.c b/drivers/net/wireless/mediatek/mt76/mt7615/pci_init.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/pci_init.c	2026-12-09 02:57:40.492191030 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/pci_init.c	2026-12-09 02:58:10.525453621 +0100
+@@ -42,8 +42,8 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	if (is_mt7663(&dev->mt76)) {
+-		/* Reset RGU */
++	if (is_mt7663(&dev->mt76) && !dev->soc_mt6765) {
++		/* Reset RGU (not on the MT6765 SoC: the connectivity driver brought the subsystem up) */
+ 		mt76_clear(dev, MT_MCU_CIRQ_IRQ_SEL(4), BIT(1));
+ 		mt76_set(dev, MT_MCU_CIRQ_IRQ_SEL(4), BIT(1));
+ 	}
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/soc.c b/drivers/net/wireless/mediatek/mt76/mt7615/soc.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/soc.c	2026-12-09 02:57:40.491283440 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/soc.c	2026-12-09 02:58:10.525486422 +0100
+@@ -42,7 +42,9 @@
+ 	if (IS_ERR(mem_base))
+ 		return PTR_ERR(mem_base);
+ 
+-	return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);
++	return mt7615_mmio_probe(&pdev->dev, mem_base, irq,
++				 of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6765-wmac") ?
++				 mt7663e_reg_map : mt7615e_reg_map);
+ }
+ 
+ static void mt7622_wmac_remove(struct platform_device *pdev)
+@@ -54,6 +56,7 @@
+ 
+ static const struct of_device_id mt7622_wmac_of_match[] = {
+ 	{ .compatible = "mediatek,mt7622-wmac" },
++	{ .compatible = "mediatek,mt6765-wmac" },
+ 	{},
+ };
+ 
+@@ -67,4 +70,5 @@
+ };
+ 
+ MODULE_FIRMWARE(MT7622_FIRMWARE_N9);
++MODULE_FIRMWARE(MT6765_FIRMWARE_N9);
+ MODULE_FIRMWARE(MT7622_ROM_PATCH);

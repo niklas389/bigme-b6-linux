@@ -29,7 +29,9 @@
  * MCU boot, W3a), STP retransmission (a missing ack or event fails the step), PSM.
  *
  * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = + MCU boot, 3 = + BTIF/WMT bring-up, 0 = off;
- * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "btif_irq" (write
+ * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "wifi" (W4: 1 = create
+ * the WiFi MAC device from the child node for mt76 after a complete bring-up, 0 = remove; "low"/"high" = its
+ * interrupt trigger type), "btif_irq" (write
  * "low"/"high": interrupt trigger type for the next power-on; W3b trial 1: "low" from the DT stormed - the line
  * stayed asserted without RX data, the kernel disabled it after 100000 calls).
  * RX: interrupt, plus polling of LSR data-ready every 1 ms while waiting for an event (works without the interrupt).
@@ -53,6 +55,8 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_irq.h>
+#include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
@@ -159,6 +163,9 @@ struct b6_consys {
 	bool irq_high;			/* debugfs btif_irq: trigger type override */
 	u32 tx_mode;			/* debugfs btif_tx: 0 LSR THRE/TEMT, 1 TEMT + 8 bytes, 2 TEMT + 1 byte */
 	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
+	/* W4: WiFi MAC (mt76, child node "mediatek,mt6765-wmac"), created on demand */
+	bool wifi_on;
+	bool wifi_irq_high;
 	struct work_struct rx_work;
 	struct mutex tx_lock;		/* BTIF TX; also guards rx_expect for the ack field */
 	bool stp_full;			/* full STP (seq/ack/checksum/CRC) after SET_STP */
@@ -664,8 +671,45 @@ out:
 
 /* ---- power ---- */
 
+static void wifi_off(struct b6_consys *c)
+{
+	if (!c->wifi_on)
+		return;
+	of_platform_depopulate(c->dev);		/* mt76 remove: firmware stop, DMA off */
+	c->wifi_on = false;
+	dev_info(c->dev, "WiFi device removed\n");
+}
+
+/* W4: create the WiFi MAC device (child node) after a successful bring-up; mt76 probes it */
+static int wifi_on(struct b6_consys *c)
+{
+	struct device_node *np;
+	int irq, ret;
+
+	if (c->wifi_on)
+		return -EBUSY;
+	if (c->on != 3 || c->wmt_err || c->wmt_step < 21)
+		return -ENODEV;
+	np = of_get_compatible_child(c->dev->of_node, "mediatek,mt6765-wmac");
+	if (!np)
+		return -ENODEV;
+	irq = of_irq_get(np, 0);
+	of_node_put(np);
+	if (irq <= 0)
+		return irq ?: -EINVAL;
+	/* trigger type for the mt76 request_irq (flags 0 keep it); DT: level low as the stock node */
+	irq_set_irq_type(irq, c->wifi_irq_high ? IRQ_TYPE_LEVEL_HIGH : IRQ_TYPE_LEVEL_LOW);
+	ret = of_platform_populate(c->dev->of_node, NULL, NULL, c->dev);
+	if (ret)
+		return ret;
+	c->wifi_on = true;
+	dev_info(c->dev, "WiFi device created (irq %d, %s)\n", irq, c->wifi_irq_high ? "high" : "low");
+	return 0;
+}
+
 static void consys_off(struct b6_consys *c)
 {
+	wifi_off(c);
 	btif_stop(c);
 	pm_runtime_put_sync(c->dev);
 	reset_control_deassert(c->rst);
@@ -892,6 +936,44 @@ static ssize_t btif_irq_write(struct file *f, const char __user *ub, size_t len,
 static const struct file_operations btif_irq_fops = { .owner = THIS_MODULE, .open = simple_open,
 						     .write = btif_irq_write };
 
+/* wifi: write 1 = create the WiFi MAC device (needs power 3 with a complete bring-up), 0 = remove it;
+ * "low"/"high" = interrupt trigger type for the next create (only while removed)
+ */
+static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char t[8] = { };
+	int ret = 0;
+
+	if (copy_from_user(t, ub, min(len, sizeof(t) - 1)))
+		return -EFAULT;
+	mutex_lock(&c->lock);
+	if (sysfs_streq(t, "1"))
+		ret = wifi_on(c);
+	else if (sysfs_streq(t, "0"))
+		wifi_off(c);
+	else if (c->wifi_on && (sysfs_streq(t, "high") || sysfs_streq(t, "low")))
+		ret = -EBUSY;
+	else if (sysfs_streq(t, "high") || sysfs_streq(t, "low"))
+		c->wifi_irq_high = sysfs_streq(t, "high");
+	else
+		ret = -EINVAL;
+	mutex_unlock(&c->lock);
+	return ret ?: len;
+}
+
+static ssize_t wifi_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char t[24];
+
+	return simple_read_from_buffer(ub, len, pos, t, scnprintf(t, sizeof(t), "%d %s\n", c->wifi_on,
+				       c->wifi_irq_high ? "high" : "low"));
+}
+
+static const struct file_operations wifi_fops = { .owner = THIS_MODULE, .open = simple_open,
+						  .read = wifi_read, .write = wifi_write };
+
 /* ---- probe ---- */
 
 /* shared memory and the CONN-to-AP remap, as the stock driver at probe (wmt_allocate_connsys_emi) */
@@ -946,6 +1028,17 @@ static int btif_setup(struct platform_device *pdev, struct b6_consys *c)
 	return 0;
 }
 
+static void __iomem *consys_map(struct platform_device *pdev, const char *name)
+{
+	struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
+	void __iomem *p;
+
+	if (!res)
+		return IOMEM_ERR_PTR(-EINVAL);
+	p = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	return p ?: IOMEM_ERR_PTR(-ENOMEM);
+}
+
 static int b6_consys_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -960,10 +1053,13 @@ static int b6_consys_probe(struct platform_device *pdev)
 	mutex_init(&c->tx_lock);
 	spin_lock_init(&c->evt_lock);
 	init_waitqueue_head(&c->evt_wait);
-	c->mcu = devm_platform_ioremap_resource_byname(pdev, "mcu");
+	/* MCU config and TOP_MISC lie inside the WiFi MAC window (0x18000000, 1 MB, mt76 claims it): mapped,
+	 * not claimed
+	 */
+	c->mcu = consys_map(pdev, "mcu");
 	if (IS_ERR(c->mcu))
 		return PTR_ERR(c->mcu);
-	c->misc = devm_platform_ioremap_resource_byname(pdev, "top-misc");
+	c->misc = consys_map(pdev, "top-misc");
 	if (IS_ERR(c->misc))
 		return PTR_ERR(c->misc);
 	c->vcn18 = devm_regulator_get(dev, "vcn18");
@@ -1006,6 +1102,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 		debugfs_create_file("btif_irq", 0200, c->dbg, c, &btif_irq_fops);
 		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);
 		debugfs_create_u32("patch_gap_us", 0600, c->dbg, &c->patch_gap_us);
+		debugfs_create_file("wifi", 0600, c->dbg, c, &wifi_fops);
 	}
 	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
 	return 0;

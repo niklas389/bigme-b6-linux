@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Static self-test for WiFi step W4 (docs/wifi-mainline.md): the MT6765 variant of mt76 mt7615
+(mainline/patches/0020-wifi-mt76-mt7615-mt6765-wmac.patch), the WiFi node and b6-consys' on-demand creation.
+- the variant is selected only by the "mediatek,mt6765-wmac" compatible and uses the MT7663 register map;
+- every behaviour change is gated by soc_mt6765: no PCIe doorbell write (bus 0xf1484 has no window on the SoC),
+  no ROM patch download (done over WMT/BTIF), no "Reset RGU" pulse, no efuse access (default EEPROM instead);
+- firmware: the stock WIFI_RAM_CODE_soc1_0_1_1.bin; its trailer parses with mt76's MT7663 layout (when the file
+  is present in work/super);
+- DT: the WiFi node is a child of the CONNSYS node (not created at boot), 1 MB at 0x18000000, SPI 268;
+- b6-consys creates it only after a complete WMT bring-up (power 3, 21 steps, no error)."""
+import os
+import re
+import struct
+
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+
+
+def rd(*p):
+    return open(os.path.join(REPO, *p)).read()
+
+
+def added(patch, fname):
+    """added lines of one file in a unified diff"""
+    out, cur = [], None
+    for line in patch.splitlines():
+        if line.startswith("+++ "):
+            cur = line.split("/")[-1].split("\t")[0]
+        elif cur == fname and line.startswith("+"):
+            out.append(line[1:])
+    return "\n".join(out)
+
+
+def main():
+    p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
+    files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
+    assert files == ["eeprom.c", "mcu.c", "mmio.c", "mt7615.h", "pci_init.c", "soc.c"], files
+    removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
+    # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
+    assert [l[1:].strip() for l in removed] == [
+        "/* Clear firmware own via N9 eint */", "mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);",
+        "mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);",
+        "mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);",
+        "ret = mt7663_load_rom_patch(dev, &n9_firmware);", "if (ret)", "return ret;",
+        "if (is_mt7663(&dev->mt76)) {", "/* Reset RGU */",
+        "return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);"], removed
+
+    mmio = added(p, "mmio.c")
+    assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
+    assert "dev->soc_mt6765 = true;" in mmio and "mdev->rev = (0x7663 << 16) | (mdev->rev & 0xff);" in mmio
+    soc = added(p, "soc.c")
+    assert '{ .compatible = "mediatek,mt6765-wmac" },' in soc and "mt7663e_reg_map : mt7615e_reg_map" in soc
+
+    mcu = added(p, "mcu.c")
+    # doorbell only when not on the SoC, in both driver-own paths
+    assert "if (!dev->soc_mt6765) {\n\t\t\tmt76_wr(dev, MT_PCIE_DOORBELL_PUSH" in mcu
+    assert "if (dev->soc_mt6765)\n\t\t\tmt76_wr(dev, MT_CONN_HIF_ON_LPCTL, MT_CFG_LPCR_HOST_DRV_OWN);" in mcu
+    assert mcu.count("MT_PCIE_DOORBELL_PUSH") == 2
+    # no ROM patch on the SoC
+    i = mcu.index("if (dev->soc_mt6765) {\n\t\t/* ROM patch")
+    assert mcu.index("n9_firmware = MT6765_FIRMWARE_N9;") > i
+    assert mcu.index("mt7663_load_rom_patch(dev, &n9_firmware)") > mcu.index("} else {", i)
+
+    assert "if (is_mt7663(&dev->mt76) && !dev->soc_mt6765) {" in added(p, "pci_init.c")
+    ee = added(p, "eeprom.c")
+    assert "if (dev->soc_mt6765) {" in ee and "return 0;" in ee       # returns before mt7615_efuse_init
+    assert "FIELD_PREP(MT_EE_HW_CONF1_TX_MASK, 1)" in ee and "put_unaligned_le16(0x7663, eep);" in ee
+    hdr = added(p, "mt7615.h")
+    assert '#define MT6765_FIRMWARE_N9		"WIFI_RAM_CODE_soc1_0_1_1.bin"' in hdr and "bool soc_mt6765;" in hdr
+
+    # firmware trailer vs mt76 layout (FW_V3_COMMON_TAILER_SIZE 36, region 40 bytes; mt7663_fw_buf)
+    fw = os.path.join(REPO, "work", "super", "vendor", "firmware", "WIFI_RAM_CODE_soc1_0_1_1.bin")
+    if os.path.exists(fw):
+        d = open(fw, "rb").read()
+        base = len(d) - 36
+        n = d[base + 2]
+        assert n == 5 and d[base + 3] == 2, (n, d[base + 3])
+        regions = []
+        for i in range(n):
+            b = d[base - (n - i) * 40:]
+            addr, size, feat = struct.unpack_from("<IIB", b, 16)
+            regions.append((addr, size, feat))
+        assert sum(s for _, s, _ in regions) <= base - n * 40
+        assert [f & 0x80 for _, _, f in regions] == [0, 0, 0, 0x80, 0x80], regions   # RAM entry regions last
+
+    dts = rd("mainline", "dts", "mt6765-bigme-b6.dts")
+    node = dts[dts.index("wifi-consys@18002000 {"):]
+    node = node[:node.index("\n\t};\n")]
+    child = node[node.index("wifi@18000000 {"):]
+    for x in ('compatible = "mediatek,mt6765-wmac";', "reg = <0 0x18000000 0 0x100000>;",
+              "interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_LOW>;"):
+        assert x in child, x
+    assert "ranges;" in node and "#address-cells = <2>;" in node
+    assert "simple-bus" not in node                              # children are not created at boot
+
+    src = rd("mainline", "drivers", "b6-consys.c")
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
+    wo = code[code.index("static int wifi_on"):code.index("static void consys_off")]
+    assert "if (c->on != 3 || c->wmt_err || c->wmt_step < 21)" in wo
+    assert wo.index("irq_set_irq_type") < wo.index("of_platform_populate")
+    off = code[code.index("static void consys_off"):code.index("static int load_rom_patches")]
+    assert off.index("wifi_off(c);") < off.index("btif_stop(c);") < off.index("pm_runtime_put_sync")
+    # MCU and TOP_MISC lie inside the MAC window: mapped, not claimed (W4a trial 1: -EBUSY for mt76)
+    assert "devm_ioremap(&pdev->dev, res->start, resource_size(res))" in code
+    assert 'c->mcu = consys_map(pdev, "mcu");' in code and 'c->misc = consys_map(pdev, "top-misc");' in code
+    m = re.search(r"\breg = ((?:<[^>]*>,?\s*)+);\s*reg-names = ([^;]*);", node)
+    regs = [int(g.split()[1], 16) for g in re.findall(r"<([^>]*)>", m.group(1))]
+    names = re.findall(r'"([^"]+)"', m.group(2))
+    assert len(regs) == len(names) == 3, (regs, names)
+    inside = [nm for a, nm in zip(regs, names) if 0x18000000 <= a < 0x18100000]
+    assert inside == ["mcu", "top-misc"], inside
+    for nm in inside:
+        assert 'consys_map(pdev, "%s")' % nm in code, nm
+
+    cfg = rd("mainline", "b6.config")
+    assert "CONFIG_MT7615E=y" in cfg and "CONFIG_MT7622_WMAC=y" in cfg
+    print("mt76 MT6765 self-test OK")
+
+
+if __name__ == "__main__":
+    main()
