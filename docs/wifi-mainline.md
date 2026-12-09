@@ -371,7 +371,18 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   runtime). #90 disables them first (MT6765 only). Result: 3 service restarts, 0 % loss each, 0 kernel warnings.
 - **Power, first numbers (2026-12-09, #90, battery, frontlight off, display idle, `current_now` 1 s samples, 150 s
   each):** WiFi connected and idle 187 mA, WiFi off (CONNSYS off) 104 mA: WiFi costs ~83 mA (strong evidence for
-  this setup; one run). The third phase never ran: the reader suspended (below). V1 comparison still open.
+  this setup; one run). The third phase never ran: the reader suspended (below).
+  Repeated with #91 and V1 (battery, frontlight off, display idle; `work/device/w4b/power-{ml91,v1}.txt`):
+
+  | | WiFi off | WiFi on, idle, 2.4 GHz | cost | 5 GHz VHT80 |
+  |---|---|---|---|---|
+  | V1 (stock 4.19 + gen4m) | 62 mA | 107 mA | +45 mA | not measured (stock ignores `freq_list`) |
+  | mainline #91 | 105 mA | 152 mA | +47 mA | 187 mA (+82 mA) |
+
+  On 2.4 GHz the WiFi cost is the same as stock (strong evidence, one run each, 120-150 s of 1 s samples). The
+  ~43 mA gap is the mainline base system (WiFi off on both; mainline powers CONNSYS off, V1 only the WiFi
+  function), not WiFi: CPU idle states / DVFS / unused blocks, a separate power item. V1 WiFi-off still has
+  CONNSYS on, so its WiFi cost is a lower bound (guess).
 - **Hang on battery = auto sleep.** The p42 root predated the mainline profile's power settings (`AUTO_SLEEP=10`,
   old `b6-suspend` without `SYSTEM_SLEEP`): on battery (no USB stay-awake) `b6-suspend` suspended after 10 min idle;
   kernel suspend does not resume on mainline. Fixed on p42 (config + `b6-suspend` as the repo); the other overlay
