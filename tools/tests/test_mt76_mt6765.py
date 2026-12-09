@@ -45,7 +45,9 @@ def main():
         "return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);",
         "ret = mt76_connac_mcu_set_channel_domain(phy->mt76);", "if (ret)", "goto out;",
         "ret = mt76_connac_mcu_set_rate_txpower(phy->mt76);", "if (ret)", "goto out;",
-        "mt76_connac_mcu_set_channel_domain(mphy);", "mt76_connac_mcu_set_rate_txpower(mphy);"]), removed
+        "mt76_connac_mcu_set_channel_domain(mphy);", "mt76_connac_mcu_set_rate_txpower(mphy);",
+        "if (is_mt7663(&dev->mt76)) {", "mt76_rmw_field(dev, MT_WPDMA_GLO_CFG,",
+        "MT_WPDMA_GLO_CFG_TX_BT_SIZE_BIT21, 0x1);", "MT_WPDMA_GLO_CFG_MULTI_DMA_EN, 0x3);"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
