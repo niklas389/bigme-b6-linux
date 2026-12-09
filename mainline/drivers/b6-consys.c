@@ -92,7 +92,7 @@ static int consys_on(struct b6_consys *c)
 			break;
 		msleep(CHIPID_WAIT_MS);
 	}
-	c->tries = i + 1;
+	c->tries = min(i + 1, CHIPID_TRIES);
 	c->conf_id = readl(c->misc + TOP_MISC_CONF_ID);
 	c->hw_id = readl(c->mcu + MCU_HW_ID);
 	c->fw_id = readl(c->mcu + MCU_FW_ID);

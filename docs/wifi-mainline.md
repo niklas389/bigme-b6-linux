@@ -72,7 +72,7 @@ About 20 WMT commands in total: a minimal WMT client over BTIF is small. Open fo
 (unknown whether needed), the 0x18d0 bits (meaning unknown), BTIF driver (mainline has none; register map from
 the 4.19 BTIF source).
 
-## W1: CONNSYS power on/off + chip ID on mainline (prepared 2026-12-09, image b6-w1 e01985130baa8c12…, not yet run)
+## W1: CONNSYS power on/off + chip ID on mainline (2026-12-09, image b6-w1 e01985130baa8c12…): **passed**
 
 | Part | Content |
 |---|---|
@@ -87,3 +87,11 @@ EMI remap, no MT6357 OC-interrupt unmask (0x18d0, `LDO_TOP_INT_MASK_CON0`; the s
 bit there per LDO). The DT node has no `consys` label: the stock dtbo_a overlay targets that label (GPS pin states).
 Expected: `ip_ver 0x10020300`, HW/FW 0x8a00 (stock values). Risk: a wrong power sequence hangs the bus at the first
 read -> watchdog -> V1.
+
+### W1 trial (2026-12-09, kernel #44, `work/device/w1/`)
+
+Boot: CONN domain reported **on** at probe (left by the V1 session before the warm reboot; `pd_ignore_unused` keeps
+it), the three LDOs off; VCN33-BT was at 3.5 V and set to 3.3 V by the constraints. Cycle 1 (domain already on):
+IDs read 0 (no hang) - the leftover domain was not usable; off worked (bus protection set, power off).
+Cycle 2, cold: `ip_ver 0x10020300` after 2 tries, conf 0x1, HW 0x8a00, FW 0x8a00 = stock values; off again
+clean. Certain. To do: power the leftover domain off at probe (power saving; V1 reboots leave it on).
