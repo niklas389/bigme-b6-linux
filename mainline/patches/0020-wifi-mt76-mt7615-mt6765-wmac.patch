@@ -133,7 +133,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wir
  
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wireless/mediatek/mt76/mt7615/init.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 13:08:32.023550571 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 19:20:02.845153726 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/init.c	2026-12-09 22:55:22.092086271 +0100
 @@ -201,8 +201,14 @@
  				   NL80211_FEATURE_P2P_GO_CTWIN |
  				   NL80211_FEATURE_P2P_GO_OPPPS;
@@ -211,6 +211,22 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  }
  
  u32 mt7615_reg_map(struct mt7615_dev *dev, u32 addr)
+@@ -555,6 +571,7 @@
+ 
+ 	INIT_DELAYED_WORK(&mphy->mac_work, mt7615_mac_work);
+ 	INIT_DELAYED_WORK(&phy->scan_work, mt7615_scan_work);
++	INIT_DELAYED_WORK(&phy->mt6765_scan_wd, mt6765_scan_wd_work);
+ 	skb_queue_head_init(&phy->scan_event_list);
+ 
+ 	INIT_WORK(&phy->roc_work, mt7615_roc_work);
+@@ -636,6 +653,7 @@
+ 	spin_lock_init(&dev->pm.txq_lock);
+ 	INIT_DELAYED_WORK(&dev->mphy.mac_work, mt7615_mac_work);
+ 	INIT_DELAYED_WORK(&dev->phy.scan_work, mt7615_scan_work);
++	INIT_DELAYED_WORK(&dev->phy.mt6765_scan_wd, mt6765_scan_wd_work);
+ 	INIT_DELAYED_WORK(&dev->coredump.work, mt7615_coredump_work);
+ 	skb_queue_head_init(&dev->phy.scan_event_list);
+ 	skb_queue_head_init(&dev->coredump.msg_list);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 14:21:31.930414737 +0100
 +++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 19:20:02.846503906 +0100
@@ -361,7 +377,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  			return;
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wireless/mediatek/mt76/mt7615/main.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 13:08:32.025503627 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 21:58:41.215359301 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/main.c	2026-12-09 22:55:22.092219600 +0100
 @@ -64,13 +64,17 @@
  	}
  
@@ -386,7 +402,15 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	}
  
  	ret = mt7615_mcu_set_chan_info(phy, MCU_EXT_CMD(SET_RX_PATH));
-@@ -212,6 +216,15 @@
+@@ -111,6 +115,7 @@
+ 
+ 	clear_bit(MT76_STATE_RUNNING, &phy->mt76->state);
+ 	cancel_delayed_work_sync(&phy->scan_work);
++	cancel_delayed_work_sync(&phy->mt6765_scan_wd);
+ 
+ 	if (phy != &dev->phy) {
+ 		mt7615_mcu_set_pm(dev, 1, 1);
+@@ -212,6 +217,15 @@
  	mvif->mt76.wcid = &mvif->sta.wcid;
  	if (ext_phy)
  		mvif->mt76.wmm_idx += 2;
@@ -402,7 +426,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  
  	dev->mt76.vif_mask |= BIT_ULL(mvif->mt76.idx);
  	dev->omac_mask |= BIT_ULL(mvif->mt76.omac_idx);
-@@ -222,6 +235,12 @@
+@@ -222,6 +236,12 @@
  		goto out;
  
  	idx = MT7615_WTBL_RESERVED - mvif->mt76.idx;
@@ -415,7 +439,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  
  	INIT_LIST_HEAD(&mvif->sta.wcid.poll_list);
  	mvif->sta.wcid.idx = idx;
-@@ -237,6 +256,8 @@
+@@ -237,6 +257,8 @@
  	}
  
  	ret = mt7615_mcu_add_dev_info(phy, vif, true);
@@ -424,7 +448,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  out:
  	mt7615_mutex_release(dev);
  
-@@ -265,6 +286,8 @@
+@@ -265,6 +287,8 @@
  
  	mt76_connac_free_pending_tx_skbs(&dev->pm, &msta->wcid);
  
@@ -433,7 +457,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	mt7615_mcu_add_dev_info(phy, vif, false);
  
  	rcu_assign_pointer(dev->mt76.wcid[idx], NULL);
-@@ -388,11 +411,15 @@
+@@ -388,11 +412,15 @@
  	else {
  		if (idx == *wcid_keyidx)
  			*wcid_keyidx = -1;
@@ -450,7 +474,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  		err = mt7615_mac_wtbl_set_key(dev, wcid, key);
  	else
  		err = __mt7615_mac_wtbl_set_key(dev, wcid, key);
-@@ -470,6 +497,11 @@
+@@ -470,6 +498,11 @@
  
  	mt7615_mutex_acquire(dev);
  
@@ -462,7 +486,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	queue = mt7615_lmac_mapping(dev, queue);
  	queue += mvif->wmm_idx * MT7615_MAX_WMM_SETS;
  	err = mt7615_mcu_set_wmm(dev, queue, params);
-@@ -612,8 +644,11 @@
+@@ -612,8 +645,11 @@
  						  info);
  	}
  
@@ -475,7 +499,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  
  	if (changed & BSS_CHANGED_MU_GROUPS)
  		 mt7615_update_mu_group(hw, vif, info);
-@@ -651,6 +686,8 @@
+@@ -651,6 +687,8 @@
  	msta->wcid.sta = 1;
  	msta->wcid.idx = idx;
  	msta->wcid.phy_idx = mvif->mt76.band_idx;
@@ -484,7 +508,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  
  	phy = mvif->mt76.band_idx ? mt7615_ext_phy(dev) : &dev->phy;
  	err = mt76_connac_pm_wake(phy->mt76, &dev->pm);
-@@ -663,8 +700,9 @@
+@@ -663,8 +701,9 @@
  			return err;
  	}
  
@@ -496,7 +520,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	err = mt7615_mcu_sta_add(&dev->phy, vif, sta, true);
  	if (err)
  		return err;
-@@ -689,8 +727,9 @@
+@@ -689,8 +728,9 @@
  	mt76_connac_pm_wake(phy->mt76, &dev->pm);
  
  	mt7615_mcu_sta_add(&dev->phy, vif, sta, false);
@@ -508,7 +532,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	if (vif->type == NL80211_IFTYPE_STATION && !sta->tdls)
  		mt7615_mcu_add_bss_info(phy, vif, sta, false);
  
-@@ -1015,6 +1054,7 @@
+@@ -1015,6 +1055,7 @@
  	phy->mt76->chainmask = tx_ant;
  
  	mt76_set_stream_caps(phy->mt76, true);
@@ -516,7 +540,16 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  
  	mt7615_mutex_release(dev);
  
-@@ -1096,11 +1136,14 @@
+@@ -1081,6 +1122,8 @@
+ 				.aborted = false,
+ 			};
+ 
++			cancel_delayed_work(&phy->mt6765_scan_wd);
++
+ 			ieee80211_scan_completed(phy->mt76->hw, &info);
+ 		}
+ 		dev_kfree_skb(skb);
+@@ -1096,11 +1139,14 @@
  	int err;
  
  	/* fall-back to sw-scan */
@@ -533,6 +566,14 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/main.c b/drivers/net/wirel
  	mt7615_mutex_release(dev);
  
  	return err;
+@@ -1242,6 +1288,7 @@
+ 	mt76_connac_free_pending_tx_skbs(&dev->pm, NULL);
+ 
+ 	cancel_delayed_work_sync(&phy->scan_work);
++	cancel_delayed_work_sync(&phy->mt6765_scan_wd);
+ 	cancel_delayed_work_sync(&phy->mt76->mac_work);
+ 
+ 	mt7615_mutex_acquire(dev);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile b/drivers/net/wireless/mediatek/mt76/mt7615/Makefile
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile	2026-12-09 14:42:55.261763473 +0100
 +++ b/drivers/net/wireless/mediatek/mt76/mt7615/Makefile	2026-12-09 14:43:23.195107824 +0100
@@ -879,8 +920,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c b/drivers/net/wirel
  	dev->bus_ops = dev->mt76.bus;
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	1970-01-01 01:00:00.000000000 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	2026-12-09 20:43:40.322105639 +0100
-@@ -0,0 +1,821 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	2026-12-09 22:55:22.092337281 +0100
+@@ -0,0 +1,851 @@
 +// SPDX-License-Identifier: ISC
 +/*
 + * MT6765 (CONNAC1 SoC WiFi) station mode with the gen4m command set.
@@ -937,6 +978,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +#define G4_CH_REQ_JOIN		0
 +#define G4_CH_ACTION_REQ	0
 +#define G4_CH_ACTION_ABORT	1
++#define MT6765_SCAN_WD_TIMEOUT	(20 * HZ)	/* scan watchdog, see mt6765_scan_wd_work */
 +#define G4_JOIN_INTERVAL_MS	4000	/* AIS_JOIN_CH_REQUEST_INTERVAL */
 +#define G4_STA_REC_IDX		0	/* firmware station record of the AP (captured) */
 +
@@ -1652,9 +1694,38 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +	}
 +
 +	err = mt76_mcu_skb_send_msg(mdev, skb, MCU_CE_CMD(START_HW_SCAN), false);
-+	if (err < 0)
++	if (err < 0) {
 +		clear_bit(MT76_HW_SCANNING, &phy->state);
++		return err;
++	}
++	((struct mt7615_phy *)phy->priv)->mt6765_scan_vif = vif;
++	ieee80211_queue_delayed_work(phy->hw, &((struct mt7615_phy *)phy->priv)->mt6765_scan_wd,
++				     MT6765_SCAN_WD_TIMEOUT);
 +	return err;
++}
++
++/*
++ * Scan watchdog: after an AP restart the firmware once never reported the end of a scan (W4b AP-loss test,
++ * channel grant of a failed authentication just before): every later scan got -EBUSY, no reconnect. A scan
++ * with the stock timing takes a few seconds (passive DFS channels included); after MT6765_SCAN_WD_TIMEOUT the
++ * scan is cancelled and reported as aborted, and a join grant left without association is released.
++ */
++void mt6765_scan_wd_work(struct work_struct *work)
++{
++	struct mt7615_phy *phy = container_of(work, struct mt7615_phy, mt6765_scan_wd.work);
++	struct mt7615_dev *dev = phy->dev;
++	struct ieee80211_vif *vif = phy->mt6765_scan_vif;
++
++	mt7615_mutex_acquire(dev);
++	if (vif && test_bit(MT76_HW_SCANNING, &phy->mt76->state)) {
++		dev_warn(dev->mt76.dev, "mt6765: scan not done after %u s (channel token %u, %s), cancelled\n",
++			 jiffies_to_msecs(MT6765_SCAN_WD_TIMEOUT) / 1000, dev->mt6765_ch_token,
++			 vif->cfg.assoc ? "associated" : "not associated");
++		if (!vif->cfg.assoc)
++			g4_ch_privilege(phy, vif, false);
++		mt76_connac_mcu_cancel_hw_scan(phy->mt76, vif);
++	}
++	mt7615_mutex_release(dev);
 +}
 +
 +/* diagnostics: firmware log lines to the host (CMD_ID_FW_LOG_2_HOST 0xc5, CMD_ID_LOG_UI_INFO 0x8d level extreme) */
@@ -1704,7 +1775,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +}
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 12:54:16.892220288 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 20:43:40.322004549 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 22:55:22.092037108 +0100
 @@ -50,6 +50,71 @@
  #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
  #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
@@ -1777,7 +1848,17 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  
  #define MT7615_EEPROM_SIZE		1024
  #define MT7663_EEPROM_SIZE		1536
-@@ -247,6 +312,11 @@
+@@ -187,6 +252,9 @@
+ 
+ 	struct sk_buff_head scan_event_list;
+ 	struct delayed_work scan_work;
++	/* MT6765: a firmware scan that never reports done blocks every later scan (-EBUSY): watchdog */
++	struct delayed_work mt6765_scan_wd;
++	struct ieee80211_vif *mt6765_scan_vif;
+ 
+ 	struct work_struct roc_work;
+ 	struct timer_list roc_timer;
+@@ -247,6 +315,11 @@
  
  	const struct mt76_bus_ops *bus_ops;
  	struct mt7615_phy phy;
@@ -1789,7 +1870,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  	u64 omac_mask;
  
  	u16 chainmask;
-@@ -412,8 +482,17 @@
+@@ -412,8 +485,17 @@
  	return dev->fw_ver > MT7615_FIRMWARE_V2;
  }
  
@@ -1807,7 +1888,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  	if (is_mt7663(&dev->mt76) && mt7615_firmware_offload(dev))
  		return MT7663_WTBL_SIZE;
  	else
-@@ -488,6 +567,21 @@
+@@ -488,6 +570,22 @@
  int mt7615_rf_wr(struct mt7615_dev *dev, u32 wf, u32 reg, u32 val);
  int mt7615_mcu_set_dbdc(struct mt7615_dev *dev);
  int mt7615_mcu_set_eeprom(struct mt7615_dev *dev);
@@ -1818,6 +1899,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
 +int mt6765_conf_tx(struct mt7615_dev *dev, struct ieee80211_vif *vif, u16 queue,
 +		   const struct ieee80211_tx_queue_params *params);
 +int mt6765_hw_scan(struct mt76_phy *phy, struct ieee80211_vif *vif, struct ieee80211_scan_request *scan_req);
++void mt6765_scan_wd_work(struct work_struct *work);
 +int mt6765_mcu_add_bss(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable);
 +int mt6765_mcu_sta_add(struct mt7615_phy *phy, struct ieee80211_vif *vif, struct ieee80211_sta *sta, bool enable);
 +int mt6765_mcu_ba_nop(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params, bool enable);

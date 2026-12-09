@@ -341,6 +341,15 @@ def main():
     assert p.index("ieee80211_hw_set(mt76_hw(dev), CONNECTION_MONITOR);") < p.index("ret = mt76_register_device(&dev->mt76, true, mt76_rates,")
     assert "vif->driver_flags |= IEEE80211_VIF_BEACON_FILTER;" in added(p, "main.c")
     assert "beacon timeout, bss %u reason %u" in added(p, "mcu.c")
+    # scan watchdog: armed after START_HW_SCAN, cancelled on scan done, cancelled at stop; cancels a hung scan
+    m65 = added(p, "mt6765.c")
+    assert "ieee80211_queue_delayed_work(phy->hw, &((struct mt7615_phy *)phy->priv)->mt6765_scan_wd," in m65
+    wd = m65[m65.index("void mt6765_scan_wd_work("):]
+    assert wd.index("test_bit(MT76_HW_SCANNING") < wd.index("mt76_connac_mcu_cancel_hw_scan(phy->mt76, vif);")
+    assert "if (!vif->cfg.assoc)\n\t\t\tg4_ch_privilege(phy, vif, false);" in wd
+    mn = added(p, "main.c")
+    assert mn.count("cancel_delayed_work_sync(&phy->mt6765_scan_wd);") == 2 and "cancel_delayed_work(&phy->mt6765_scan_wd);" in mn
+    assert added(p, "init.c").count("mt6765_scan_wd_work);") == 2
     print("mt76 MT6765 self-test OK")
 
 

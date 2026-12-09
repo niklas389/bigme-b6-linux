@@ -396,6 +396,20 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   `CONNECTION_MONITOR` + `IEEE80211_VIF_BEACON_FILTER` for MT6765, the reason code is logged. Result: 0 beacon
   losses, no probe per second (part of the WiFi power cost, guess), ping 0 %. Open: a real loss (AP off) still
   needs a test that the firmware event arrives and wpa_supplicant reconnects.
+- **AP loss test (router WiFi off ~60 s, on again; 2026-12-09, logs `work/device/w4b/run5{2,3,4}-*.txt`).**
+  Detection: neither mainline (#91, #92) nor V1 noticed the loss; both stayed "connected" until the restarted router
+  sent a deauthentication (reason 3). No firmware beacon-timeout event on either system: the firmware's own link
+  monitoring does not trigger here (stock behaves the same; strong evidence, one test each). gen4m only sets
+  `ucBeaconTimeoutCount` on the host; candidates stock sends and we do not: `CMD_ID_INFRASTRUCTURE` 0x09 (before
+  the join), `CMD_ID_ROAMING_TRANSIT` 0x30 (after).
+  Recovery: V1 reconnects (2 failed attempts while the router starts, then 2.4 GHz). Mainline stays in SCANNING:
+  #91 with a firmware scan that never ended (`iw scan`: -EBUSY); #92 (scan watchdog, 20 s: cancels a scan without
+  "done" event, releases a join grant left without association) did not fire. There scans complete but return only
+  channel 1 (5 BSS, all 2412 MHz), the router never appears. A WiFi restart (CONNSYS off/on) fixes it at once (both
+  bands, 10 BSS, connects). Trigger: deauthentication followed by a failed authentication (channel grant token 2).
+  Lead (guess): a stale scan-done event ends the next scan early (mt7615 does not check the scan sequence number);
+  afterwards RX frames get the current channel (2412) instead of the scanned one. Next: reproduce without the router
+  (authentication to an absent BSSID), MCU trace of the scan events.
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the
