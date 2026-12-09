@@ -1,0 +1,26 @@
+diff -uNr a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+--- a/drivers/misc/Kconfig	2026-12-09 01:21:19.438166809 +0100
++++ b/drivers/misc/Kconfig	2026-12-09 01:21:26.100602081 +0100
+@@ -568,6 +568,14 @@
+ 	    - lan966x-miim (MDIO_MSCC_MIIM)
+ 	    - lan966x-switch (LAN966X_SWITCH)
+ 
++config B6_CONSYS
++	tristate "Bigme B6 MT6765 CONNSYS power control"
++	depends on OF && PM
++	depends on RESET_CONTROLLER && REGULATOR
++	help
++	  Switches the MT6765 connectivity subsystem (WiFi/BT) of the Bigme B6
++	  on and off and reads its chip ID (bring-up step W1).
++
+ config B6_EPD_PMIC
+ 	tristate "Bigme B6 e-ink power (TPS65185, stock sequence)"
+ 	depends on I2C && GPIOLIB && OF
+diff -uNr a/drivers/misc/Makefile b/drivers/misc/Makefile
+--- a/drivers/misc/Makefile	2026-12-09 01:21:19.439177342 +0100
++++ b/drivers/misc/Makefile	2026-12-09 01:21:26.100638068 +0100
+@@ -72,3 +72,4 @@
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_B6_EPD_PMIC)	+= b6-epd-pmic.o
++obj-$(CONFIG_B6_CONSYS)		+= b6-consys.o

@@ -71,3 +71,19 @@ Cold start, in order (certain unless marked):
 About 20 WMT commands in total: a minimal WMT client over BTIF is small. Open for W1/W3: EMI MPU on mainline
 (unknown whether needed), the 0x18d0 bits (meaning unknown), BTIF driver (mainline has none; register map from
 the 4.19 BTIF source).
+
+## W1: CONNSYS power on/off + chip ID on mainline (prepared 2026-12-09, image b6-w1 e01985130baa8c12…, not yet run)
+
+| Part | Content |
+|---|---|
+| Power domain | patch 0017: `mt6765-pm-domains.h`, CONN only (PWR_CON 0x32c, status bit 1, bus protection PROTECTEN bit 13, PROTECTEN_1 bit 18, PROTECTEN bits 14+16, release acks ignored as in the stock driver), `KEEP_DEFAULT_OFF`; DT `scpsys` syscon + `power-controller` with only the CONN domain |
+| MCU reset | patch 0018: `mtk_wdt` MT6765 reset data (SWSYSRST, 16 bits); CONNSYS MCU = bit 12 |
+| Supplies | DT `regulators` under the MT6357 with only VCN18 1.8 V, VCN28 2.8 V, VCN33-BT 3.3 V (min = max); every other regulator stays unconstrained |
+| Driver | `mainline/drivers/b6-consys.c` (patch 0019 Kconfig): debugfs `b6consys/power` 1 = VCN18, VCN33, 150 us, VCN28, MCU reset asserted, domain on, poll IP version 0x10020300 (10 x 20 ms), read conf/HW/FW IDs; 0 = reverse. No MMIO writes of its own; registers read only with the domain on |
+| Test | `tools/tests/test_b6_consys.py` |
+
+Deviations from stock, deliberate: VCN28 in SW mode (stock: HW mode via PMIC 0x1b8c/0x1b94), no A-die pinmux, no
+EMI remap, no MT6357 OC-interrupt unmask (0x18d0, `LDO_TOP_INT_MASK_CON0`; the stock regulator driver clears a
+bit there per LDO). The DT node has no `consys` label: the stock dtbo_a overlay targets that label (GPS pin states).
+Expected: `ip_ver 0x10020300`, HW/FW 0x8a00 (stock values). Risk: a wrong power sequence hangs the bus at the first
+read -> watchdog -> V1.

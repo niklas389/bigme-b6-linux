@@ -42,6 +42,8 @@ cp "$REPO/mainline/drivers/panel-b6-eink.c" "$KSRC/drivers/gpu/drm/panel/"
 cp "$REPO/mainline/drivers/b6-eink.h" "$KSRC/include/linux/"
 # Fuel gauge (docs/battery-gauge.md; patch 0016 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/mt6357-fg.c" "$KSRC/drivers/power/supply/"
+# CONNSYS power control, WiFi step W1 (docs/wifi-mainline.md; patch 0019 adds Kconfig/Makefile entries)
+cp "$REPO/mainline/drivers/b6-consys.c" "$KSRC/drivers/misc/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"

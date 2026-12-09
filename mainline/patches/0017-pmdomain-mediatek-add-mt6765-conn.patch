@@ -1,0 +1,80 @@
+diff -uNr a/drivers/pmdomain/mediatek/mt6765-pm-domains.h b/drivers/pmdomain/mediatek/mt6765-pm-domains.h
+--- a/drivers/pmdomain/mediatek/mt6765-pm-domains.h	1970-01-01 01:00:00.000000000 +0100
++++ b/drivers/pmdomain/mediatek/mt6765-pm-domains.h	2026-12-09 01:20:33.439084791 +0100
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++
++#ifndef __SOC_MEDIATEK_MT6765_PM_DOMAINS_H
++#define __SOC_MEDIATEK_MT6765_PM_DOMAINS_H
++
++#include "mtk-pm-domains.h"
++#include <dt-bindings/power/mt6765-power.h>
++
++/*
++ * MT6765 power domain support: CONN only for now (WiFi/BT subsystem).
++ * Values from MediaTek's 4.19 clk-mt6765-pg.c (spm_mtcmos_ctrl_conn_*): PWR_CON 0x32c, status bit 1 in
++ * PWR_STATUS / PWR_STATUS_2ND, bus protection in three steps (infracfg PROTECTEN bit 13, PROTECTEN_1 bit 18,
++ * PROTECTEN bits 14 + 16). The 4.19 driver does not wait for the release acks.
++ */
++#define MT6765_TOP_AXI_PROT_EN_SET		0x02a0
++#define MT6765_TOP_AXI_PROT_EN_CLR		0x02a4
++#define MT6765_TOP_AXI_PROT_EN_STA1		0x0228
++#define MT6765_TOP_AXI_PROT_EN_1_SET		0x02a8
++#define MT6765_TOP_AXI_PROT_EN_1_CLR		0x02ac
++#define MT6765_TOP_AXI_PROT_EN_1_STA1		0x0258
++#define MT6765_TOP_AXI_PROT_EN_CONN_STEP1	BIT(13)
++#define MT6765_TOP_AXI_PROT_EN_1_CONN_STEP1	BIT(18)
++#define MT6765_TOP_AXI_PROT_EN_CONN_STEP2	(BIT(14) | BIT(16))
++
++static const struct scpsys_domain_data scpsys_domain_data_mt6765[] = {
++	[MT6765_POWER_DOMAIN_CONN] = {
++		.name = "conn",
++		.sta_mask = BIT(1),
++		.ctl_offs = 0x032c,
++		.pwr_sta_offs = 0x0180,
++		.pwr_sta2nd_offs = 0x0184,
++		.sram_pdn_bits = 0,
++		.sram_pdn_ack_bits = 0,
++		.bp_cfg = {
++			BUS_PROT_WR_IGN(INFRA, MT6765_TOP_AXI_PROT_EN_CONN_STEP1,
++					MT6765_TOP_AXI_PROT_EN_SET, MT6765_TOP_AXI_PROT_EN_CLR,
++					MT6765_TOP_AXI_PROT_EN_STA1),
++			BUS_PROT_WR_IGN(INFRA, MT6765_TOP_AXI_PROT_EN_1_CONN_STEP1,
++					MT6765_TOP_AXI_PROT_EN_1_SET, MT6765_TOP_AXI_PROT_EN_1_CLR,
++					MT6765_TOP_AXI_PROT_EN_1_STA1),
++			BUS_PROT_WR_IGN(INFRA, MT6765_TOP_AXI_PROT_EN_CONN_STEP2,
++					MT6765_TOP_AXI_PROT_EN_SET, MT6765_TOP_AXI_PROT_EN_CLR,
++					MT6765_TOP_AXI_PROT_EN_STA1),
++		},
++		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
++	},
++};
++
++static const struct scpsys_soc_data mt6765_scpsys_data = {
++	.domains_data = scpsys_domain_data_mt6765,
++	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6765),
++};
++
++#endif /* __SOC_MEDIATEK_MT6765_PM_DOMAINS_H */
+diff -uNr a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c	2026-12-09 01:20:33.437917701 +0100
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c	2026-12-09 01:20:33.448151293 +0100
+@@ -19,6 +19,7 @@
+ #include <linux/soc/mediatek/mtk_sip_svc.h>
+ 
+ #include "mt6735-pm-domains.h"
++#include "mt6765-pm-domains.h"
+ #include "mt6795-pm-domains.h"
+ #include "mt6858-pm-domains.h"
+ #include "mt6893-pm-domains.h"
+@@ -1286,6 +1287,10 @@
+ 		.data = &mt6735_scpsys_data,
+ 	},
+ 	{
++		.compatible = "mediatek,mt6765-power-controller",
++		.data = &mt6765_scpsys_data,
++	},
++	{
+ 		.compatible = "mediatek,mt6795-power-controller",
+ 		.data = &mt6795_scpsys_data,
+ 	},

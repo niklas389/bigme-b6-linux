@@ -98,3 +98,6 @@ Capacity (Niklas, 2026-12-09): the battery is 2100 mAh. Fits the profile's Qmax 
 capacity is usually a little below Qmax); the stock `charge_full` 2946 mAh is therefore not the real capacity.
 The driver keeps 2162 mAh (MediaTek's Qmax, the value its OCV tables are built on); the discharge run checks it.
 Status bar showed 100 % on mainline (Niklas, 2026-12-09).
+
+Discharge run tool: `tools/b6_drainlog.sh` (one synced line per minute to `/var/log/b6-drain.log`; below 3.40 V for
+3 samples while discharging: stops einkd, powers off). Test `tools/tests/test_b6_drainlog.py`.

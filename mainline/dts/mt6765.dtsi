@@ -10,6 +10,7 @@
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/power/mt6765-power.h>
 
 / {
 	compatible = "mediatek,mt6765";
@@ -143,6 +144,28 @@
 			compatible = "mediatek,mt6765-infracfg", "syscon";
 			reg = <0 0x10001000 0 0x1000>;
 			#clock-cells = <1>;
+		};
+
+		/*
+		 * SPM power domains (mtk-pm-domains, patch 0017): only CONN (WiFi/BT) is described; the other domains
+		 * stay as LK leaves them. Values from MediaTek's 4.19 clk-mt6765-pg.c.
+		 */
+		scpsys: syscon@10006000 {
+			compatible = "mediatek,mt6765-scpsys", "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+
+			spm: power-controller {
+				compatible = "mediatek,mt6765-power-controller";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@MT6765_POWER_DOMAIN_CONN {
+					reg = <MT6765_POWER_DOMAIN_CONN>;
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+			};
 		};
 
 		/*

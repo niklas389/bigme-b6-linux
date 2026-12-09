@@ -139,8 +139,9 @@
 };
 
 /*
- * MT6357 PMIC. Read-only as far as possible: no "regulators" node, so every regulator registers without
- * constraints and the core never changes a voltage or switches a rail (regulator_ignore_unused on top). The keys
+ * MT6357 PMIC. Read-only as far as possible: the "regulators" node describes only the three CONNSYS LDOs (WiFi W1);
+ * every other regulator registers without constraints and the core never changes a voltage or switches a rail
+ * (regulator_ignore_unused on top). The keys
  * driver writes the long-press reset configuration: stock values (mode 1 = power key, debounce 0) keep the
  * hardware long-press reset enabled, as the stock driver does at every boot. PMIC interrupt: EINT 144 (stock).
  */
@@ -161,6 +162,31 @@
 		pmic_adc: adc {
 			compatible = "mediatek,mt6357-auxadc";
 			#io-channel-cells = <1>;
+		};
+
+		/*
+		 * Only the CONNSYS supplies are described (WiFi W1, docs/wifi-mainline.md), with the stock fixed voltages
+		 * (wmt_drv consys_hw_vcn18/28_ctrl, traced on V1 2026-12-09). Every other regulator still registers
+		 * without constraints and is never changed. Off until b6-consys switches them on.
+		 */
+		regulators {
+			mt6357_vcn18_reg: ldo-vcn18 {
+				regulator-name = "vcn18";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
+			mt6357_vcn28_reg: ldo-vcn28 {
+				regulator-name = "vcn28";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			mt6357_vcn33_bt_reg: ldo-vcn33-bt {
+				regulator-name = "vcn33-bt";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
 		};
 
 		rtc {
@@ -463,6 +489,23 @@
 #include "b6-battery.dtsi"
 
 / {
+	/*
+	 * CONNSYS (WiFi/BT), step W1: power on/off and chip ID only (mainline/drivers/b6-consys.c). Register bases
+	 * from the stock consys node: MCU config 0x18002000, top_misc_off 0x180b1000. MCU reset = TOPRGU SWSYSRST
+	 * bit 12 (patch 0018).
+	 */
+	wifi-consys@18002000 {
+		compatible = "bigme,b6-consys";
+		reg = <0 0x18002000 0 0x1000>, <0 0x180b1000 0 0x1000>;
+		reg-names = "mcu", "top-misc";
+		power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;
+		resets = <&watchdog 12>;
+		reset-names = "mcu";
+		vcn18-supply = <&mt6357_vcn18_reg>;
+		vcn28-supply = <&mt6357_vcn28_reg>;
+		vcn33-supply = <&mt6357_vcn33_bt_reg>;
+	};
+
 	fuel-gauge {
 		compatible = "bigme,b6-mt6357-fuel-gauge";
 		mediatek,pmic = <&pmic>;
