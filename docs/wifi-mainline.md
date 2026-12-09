@@ -369,6 +369,22 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   WiFi off warned in mt76 (`__netif_napi_del_locked`, `page_pool_disable_direct_recycling`: upstream
   `mt76_dma_cleanup` deletes RX NAPI instances that are still enabled; upstream never removes this device at
   runtime). #90 disables them first (MT6765 only). Result: 3 service restarts, 0 % loss each, 0 kernel warnings.
+- **Power, first numbers (2026-12-09, #90, battery, frontlight off, display idle, `current_now` 1 s samples, 150 s
+  each):** WiFi connected and idle 187 mA, WiFi off (CONNSYS off) 104 mA: WiFi costs ~83 mA (strong evidence for
+  this setup; one run). The third phase never ran: the reader suspended (below). V1 comparison still open.
+- **Hang on battery = auto sleep.** The p42 root predated the mainline profile's power settings (`AUTO_SLEEP=10`,
+  old `b6-suspend` without `SYSTEM_SLEEP`): on battery (no USB stay-awake) `b6-suspend` suspended after 10 min idle;
+  kernel suspend does not resume on mainline. Fixed on p42 (config + `b6-suspend` as the repo); the other overlay
+  files on p42 were current or profile-specific.
+- **Beacon loss every second (fixed in #91).** wpa_supplicant logged `CTRL-EVENT-BEACON-LOSS` once per second on every
+  connection (2.4 and 5 GHz), the link held (mac80211 probed the AP each time). mac80211's `beacon rx` counter:
+  ~9.5 beacons/s until ~30 s after connecting, then frozen; traffic does not bring them back; data unaffected.
+  The firmware stops passing beacons to the host (its 30 s timer is not the 4 s join grant; mechanism not
+  identified). Stock monitors the link in the firmware (`EVENT_ID_BSS_BEACON_TIMEOUT` 0x13 with a reason code,
+  `nicEventBeaconTimeout`), which mt76 already maps (connac `MCU_EVENT_BSS_BEACON_LOSS`, same layout). #91:
+  `CONNECTION_MONITOR` + `IEEE80211_VIF_BEACON_FILTER` for MT6765, the reason code is logged. Result: 0 beacon
+  losses, no probe per second (part of the WiFi power cost, guess), ping 0 %. Open: a real loss (AP off) still
+  needs a test that the firmware event arrives and wpa_supplicant reconnects.
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the

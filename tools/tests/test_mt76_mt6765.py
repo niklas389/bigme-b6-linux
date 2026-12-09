@@ -335,6 +335,12 @@ def main():
     nd = dma.index("napi_disable(&dev->mt76.napi[i]);")
     pn = p.index("+\t\t\tnapi_disable(&dev->mt76.napi[i]);")
     assert p.index(" \tmt76_dma_cleanup(&dev->mt76);", pn) > pn and "+\tif (dev->soc_mt6765) {" in p[pn - 200:pn], "napi order"
+    # connection monitoring by the firmware (beacons stop reaching the host ~30 s after connecting)
+    pi = added(p, "pci_init.c")
+    assert "if (dev->soc_mt6765)\n\t\tieee80211_hw_set(mt76_hw(dev), CONNECTION_MONITOR);" in pi
+    assert p.index("ieee80211_hw_set(mt76_hw(dev), CONNECTION_MONITOR);") < p.index("ret = mt76_register_device(&dev->mt76, true, mt76_rates,")
+    assert "vif->driver_flags |= IEEE80211_VIF_BEACON_FILTER;" in added(p, "main.c")
+    assert "beacon timeout, bss %u reason %u" in added(p, "mcu.c")
     print("mt76 MT6765 self-test OK")
 
 
