@@ -202,6 +202,13 @@ def main():
     assert on.index("regulator_enable(c->vcn18);") < on.index("regulator_enable(c->vcn33);") < \
         on.index("regulator_enable(c->vcn28);")
     assert off.index("regulator_disable(c->vcn33);") < off.index("regulator_disable(c->vcn18);")
+    # BTIF RX interrupt off by default (storms on every start); requested only for diagnostics, freed only if requested
+    bs = src[src.index("static int btif_start("):src.index("static void btif_stop(")]
+    assert "if (c->irq_mode) {" in bs and bs.index("if (c->irq_mode) {") < bs.index("request_irq(")
+    assert "c->irq_on = c->irq_mode != 0;" in bs
+    st = src[src.index("static void btif_stop("):src.index("static int btif_tx(")]
+    assert "if (c->irq_on)\n\t\tfree_irq(" in st
+    assert 'sysfs_streq(t, "off")' in src and "irq_high" not in src
     print("b6-consys self-test OK")
 
 

@@ -331,6 +331,10 @@ def main():
 
     cfg = rd("mainline", "b6.config")
     assert "CONFIG_MT7615E=y" in cfg and "CONFIG_MT7622_WMAC=y" in cfg
+    # WiFi off: RX NAPI disabled before mt76_dma_cleanup deletes it (MT6765 only)
+    nd = dma.index("napi_disable(&dev->mt76.napi[i]);")
+    pn = p.index("+\t\t\tnapi_disable(&dev->mt76.napi[i]);")
+    assert p.index(" \tmt76_dma_cleanup(&dev->mt76);", pn) > pn and "+\tif (dev->soc_mt6765) {" in p[pn - 200:pn], "napi order"
     print("mt76 MT6765 self-test OK")
 
 

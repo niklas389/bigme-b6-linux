@@ -360,6 +360,15 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   `work/device/w4b/{v1,ml}-wlanregs-5g.txt`). New diagnostics: quirk bit 13 (RX descriptor log, group 4 left out:
   addresses), MCU trace (bit 2) prints the payload of BSS_ACTIVATE/BSS_INFO/STA_RECORD/CH_PRIVILEGE in
   `tools/gen4m_cmd_decode.py` input format (never key commands). Logs `work/device/w4b/run30*.txt` ... `run50.txt`.
+- **WiFi as a service on the mainline root (2026-12-09).** `b6-wifi` detects b6-consys and switches WiFi through its
+  debugfs `wifi` (no Android chroot); the mainline profile enables `b6-wifi` and `b6-ntp`. Same fixed MAC as V1
+  (`/var/lib/b6-wifi/mac`, copied once from p50), so both systems get the same DHCP address. Boot test (#88, #89):
+  WiFi up by itself, 5 GHz VHT80, 0 % loss, NTP running. The boot showed the BTIF RX interrupt storm again on every
+  CONNSYS start ("irq 318: nobody cared", 100000 calls, then disabled): RX is polled, so #89 leaves the interrupt
+  off (debugfs `btif_irq` `low`/`high` for diagnostics, default `off`); WMT bring-up unchanged (21 steps, polled).
+  WiFi off warned in mt76 (`__netif_napi_del_locked`, `page_pool_disable_direct_recycling`: upstream
+  `mt76_dma_cleanup` deletes RX NAPI instances that are still enabled; upstream never removes this device at
+  runtime). #90 disables them first (MT6765 only). Result: 3 service restarts, 0 % loss each, 0 kernel warnings.
   Logs `work/device/w4b/run18*.txt` … `run29.txt`, `v1-wlanregs*.txt`, `ml-wlanregs.txt` (MACs masked).
 
 Open: why the firmware does not answer FW_START_REQ (solved in trial 3, see above); event ring/interrupt (4 IRQs: probably the

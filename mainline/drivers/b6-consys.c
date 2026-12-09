@@ -31,7 +31,7 @@
  * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = + MCU boot, 3 = + BTIF/WMT bring-up, 0 = off;
  * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "wifi" (W4: 1 = create
  * the WiFi MAC device from the child node for mt76 after a complete bring-up, 0 = remove), "btif_irq" (write
- * "low"/"high": interrupt trigger type for the next power-on; W3b trial 1: "low" from the DT stormed - the line
+ * "off" (default)/"low"/"high": BTIF RX interrupt for the next power-on; W3b trial 1: "low" from the DT stormed - the line
  * stayed asserted without RX data, the kernel disabled it after 100000 calls).
  * RX: interrupt, plus polling of LSR data-ready every 1 ms while waiting for an event (works without the interrupt).
  * W3b trial 2: "high" never fired, even with RX data; RX by polling worked (REG_READ x3, PDA config), then no event
@@ -168,7 +168,8 @@ struct b6_consys {
 	spinlock_t rx_lock;		/* kfifo producer: interrupt and poll */
 	unsigned int rx_dropped, rx_polled, irq_none;
 	u32 irq_snap[8][3];		/* IIR, LSR, IER of the first interrupts without data */
-	bool irq_high;			/* debugfs btif_irq: trigger type override */
+	int irq_mode;
+	bool irq_on;			/* BTIF interrupt requested in this power cycle */			/* debugfs btif_irq: 0 off (default, RX polled), 1 low (DT), 2 high */
 	u32 tx_mode;			/* debugfs btif_tx: 0 LSR THRE/TEMT, 1 TEMT + 8 bytes, 2 TEMT + 1 byte */
 	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
 	/* W4: WiFi MAC (mt76, child node "mediatek,mt6765-wmac"), created on demand */
@@ -252,14 +253,24 @@ static int btif_start(struct b6_consys *c)
 	btif_clr(c, BTIF_DMA_EN, BTIF_DMA_EN_TX | BTIF_DMA_EN_RX);
 	btif_set(c, BTIF_DMA_EN, BTIF_DMA_EN_AUTORST);
 	btif_clr(c, BTIF_IER, BTIF_IER_TXEEN);
-	btif_set(c, BTIF_IER, BTIF_IER_RXFEN);
-	/* requested per start: a fresh request also clears a "nobody cared" disable of an earlier run */
-	ret = request_irq(c->btif_irq, btif_irq, (c->irq_high ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW), "b6-btif", c);
-	if (ret) {
+	/*
+	 * RX is polled. The PIO RX interrupt is off by default: "low" (DT) stays asserted without data and the kernel
+	 * disables it after 100000 calls on every start ("nobody cared", W3b, W4b boot test); "high" never fires.
+	 * debugfs btif_irq turns it on for diagnostics; requested per start, which also clears an earlier disable.
+	 */
+	if (c->irq_mode) {
+		btif_set(c, BTIF_IER, BTIF_IER_RXFEN);
+		ret = request_irq(c->btif_irq, btif_irq,
+				  c->irq_mode == 2 ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW, "b6-btif", c);
+		if (ret) {
+			btif_clr(c, BTIF_IER, BTIF_IER_RXFEN);
+			clk_disable_unprepare(c->btif_clk);
+			return ret;
+		}
+	} else {
 		btif_clr(c, BTIF_IER, BTIF_IER_RXFEN);
-		clk_disable_unprepare(c->btif_clk);
-		return ret;
 	}
+	c->irq_on = c->irq_mode != 0;
 	c->btif_on = true;
 	return 0;
 }
@@ -268,7 +279,9 @@ static void btif_stop(struct b6_consys *c)
 {
 	if (!c->btif_on)
 		return;
-	free_irq(c->btif_irq, c);
+	if (c->irq_on)
+		free_irq(c->btif_irq, c);
+	c->irq_on = false;
 	cancel_work_sync(&c->rx_work);
 	btif_clr(c, BTIF_IER, BTIF_IER_RXFEN | BTIF_IER_TXEEN);
 	clk_disable_unprepare(c->btif_clk);
@@ -991,7 +1004,7 @@ static ssize_t wmt_read(struct file *f, char __user *ub, size_t len, loff_t *pos
 		      "steps %d result %d regs 0x%x 0x%x 0x%x adie %4phN cal %d crc_err %u other %u dropped %u full %d\n"
 		      "irq %s, without data %u, polled bytes %u\n",
 		      c->wmt_step, c->wmt_err, c->wmt_regs[0], c->wmt_regs[1], c->wmt_regs[2], c->adie, c->cal_len,
-		      c->crc_errors, c->unsolicited, c->rx_dropped, c->stp_full, c->irq_high ? "high" : "low",
+		      c->crc_errors, c->unsolicited, c->rx_dropped, c->stp_full, c->irq_mode == 2 ? "high" : c->irq_mode ? "low" : "off",
 		      c->irq_none, c->rx_polled);
 	for (i = 0; i < ARRAY_SIZE(c->irq_snap) && i < c->irq_none; i++)
 		n += scnprintf(t + n, sizeof(t) - n, "  IIR 0x%x LSR 0x%x IER 0x%x\n", c->irq_snap[i][0],
@@ -1006,7 +1019,7 @@ static const struct file_operations power_fops = {
 static const struct file_operations ids_fops = { .owner = THIS_MODULE, .open = simple_open, .read = ids_read };
 static const struct file_operations wmt_fops = { .owner = THIS_MODULE, .open = simple_open, .read = wmt_read };
 
-/* btif_irq: "low" (DT, stock) or "high"; applied at the next power-on with BTIF; only while off */
+/* btif_irq: "off" (default), "low" (DT, stock) or "high"; applied at the next power-on with BTIF; only while off */
 static ssize_t btif_irq_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
@@ -1019,9 +1032,11 @@ static ssize_t btif_irq_write(struct file *f, const char __user *ub, size_t len,
 	if (c->on)
 		ret = -EBUSY;
 	else if (sysfs_streq(t, "high"))
-		c->irq_high = true;
+		c->irq_mode = 2;
 	else if (sysfs_streq(t, "low"))
-		c->irq_high = false;
+		c->irq_mode = 1;
+	else if (sysfs_streq(t, "off"))
+		c->irq_mode = 0;
 	else
 		ret = -EINVAL;
 	mutex_unlock(&c->lock);

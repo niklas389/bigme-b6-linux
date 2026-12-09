@@ -1,6 +1,6 @@
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/dma.c b/drivers/net/wireless/mediatek/mt76/mt7615/dma.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/dma.c	2026-12-09 13:39:06.820402762 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/dma.c	2026-12-09 19:20:02.843088339 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/dma.c	2026-12-09 21:20:17.674129746 +0100
 @@ -51,6 +51,19 @@
  	if (ret)
  		return ret;
@@ -89,6 +89,24 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/dma.c b/drivers/net/wirele
  
  	if (is_mt7615(&dev->mt76)) {
  		mt76_set(dev, MT_WPDMA_GLO_CFG,
+@@ -312,5 +359,17 @@
+ 		   MT_WPDMA_GLO_CFG_RX_DMA_EN);
+ 	mt76_set(dev, MT_WPDMA_GLO_CFG, MT_WPDMA_GLO_CFG_SW_RESET);
+ 
++	/*
++	 * mt76_dma_cleanup deletes the RX NAPI instances that mt76_dma_rx_queue_init enabled: "NAPI not disabled"
++	 * warnings on every WiFi off. Disabled here for MT6765 only (removed at every WiFi off; the PCI suspend
++	 * path disables them itself).
++	 */
++	if (dev->soc_mt6765) {
++		int i;
++
++		mt76_for_each_q_rx(&dev->mt76, i)
++			napi_disable(&dev->mt76.napi[i]);
++	}
++
+ 	mt76_dma_cleanup(&dev->mt76);
+ }
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 12:54:16.890933231 +0100
 +++ b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c	2026-12-09 19:20:02.844160747 +0100
