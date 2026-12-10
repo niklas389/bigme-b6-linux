@@ -159,6 +159,20 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 - Power (#112, battery, WiFi + light off, 90 s each): core-off only 67 / 66 mA, core + cluster off **62 mA** =
   V1 (strong evidence, ±2 mA). `b6-pm up` enables it by default (`CLUSTER=no` keeps it off).
 
+## SODI on V1: no gain (2026-12-10)
+
+- Stock SODI/SODI3/dpidle are entered only by the last core via the MCDI governor (`any_core_deepidle_sodi_check`),
+  after the SPM resource and clock-gate checks (`/proc/mtk_lpm/cpuidle/{idle_state,soidle_state,spm_resource_req}`).
+- USB connected: never entered, blocked by the SPM resource request of the USB driver (`usb_6765_dpidle_request`,
+  user bit 2 SSUSB) (certain: `work/device/power-sodi-v1.txt`).
+- Battery: SODI ~170-210 entries/s; SODI3 and dpidle blocked by clock gates (`BY_CLK`)
+  (`work/device/power-sodi-v1-battery.txt`).
+- Power on battery, WiFi + light off, 90 s each (`work/device/power-sodi-v1-ab.txt`): SODI on 61 mA, off 60 mA, on
+  62 mA. **SODI saves nothing measurable** at this base (strong evidence, ±2 mA): with the display idle the
+  remaining consumption is not in what SODI switches (CPU/cluster are already off between wake-ups).
+- Decision: SODI is not ported. The SPM building blocks it would share with suspend (GIC/CIRQ handling, wake
+  sources, `SPM_SUSPEND_ARGS`) are done for suspend instead.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -178,6 +192,6 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
-   service: mainline base 62 mA = V1 (WiFi off); next (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
+   service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
-4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).
+4. Next: suspend (SPM_SUSPEND_ARGS, GIC/CIRQ, wake sources, PSCI 0x1010005), power-key menu (b6keys on mainline).
