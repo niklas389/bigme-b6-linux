@@ -1,19 +1,21 @@
 #!/bin/sh
 # b6-pm: mainline power setup (docs/power-mainline.md). Uses the b6-pm kernel driver's debugfs (b6pm/).
 #
-# Usage: b6-pm up | idle on|off | status
+# Usage: b6-pm up | idle on|off | cluster on|off | status
 #   up      SPM firmware variant (spm "spmfw 1": LPDDR4X 3200, the index V1 logs), SPM firmware start as the
 #           stock dvfsrc driver (dvfsrc "start"), SSPM MCDI ready (mcdi "ready"); then, only if all three
 #           succeeded and IDLE is not "no" in $CONFFILE, the core-off idle state on every CPU ("idle on").
 #           The idle state is disabled at boot (DT b6,default-off): entered before this setup it hung the kernel
 #           (#108). Safe to run again (dvfsrc "start" works once per boot; EALREADY counts as done).
 #   idle    on/off: the PSCI core-off state ("cpu-sleep") on every possible CPU (cpuidle stateN/disable)
+#   cluster on/off: the PSCI cluster-off state ("cluster-sleep"); "up" enables it unless CLUSTER=no in $CONFFILE
 #   status  b6pm state and per-CPU idle state usage
 # Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CPUDIR (/sys/devices/system/cpu), B6_PM_CONF (config file).
 PM=${B6_PMDIR:-/sys/kernel/debug/b6pm}
 CPUS=${B6_CPUDIR:-/sys/devices/system/cpu}
 CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
 IDLE=yes
+CLUSTER=yes
 [ -r "$CONFFILE" ] && . "$CONFFILE"
 
 log() { echo "b6-pm: $*"; logger -t b6-pm "$*" 2>/dev/null; }
@@ -26,15 +28,21 @@ state_of() {
 	return 1
 }
 
-idle() {
-	v=1; [ "$1" = on ] && v=0
+# state name, on|off, label
+setstate() {
+	v=1; [ "$2" = on ] && v=0
 	n=0
 	for c in "$CPUS"/cpu[0-9]*; do
-		s=$(state_of "$c" cpu-sleep) || continue
+		s=$(state_of "$c" "$1") || continue
 		echo $v > "$s/disable" && n=$((n + 1))
 	done
-	[ $n -gt 0 ] || { log "no cpu-sleep idle state"; return 1; }
-	log "core-off idle $1 on $n CPUs"
+	[ $n -gt 0 ] || { log "no $1 idle state"; return 1; }
+	log "$3 idle $2 on $n CPUs"
+}
+
+idle() {
+	[ "$1" = off ] && { setstate cluster-sleep off cluster-off 2>/dev/null; }
+	setstate cpu-sleep "$1" core-off
 }
 
 up() {
@@ -47,17 +55,22 @@ up() {
 	echo ready > "$PM/mcdi" || { log "mcdi ready failed"; return 1; }
 	log "SPM firmware started, MCDI ready"
 	[ "$IDLE" = no ] && { log "idle state left off (IDLE=no)"; return 0; }
-	idle on
+	idle on || return 1
+	[ "$CLUSTER" = yes ] && setstate cluster-sleep on cluster-off
+	return 0
 }
 
 case $1 in
 up) up ;;
 idle) case $2 in on|off) idle "$2" ;; *) echo "usage: b6-pm idle on|off" >&2; exit 2 ;; esac ;;
+cluster) case $2 in on|off) setstate cluster-sleep "$2" cluster-off ;; *) echo "usage: b6-pm cluster on|off" >&2; exit 2 ;; esac ;;
 status)
-	[ -d "$PM" ] && { cat "$PM/spm"; grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc"; grep ready "$PM/mcdi"; }
+	[ -d "$PM" ] && { cat "$PM/spm"; grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc"; grep "ready\|cluster_off" "$PM/mcdi"; }
 	for c in "$CPUS"/cpu[0-9]*; do
-		s=$(state_of "$c" cpu-sleep) || continue
-		echo "${c##*/}: cpu-sleep disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
+		for st in cpu-sleep cluster-sleep; do
+			s=$(state_of "$c" $st) || continue
+			echo "${c##*/}: $st disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
+		done
 	done ;;
-*) echo "usage: b6-pm up | idle on|off | status" >&2; exit 2 ;;
+*) echo "usage: b6-pm up | idle on|off | cluster on|off | status" >&2; exit 2 ;;
 esac

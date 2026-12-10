@@ -72,7 +72,24 @@ def main():
     # P3: MCDI mailbox: only slots 7 (AVAIL_CPU_MASK) and 17 (AP_READY) are written, mailbox 3 only
     assert "#define B6_MCDI_MBOX\t\t0x10480000" in code
     writes = re.findall(r"writel\(([^;]*)\);", code)
-    assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY"]), writes
+    assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY",
+                                     "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"]), writes
+    # P6: CLUSTER_x_CAN_POWER_OFF (slots 0/1) only after ready, from the last idle core of the cluster
+    assert "#define B6_MCDI_CLUSTER0_CAN_POWER_OFF\t0" in code and "#define B6_MCDI_CLUSTERS\t2" in code
+    pmn = code[code.index("static int b6pm_cpu_pm("):code.index("static struct notifier_block b6pm_cpu_pm_nb")]
+    assert "if (c >= B6_MCDI_CLUSTERS)" in pmn and ">= b6pm_cl_online(c) && READ_ONCE(b6pm_mcdi_ready)" in pmn
+    assert "!atomic_read(&b6pm_cl_busy[c])" in pmn
+    # cpuidle paused from bring-up prepare until online (stock MCDI pause), not in suspend/resume
+    prep = code[code.index("static int b6pm_hp_prepare("):code.index("static int b6pm_hp_update(")]
+    assert "if (!cpuhp_tasks_frozen && !b6pm_idle_paused) {\n\t\tcpuidle_pause();" in prep
+    upd2 = code[code.index("static int b6pm_hp_update("):]
+    upd2 = upd2[:upd2.index("\n}\n")]
+    assert "cpuidle_resume();" in upd2 and code.count("cpuidle_pause();") == 1 and code.count("cpuidle_resume();") == 1
+    assert '"b6pm/mcdi:dead", b6pm_hp_prepare,' in code
+    upd = code[code.index("static int b6pm_hp_update("):]
+    assert upd.index("b6pm_hp_done(cpu);") < upd.index("b6pm_mcdi_mask();")
+    assert "case CPU_PM_ENTER_FAILED:" in pmn and "case CPU_PM_EXIT:" in pmn
+    assert "cpu_pm_register_notifier(&b6pm_cpu_pm_nb);" in code
     assert "#define B6_MCDI_AVAIL_CPU_MASK\t7" in code and "#define B6_MCDI_AP_READY\t17" in code
     assert code.count("ioremap(") == 2 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
     assert "ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE)" in code and "#define B6_DVFSRC_SIZE\t\t0x700" in code
@@ -87,11 +104,12 @@ def main():
     assert "CONFIG_B6_PM=y" in open(os.path.join(REPO, "mainline", "b6.config")).read().splitlines()
     # Idle: MCDI core-off state in the DT, disabled at boot (patch 0022), no cluster/SODI state yet
     dts = open(os.path.join(REPO, "mainline", "dts", "mt6765.dtsi")).read()
-    assert dts.count("cpu-idle-states = <&CPU_SLEEP>;") == 8
-    st = dts[dts.index("CPU_SLEEP: cpu-sleep {"):]
-    st = st[:st.index("};")]
-    assert "arm,psci-suspend-param = <0x00010001>;" in st and "local-timer-stop;" in st and "b6,default-off;" in st
-    assert not re.search(r"psci-suspend-param = <0x0101000[1-5]>", dts)
+    assert dts.count("cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;") == 8
+    for label, param in (("CPU_SLEEP: cpu-sleep {", "<0x00010001>"), ("CLUSTER_SLEEP: cluster-sleep {", "<0x01010001>")):
+        st = dts[dts.index(label):]
+        st = st[:st.index("};")]
+        assert "arm,psci-suspend-param = %s;" % param in st and "local-timer-stop;" in st and "b6,default-off;" in st
+    assert not re.search(r"psci-suspend-param = <0x0101000[2-5]>", dts)
     assert 'compatible = "mediatek,mt6765-timer";' in dts
     p22 = open(os.path.join(REPO, "mainline", "patches", "0022-cpuidle-dt-default-off.patch")).read()
     assert '+\tif (of_property_read_bool(state_node, "b6,default-off"))' in p22

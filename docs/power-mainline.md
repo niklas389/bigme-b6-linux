@@ -144,6 +144,21 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
 active on all CPUs (`work/device/b6pm-service-ml109.txt`). Installed on p42 by hand (from V1), in the image
 with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_service.py`.
 
+## Cluster-off idle state (2026-12-10, kernels #110–#112)
+
+- Stock (`mcdi/mtk_mcdi_governor.c`): idle cores request cluster level (`MTK_MCDI_CLUSTER_MODE`, PSCI 0x1010001),
+  the ATF coordinates; the last core of a cluster writes `CLUSTER_x_CAN_POWER_OFF` (mailbox slot 0/1). The
+  "last core protection" (PAUSE_ACTION/ACK) is only for SODI/dpidle. Around CPU hotplug stock pauses MCDI
+  (`mcdi_cpuhp_notify_enter/leave`: governor WFI only, all cores woken).
+- Mainline: DT state "cluster-sleep" (0x1010001, default off), b6-pm P6 CPU PM notifier for slot 0/1. The firmware
+  cluster counters (slots 10/11) only move with the PSCI cluster state: the power-off is the ATF's coordination,
+  the slot is a hint (strong evidence: thousands of notifications with core-off only, counters 0).
+- #110/#111: cluster off works (10 s: 335/308 cluster power-offs) but bringing a core up hung once its cluster
+  was off by idle (CPU6 after CPU4/5). Fix #112: `cpuidle_pause()` from BP_PREPARE until AP_ONLINE (as stock's
+  MCDI pause; skipped during suspend/resume, `cpuhp_tasks_frozen`). #112: cluster 1 off/on, CPU7 3x, no hang.
+- Power (#112, battery, WiFi + light off, 90 s each): core-off only 67 / 66 mA, core + cluster off **62 mA** =
+  V1 (strong evidence, ±2 mA). `b6-pm up` enables it by default (`CLUSTER=no` keeps it off).
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -162,7 +177,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
-3. Hotplug fixed (P5), SPM firmware runs (P4), core-off idle works (#109), enabled at boot by the b6-pm service:
-   next cluster off (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
+3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
+   service: mainline base 62 mA = V1 (WiFi off); next (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).

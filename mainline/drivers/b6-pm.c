@@ -24,12 +24,19 @@
  * SiP POWER_DOWN_CORE (cpu), and POWER_DOWN_CLUSTER (cpu / 4) when no CPU of that cluster is online. Without it
  * the next CPU_ON powers an already powered core that never resets: "CPU7: failed to come online" (ATF log
  * work/device/atf-log-ml106.bin vs atf-log-v1b.bin: V1 logs "mt_core_ops: cpu=7, state=0" from another core).
+ * Step P6: cluster off. A CPU PM notifier counts the idle (powered-down) cores per cluster; when the last online
+ * core of a cluster enters, it writes mailbox slot 0/1 CLUSTER_x_CAN_POWER_OFF = 1 (stock mcdi governor
+ * cluster_off_check -> mcdi_notify_cluster_off). Only after "ready", and not while a core of that cluster is being
+ * brought up (hotplug, resume). The cluster state itself is the stock DT
+ * "mcdi-cluster" PSCI state (0x1010001), coordinated by the ATF.
  * SMC IDs: MediaTek mtk_secure_api.h, SMC64 (0xC2000xxx).
  */
 #include <linux/arm-smccc.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/cpu.h>
+#include <linux/cpu_pm.h>
+#include <linux/cpuidle.h>
 #include <linux/cpuhotplug.h>
 #include <linux/cpumask.h>
 #include <linux/io.h>
@@ -160,6 +167,9 @@ static const struct file_operations b6pm_clk_fops = {
 #define B6_MCDI_SLOTS		18
 #define B6_MCDI_AVAIL_CPU_MASK	7
 #define B6_MCDI_AP_READY	17
+#define B6_MCDI_CLUSTER0_CAN_POWER_OFF	0	/* + cluster */
+#define B6_MCDI_CLUSTERS	2
+#define B6_MCDI_CPUS_PER_CLUSTER	4
 
 static void __iomem *b6pm_mbox;
 static bool b6pm_mcdi_ready;
@@ -177,13 +187,94 @@ static void b6pm_mcdi_mask(void)
 	writel(mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK);
 }
 
-/* AP_ONLINE startup (CPU up) and BP_PREPARE teardown (CPU dead): as stock mcdi_cpuhp_notify_leave */
+static atomic_t b6pm_cl_idle[B6_MCDI_CLUSTERS];
+static atomic_t b6pm_cl_notify[B6_MCDI_CLUSTERS];
+/*
+ * A core of the cluster is being brought up (BP_PREPARE until AP_ONLINE): no cluster-off notification, the
+ * other cores' idle would let the MCDI firmware cut the cluster under the booting core (#110 hung there).
+ */
+static atomic_t b6pm_cl_busy[B6_MCDI_CLUSTERS];
+static bool b6pm_cpu_coming[B6_MCDI_CLUSTERS * B6_MCDI_CPUS_PER_CLUSTER];
+
+static void b6pm_hp_done(unsigned int cpu)
+{
+	if (cpu < ARRAY_SIZE(b6pm_cpu_coming) && b6pm_cpu_coming[cpu]) {
+		b6pm_cpu_coming[cpu] = false;
+		atomic_dec(&b6pm_cl_busy[cpu / B6_MCDI_CPUS_PER_CLUSTER]);
+	}
+}
+
+/*
+ * cpuidle paused for a CPU bring-up (stock mcdi_cpuhp_notify_enter/leave: MCDI paused, all cores out of deep idle):
+ * CPU_ON into a cluster that idle has powered off hangs the new core (#110, #111). Hotplug operations are
+ * serialised (cpu_hotplug_lock), one flag is enough. Not during suspend/resume: the PM core pauses cpuidle there.
+ */
+static bool b6pm_idle_paused;
+
+/* BP_PREPARE startup (before CPU_ON) */
+static int b6pm_hp_prepare(unsigned int cpu)
+{
+	if (!cpuhp_tasks_frozen && !b6pm_idle_paused) {
+		cpuidle_pause();
+		b6pm_idle_paused = true;
+	}
+	if (cpu < ARRAY_SIZE(b6pm_cpu_coming) && !b6pm_cpu_coming[cpu]) {
+		b6pm_cpu_coming[cpu] = true;
+		atomic_inc(&b6pm_cl_busy[cpu / B6_MCDI_CPUS_PER_CLUSTER]);
+	}
+	return 0;
+}
+
+/*
+ * AP_ONLINE startup (CPU up) and BP_PREPARE teardown (CPU dead, or rollback of a failed bring-up): as stock
+ * mcdi_cpuhp_notify_leave; ends the cluster's bring-up window
+ */
 static int b6pm_hp_update(unsigned int cpu)
 {
+	b6pm_hp_done(cpu);
+	if (b6pm_idle_paused) {
+		b6pm_idle_paused = false;
+		cpuidle_resume();
+	}
 	if (READ_ONCE(b6pm_mcdi_ready))
 		b6pm_mcdi_mask();
 	return 0;
 }
+
+
+static unsigned int b6pm_cl_online(unsigned int c)
+{
+	unsigned int i, n = 0;
+
+	for (i = c * B6_MCDI_CPUS_PER_CLUSTER; i < (c + 1) * B6_MCDI_CPUS_PER_CLUSTER; i++)
+		if (cpu_online(i))
+			n++;
+	return n;
+}
+
+static int b6pm_cpu_pm(struct notifier_block *nb, unsigned long action, void *data)
+{
+	unsigned int cpu = smp_processor_id(), c = cpu / B6_MCDI_CPUS_PER_CLUSTER;
+
+	if (c >= B6_MCDI_CLUSTERS)
+		return NOTIFY_DONE;
+	switch (action) {
+	case CPU_PM_ENTER:
+		if (atomic_inc_return(&b6pm_cl_idle[c]) >= b6pm_cl_online(c) && READ_ONCE(b6pm_mcdi_ready) &&
+		    !atomic_read(&b6pm_cl_busy[c])) {
+			writel(1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c));
+			atomic_inc(&b6pm_cl_notify[c]);
+		}
+		break;
+	case CPU_PM_ENTER_FAILED:
+	case CPU_PM_EXIT:
+		atomic_dec(&b6pm_cl_idle[c]);
+		break;
+	}
+	return NOTIFY_OK;
+}
+
+static struct notifier_block b6pm_cpu_pm_nb = { .notifier_call = b6pm_cpu_pm };
 
 static int b6pm_hp_nop(unsigned int cpu)
 {
@@ -198,6 +289,8 @@ static ssize_t b6pm_mcdi_read(struct file *f, char __user *buf, size_t len, loff
 	for (i = 0; i < B6_MCDI_SLOTS; i++)
 		n += scnprintf(out + n, sizeof(out) - n, "%2d %08x\n", i, readl(b6pm_mbox + 4 * i));
 	n += scnprintf(out + n, sizeof(out) - n, "ready %d\n", b6pm_mcdi_ready);
+	n += scnprintf(out + n, sizeof(out) - n, "cluster_off_notify %d %d\n", atomic_read(&b6pm_cl_notify[0]),
+		       atomic_read(&b6pm_cl_notify[1]));
 	return simple_read_from_buffer(buf, len, ppos, out, n);
 }
 
@@ -391,9 +484,10 @@ static int __init b6pm_init(void)
 	if (b6pm_mbox) {
 		b6pm_hp_ap = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN, "b6pm/mcdi:online", b6pm_hp_update,
 						       b6pm_hp_nop);
-		b6pm_hp_bp = cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN, "b6pm/mcdi:dead", b6pm_hp_nop,
+		b6pm_hp_bp = cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN, "b6pm/mcdi:dead", b6pm_hp_prepare,
 						       b6pm_hp_update);
 		debugfs_create_file("mcdi", 0600, b6pm_dir, NULL, &b6pm_mcdi_fops);
+		cpu_pm_register_notifier(&b6pm_cpu_pm_nb);
 	}
 	b6pm_dvfsrc = ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE);
 	if (b6pm_dvfsrc)

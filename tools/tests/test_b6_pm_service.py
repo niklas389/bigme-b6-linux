@@ -20,7 +20,7 @@ def tree(t, cpus=8):
     open(os.path.join(pm, "dvfsrc"), "w").close()
     cpu = os.path.join(t, "cpu")
     for c in range(cpus):
-        for i, name in enumerate(("WFI", "cpu-sleep")):
+        for i, name in enumerate(("WFI", "cpu-sleep", "cluster-sleep")):
             d = os.path.join(cpu, "cpu%d" % c, "cpuidle", "state%d" % i)
             os.makedirs(d)
             for f, v in (("name", name), ("disable", "1" if i else "0"), ("usage", "0"), ("time", "0")):
@@ -50,6 +50,13 @@ def main():
         assert open(os.path.join(pm, "mcdi")).read() == "ready\n"
         assert disabled(cpu) == ["0"] * 8 and disabled(cpu, 0) == ["0"] * 8
         assert "core-off idle on on 8 CPUs" in r.stdout, r.stdout
+        assert disabled(cpu, 2) == ["0"] * 8   # cluster off by default (CLUSTER=no keeps it off)
+        n += 1
+        r = run(t, pm, cpu, "cluster", "on")
+        assert r.returncode == 0 and disabled(cpu, 2) == ["0"] * 8, r
+        r = run(t, pm, cpu, "idle", "off")   # idle off also turns cluster off off
+        assert r.returncode == 0 and disabled(cpu, 2) == ["1"] * 8 and disabled(cpu) == ["1"] * 8, r
+        run(t, pm, cpu, "idle", "on")
         n += 1
         r = run(t, pm, cpu, "idle", "off")
         assert r.returncode == 0 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 0) == ["0"] * 8
@@ -63,10 +70,17 @@ def main():
         r = run(t, pm, cpu, "up", conf=conf)
         assert r.returncode == 0 and disabled(cpu) == ["1"] * 8 and "IDLE=no" in r.stdout, r
         n += 1
+    with tempfile.TemporaryDirectory() as t:   # CLUSTER=no
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("IDLE=yes\nCLUSTER=no\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert r.returncode == 0 and disabled(cpu) == ["0"] * 8 and disabled(cpu, 2) == ["1"] * 8, r
+        n += 1
     with tempfile.TemporaryDirectory() as t:   # no b6pm
         pm, cpu = tree(t)
         r = run(t, os.path.join(t, "missing"), cpu, "up")
-        assert r.returncode == 1 and disabled(cpu) == ["1"] * 8, r
+        assert r.returncode == 1 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 2) == ["1"] * 8, r
         n += 1
     if os.geteuid() != 0:   # read-only files fail the write (root ignores the mode)
         for f in ("spm", "mcdi"):

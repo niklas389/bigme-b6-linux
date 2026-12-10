@@ -38,26 +38,26 @@
 		};
 
 		cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu1: cpu@1 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu2: cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu3: cpu@3 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu4: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu5: cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu6: cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 		cpu7: cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
 
 		/*
-		 * PSCI idle state of the stock DT (MediaTek MCDI "mcdi-cpu"): core off, stock latencies; the ATF powers the
-		 * core down and up itself (spmc). Not yet: "mcdi-cluster" (0x1010001; stock enters it only after a last-core
-		 * handshake with the SSPM MCDI firmware) and SODI/SODI3/dpidle/suspend (0x1010002..5, SPM firmware: b6-pm).
+		 * PSCI idle states of the stock DT (MediaTek MCDI "mcdi-cpu", "mcdi-cluster"): core off, cluster off
+		 * (coordinated by the ATF; b6-pm tells the SSPM MCDI firmware CLUSTER_x_CAN_POWER_OFF when the last core of
+		 * a cluster goes idle), stock latencies. Not yet: SODI/SODI3/dpidle/suspend (0x1010002..5).
 		 * Enabled at boot it hung #108 at 0.45 s (stock enters MCDI states only after its governor set up the
 		 * firmware), hence disabled by default.
 		 */
@@ -67,6 +67,15 @@
 			CPU_SLEEP: cpu-sleep {
 				compatible = "arm,idle-state";
 				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				b6,default-off;		/* patch 0022: enabled per CPU after b6-pm set up MCDI/SPM */
+				entry-latency-us = <600>;
+				exit-latency-us = <600>;
+				min-residency-us = <1200>;
+			};
+			CLUSTER_SLEEP: cluster-sleep {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x01010001>;
 				local-timer-stop;
 				b6,default-off;		/* patch 0022: enabled per CPU after b6-pm set up MCDI/SPM */
 				entry-latency-us = <600>;
