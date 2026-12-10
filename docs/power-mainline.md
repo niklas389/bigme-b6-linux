@@ -195,7 +195,11 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   back (2 s) (certain: `work/device/power-suspend-ml115.txt`). Sleep current: a 14-min sleep showed no change in
   `charge_now` (derived from the SOC, clamped at 100 % and recomputed every 30 s: useless for this); #116 adds
   `charge_counter` (raw coulomb counter, µAh, read live; reset at boot), which `b6-suspend` logs before and after.
-- V1 reference: 3.3 h asleep at 83 % without a 1 % drop (battery history, 2026-12-07): below ~6.5 mA.
+- **s2idle sleep current #116: ~33 mA** (15:26:59–15:37:31, 632 s, coulomb counter −3453 → −9186 µAh = 5.73 mAh;
+  strong evidence, one run; `work/device/power-suspend-ml116.txt`). Awake idle 62 mA.
+- V1 reference: 3.3 h asleep at 83 % without a 1 % drop (battery history, 2026-12-07): below ~6.5 mA. The gap
+  (~27 mA) is what the SPM suspend switches off (26 MHz clock, DRAM self-refresh, infra, Vcore low; stock flags
+  0x80098) and the devices left on in s2idle.
 - Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped, auto sleep stays off.
 
 ## Sources
