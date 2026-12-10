@@ -110,6 +110,10 @@ def main():
         st = st[:st.index("};")]
         assert "arm,psci-suspend-param = %s;" % param in st and "local-timer-stop;" in st and "b6,default-off;" in st
     assert not re.search(r"psci-suspend-param = <0x0101000[2-5]>", dts)
+    # cpuidle_find_deepest_state (s2idle) needs a strictly larger exit latency for the deeper state
+    lat = {n: int(re.search(r"exit-latency-us = <(\d+)>", dts[dts.index(n):]).group(1))
+           for n in ("CPU_SLEEP: cpu-sleep {", "CLUSTER_SLEEP: cluster-sleep {")}
+    assert lat["CLUSTER_SLEEP: cluster-sleep {"] > lat["CPU_SLEEP: cpu-sleep {"], lat
     assert 'compatible = "mediatek,mt6765-timer";' in dts
     p22 = open(os.path.join(REPO, "mainline", "patches", "0022-cpuidle-dt-default-off.patch")).read()
     assert '+\tif (of_property_read_bool(state_node, "b6,default-off"))' in p22

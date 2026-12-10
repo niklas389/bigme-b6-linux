@@ -10,7 +10,8 @@
 #        DTB mt6765-bigme-b6 (dtc -@: LK applies the stock dtbo_a overlay); initramfs = mainline/init-test.c;
 #        cmdline keeps the stock "bootopt" (LK reads it) + ignore_loglevel printk.devkmsg=on (init report not
 #        rate-limited) clk_ignore_unused pd_ignore_unused regulator_ignore_unused (nothing LK left on is switched
-#        off) panic=10. Kernel patches: mainline/patches/*.patch.
+#        off) panic=10 mem_sleep_default=s2idle ("mem" = s2idle: PSCI SYSTEM_SUSPEND ("deep") is untested,
+#        docs/power-mainline.md "Suspend"). Kernel patches: mainline/patches/*.patch.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 KVER=${KVER:-7.3.8}
@@ -136,6 +137,6 @@ python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" 
 	--dev /dev/console:c:5:1:600 --dev /dev/kmsg:c:1:11:644 --dev /dev/null:c:1:3:666
 
 python3 "$REPO/tools/repack_boot.py" "$TEMPLATE" -o "$OUT" --kernel "$O/arch/arm64/boot/Image.gz" --dtb "$DTB" \
-	--ramdisk "$REPO/work/mainline/initramfs.cpio.gz" --cmdline "bootopt=64S3,32N2,64N2 ignore_loglevel printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=10"
+	--ramdisk "$REPO/work/mainline/initramfs.cpio.gz" --cmdline "bootopt=64S3,32N2,64N2 ignore_loglevel printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=10 mem_sleep_default=s2idle"
 "$REPO/tools/avb_footer.sh" "$TEMPLATE" "$OUT"
 echo "$OUT: Linux $(cat "$O/include/config/kernel.release")"

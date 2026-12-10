@@ -45,8 +45,10 @@ def main():
     # mainline profile (E3b): slot A stays a trial boot (no b6slot), no stock-only services
     ml = pop[pop.index('if [ "${PROFILE:-v1}" = mainline ]; then'):pop.index("else", pop.index('"${PROFILE:-v1}" = mainline'))]
     mls = " ".join(re.findall(r"^\s*add (.+)$", ml, re.M)).split()
-    for bad in ("b6slot", "b6-usb", "fuelgauged", "b6keys"):
+    for bad in ("b6slot", "b6-usb", "fuelgauged"):
         assert bad not in mls, bad
+    # power key -> b6-suspend (s2idle) and the battery history also on mainline
+    assert re.search(r"add boot [^\n]*\bb6keys\b", ml) and re.search(r"add default [^\n]*\bb6-battlog\b", ml), ml
     # WiFi on mainline through b6-consys + mt76 (no Android chroot), NTP after it
     assert "b6-wifi" in mls and "b6-ntp" in mls, mls
     # power setup (b6-pm driver) only on mainline, in the boot runlevel

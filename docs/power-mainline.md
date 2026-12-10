@@ -173,6 +173,29 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 - Decision: SODI is not ported. The SPM building blocks it would share with suspend (GIC/CIRQ handling, wake
   sources, `SPM_SUSPEND_ARGS`) are done for suspend instead.
 
+## Suspend: s2idle (2026-12-10, kernels #112–#115)
+
+- Stock suspends with `SPM_SUSPEND_ARGS` (pcm flags 0x80098, from the Image), the SSPM IPI `SPM_SUSPEND`, GIC
+  masked except the SPM interrupt plus CIRQ, then PSCI CPU_SUSPEND 0x1010005 (`mtk_enter_idle_state(7)`); not PSCI
+  SYSTEM_SUSPEND, although the ATF offers it (mainline shows `deep`). Not ported yet; mainline uses **s2idle**
+  (cmdline `mem_sleep_default=s2idle`; "deep" untested, do not use).
+- Mainline's `irq-mtk-cirq` (`mediatek,mt8173-cirq` register layout v1) matches the stock MT6765 CIRQ
+  (`mt-plat/mtk_cirq.h`; stock DT `sys_cirq@10204000`, 209 lines from SPI 72): usable for a later SPM suspend.
+- Bring-up with `pm_test` (`CONFIG_PM_DEBUG`, `pm_print_times`): freezer/devices pass; `platform` hung in
+  `wiphy_resume` (mt76) when WiFi was on (#114, last callback before the watchdog). With WiFi off all stages pass.
+  b6-consys refuses suspend (`-EBUSY`, PM notifier) while CONNSYS is powered; `b6-suspend` stops b6-wifi first
+  (`WIFI_SLEEP=off`, as on V1) and starts it after the wake.
+- Fixed: mt6357-fg polled the charger over I²C while devices were suspended ("Transfer while suspended"): its work
+  is on `system_freezable_wq` now. cluster-sleep exit latency 650 µs (stock 600 = cpu-sleep): the s2idle
+  deepest-state search needs a strictly larger latency.
+- Wake: power key (`mtk-pmic-keys`, DT `wakeup-source`) and RTC alarm (both via the PMIC interrupt, EINT 144).
+  Mainline has no Android `wakeup_reasons`: `b6-suspend` takes the reason from the interrupts whose count rose
+  (`/proc/interrupts`), so RTC/charger wakes sleep again and the power key wakes.
+- #115, battery, power key → sleep (sleep screen, light off, WiFi off) → 343 s → power key → screen, light and WiFi
+  back (2 s) (certain: `work/device/power-suspend-ml115.txt`). Sleep current: not measured yet (`b6-suspend` now
+  logs the coulomb-counter charge before and after each sleep).
+- Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped, auto sleep stays off.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -194,4 +217,5 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
-4. Next: suspend (SPM_SUSPEND_ARGS, GIC/CIRQ, wake sources, PSCI 0x1010005), power-key menu (b6keys on mainline).
+4. Suspend works as s2idle with the power key (#115). Next: sleep current; if well above the stock sleep, the SPM
+   suspend (SPM_SUSPEND_ARGS, SSPM IPI, CIRQ, PSCI 0x1010005). Power-key menu.

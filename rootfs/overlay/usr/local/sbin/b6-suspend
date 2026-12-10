@@ -14,8 +14,10 @@
 #               Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
 #               WIFI_SLEEP=off: a running b6-wifi service is stopped before the first suspend and
 #               started again (in the background) after the wake.
-#               SYSTEM_SLEEP=no (mainline root: kernel suspend does not resume yet, 2026-12-09): nothing,
-#               "now" and "auto" only log and exit (screen stays on).
+#               SYSTEM_SLEEP=no: nothing, "now" and "auto" only log and exit (screen stays on).
+#               Wake reason: Android's /sys/kernel/wakeup_reasons on the stock kernel; on mainline (none) the
+#               interrupts whose count rose during the sleep ("179 mtk-pmic-keys"; /proc/interrupts, the
+#               PMIC's parent interrupt alone does not tell the power key from the RTC).
 #   watch       while the screen is off: as soon as USB power is gone, run "now" (screen off on USB,
 #               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   auto        idle timeout (einkd): as "now", but nothing if the screen is already off or USB is
@@ -26,7 +28,8 @@
 #               USB_STAY_AWAKE applies only to a computer (Niklas 2026-12-07: sleep on a charger).
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,
-# B6_UPTIME, B6_RC (rc-service), B6_BATTLOG (battery history: "asleep" before, "awake" after a sleep).
+# B6_UPTIME, B6_RC (rc-service), B6_BATTLOG (battery history: "asleep" before, "awake" after a sleep),
+# B6_INTERRUPTS (/proc/interrupts).
 SYS=${B6_SYS:-/sys}
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
@@ -35,6 +38,7 @@ EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
 UPTIME=${B6_UPTIME:-/proc/uptime}
 RC=${B6_RC:-rc-service}
 BATTLOG=${B6_BATTLOG:-/usr/local/sbin/b6-battlog}
+INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
 WAKE_ON="mtk-pmic-keys"
 USB_STAY_AWAKE=yes
 ABORT_TIMEOUT=60
@@ -73,14 +77,33 @@ active_sources() {
 	awk 'NR > 1 && $6 > 0 { printf "%s ", $1 }' "$SYS/kernel/debug/wakeup_sources" 2>/dev/null
 }
 
-# Battery state for the log: "81% 4318mV"
+# Battery state for the log: "81% 4318mV", plus "1992mAh" where the gauge reports charge_now (mainline
+# mt6357-fg: coulomb counter, so the sleep's consumption is the difference between two lines)
 battery() {
 	b=$SYS/class/power_supply/battery
-	echo "$(cat "$b/capacity" 2>/dev/null)% $(($(cat "$b/voltage_now" 2>/dev/null || echo 0) / 1000))mV"
+	q=
+	[ -r "$b/charge_now" ] && q=" $(($(cat "$b/charge_now" 2>/dev/null || echo 0) / 1000))mAh"
+	echo "$(cat "$b/capacity" 2>/dev/null)% $(($(cat "$b/voltage_now" 2>/dev/null || echo 0) / 1000))mV$q"
+}
+
+# "IRQ COUNT NAME" per numbered interrupt (counts summed over the CPUs)
+irq_counts() {
+	awk '$1 ~ /^[0-9]+:$/ { n = 0; for (i = 2; i <= NF && $i ~ /^[0-9]+$/; i++) n += $i; print substr($1, 1, length($1) - 1), n, $NF }' \
+		"$INTERRUPTS" 2>/dev/null
+}
+
+# Mainline (no wakeup_reasons): counts before the sleep, for reason()
+irq_snapshot() {
+	[ -e "$SYS/kernel/wakeup_reasons" ] || irq_counts > "$RUN/b6-suspend.irqs"
 }
 
 reason() {
-	tr '\n' ' ' < "$SYS/kernel/wakeup_reasons/last_resume_reason" 2>/dev/null
+	if [ -e "$SYS/kernel/wakeup_reasons" ]; then
+		tr '\n' ' ' < "$SYS/kernel/wakeup_reasons/last_resume_reason" 2>/dev/null
+		return
+	fi
+	irq_counts | awk 'NR == FNR { c[$1] = $2; next } ($1 in c) && $2 > c[$1] { printf "%s %s ", $1, $3 }' \
+		"$RUN/b6-suspend.irqs" - 2>/dev/null
 }
 
 # Should the last wake end the sleep?
@@ -102,12 +125,12 @@ pre() {
 		*) rm -f "$RUN/b6-suspend.light" ;;
 	esac
 	"$LIGHT" -t off > /dev/null 2>&1                        # -t: not kept for the next boot
-	echo 4 > "$SYS/class/graphics/fb0/blank"
+	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 4 > "$SYS/class/graphics/fb0/blank"   # stock kernel only
 	: > "$RUN/b6-screen.off"
 }
 
 post() {
-	echo 0 > "$SYS/class/graphics/fb0/blank"
+	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 0 > "$SYS/class/graphics/fb0/blank"
 	"$EINKCTL" resume > /dev/null 2>&1
 	if [ -r "$RUN/b6-suspend.light" ]; then
 		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
@@ -166,6 +189,7 @@ sleep_loop() {
 			return 0
 		fi
 		wifi_off
+		irq_snapshot
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
 		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
 			aborts=$((aborts + 1))

@@ -209,7 +209,13 @@ def main():
     st = src[src.index("static void btif_stop("):src.index("static int btif_tx(")]
     assert "if (c->irq_on)\n\t\tfree_irq(" in st
     assert 'sysfs_streq(t, "off")' in src and "irq_high" not in src
-    print("b6-consys self-test OK")
+    # suspend: refused while CONNSYS is powered (#114 wiphy_resume hang), notifier registered and removed
+    pn = src[src.index("static int b6_consys_pm_notify("):src.index("static void b6_consys_remove(")]
+    assert "action != PM_SUSPEND_PREPARE && action != PM_HIBERNATION_PREPARE" in pn
+    assert "return notifier_from_errno(-EBUSY);" in pn and "if (!on)\n\t\treturn NOTIFY_OK;" in pn
+    assert "register_pm_notifier(&c->pm_nb);" in src and "unregister_pm_notifier(&c->pm_nb);" in src
+    assert "wifi_off(" not in pn and "consys_off(" not in pn
+print("b6-consys self-test OK")
 
 
 if __name__ == "__main__":

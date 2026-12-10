@@ -79,7 +79,7 @@
 				local-timer-stop;
 				b6,default-off;		/* patch 0022: enabled per CPU after b6-pm set up MCDI/SPM */
 				entry-latency-us = <600>;
-				exit-latency-us = <600>;
+				exit-latency-us = <650>;	/* stock 600; above cpu-sleep so the s2idle deepest-state search picks it */
 				min-residency-us = <1200>;
 			};
 		};

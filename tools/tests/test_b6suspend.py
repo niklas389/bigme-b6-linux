@@ -5,7 +5,8 @@
 suspend "returns" with. b6light is a stub that logs its calls. Checks: re-suspend after
 unwanted wakes, stop on the power key, USB to a computer keeps it awake (a wall charger, DCP, does
 not), cancel file, abort limit, display and frontlight restored, battery history hooks, "auto" (idle
-timeout), policy script (debounce, USB, cancel while running); b6-battlog."""
+timeout), policy script (debounce, USB, cancel while running); mainline wake reason from interrupt counts;
+b6-battlog."""
 import os
 import shutil
 import stat
@@ -21,16 +22,23 @@ RTC, KEY = "16 SPM\n333 mt6397-rtc\n", "16 SPM\n325 mtk-pmic-keys\n327 mtk-pmic-
 
 
 class Fake:
-    def __init__(self, t, usb=False):
+    def __init__(self, t, usb=False, mainline=False):
         self.t = t
+        self.mainline = mainline
         self.sys, self.run = os.path.join(t, "sys"), os.path.join(t, "run")
-        for d in ("power", "kernel/wakeup_reasons", "class/graphics/fb0", "class/power_supply/chg",
-                  "class/power_supply/battery"):
+        dirs = ["power", "class/power_supply/chg", "class/power_supply/battery"]
+        if not mainline:   # mainline: no Android wakeup_reasons, no fbdev
+            dirs += ["kernel/wakeup_reasons", "class/graphics/fb0"]
+        for d in dirs:
             os.makedirs(os.path.join(self.sys, d))
         os.makedirs(self.run)
         self.w("power/wakeup_count", "7\n")
-        self.w("kernel/wakeup_reasons/last_suspend_time", "60 0\n")
-        self.w("class/graphics/fb0/blank", "0\n")
+        self.irqs = os.path.join(t, "interrupts")
+        self.irq = {"178": 1, "179": 0, "15": 40}
+        self.w_irqs()
+        if not mainline:
+            self.w("kernel/wakeup_reasons/last_suspend_time", "60 0\n")
+            self.w("class/graphics/fb0/blank", "0\n")
         self.w("class/power_supply/chg/type", "USB\n")
         self.w("class/power_supply/chg/online", "1\n" if usb else "0\n")
         self.w("class/power_supply/battery/type", "Battery\n")
@@ -65,9 +73,18 @@ class Fake:
     def w(self, rel, text):
         open(os.path.join(self.sys, rel), "w").write(text)
 
+    def w_irqs(self):
+        names = {"178": "mt6358-irq  64 Edge      mt6397-rtc", "179": "mt6358-irq  48 Edge      mtk-pmic-keys",
+                 "15": "mt-eint   0 Level     ft5426"}
+        lines = ["           CPU0       CPU1"]
+        lines += [" %s: %10d %10d  %s" % (i, self.irq[i], 0, names[i]) for i in ("15", "178", "179")]
+        lines.append(" IPI0:       9       9       Rescheduling interrupts")
+        open(self.irqs, "w").write("\n".join(lines) + "\n")
+
     def env(self, **extra):
         e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
-                 B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime, B6_RC=self.rc)
+                 B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime, B6_RC=self.rc,
+                 B6_INTERRUPTS=self.irqs)
         e.update(extra)
         return e
 
@@ -85,7 +102,12 @@ class Fake:
                     f.write("7\n")
                 with open(wc) as f:                      # script writes it back
                     f.read()
-                self.w("kernel/wakeup_reasons/last_resume_reason", r)
+                if self.mainline:     # the waking interrupt's count rises (and touch while resuming)
+                    self.irq["178" if "rtc" in r else "179"] += 1
+                    self.irq["15"] += 3
+                    self.w_irqs()
+                else:
+                    self.w("kernel/wakeup_reasons/last_resume_reason", r)
                 with open(os.path.join(self.sys, "power/state")) as f:
                     self.mems.append(f.read().strip())
                 if on_mem:
@@ -334,7 +356,24 @@ def main():
             assert "system sleep disabled" in f.text(f.log), f.text(f.log)
             assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
     src = open(os.path.join(SBIN, "..", "..", "..", "..", "build.sh")).read()
-    assert "s/^AUTO_SLEEP=.*/AUTO_SLEEP=0/" in src and '"SYSTEM_SLEEP=no"' in src
+    assert "s/^AUTO_SLEEP=.*/AUTO_SLEEP=0/" in src and "SYSTEM_SLEEP=no" not in src   # mainline sleeps (s2idle)
+
+    # 9c. mainline root (no wakeup_reasons, no fb0): the wake reason comes from the interrupt counts;
+    #     two RTC wakes sleep again, the power key ends the sleep; touch counting up does not match WAKE_ON
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, mainline=True)
+        for k, v in (("capacity", "80"), ("voltage_now", "4000000"), ("charge_now", "1992219")):
+            f.w("class/power_supply/battery/" + k, v + "\n")
+        th = f.wakes([RTC, RTC, KEY])
+        r = f.suspend()
+        th.join(5)
+        assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems, f.text(f.log))
+        log = f.text(f.log)
+        assert log.count("woken by 15 ft5426 178 mt6397-rtc - sleeping again") == 2, log
+        assert "awake after 3 suspend(s)" in log and "179 mtk-pmic-keys" in log, log
+        assert r.stderr == "", r.stderr      # no fb0 writes on mainline
+        assert "suspending, battery 80% 4000mV 1992mAh" in log, log   # charge (coulomb counter) in the log
+        assert f.text(f.calls).split("\n")[:2] == ["einkctl sleep", "status"], f.text(f.calls)
 
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
     with tempfile.TemporaryDirectory() as t:

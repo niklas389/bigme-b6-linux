@@ -64,6 +64,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
 #include <linux/timekeeping.h>
+#include <linux/suspend.h>
 #include <linux/unaligned.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -198,6 +199,7 @@ struct b6_consys {
 	ktime_t off_time;		/* last power-off (MT6631 supplies settle in <= 4 ms) */
 	u8 *peek;			/* debugfs peek buffer (vmalloc, PEEK_MAX words) */
 	u32 peek_len;
+	struct notifier_block pm_nb;	/* system suspend refused while CONNSYS is powered */
 	u8 adie[4];
 	int cal_len;
 };
@@ -1268,6 +1270,8 @@ static void __iomem *consys_map(struct platform_device *pdev, const char *name)
 	return p ?: IOMEM_ERR_PTR(-ENOMEM);
 }
 
+static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, void *data);
+
 static int b6_consys_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1335,14 +1339,41 @@ static int b6_consys_probe(struct platform_device *pdev)
 		debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);
 		debugfs_create_file("peek", 0600, c->dbg, c, &peek_fops);
 	}
+	c->pm_nb.notifier_call = b6_consys_pm_notify;
+	register_pm_notifier(&c->pm_nb);
 	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
 	return 0;
+}
+
+/*
+ * System suspend with CONNSYS powered hangs the resume: the noirq phases leave the chip in a state mt76's
+ * wiphy_resume cannot talk to (#114, last callback wiphy_resume, then watchdog). WiFi off first (b6-wifi down,
+ * b6-suspend does it); the kernel only refuses, it does not switch WiFi itself (wlan0, MAC and country are set up
+ * by user space).
+ */
+static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct b6_consys *c = container_of(nb, struct b6_consys, pm_nb);
+	int on;
+	unsigned long users;
+
+	if (action != PM_SUSPEND_PREPARE && action != PM_HIBERNATION_PREPARE)
+		return NOTIFY_DONE;
+	mutex_lock(&c->lock);
+	on = c->on;
+	users = c->users;
+	mutex_unlock(&c->lock);
+	if (!on)
+		return NOTIFY_OK;
+	dev_warn(c->dev, "suspend refused: CONNSYS on (level %d, users %#lx), switch WiFi off first\n", on, users);
+	return notifier_from_errno(-EBUSY);
 }
 
 static void b6_consys_remove(struct platform_device *pdev)
 {
 	struct b6_consys *c = platform_get_drvdata(pdev);
 
+	unregister_pm_notifier(&c->pm_nb);
 	debugfs_remove_recursive(c->dbg);
 	mutex_lock(&c->lock);
 	if (c->on)

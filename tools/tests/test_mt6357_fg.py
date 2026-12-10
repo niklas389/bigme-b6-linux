@@ -87,7 +87,9 @@ def main():
     assert "VBAT_MV(raw)\t\t((raw) * 3 * 1800 / 32768)" in code and "TEMP_MV(raw)\t\t((raw) * 1800 / 4096)" in code
     pr = code[code.index("static int mt6357_fg_probe"):]
     assert pr.index("FG_ON") < pr.index("devm_delayed_work_autocancel") < pr.index("devm_power_supply_register")
-    assert pr.index("WRITE_ONCE(fg->ready, true)") < pr.index("schedule_delayed_work(&fg->work, 0)")
+    assert pr.index("WRITE_ONCE(fg->ready, true)") < pr.index("queue_delayed_work(system_freezable_wq, &fg->work, 0)")
+    # suspend: the poll reads the charger over I2C, so it must be frozen with the tasks (#113 "Transfer while suspended")
+    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 3
     assert "if (!READ_ONCE(fg->ready))" in code and "return -ENODATA;" in code
     up = code[code.index("static void fg_update"):code.index("static void fg_work")]
     assert "if (cap == 0 && fg->low < LOW_POLLS)\n\t\tcap = 1;" in up

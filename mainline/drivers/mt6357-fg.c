@@ -245,14 +245,14 @@ static void fg_work(struct work_struct *w)
 	if (!READ_ONCE(fg->ready))
 		return;				/* probe schedules the first run */
 	fg_update(fg);
-	schedule_delayed_work(&fg->work, msecs_to_jiffies(POLL_MS));
+	queue_delayed_work(system_freezable_wq, &fg->work, msecs_to_jiffies(POLL_MS));
 }
 
 static void fg_external_power_changed(struct power_supply *psy)
 {
 	struct mt6357_fg *fg = power_supply_get_drvdata(psy);
 
-	mod_delayed_work(system_wq, &fg->work, msecs_to_jiffies(500));
+	mod_delayed_work(system_freezable_wq, &fg->work, msecs_to_jiffies(500));
 }
 
 static const enum power_supply_property fg_props[] = {
@@ -403,7 +403,7 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 		 fg->soc % 100, uv, ua, dc / 10, abs(dc % 10), fg->design_uah);
 
 	WRITE_ONCE(fg->ready, true);
-	schedule_delayed_work(&fg->work, 0);
+	queue_delayed_work(system_freezable_wq, &fg->work, 0);
 	return 0;
 }
 
