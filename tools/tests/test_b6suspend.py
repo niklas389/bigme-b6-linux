@@ -356,7 +356,7 @@ def main():
             assert "system sleep disabled" in f.text(f.log), f.text(f.log)
             assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
     src = open(os.path.join(SBIN, "..", "..", "..", "..", "build.sh")).read()
-    assert "s/^AUTO_SLEEP=.*/AUTO_SLEEP=0/" in src and "SYSTEM_SLEEP=no" not in src   # mainline sleeps (s2idle)
+    assert "AUTO_SLEEP=0" not in src and "SYSTEM_SLEEP=no" not in src   # mainline sleeps (s2idle), auto sleep as V1
 
     # 9c. mainline root (no wakeup_reasons, no fb0): the wake reason comes from the interrupt counts;
     #     two RTC wakes sleep again, the power key ends the sleep; touch counting up does not match WAKE_ON

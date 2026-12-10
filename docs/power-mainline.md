@@ -200,7 +200,8 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 - V1 reference: 3.3 h asleep at 83 % without a 1 % drop (battery history, 2026-12-07): below ~6.5 mA. The gap
   (~27 mA) is what the SPM suspend switches off (26 MHz clock, DRAM self-refresh, infra, Vcore low; stock flags
   0x80098) and the devices left on in s2idle.
-- Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped, auto sleep stays off.
+- Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped; auto sleep as on
+  V1 (AUTO_SLEEP=10, Niklas 2026-12-10; not while USB is connected to a computer).
 
 ## Sources
 

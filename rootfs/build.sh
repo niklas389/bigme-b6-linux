@@ -162,9 +162,8 @@ fi
 if [ "$PROFILE" = mainline ]; then
 	echo "mainline root for slot A (docs/rootfs.md)" > "$STAGE/etc/b6-mainline"
 	echo "b6-mainline" > "$STAGE/etc/hostname"
-	# Suspend on mainline = s2idle (2026-12-10, #115: power key sleep/wake works); auto sleep stays off until
-	# it has run longer
-	sed -i -e 's/^AUTO_SLEEP=.*/AUTO_SLEEP=0/' "$STAGE/etc/b6-power.conf"
+	# Suspend on mainline = s2idle (2026-12-10, #115: power key sleep/wake works; ~33 mA asleep); auto sleep
+	# as on V1 (AUTO_SLEEP from the overlay's b6-power.conf)
 	printf '%s\n' "# mainline root: p42 \"super\", mounted read-write by the mainline init (mainline/init-test.c)" \
 		"/dev/mmcblk0p42	/	ext4	rw,noatime	0 1" > "$STAGE/etc/fstab"
 fi
