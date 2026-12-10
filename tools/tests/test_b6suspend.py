@@ -362,7 +362,7 @@ def main():
     #     two RTC wakes sleep again, the power key ends the sleep; touch counting up does not match WAKE_ON
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t, mainline=True)
-        for k, v in (("capacity", "80"), ("voltage_now", "4000000"), ("charge_now", "1992219")):
+        for k, v in (("capacity", "80"), ("voltage_now", "4000000"), ("charge_counter", "-123456")):
             f.w("class/power_supply/battery/" + k, v + "\n")
         th = f.wakes([RTC, RTC, KEY])
         r = f.suspend()
@@ -372,7 +372,7 @@ def main():
         assert log.count("woken by 15 ft5426 178 mt6397-rtc - sleeping again") == 2, log
         assert "awake after 3 suspend(s)" in log and "179 mtk-pmic-keys" in log, log
         assert r.stderr == "", r.stderr      # no fb0 writes on mainline
-        assert "suspending, battery 80% 4000mV 1992mAh" in log, log   # charge (coulomb counter) in the log
+        assert "suspending, battery 80% 4000mV cc -123456uAh" in log, log   # coulomb counter in the log
         assert f.text(f.calls).split("\n")[:2] == ["einkctl sleep", "status"], f.text(f.calls)
 
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed

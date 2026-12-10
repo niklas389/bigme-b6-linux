@@ -77,12 +77,12 @@ active_sources() {
 	awk 'NR > 1 && $6 > 0 { printf "%s ", $1 }' "$SYS/kernel/debug/wakeup_sources" 2>/dev/null
 }
 
-# Battery state for the log: "81% 4318mV", plus "1992mAh" where the gauge reports charge_now (mainline
-# mt6357-fg: coulomb counter, so the sleep's consumption is the difference between two lines)
+# Battery state for the log: "81% 4318mV", plus "cc -1234uAh" where the gauge reports charge_counter (mainline
+# mt6357-fg: raw coulomb counter, read live; the sleep's consumption is the difference between two lines)
 battery() {
 	b=$SYS/class/power_supply/battery
 	q=
-	[ -r "$b/charge_now" ] && q=" $(($(cat "$b/charge_now" 2>/dev/null || echo 0) / 1000))mAh"
+	[ -r "$b/charge_counter" ] && q=" cc $(cat "$b/charge_counter" 2>/dev/null)uAh"
 	echo "$(cat "$b/capacity" 2>/dev/null)% $(($(cat "$b/voltage_now" 2>/dev/null || echo 0) / 1000))mV$q"
 }
 

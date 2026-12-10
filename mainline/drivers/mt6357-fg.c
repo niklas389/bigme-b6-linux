@@ -259,6 +259,7 @@ static const enum power_supply_property fg_props[] = {
 	POWER_SUPPLY_PROP_STATUS, POWER_SUPPLY_PROP_PRESENT, POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_CAPACITY_LEVEL, POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CHARGE_NOW, POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_TEMP,
 };
 
@@ -307,6 +308,15 @@ static int fg_get(struct power_supply *psy, enum power_supply_property p, union 
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		v->intval = fg->design_uah;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER: {
+		/* raw coulomb counter (uAh, + = charged), read now: consumption between two readings, e.g. a sleep */
+		s64 car;
+
+		r = fg_read(fg, NULL, &car);
+		if (!r)
+			v->intval = (int)div_s64(car, 1000);
+		break;
+	}
 	case POWER_SUPPLY_PROP_TEMP:
 		r = fg_temp(fg, &v->intval);
 		break;

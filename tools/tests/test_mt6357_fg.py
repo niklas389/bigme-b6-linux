@@ -88,6 +88,11 @@ def main():
     pr = code[code.index("static int mt6357_fg_probe"):]
     assert pr.index("FG_ON") < pr.index("devm_delayed_work_autocancel") < pr.index("devm_power_supply_register")
     assert pr.index("WRITE_ONCE(fg->ready, true)") < pr.index("queue_delayed_work(system_freezable_wq, &fg->work, 0)")
+    # charge_counter: the raw counter read live (not the clamped SOC), nAh -> uAh
+    cc = src[src.index("case POWER_SUPPLY_PROP_CHARGE_COUNTER:"):]
+    cc = cc[:cc.index("break;")]
+    assert "fg_read(fg, NULL, &car)" in cc and "div_s64(car, 1000)" in cc and "fg->soc" not in cc
+    assert "POWER_SUPPLY_PROP_CHARGE_COUNTER," in src
     # suspend: the poll reads the charger over I2C, so it must be frozen with the tasks (#113 "Transfer while suspended")
     assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 3
     assert "if (!READ_ONCE(fg->ready))" in code and "return -ENODATA;" in code

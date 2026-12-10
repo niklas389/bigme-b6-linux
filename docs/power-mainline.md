@@ -192,8 +192,10 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   Mainline has no Android `wakeup_reasons`: `b6-suspend` takes the reason from the interrupts whose count rose
   (`/proc/interrupts`), so RTC/charger wakes sleep again and the power key wakes.
 - #115, battery, power key → sleep (sleep screen, light off, WiFi off) → 343 s → power key → screen, light and WiFi
-  back (2 s) (certain: `work/device/power-suspend-ml115.txt`). Sleep current: not measured yet (`b6-suspend` now
-  logs the coulomb-counter charge before and after each sleep).
+  back (2 s) (certain: `work/device/power-suspend-ml115.txt`). Sleep current: a 14-min sleep showed no change in
+  `charge_now` (derived from the SOC, clamped at 100 % and recomputed every 30 s: useless for this); #116 adds
+  `charge_counter` (raw coulomb counter, µAh, read live; reset at boot), which `b6-suspend` logs before and after.
+- V1 reference: 3.3 h asleep at 83 % without a 1 % drop (battery history, 2026-12-07): below ~6.5 mA.
 - Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped, auto sleep stays off.
 
 ## Sources
