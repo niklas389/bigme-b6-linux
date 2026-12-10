@@ -4,7 +4,8 @@
  * Usage: b6peek ADDR [COUNT]     prints COUNT (default 1, max 1024) words from ADDR (4-byte aligned).
  * Never writes: /dev/mem is opened O_RDONLY and mapped PROT_READ.
  *
- * Only the display-path blocks in blks[] may be read, and the whole range must lie in one block.
+ * Only the blocks in blks[] may be read (display path; the always-on clock/PLL blocks and SPM for the power
+ * work), and the whole range must lie in one block.
  * Reading a multimedia block with its power domain or clock off can stall the bus and freeze the SoC
  * (M4-1 trial 1, 2026-12-08: freeze after a larb0 read with the SMI clocks presumably gated), so before
  * the read: blocks marked dis need SPM PWR_STATUS and PWR_STATUS_2ND bit 3 (DIS) set, and their
@@ -36,6 +37,9 @@ struct blk {
 };
 
 static const struct blk blks[] = {
+	{ "topckgen", 0x10000000, 0x1000, 0, 0 },	/* always-on clock blocks (power work, docs/power-mainline.md) */
+	{ "infracfg_ao", 0x10001000, 0x1000, 0, 0 },
+	{ "apmixedsys", 0x1000c000, 0x1000, 0, 0 },
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
 	{ "mipi_tx0", 0x11c80000, 0x1000, 0, 0 },
 	{ "mmsys_config", MMSYS_BASE, 0x1000, 1, 0 },

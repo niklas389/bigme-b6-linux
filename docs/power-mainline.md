@@ -19,6 +19,29 @@ Plan (Niklas 2026-12-10): 1. base consumption (mainline ~43 mA above V1 with WiF
 - Where V1 saves the difference (stock DT idle states, guess for the share): SODI/SODI3/dpidle (26 MHz clock
   off, DRAM self-refresh when the system is idle) and Vcore/DRAM DVFS (DVFSRC). All need the SPM.
 
+## Findings 2026-12-10 (kernels #98, #99)
+
+- SPM init by SMC (`mainline/drivers/b6-pm.c`, debugfs `b6pm/spm`, step P1): `SPM_FIRMWARE_STATUS` reads 1
+  (LK/ATF loaded the firmware); `SPM_ARGS(SPMFW_IDX, 1)` (V1's index, LPDDR4X 3200) returns 0. Afterwards
+  CPU_OFF completes ("CPU6 killed") but CPU_ON is still accepted without the core coming online. The SPMFW
+  index alone is not the missing init (certain); the MCDI/SSPM handshake is the next suspect (guess). Deferred:
+  not needed for the measured gap (below).
+- Clocks, supplies, PLLs: the command line keeps LK's state (`clk_ignore_unused pd_ignore_unused
+  regulator_ignore_unused`, `mainline/build.sh`). Regulators equal V1 except VPROC 800 mV (V1 619 mV) and
+  VCORE 800 mV (V1 700 mV) (cpufreq/DVFS missing). Clock comparison with V1 (`clk_summary`): mainline has no
+  clock on that V1 has off except `ifr_btif`; mm clocks 273 vs 228 MHz. APMIXEDSYS snapshot (`b6peek`, now
+  allows topckgen, infracfg_ao, apmixedsys): MFGPLL 460 MHz and MMPLL 457 MHz run without users. Switching both
+  off (`b6pm/clkoff`, step P2): 103 → 102 mA, within noise (`work/device/power-pll-ml99.txt`). Not a lever.
+- **Display scanout is the main lever** (#99, battery, WiFi and frontlight off,
+  `work/device/power-scanout-ml99.txt`): with the CRTC on, RDMA0 → DSI → ICN6211 scan out a frame every
+  12.13 ms even when nothing changes (~82 RDMA IRQs/s): **103 mA**; CRTC off (einkd sleep): **73 mA**, 0 RDMA
+  IRQs; on again: 103 mA (certain). V1 at idle: 0 RDMA0, DSI0, mutex, CMDQ interrupts over 10 s
+  (`work/device/power-dispirq-v1.txt`): **stock stops scanout between updates** (certain) and restarts it for
+  each update. Remaining gap after that: ~11 mA (73 vs 62 mA; candidates: VPROC/VCORE voltage, SODI).
+- Consequence: the e-ink CRTC must pause scanout after the idle frame once the rails are off, and resume it
+  (RDMA + DSI video mode, verified vblanks) before the next power on. A CRTC off is not a substitute: the
+  enabling commit is a full GC16 refresh.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -33,7 +56,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 
 ## Next
 
-1. Study the stock SPM/MCDI init SMCs (`mtk_spm.c`, `mtk_mcdi_plat.c`) and what V1 sends; test CPU_ON after
-   CPU_OFF again with that init.
-2. Then idle states (core/cluster off), SODI, cpufreq (tables from the sources, voltages via MT6357 VPROC).
-3. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).
+1. Scanout pause in the e-ink CRTC (expected ~30 mA; design pending, Niklas).
+2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
+3. MCDI/SSPM init for CPU_ON after CPU_OFF, then idle states, SODI.
+4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).

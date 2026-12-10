@@ -63,6 +63,9 @@ def main():
             (("0x14003388",), 0, "14003388: 00000003"),
             (("0x1401404c",), 0, "1401404c: 00000002"),
             (("0x11c8002c",), 0, "11c8002c: 54000000"),
+            (("0x1000c200", "4"), 0, "1000c200: 00000000"),   # apmixedsys (always on, no guard)
+            (("0x10000ffc", "2"), 2, "refused"),               # topckgen end, crosses into infracfg_ao
+            (("0x10002000",), 2, "refused"),                   # unlisted
         ]:
             assert run(*args)[0] == code and text in run(*args)[1], (args, run(*args))
             n += 1

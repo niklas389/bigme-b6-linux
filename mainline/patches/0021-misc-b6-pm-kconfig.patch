@@ -1,0 +1,29 @@
+diff -uNr a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+--- a/drivers/misc/Kconfig	2026-12-10 02:16:36.154283756 +0100
++++ b/drivers/misc/Kconfig	2026-12-10 02:16:36.170098467 +0100
+@@ -608,6 +608,14 @@
+ source "drivers/misc/uacce/Kconfig"
+ source "drivers/misc/pvpanic/Kconfig"
+ source "drivers/misc/mchp_pci1xxxx/Kconfig"
++config B6_PM
++	bool "Bigme B6 MT6765 power management bring-up (SPM/MCDI ATF calls)"
++	depends on ARM64 && HAVE_ARM_SMCCC && DEBUG_FS && COMMON_CLK
++	help
++	  debugfs b6pm/: the MediaTek SPM calls of the stock kernel into the
++	  ATF (SPM firmware status, SPM firmware variant) and switching off
++	  unused PLLs, allowlisted.
++
+ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
+diff -uNr a/drivers/misc/Makefile b/drivers/misc/Makefile
+--- a/drivers/misc/Makefile	2026-12-10 02:16:36.154320135 +0100
++++ b/drivers/misc/Makefile	2026-12-10 02:16:36.178048097 +0100
+@@ -44,6 +44,7 @@
+ obj-$(CONFIG_VMWARE_VMCI)	+= vmw_vmci/
+ obj-$(CONFIG_LATTICE_ECP3_CONFIG)	+= lattice-ecp3-config.o
+ obj-$(CONFIG_SRAM)		+= sram.o
++obj-$(CONFIG_B6_PM)		+= b6-pm.o
+ obj-$(CONFIG_SRAM_EXEC)		+= sram-exec.o
+ obj-$(CONFIG_GENWQE)		+= genwqe/
+ obj-$(CONFIG_DW_XDATA_PCIE)	+= dw-xdata-pcie.o

@@ -44,6 +44,8 @@ cp "$REPO/mainline/drivers/b6-eink.h" "$KSRC/include/linux/"
 cp "$REPO/mainline/drivers/mt6357-fg.c" "$KSRC/drivers/power/supply/"
 # CONNSYS power control, WiFi step W1 (docs/wifi-mainline.md; patch 0019 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/b6-consys.c" "$KSRC/drivers/misc/"
+# Power management bring-up, SPM/MCDI ATF calls (docs/power-mainline.md; patch 0021 adds Kconfig/Makefile entries)
+cp "$REPO/mainline/drivers/b6-pm.c" "$KSRC/drivers/misc/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"
