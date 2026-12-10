@@ -126,8 +126,15 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
   `echo 0 > /sys/devices/system/cpu/cpuN/cpuidle/state1/disable` after `b6pm/spm` "spmfw 1", `dvfsrc` "start",
   `mcdi` "ready".
 - #109: works on all 8 CPUs (10 s window: 9.3–10.0 s core-off per CPU, `mtk-clkevt` broadcast device, hotplug
-  still fine, MCDI slot 8 now tracks cores: 0x73); `work/device/power-idle-ml109.txt` (certain). Power effect:
-  measurement `idlepw` on/off/on, results pending.
+  still fine, MCDI slot 8 now tracks cores: 0x73); `work/device/power-idle-ml109.txt` (certain).
+- Power (#109, battery, WiFi off, frontlight off, scanout pause depth 1, 90 s each): core-off on 67 mA, off 75 mA,
+  on again 65 mA (8–10 mA saved; certain). With the b6-pm setup and scanout pause together mainline is now at
+  65–67 mA vs V1 62 mA (was 103 mA before the pause, 96–100 mA after it).
+- Overnight discharge (#109, 2026-12-10 04:48–10:58, `work/device/drain-ml109.log`): no hang in 6.2 h with
+  core-off idle (cores ~99 % of the time off). Coulomb counter 942 mAh in 6.15 h = 153 mA average (100 % → 56 %);
+  WiFi stayed connected on 5 GHz VHT80 (earlier measured +82 mA): 67 + 82 ≈ 150 mA, explained. The per-minute
+  samples read ~205 mA because each sample is taken while the logger wakes the CPU: use the charge counter for
+  averages. Not reached: the low end (cutoff 3.40 V), so the gauge validation near empty is still open.
 
 ## Sources
 
