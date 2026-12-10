@@ -223,5 +223,6 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
-4. Suspend works as s2idle with the power key (#115). Next: sleep current; if well above the stock sleep, the SPM
-   suspend (SPM_SUSPEND_ARGS, SSPM IPI, CIRQ, PSCI 0x1010005). Power-key menu.
+4. Suspend works as s2idle with the power key (#115), ~33 mA asleep. **Backlog (Niklas 2026-12-10, later):** SPM
+   suspend (SPM_SUSPEND_ARGS, SSPM IPI SPM_SUSPEND/RESUME, CIRQ, PSCI 0x1010005; opt-in, s2idle default; verify
+   the PMIC long-press reset first), expected < ~6.5 mA asleep as V1. Power-key menu.
