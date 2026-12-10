@@ -40,6 +40,9 @@ static const struct blk blks[] = {
 	{ "topckgen", 0x10000000, 0x1000, 0, 0 },	/* always-on clock blocks (power work, docs/power-mainline.md) */
 	{ "infracfg_ao", 0x10001000, 0x1000, 0, 0 },
 	{ "apmixedsys", 0x1000c000, 0x1000, 0, 0 },
+	{ "mcucfg", 0x10200000, 0x1000, 0, 0 },	/* CPU subsystem config, DCM (always on) */
+	{ "chn0_emi", 0x1022d000, 0x1000, 0, 0 },
+	{ "chn1_emi", 0x10235000, 0x1000, 0, 0 },
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
 	{ "mipi_tx0", 0x11c80000, 0x1000, 0, 0 },
 	{ "mmsys_config", MMSYS_BASE, 0x1000, 1, 0 },

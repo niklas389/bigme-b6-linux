@@ -69,6 +69,23 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
   the bridges first (1 s vblank timeout, "failed to switch cmd mode"; rails stayed off). Resume is now allowed
   after the bridge disable while the DSI is powered.
 
+## DCM (2026-12-10, kernel #103)
+
+- Stock MT6765 DCM driver (Motorola `dcm_v1/mt6765`): `ENABLE_DCM_IN_LK` with `INIT_DCM_TYPE_BY_K = 0`, so
+  `dcm_set_default` writes nothing (it only logs "current state:1"), and `dcm_smc_msg_send` is compiled out (`#if 0`).
+  DCM is LK's job on this SoC (certain from the source; V1 boot log `work/device/2026-12-06_linux1/dmesg.txt` shows the
+  logging path). LK runs before mainline too, so mainline inherits the same DCM state.
+- Register comparison (mainline #98/#103 via `b6peek` vs V1 boot dump / stock "on" values, extracted from
+  `mtk_dcm_autogen.c`): infracfg_ao DCM registers identical to V1 (`0x40ff0603`, `0xb47f83e3`, `0x19a007c0`,
+  `0x00000000`); EMI CONB `0x00ff2048` on both (EMI DCM on); multimedia HW DCM enabled (`MMSYS_HW_DCM_1ST/2ND_DIS0`
+  = 0). MCUCFG on mainline (`work/device/power-mcucfg-ml103.txt`): adb400, bus sync, bus clock, L2, MP0/MP1 sync,
+  misc, GIC sync, MCSI, RGU DCM on; MP0/MP1 ARM PLL divider DCM, bus fabric (`0x3fff1fff` vs `0x3fff1faf`) and stall
+  DCM (`0x063f8f8f` vs `0x063f8c8c`) not in the "on" state, as LK left them; the stock kernel does not change them
+  either (V1 MCUCFG not readable: no `/dev/mem`).
+- Conclusion: DCM does not explain the gap (strong evidence). What V1 has instead while the display is idle is
+  SODI (screen-on deep idle: SPM gates the mm/26 MHz clocks and puts DRAM into self-refresh when all cores idle),
+  which needs cpuidle + SPM (see "Next").
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -83,8 +100,9 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 
 ## Next
 
-1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM (Motorola `dcm_v1/mt6765`)
-   or gating the mm path during the pause (decision Niklas).
+1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM ruled out (LK sets it for
+   both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
+   in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
 3. MCDI/SSPM init for CPU_ON after CPU_OFF, then idle states, SODI.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).
