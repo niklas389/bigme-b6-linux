@@ -106,6 +106,7 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/m4-display-safety.md` | mainline display: panel-safety review, requirements, M4 step plan |
 | `docs/battery-gauge.md` | mainline battery gauge: MediaTek's tuning (study), own coulomb-counter driver |
 | `docs/wifi-mainline.md` | mainline WiFi (MT6765 CONNSYS): feasibility study, routes, steps W1-W5 |
+| `docs/power-mainline.md` | mainline power: base consumption, idle states, cpufreq, suspend (findings, stock sources) |
 | `docs/vendor-sources.md` | MediaTek connectivity sources: which version the stock modules are, where to look |
 | `docs/eink-engine.md` | plan: e-ink engine as a mainline kernel driver (KMS UAPI, scanout coupling, user space on top) |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
