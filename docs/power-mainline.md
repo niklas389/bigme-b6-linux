@@ -114,6 +114,21 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
 - Other findings: the ATF hands over to GenieZone ("bl31_prepare_kernel_entry: return to GZ!"), Linux runs at EL1
   on both kernels; V1's ATF log is dominated by warm-boot lines of cores leaving MCDI idle (~1 every 4 ms).
 
+## Core-off idle state (2026-12-10, kernels #108, #109)
+
+- DT: stock "mcdi-cpu" PSCI state (0x10001, `local-timer-stop`, 600/600/1200 µs) for all CPUs, SYST timer
+  0x10017000 (`mediatek,mt6765-timer`, 13 MHz) as broadcast device. Cluster off (0x1010001) and SODI/dpidle are
+  left out: stock enters cluster off only after a last-core handshake with the MCDI firmware.
+- #108 (state enabled at boot): hang at 0.45 s, no panic (`work/device/ramoops-ml108.txt`). Stock's MCDI governor
+  enters MCDI states only after the firmware setup (guess for the cause: the untested alternative is that the
+  broadcast timer is not ready that early).
+- Patch 0022: DT property `b6,default-off` → `CPUIDLE_FLAG_OFF`: the state starts disabled; enable per CPU with
+  `echo 0 > /sys/devices/system/cpu/cpuN/cpuidle/state1/disable` after `b6pm/spm` "spmfw 1", `dvfsrc` "start",
+  `mcdi` "ready".
+- #109: works on all 8 CPUs (10 s window: 9.3–10.0 s core-off per CPU, `mtk-clkevt` broadcast device, hotplug
+  still fine, MCDI slot 8 now tracks cores: 0x73); `work/device/power-idle-ml109.txt` (certain). Power effect:
+  measurement `idlepw` on/off/on, results pending.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -132,7 +147,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
-3. Hotplug fixed (P5), SPM firmware runs (P4): next PSCI idle states (cpu off 0x10001, cluster off 0x1010001,
-   system timer as broadcast; prepared, not yet in the DT), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
+3. Hotplug fixed (P5), SPM firmware runs (P4), core-off idle works (#109, enabled by hand): next a boot service
+   (b6-pm setup + enable), cluster off (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).

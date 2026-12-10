@@ -37,14 +37,43 @@
 			};
 		};
 
-		cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci"; };
-		cpu1: cpu@1 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci"; };
-		cpu2: cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci"; };
-		cpu3: cpu@3 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci"; };
-		cpu4: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci"; };
-		cpu5: cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci"; };
-		cpu6: cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci"; };
-		cpu7: cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci"; };
+		cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu1: cpu@1 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu2: cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu3: cpu@3 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu4: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu5: cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu6: cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+		cpu7: cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci";
+			cpu-idle-states = <&CPU_SLEEP>; };
+
+		/*
+		 * PSCI idle state of the stock DT (MediaTek MCDI "mcdi-cpu"): core off, stock latencies; the ATF powers the
+		 * core down and up itself (spmc). Not yet: "mcdi-cluster" (0x1010001; stock enters it only after a last-core
+		 * handshake with the SSPM MCDI firmware) and SODI/SODI3/dpidle/suspend (0x1010002..5, SPM firmware: b6-pm).
+		 * Enabled at boot it hung #108 at 0.45 s (stock enters MCDI states only after its governor set up the
+		 * firmware), hence disabled by default.
+		 */
+		idle-states {
+			entry-method = "psci";
+
+			CPU_SLEEP: cpu-sleep {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				b6,default-off;		/* patch 0022: enabled per CPU after b6-pm set up MCDI/SPM */
+				entry-latency-us = <600>;
+				exit-latency-us = <600>;
+				min-residency-us = <1200>;
+			};
+		};
 	};
 
 	psci {
@@ -57,6 +86,15 @@
 		#clock-cells = <0>;
 		clock-frequency = <26000000>;
 		clock-output-names = "clk26m";
+	};
+
+	clk13m: clk13m {
+		compatible = "fixed-factor-clock";
+		#clock-cells = <0>;
+		clocks = <&clk26m>;
+		clock-div = <2>;
+		clock-mult = <1>;
+		clock-output-names = "clk13m";
 	};
 
 	clk32k: oscillator-32k {
@@ -122,6 +160,17 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		/*
+		 * System timer (SYST), stock DT timer@10017000 ("mediatek,mt6765-timer"): the tick broadcast device for
+		 * the idle states with local-timer-stop (the CPU's arch timer stops in core/cluster off).
+		 */
+		systimer: timer@10017000 {
+			compatible = "mediatek,mt6765-timer";
+			reg = <0 0x10017000 0 0x1000>;
+			interrupts = <GIC_SPI 194 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&clk13m>;
+		};
 
 		gic: interrupt-controller@c000000 {
 			compatible = "arm,gic-v3";

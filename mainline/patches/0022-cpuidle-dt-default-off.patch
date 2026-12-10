@@ -1,0 +1,16 @@
+diff -urN a/drivers/cpuidle/dt_idle_states.c b/drivers/cpuidle/dt_idle_states.c
+--- a/drivers/cpuidle/dt_idle_states.c	2026-12-10 04:30:55.794585442 +0100
++++ b/drivers/cpuidle/dt_idle_states.c	2026-12-10 04:30:55.811785389 +0100
+@@ -80,6 +80,12 @@
+ 	if (of_property_read_bool(state_node, "local-timer-stop"))
+ 		idle_state->flags |= CPUIDLE_FLAG_TIMER_STOP;
+ 	/*
++	 * Bigme B6 (MT6765): the MediaTek MCDI states may only be entered once the SSPM/SPM firmware is set up
++	 * (b6-pm); start them disabled, user space enables them per CPU (stateN/disable).
++	 */
++	if (of_property_read_bool(state_node, "b6,default-off"))
++		idle_state->flags |= CPUIDLE_FLAG_OFF;
++	/*
+ 	 * TODO:
+ 	 *	replace with kstrdup and pointer assignment when name
+ 	 *	and desc become string pointers

@@ -85,6 +85,17 @@ def main():
     assert "+config B6_PM" in patch and "+obj-$(CONFIG_B6_PM)\t\t+= b6-pm.o" in patch
     assert 'cp "$REPO/mainline/drivers/b6-pm.c" "$KSRC/drivers/misc/"' in open(os.path.join(REPO, "mainline", "build.sh")).read()
     assert "CONFIG_B6_PM=y" in open(os.path.join(REPO, "mainline", "b6.config")).read().splitlines()
+    # Idle: MCDI core-off state in the DT, disabled at boot (patch 0022), no cluster/SODI state yet
+    dts = open(os.path.join(REPO, "mainline", "dts", "mt6765.dtsi")).read()
+    assert dts.count("cpu-idle-states = <&CPU_SLEEP>;") == 8
+    st = dts[dts.index("CPU_SLEEP: cpu-sleep {"):]
+    st = st[:st.index("};")]
+    assert "arm,psci-suspend-param = <0x00010001>;" in st and "local-timer-stop;" in st and "b6,default-off;" in st
+    assert not re.search(r"psci-suspend-param = <0x0101000[1-5]>", dts)
+    assert 'compatible = "mediatek,mt6765-timer";' in dts
+    p22 = open(os.path.join(REPO, "mainline", "patches", "0022-cpuidle-dt-default-off.patch")).read()
+    assert '+\tif (of_property_read_bool(state_node, "b6,default-off"))' in p22
+    assert "+\t\tidle_state->flags |= CPUIDLE_FLAG_OFF;" in p22
     print("b6-pm self-test OK")
 
 
