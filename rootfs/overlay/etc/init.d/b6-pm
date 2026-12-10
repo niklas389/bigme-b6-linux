@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# Mainline power setup: SPM firmware, SSPM MCDI, core-off idle state (b6-pm up; docs/power-mainline.md).
+# /etc/b6-pm.conf: IDLE=no keeps the idle state off.
+description="MT6765 power setup (SPM, MCDI, idle state)"
+
+depend() {
+	after sysfs
+	use logger
+}
+
+start() {
+	ebegin "Starting power setup"
+	/usr/local/sbin/b6-pm up > /dev/null
+	eend $? "b6-pm up failed (b6-pm status, logread)"
+}
+
+stop() {
+	ebegin "Stopping core-off idle"
+	/usr/local/sbin/b6-pm idle off > /dev/null
+	eend 0
+}

@@ -1,0 +1,63 @@
+#!/bin/sh
+# b6-pm: mainline power setup (docs/power-mainline.md). Uses the b6-pm kernel driver's debugfs (b6pm/).
+#
+# Usage: b6-pm up | idle on|off | status
+#   up      SPM firmware variant (spm "spmfw 1": LPDDR4X 3200, the index V1 logs), SPM firmware start as the
+#           stock dvfsrc driver (dvfsrc "start"), SSPM MCDI ready (mcdi "ready"); then, only if all three
+#           succeeded and IDLE is not "no" in $CONFFILE, the core-off idle state on every CPU ("idle on").
+#           The idle state is disabled at boot (DT b6,default-off): entered before this setup it hung the kernel
+#           (#108). Safe to run again (dvfsrc "start" works once per boot; EALREADY counts as done).
+#   idle    on/off: the PSCI core-off state ("cpu-sleep") on every possible CPU (cpuidle stateN/disable)
+#   status  b6pm state and per-CPU idle state usage
+# Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CPUDIR (/sys/devices/system/cpu), B6_PM_CONF (config file).
+PM=${B6_PMDIR:-/sys/kernel/debug/b6pm}
+CPUS=${B6_CPUDIR:-/sys/devices/system/cpu}
+CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
+IDLE=yes
+[ -r "$CONFFILE" ] && . "$CONFFILE"
+
+log() { echo "b6-pm: $*"; logger -t b6-pm "$*" 2>/dev/null; }
+
+# the cpuidle state directory named NAME of one CPU (empty if none)
+state_of() {
+	for s in "$1"/cpuidle/state*; do
+		[ "$(cat "$s/name" 2>/dev/null)" = "$2" ] && { echo "$s"; return 0; }
+	done
+	return 1
+}
+
+idle() {
+	v=1; [ "$1" = on ] && v=0
+	n=0
+	for c in "$CPUS"/cpu[0-9]*; do
+		s=$(state_of "$c" cpu-sleep) || continue
+		echo $v > "$s/disable" && n=$((n + 1))
+	done
+	[ $n -gt 0 ] || { log "no cpu-sleep idle state"; return 1; }
+	log "core-off idle $1 on $n CPUs"
+}
+
+up() {
+	[ -d "$PM" ] || { log "no $PM (kernel without b6-pm or debugfs)"; return 1; }
+	echo "spmfw 1" > "$PM/spm" || { log "spm spmfw failed"; return 1; }
+	if ! echo start > "$PM/dvfsrc" 2>/dev/null; then
+		grep -q "^started 1" "$PM/dvfsrc" && grep -q "kick 0" "$PM/dvfsrc" || {
+			log "dvfsrc start failed: $(grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc" | tr '\n' ' ')"; return 1; }
+	fi
+	echo ready > "$PM/mcdi" || { log "mcdi ready failed"; return 1; }
+	log "SPM firmware started, MCDI ready"
+	[ "$IDLE" = no ] && { log "idle state left off (IDLE=no)"; return 0; }
+	idle on
+}
+
+case $1 in
+up) up ;;
+idle) case $2 in on|off) idle "$2" ;; *) echo "usage: b6-pm idle on|off" >&2; exit 2 ;; esac ;;
+status)
+	[ -d "$PM" ] && { cat "$PM/spm"; grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc"; grep ready "$PM/mcdi"; }
+	for c in "$CPUS"/cpu[0-9]*; do
+		s=$(state_of "$c" cpu-sleep) || continue
+		echo "${c##*/}: cpu-sleep disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
+	done ;;
+*) echo "usage: b6-pm up | idle on|off | status" >&2; exit 2 ;;
+esac

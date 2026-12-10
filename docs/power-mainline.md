@@ -136,6 +136,14 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
   samples read ~205 mA because each sample is taken while the logger wakes the CPU: use the charge counter for
   averages. Not reached: the low end (cutoff 3.40 V), so the gauge validation near empty is still open.
 
+## Boot service (2026-12-10, #109 + mainline root)
+
+`b6-pm` (OpenRC, boot runlevel, mainline profile only; `rootfs/overlay/usr/local/sbin/b6-pm`): `up` = spm
+"spmfw 1", dvfsrc "start", mcdi "ready", then the core-off state on every CPU (only when all three succeeded;
+`/etc/b6-pm.conf` IDLE=no keeps it off); `idle on|off`, `status`. #109: setup at 18.8 s after boot, idle state
+active on all CPUs (`work/device/b6pm-service-ml109.txt`). Installed on p42 by hand (from V1), in the image
+with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_service.py`.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -154,7 +162,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
-3. Hotplug fixed (P5), SPM firmware runs (P4), core-off idle works (#109, enabled by hand): next a boot service
-   (b6-pm setup + enable), cluster off (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
+3. Hotplug fixed (P5), SPM firmware runs (P4), core-off idle works (#109), enabled at boot by the b6-pm service:
+   next cluster off (last-core handshake), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).

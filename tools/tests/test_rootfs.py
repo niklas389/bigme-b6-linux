@@ -16,7 +16,7 @@ import sys
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RF = os.path.join(REPO, "rootfs")
 OURS = {"b6-usb", "b6net", "b6-time", "fuelgauged", "b6-wifi", "einkd", "einkterm", "b6keys", "b6slot", "b6-resize",
-        "b6-statusbar", "b6-launcher", "b6-overlay", "b6-battlog", "b6-ntp", "b6light"}
+        "b6-statusbar", "b6-launcher", "b6-overlay", "b6-battlog", "b6-ntp", "b6light", "b6-pm"}
 # in the overlay but not enabled: koreader (started from the launcher)
 NOT_ENABLED = {"koreader"}
 UNSUPPORTED_419 = {"orphan_file", "fast_commit", "casefold", "verity", "stable_inodes"}
@@ -49,6 +49,10 @@ def main():
         assert bad not in mls, bad
     # WiFi on mainline through b6-consys + mt76 (no Android chroot), NTP after it
     assert "b6-wifi" in mls and "b6-ntp" in mls, mls
+    # power setup (b6-pm driver) only on mainline, in the boot runlevel
+    v1 = pop[pop.index("else", pop.index('"${PROFILE:-v1}" = mainline')):pop.index("fi", pop.index("else", pop.index('"${PROFILE:-v1}" = mainline')))]
+    assert "b6-pm" in mls and "b6-pm" not in v1
+    assert re.search(r"add boot .*\bb6-pm\b", ml)
     assert OURS | NOT_ENABLED == set(os.listdir(initd)), set(os.listdir(initd)) ^ (OURS | NOT_ENABLED)
     assert not NOT_ENABLED & enabled
     assert "/usr/local/sbin/b6-serial" in pop

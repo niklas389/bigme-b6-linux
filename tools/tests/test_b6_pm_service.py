@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Self-test for rootfs/overlay/usr/local/sbin/b6-pm against fake b6pm debugfs and cpuidle sysfs trees:
+up writes spmfw 1 / start / ready in that order and enables cpu-sleep on every CPU; IDLE=no leaves it off;
+a missing b6pm dir or a failing setup step leaves the idle state off (exit 1); a second "up" (dvfsrc already
+started) still succeeds; idle off/on; WFI (state0) is never touched."""
+import os
+import stat
+import subprocess
+import tempfile
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rootfs", "overlay", "usr", "local",
+                      "sbin", "b6-pm")
+
+
+def tree(t, cpus=8):
+    pm = os.path.join(t, "b6pm")
+    os.makedirs(pm)
+    for f in ("spm", "mcdi"):
+        open(os.path.join(pm, f), "w").close()
+    open(os.path.join(pm, "dvfsrc"), "w").close()
+    cpu = os.path.join(t, "cpu")
+    for c in range(cpus):
+        for i, name in enumerate(("WFI", "cpu-sleep")):
+            d = os.path.join(cpu, "cpu%d" % c, "cpuidle", "state%d" % i)
+            os.makedirs(d)
+            for f, v in (("name", name), ("disable", "1" if i else "0"), ("usage", "0"), ("time", "0")):
+                open(os.path.join(d, f), "w").write(v + "\n")
+    os.makedirs(os.path.join(cpu, "cpufreq"))   # not a cpuN directory
+    return pm, cpu
+
+
+def disabled(cpu, state=1):
+    return [open(os.path.join(cpu, c, "cpuidle", "state%d" % state, "disable")).read().strip()
+            for c in sorted(d for d in os.listdir(cpu) if d.startswith("cpu") and d[3:].isdigit())]
+
+
+def run(t, pm, cpu, *args, conf=None):
+    env = dict(os.environ, B6_PMDIR=pm, B6_CPUDIR=cpu, B6_PM_CONF=conf or os.path.join(t, "none.conf"))
+    return subprocess.run(["sh", SCRIPT, *args], env=env, capture_output=True, text=True)
+
+
+def main():
+    n = 0
+    with tempfile.TemporaryDirectory() as t:
+        pm, cpu = tree(t)
+        r = run(t, pm, cpu, "up")
+        assert r.returncode == 0, r
+        assert open(os.path.join(pm, "spm")).read() == "spmfw 1\n"
+        assert open(os.path.join(pm, "dvfsrc")).read() == "start\n"
+        assert open(os.path.join(pm, "mcdi")).read() == "ready\n"
+        assert disabled(cpu) == ["0"] * 8 and disabled(cpu, 0) == ["0"] * 8
+        assert "core-off idle on on 8 CPUs" in r.stdout, r.stdout
+        n += 1
+        r = run(t, pm, cpu, "idle", "off")
+        assert r.returncode == 0 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 0) == ["0"] * 8
+        n += 1
+        assert run(t, pm, cpu, "idle", "maybe").returncode == 2 and run(t, pm, cpu, "bogus").returncode == 2
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # IDLE=no
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("IDLE=no\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert r.returncode == 0 and disabled(cpu) == ["1"] * 8 and "IDLE=no" in r.stdout, r
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # no b6pm
+        pm, cpu = tree(t)
+        r = run(t, os.path.join(t, "missing"), cpu, "up")
+        assert r.returncode == 1 and disabled(cpu) == ["1"] * 8, r
+        n += 1
+    if os.geteuid() != 0:   # read-only files fail the write (root ignores the mode)
+        for f in ("spm", "mcdi"):
+            with tempfile.TemporaryDirectory() as t:
+                pm, cpu = tree(t)
+                os.chmod(os.path.join(pm, f), stat.S_IRUSR)
+                r = run(t, pm, cpu, "up")
+                assert r.returncode == 1 and disabled(cpu) == ["1"] * 8, (f, r)
+                n += 1
+        with tempfile.TemporaryDirectory() as t:   # dvfsrc refused and not started before: fail
+            pm, cpu = tree(t)
+            open(os.path.join(pm, "dvfsrc"), "w").write("opp_type 0/0\nfw_type 0/1\nstarted 1\nfw_type 0/1 init 1\n")
+            os.chmod(os.path.join(pm, "dvfsrc"), stat.S_IRUSR)
+            r = run(t, pm, cpu, "up")
+            assert r.returncode == 1 and disabled(cpu) == ["1"] * 8 and "dvfsrc start failed" in r.stdout, r
+            n += 1
+        with tempfile.TemporaryDirectory() as t:   # second "up": dvfsrc already started successfully
+            pm, cpu = tree(t)
+            open(os.path.join(pm, "dvfsrc"), "w").write(
+                "opp_type 0/0\nfw_type 0/1\nstarted 1\nfw_type 0/1 init 0 opp_type 0/0 kick 0\n000 0000017b\n")
+            os.chmod(os.path.join(pm, "dvfsrc"), stat.S_IRUSR)
+            r = run(t, pm, cpu, "up")
+            assert r.returncode == 0 and disabled(cpu) == ["0"] * 8, r
+            n += 1
+    with tempfile.TemporaryDirectory() as t:   # status
+        pm, cpu = tree(t, cpus=2)
+        open(os.path.join(pm, "dvfsrc"), "w").write("started 0\n000 00000008\n")
+        open(os.path.join(pm, "spm"), "w").write("firmware_status 1 (0 0 0)\n")
+        open(os.path.join(pm, "mcdi"), "w").write(" 7 000000ff\nready 0\n")
+        r = run(t, pm, cpu, "status")
+        assert r.returncode == 0 and "cpu1: cpu-sleep disable 1" in r.stdout and "000 00000008" not in r.stdout, r
+        n += 1
+    print("b6-pm service self-test OK (%d cases)" % n)
+
+
+if __name__ == "__main__":
+    main()
