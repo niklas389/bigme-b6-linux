@@ -191,6 +191,23 @@ Each step: host tests, deploy, check on the panel, docs.
      keyboard page is now a full refresh as well. Verified on the panel 2026-12-07 (Niklas: "works,
      ghosting is gone"). Step 4 done.
 
+## Requirements for the Qt settings app: WiFi (2026-12-10)
+
+Backend for the country: `b6-wifi country [XX|auto]` (`docs/wifi-mainline.md` "Country"); the page shows the
+effective value and whether it is automatic, and offers a list of countries plus "automatic (time zone)".
+
+Key management (WPA3), found 2026-12-10 on mainline (router in WPA2/WPA3 transition mode):
+- New networks with a password: `key_mgmt SAE WPA-PSK WPA-PSK-SHA256`, `ieee80211w 1` (2 for SAE-only networks),
+  passphrase stored quoted (SAE needs the passphrase, not the 64-hex PSK). Today's LVGL page does this
+  (`ui/settings.c`, since 8fee8e5).
+- **Gap:** a network saved earlier (before 8fee8e5, or by hand) keeps `key_mgmt` unset (wpa_supplicant default
+  WPA-PSK WPA-EAP) and connects with WPA2 although the AP offers WPA3; entering it again in Settings reuses the
+  saved entry. Requirement: when the scan shows SAE for a saved PSK network whose entry lacks SAE, upgrade the
+  entry (set key_mgmt/ieee80211w as above, save), as Android's "WPA3 auto-upgrade" does; never downgrade an entry.
+- Verified on mainline #97: SAE group 19, PMF on, 5 GHz VHT80, ping and IPv6 multicast (group key) fine,
+  stable (`work/device/w4b/run61-sae.txt`); set at runtime only, the saved entry is unchanged (WPA2).
+  V1 (stock gen4m): not tested.
+
 ## References for the UI design (Niklas, 2026-12-07)
 
 A better visual design of the system apps is planned for later. References:
