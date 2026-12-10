@@ -42,6 +42,33 @@ Plan (Niklas 2026-12-10): 1. base consumption (mainline ~43 mA above V1 with WiF
   (RDMA + DSI video mode, verified vblanks) before the next power on. A CRTC off is not a substitute: the
   enabling commit is a full GC16 refresh.
 
+## Scanout pause (kernels #100–#103, 2026-12-10)
+
+Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1 s linger"):
+- `mtk_crtc_eink_pause()` stops the scanout of the enabled e-ink CRTC: DSI leaves video mode after the frame in
+  flight (`mtk_dsi_ddp_pause`), then RDMA stops. Refused while a commit waits for its vblank event, while the CRTC is
+  being disabled, or without the engine's consent (`may_pause`: no update running or pending, idle frame shown,
+  rails off). Every commit (`atomic_flush`, under the CRTC's scan lock, before the event is armed) and the CRTC
+  disable restart it; the engine schedules the pause 1 s after each update or commit (`PAUSE_MS`).
+- Rails only with running scanout: after a restart, `eink_job_power_on` waits for 2 vblanks (`RESUME_VBL`, at most
+  200 ms, else the update fails with the rails off); a paused CRTC refuses the power on (-EIO).
+- debugfs `b6eink/state` line 2: `scanout running|paused`, counters; `b6eink/pause`: `depth N` (1–3), `deep_rails 0|1`.
+- Trial #101 (depth 1): 30 refreshes, 12 of them resumed from a pause: all `ok`, 0 underruns, frame interval
+  12.13 ms, no DSI/flip errors (`work/device/power-pause-ml101.txt`).
+- Power (#102, `work/device/power-depth-ml102.txt`, battery, WiFi and frontlight off; each phase includes ~2 s of
+  scanout from status-bar commits): depth 1 (video off) 96–100 mA, depth 2 (+ clock lane LP) 94 mA, depth 3
+  (+ ULPS, PHY and DSI clocks off) 93 mA, CRTC off 76 mA; running (#99) 103 mA. The DSI side is worth ~3–7 mA;
+  ~17 mA is in what only a CRTC off switches off: ICN6211 (enable pin) and/or the mm power domain and clocks
+  (mm_sel 273 MHz, SMI, larb0) (certain for the split DSI vs rest; the rest not separated).
+- V1 at idle (2026-12-10): GPIO26 (ICN6211 enable) out high, mm clocks enabled in the clock framework, yet 62 mA.
+  Stock therefore keeps the bridge on between updates (certain for that snapshot); the difference is likely
+  MediaTek's DCM (hardware dynamic clock gating, `dcm_v1/mt6765`), which mainline does not set up (guess).
+- Depth 2/3 are measurement-only: whether the ICN6211 follows a deeper DSI pause is unverified, so a pause deeper
+  than 1 locks the rails (updates refused) until `deep_rails 1`; default depth 1.
+- Bug fixed in #103 (not yet on the device): the CRTC disable could not restart a paused DSI because DRM disables
+  the bridges first (1 s vblank timeout, "failed to switch cmd mode"; rails stayed off). Resume is now allowed
+  after the bridge disable while the DSI is powered.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -56,7 +83,8 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 
 ## Next
 
-1. Scanout pause in the e-ink CRTC (expected ~30 mA; design pending, Niklas).
+1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM (Motorola `dcm_v1/mt6765`)
+   or gating the mm path during the pause (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
 3. MCDI/SSPM init for CPU_ON after CPU_OFF, then idle states, SODI.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).

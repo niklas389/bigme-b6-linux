@@ -48,8 +48,30 @@ def check_patch():
     assert "eink_ops->mode_fixup(mtk_crtc->eink_ctx, mode, adjusted_mode)" in added
     assert "&crtc->state->adjusted_mode : &crtc->mode" in added
     # disable: the engine stops (power off) before the plane state is cleared and the hardware stops
-    assert re.search(r"if \(mtk_crtc->eink\)\n\t\tmtk_crtc->eink_ops->disable\(mtk_crtc->eink_ctx\);\n\n\t/\* Set all "
-                     r"pending plane state to disabled", new)
+    # (scanout restarted and further pauses refused first: the vblank wait of the disable needs it)
+    assert re.search(r"mtk_crtc->eink_stopping = true;\n\t\tmtk_crtc_eink_resume_locked\(mtk_crtc\);\n"
+                     r"\t\tmutex_unlock\(&mtk_crtc->eink_scan_lock\);\n\t\tmtk_crtc->eink_ops->disable\(mtk_crtc->eink_ctx\);"
+                     r"\n\t\}\n\n\t/\* Set all pending plane state to disabled", new)
+    # scanout pause: never with a commit waiting for its vblank, being disabled, or without the engine's consent;
+    # DSI leaves video mode (frame done) before RDMA stops; a failed DSI stop restarts video mode
+    pz = body(added, "mtk_crtc_eink_pause")
+    for need in ("mtk_crtc->eink_stopping", "!mtk_crtc->enabled", "READ_ONCE(mtk_crtc->event)",
+                 "READ_ONCE(mtk_crtc->pending_needs_vblank)", "eink_ops->may_pause(mtk_crtc->eink_ctx)",
+                 "mutex_lock(&mtk_crtc->eink_scan_lock)", "mutex_unlock(&mtk_crtc->eink_scan_lock)"):
+        assert need in pz, need
+    assert pz.index("mtk_dsi_ddp_pause(dsi->dev, depth)") < pz.index("mtk_ddp_comp_stop(mtk_crtc->ddp_comp[0])")
+    assert "mtk_dsi_ddp_pause(dsi->dev, 0);\t/* VM_DONE missed" in pz
+    rs = body(added, "mtk_crtc_eink_resume_locked")
+    assert rs.index("mtk_ddp_comp_start") < rs.index("mtk_dsi_ddp_pause(dsi->dev, 0)") < rs.index("resumed(")
+    # every commit restarts the scanout before its vblank event is armed; the engine's commit hook inside the lock
+    i = new.index("/* scanout runs before the commit's vblank event is armed")
+    fl = new[i - 80:new.index("\n}\n", i)]                  # rest of mtk_crtc_atomic_flush
+    assert fl.index("mutex_lock(&mtk_crtc->eink_scan_lock)") < fl.index("mtk_crtc_eink_resume_locked") < \
+        fl.index("mtk_crtc_update_config") < fl.index("eink_ops->commit") < fl.index("mutex_unlock(&mtk_crtc->eink_scan_lock)")
+    dp = body(added, "mtk_dsi_ddp_pause")
+    assert "mtk_dsi_stop(dsi);\n\t\tr = mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);" in dp
+    assert dp.rstrip().endswith("mtk_dsi_set_mode(dsi);\n\tmtk_dsi_start(dsi);\n\treturn 0;")
+    assert "(depth && !dsi->enabled)" in dp and "!dsi->refcount" in dp and dp.count("dsi->refcount = rc;") == 2
     assert "mtk_crtc->eink_ops->plane_check" in added and "-ENODEV" in added
     # e-ink plane: R8 / XRGB8888 only, one primary plane, only CRTC 0
     assert "mtk_eink_formats[] = { DRM_FORMAT_R8, DRM_FORMAT_XRGB8888 }" in added
@@ -67,6 +89,19 @@ def check_patch():
 def check_engine():
     src = open(os.path.join(DRV, "mtk_eink.c")).read()
     code = nocomment(src)
+    # scanout pause: consent only with nothing running, pending or shown; rails only after the restarted scanout
+    mp = body(code, "eink_may_pause")
+    for need in ("mutex_is_locked(&e->run_lock)", "!e->pend", "!e->busy", "e->state == S_IDLE", "e->shown == RING",
+                 "!e->stopping", "e->enabled"):
+        assert need in mp, need
+    sr = body(code, "eink_scan_ready")
+    assert "READ_ONCE(e->deep_paused) && !READ_ONCE(e->deep_rails)" in sr and "e->deep_rails = " not in code
+    assert "e->pause_depth = 1;" in code
+    assert "mtk_crtc_eink_paused(e->crtc)" in sr and "from + RESUME_VBL" in sr and "-ETIMEDOUT" in sr
+    assert re.search(r"#define RESUME_VBL\t2\b", code) and re.search(r"#define PAUSE_MS\t1000\b", code)
+    po = body(code, "eink_job_power_on")
+    assert po.startswith("\tint r = eink_scan_ready(e);") and po.index("return r;") < po.index("eink_power_on(")
+    assert "cancel_delayed_work_sync(&e->pause_work);" in body(code, "eink_disable").split("WRITE_ONCE")[0]
     # no direct hardware access; the panel power only through b6-epd-pmic's in-kernel interface
     for bad in ("i2c", "gpio", "regulator", "writel", "readl", "ioremap", "b6epd", "tps65185"):
         assert bad not in code.lower(), bad

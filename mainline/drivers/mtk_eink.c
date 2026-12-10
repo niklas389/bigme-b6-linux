@@ -15,8 +15,12 @@
  * frame not ready (underrun) aborts: idle frame, power off. The vblank IRQ is held on while the CRTC is enabled.
  * Disabling the CRTC waits for the running update (bounded by the watchdog) and powers off before the hardware
  * stops. Without CONFIG_B6_EPD_PMIC_POWER the power calls are a logging stub (rails stay off: test builds E2a).
+ * Scanout pause (docs/power-mainline.md, as stock): PAUSE_MS after the last update or commit, with no update running
+ * or pending and the idle frame shown (rails off), the CRTC stops RDMA and DSI video mode; the next commit restarts
+ * it, and the next power on waits for RESUME_VBL vblanks of the restarted scanout (rails only with running scanout).
  *
- * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames),
+ * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames), pause
+ * ("depth N": scanout pause depth 1-3; "deep_rails 0/1": rails after a pause deeper than 1, locked by default),
  * fault (CONFIG_DRM_MEDIATEK_EINK_FAULTS only: "skip_copy K", "stall_ms N", "none").
  */
 #include <linux/atomic.h>
@@ -32,6 +36,7 @@
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include <linux/wait.h>
+#include <linux/workqueue.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_crtc.h>
@@ -73,6 +78,9 @@
 #define TEMP_TOL	2		/* power-on reading may differ this much from the one the frames used */
 #define CHAIN_MAX	8		/* E4: updates in a row with the rails kept on, then rails off */
 #define CHAIN_WAIT_MS	12		/* E4: rails stay on (idle frame) at most ~1 frame for a next update */
+#define PAUSE_MS	1000		/* scanout pause this long after the last update or commit (Niklas 2026-12-10) */
+#define RESUME_VBL	2		/* vblanks of a restarted scanout before the rails may go on */
+#define RESUME_WAIT_MS	200
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
@@ -153,6 +161,14 @@ struct mtk_eink {
 	bool prep_open, prep_busy, prep_ready;
 	int prep_set, prep_r;
 	bool hw_ok;			/* the CRTC runs the 432 x 1089 hardware timing (H10), checked at enable */
+
+	/* scanout pause; resume_check/resume_vbl under irq_lock */
+	struct delayed_work pause_work;
+	bool resume_check;
+	u64 resume_vbl;
+	int pauses, resumes, pause_fails;
+	int pause_depth;		/* debugfs pause_depth: 1 (default) .. 3, mtk_dsi_ddp_pause */
+	bool deep_paused, deep_rails;	/* a pause deeper than 1 locks the rails until debugfs deep_rails is 1 */
 
 	/* shared with the vblank IRQ, irq_lock */
 	spinlock_t irq_lock;
@@ -301,6 +317,89 @@ static void eink_scanout(void *ctx, struct mtk_plane_state *st)
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 }
 
+/* ------------------------------------------------------------------ scanout pause */
+
+static u64 irq_vblanks(struct mtk_eink *e);
+
+/* under the CRTC's scan lock: nothing to show and nothing coming (a commit takes the scan lock first) */
+static bool eink_may_pause(void *ctx)
+{
+	struct mtk_eink *e = ctx;
+	unsigned long flags;
+	bool ok;
+
+	if (mutex_is_locked(&e->run_lock))	/* an update (or the drain) runs */
+		return false;
+	mutex_lock(&e->img_lock);
+	ok = e->enabled && !e->stopping && !e->pend;
+	mutex_unlock(&e->img_lock);
+	mutex_lock(&e->rep_lock);
+	ok = ok && !e->busy;
+	mutex_unlock(&e->rep_lock);
+	spin_lock_irqsave(&e->irq_lock, flags);
+	ok = ok && e->state == S_IDLE && e->shown == RING;
+	spin_unlock_irqrestore(&e->irq_lock, flags);
+	return ok;
+}
+
+/* under the scan lock: the scanout runs again; the next power on waits for its vblanks */
+static void eink_resumed(void *ctx)
+{
+	struct mtk_eink *e = ctx;
+	unsigned long flags;
+
+	spin_lock_irqsave(&e->irq_lock, flags);
+	e->resume_vbl = e->vblanks;
+	e->resume_check = true;
+	spin_unlock_irqrestore(&e->irq_lock, flags);
+	e->resumes++;
+	mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+}
+
+static void eink_pause_work(struct work_struct *w)
+{
+	struct mtk_eink *e = container_of(to_delayed_work(w), struct mtk_eink, pause_work);
+	int depth = READ_ONCE(e->pause_depth);
+	int r = mtk_crtc_eink_pause(e->crtc, depth);
+
+	if (r == 0 && depth > 1)
+		WRITE_ONCE(e->deep_paused, true);
+	if (r == -EBUSY) {
+		mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+	} else if (r == 0) {
+		e->pauses++;
+	} else if (r != 1 && r != -EINVAL) {
+		e->pause_fails++;
+		drm_warn(e->drm, "b6eink: scanout pause failed (%d), scanout keeps running\n", r);
+	}
+}
+
+/* rails only with a running scanout: after a restart, RESUME_VBL vblanks first (bounded); idle frame shown */
+static int eink_scan_ready(struct mtk_eink *e)
+{
+	unsigned long flags;
+	bool check;
+	u64 from;
+
+	if (mtk_crtc_eink_paused(e->crtc))
+		return -EIO;
+	/* measurement builds: whether the ICN6211 follows a deeper DSI pause is unverified (no rails until allowed) */
+	if (READ_ONCE(e->deep_paused) && !READ_ONCE(e->deep_rails))
+		return -EPERM;
+	spin_lock_irqsave(&e->irq_lock, flags);
+	check = e->resume_check;
+	from = e->resume_vbl;
+	spin_unlock_irqrestore(&e->irq_lock, flags);
+	if (!check)
+		return 0;
+	if (!wait_event_timeout(e->wq, irq_vblanks(e) >= from + RESUME_VBL, msecs_to_jiffies(RESUME_WAIT_MS)))
+		return -ETIMEDOUT;
+	spin_lock_irqsave(&e->irq_lock, flags);
+	e->resume_check = false;
+	spin_unlock_irqrestore(&e->irq_lock, flags);
+	return 0;
+}
+
 /* ------------------------------------------------------------------ KMS callbacks */
 
 static bool eink_mode_fixup(void *ctx, const struct drm_display_mode *mode, struct drm_display_mode *adj)
@@ -336,6 +435,7 @@ static void eink_enable(void *ctx)
 {
 	struct mtk_eink *e = ctx;
 	const struct drm_display_mode *adj = &e->crtc->state->adjusted_mode;
+	unsigned long flags;
 
 	/* H10: the pipeline must run the hardware timing, never the user-visible mode */
 	e->hw_ok = adj->hdisplay == EINK_FW && adj->vdisplay == EINK_FH && adj->clock == e->hw.clock;
@@ -351,7 +451,11 @@ static void eink_enable(void *ctx)
 	e->stopping = false;
 	WRITE_ONCE(e->draining, false);
 	mutex_unlock(&e->img_lock);
+	spin_lock_irqsave(&e->irq_lock, flags);
+	e->resume_check = false;		/* fresh scanout: the first update waits as before (watchdog) */
+	spin_unlock_irqrestore(&e->irq_lock, flags);
 	wake_up(&e->work_wq);
+	mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 }
 
 static void eink_update(struct mtk_eink *e);
@@ -367,6 +471,7 @@ static void eink_disable(void *ctx)
 	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). At most
 	 * two updates, each bounded by its PMIC window. Then rails off for sure.
 	 */
+	cancel_delayed_work_sync(&e->pause_work);	/* the CRTC refuses pauses from now on (eink_stopping) */
 	WRITE_ONCE(e->draining, true);		/* E4: a running chain ends after its current update */
 	mutex_lock(&e->run_lock);
 	eink_update(e);
@@ -488,6 +593,8 @@ static const struct mtk_crtc_eink_ops eink_ops = {
 	.enable = eink_enable,
 	.disable = eink_disable,
 	.commit = eink_commit,
+	.may_pause = eink_may_pause,
+	.resumed = eink_resumed,
 };
 
 /* ------------------------------------------------------------------ generation */
@@ -772,7 +879,12 @@ static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
  */
 static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 {
-	int r;
+	int r = eink_scan_ready(e);
+
+	if (r) {
+		snprintf(j->why, sizeof(j->why), "scanout not running after pause (%d): rails stay off", r);
+		return r;
+	}
 
 	for (int attempt = 0;; attempt++) {
 		int temp_on = j->temp, ti_on;
@@ -1059,6 +1171,7 @@ static int eink_worker(void *arg)
 		mutex_lock(&e->run_lock);
 		eink_update(e);
 		mutex_unlock(&e->run_lock);
+		mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 	}
 	return 0;
 }
@@ -1079,14 +1192,16 @@ static ssize_t eink_last_read(struct file *file, char __user *ubuf, size_t len, 
 static ssize_t eink_state_read(struct file *file, char __user *ubuf, size_t len, loff_t *pos)
 {
 	struct mtk_eink *e = file->private_data;
-	char b[192];
+	char b[256];
 	int n;
 
 	mutex_lock(&e->rep_lock);
-	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s\n",
+	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s\n"
+		      "scanout %s pauses %d resumes %d pause_fails %d\n",
 		      e->seq, e->busy, READ_ONCE(e->pend), READ_ONCE(e->known), READ_ONCE(e->enabled),
 		      READ_ONCE(e->hash), IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS),
-		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub");
+		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub",
+		      mtk_crtc_eink_paused(e->crtc) ? "paused" : "running", e->pauses, e->resumes, e->pause_fails);
 	mutex_unlock(&e->rep_lock);
 	return simple_read_from_buffer(ubuf, len, pos, b, n);
 }
@@ -1153,10 +1268,49 @@ static const struct file_operations eink_hash_fops = {
 	.write = eink_hash_write,
 };
 
+/* pause_depth: "1".."3"; deep_rails: "0"/"1" (rails allowed after a pause deeper than 1) */
+static ssize_t eink_pause_read(struct file *file, char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct mtk_eink *e = file->private_data;
+	char b[64];
+	int n = scnprintf(b, sizeof(b), "depth %d deep_paused %d deep_rails %d\n", READ_ONCE(e->pause_depth),
+			  READ_ONCE(e->deep_paused), READ_ONCE(e->deep_rails));
+
+	return simple_read_from_buffer(ubuf, len, pos, b, n);
+}
+
+static ssize_t eink_pause_write(struct file *file, const char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct mtk_eink *e = file->private_data;
+	char b[24];
+	int v;
+
+	if (len >= sizeof(b) || copy_from_user(b, ubuf, len))
+		return -EINVAL;
+	b[len] = 0;
+	if (sscanf(b, "depth %d", &v) == 1 && v >= 1 && v <= 3)
+		WRITE_ONCE(e->pause_depth, v);
+	else if (sscanf(b, "deep_rails %d", &v) == 1 && (v == 0 || v == 1))
+		WRITE_ONCE(e->deep_rails, v);
+	else
+		return -EINVAL;
+	drm_info(e->drm, "b6eink: scanout pause depth %d, deep_rails %d\n", e->pause_depth, e->deep_rails);
+	return len;
+}
+
+static const struct file_operations eink_pause_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = eink_pause_read,
+	.write = eink_pause_write,
+	.llseek = default_llseek,
+};
+
 /* ------------------------------------------------------------------ init */
 
 static void eink_free(struct mtk_eink *e)
 {
+	cancel_delayed_work_sync(&e->pause_work);
 	if (!IS_ERR_OR_NULL(e->worker))
 		kthread_stop(e->worker);
 	if (!IS_ERR_OR_NULL(e->prep))
@@ -1204,6 +1358,8 @@ int mtk_eink_init(struct drm_device *drm)
 	init_waitqueue_head(&e->prep_done_wq);
 	init_waitqueue_head(&e->wq);
 	init_waitqueue_head(&e->work_wq);
+	e->pause_depth = 1;
+	INIT_DELAYED_WORK(&e->pause_work, eink_pause_work);
 	init_waitqueue_head(&e->gen_wq);
 	init_completion(&e->gen_done);
 	e->shown = -1;
@@ -1280,6 +1436,7 @@ int mtk_eink_init(struct drm_device *drm)
 	debugfs_create_file("last", 0400, e->dir, e, &eink_last_fops);
 	debugfs_create_file("state", 0400, e->dir, e, &eink_state_fops);
 	debugfs_create_file("hash", 0200, e->dir, e, &eink_hash_fops);
+	debugfs_create_file("pause", 0600, e->dir, e, &eink_pause_fops);
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)
 	debugfs_create_file("fault", 0200, e->dir, e, &eink_fault_fops);
 #endif

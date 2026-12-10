@@ -1,6 +1,6 @@
 diff -urN a/drivers/gpu/drm/mediatek/Kconfig b/drivers/gpu/drm/mediatek/Kconfig
---- a/drivers/gpu/drm/mediatek/Kconfig	2026-12-08 19:06:48.001162881 +0100
-+++ b/drivers/gpu/drm/mediatek/Kconfig	2026-12-08 20:26:34.345671137 +0100
+--- a/drivers/gpu/drm/mediatek/Kconfig	2026-12-10 02:50:43.341309957 +0100
++++ b/drivers/gpu/drm/mediatek/Kconfig	2026-12-10 02:50:43.301068861 +0100
 @@ -21,6 +21,23 @@
  	  This driver provides kernel mode setting and
  	  buffer management to userspace.
@@ -26,8 +26,8 @@ diff -urN a/drivers/gpu/drm/mediatek/Kconfig b/drivers/gpu/drm/mediatek/Kconfig
  	tristate "DRM DPTX Support for MediaTek SoCs"
  	depends on DRM_MEDIATEK
 diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefile
---- a/drivers/gpu/drm/mediatek/Makefile	2026-12-08 19:06:48.001712661 +0100
-+++ b/drivers/gpu/drm/mediatek/Makefile	2026-12-08 20:26:34.345682839 +0100
+--- a/drivers/gpu/drm/mediatek/Makefile	2026-12-10 02:50:43.341406137 +0100
++++ b/drivers/gpu/drm/mediatek/Makefile	2026-12-10 02:50:43.305833876 +0100
 @@ -18,6 +18,8 @@
  		  mtk_padding.o \
  		  mtk_plane.o
@@ -38,9 +38,9 @@ diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefil
  
  obj-$(CONFIG_DRM_MEDIATEK_HDMI_COMMON) += mtk_hdmi_common.o
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
---- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-08 19:06:47.999187650 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-08 20:26:34.345814926 +0100
-@@ -16,6 +16,7 @@
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-10 02:50:43.341533346 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-10 03:02:14.903793095 +0100
+@@ -16,12 +16,14 @@
  
  #include <drm/drm_atomic.h>
  #include <drm/drm_atomic_helper.h>
@@ -48,7 +48,14 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  #include <drm/drm_print.h>
  #include <drm/drm_probe_helper.h>
  #include <drm/drm_vblank.h>
-@@ -71,6 +72,12 @@
+ 
+ #include "mtk_crtc.h"
+ #include "mtk_ddp_comp.h"
++#include "mtk_disp_drv.h"
+ #include "mtk_drm_drv.h"
+ #include "mtk_plane.h"
+ 
+@@ -71,6 +73,15 @@
  	/* lock for config_updating to cmd buffer */
  	spinlock_t			config_lock;
  
@@ -57,11 +64,14 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
 +	const struct mtk_crtc_eink_ops	*eink_ops;
 +	void				*eink_ctx;
 +	struct mtk_plane_state		eink_state;
++	/* scanout pause between updates (docs/power-mainline.md): DSI video mode and RDMA stopped, eink_scan_lock */
++	struct mutex			eink_scan_lock;
++	bool				eink_paused, eink_stopping;
 +
  	struct mtk_ddp_comp		*ddp_comp[];
  };
  
-@@ -208,6 +215,12 @@
+@@ -208,6 +219,12 @@
  				const struct drm_display_mode *mode,
  				struct drm_display_mode *adjusted_mode)
  {
@@ -74,7 +84,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Nothing to do here, but this callback is mandatory. */
  	return true;
  }
-@@ -215,10 +228,12 @@
+@@ -215,10 +232,12 @@
  static void mtk_crtc_mode_set_nofb(struct drm_crtc *crtc)
  {
  	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
@@ -90,7 +100,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	wmb();	/* Make sure the above parameters are set before update */
  	state->pending_config = true;
  }
-@@ -413,6 +428,20 @@
+@@ -413,6 +432,20 @@
  		mtk_ddp_comp_start(comp);
  	}
  
@@ -111,7 +121,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Initially configure all planes */
  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
  		struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -506,6 +535,10 @@
+@@ -506,6 +539,10 @@
  			state->pending_config = false;
  	}
  
@@ -122,7 +132,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	if (mtk_crtc->pending_planes) {
  		for (i = 0; i < mtk_crtc->layer_nr; i++) {
  			struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -643,12 +676,57 @@
+@@ -643,12 +680,126 @@
  	mutex_unlock(&mtk_crtc->hw_lock);
  }
  
@@ -139,6 +149,75 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
 +			mtk_ddp_comp_layer_config(comp, local_layer, &mtk_crtc->eink_state, NULL);
 +	}
 +	spin_unlock(&mtk_crtc->config_lock);
++}
++
++/* DSI component of the path (its video mode is the frame clock), or NULL */
++static struct mtk_ddp_comp *mtk_crtc_eink_dsi(struct mtk_crtc *mtk_crtc)
++{
++	int i;
++
++	for (i = mtk_crtc->ddp_comp_nr - 1; i >= 0; i--)
++		if (mtk_crtc->ddp_comp[i]->id >= DDP_COMPONENT_DSI0 &&
++		    mtk_crtc->ddp_comp[i]->id <= DDP_COMPONENT_DSI3)
++			return mtk_crtc->ddp_comp[i];
++	return NULL;
++}
++
++/* eink_scan_lock held: restart RDMA and DSI video mode; the engine is told (it waits for vblanks before power on) */
++static void mtk_crtc_eink_resume_locked(struct mtk_crtc *mtk_crtc)
++{
++	struct mtk_ddp_comp *dsi = mtk_crtc_eink_dsi(mtk_crtc);
++
++	if (!mtk_crtc->eink_paused)
++		return;
++	mtk_ddp_comp_start(mtk_crtc->ddp_comp[0]);
++	if (dsi && mtk_dsi_ddp_pause(dsi->dev, 0))
++		drm_err(mtk_crtc->base.dev, "e-ink scanout: DSI did not resume\n");
++	mtk_crtc->eink_paused = false;
++	mtk_crtc->eink_ops->resumed(mtk_crtc->eink_ctx);
++}
++
++/*
++ * Pause the scanout of an enabled e-ink CRTC (process context): only when no commit waits for a vblank and the
++ * engine agrees (may_pause: no update running or pending, idle frame shown, rails off). DSI leaves video mode after
++ * the frame in flight (depth 1: data lanes LP-11; 2: clock lane LP too; 3: DSI powered down, mtk_dsi_ddp_pause),
++ * then RDMA stops. Any commit or the disable restarts
++ * it. 0 paused, 1 already paused, -EBUSY not now, -EINVAL CRTC off or being disabled, other: DSI failed (running
++ * again).
++ */
++int mtk_crtc_eink_pause(struct drm_crtc *crtc, int depth)
++{
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++	struct mtk_ddp_comp *dsi = mtk_crtc_eink_dsi(mtk_crtc);
++	int r = 0;
++
++	if (!mtk_crtc->eink || !mtk_crtc->eink_ops || !dsi)
++		return -ENODEV;
++	mutex_lock(&mtk_crtc->eink_scan_lock);
++	if (!mtk_crtc->enabled || mtk_crtc->eink_stopping)
++		r = -EINVAL;
++	else if (mtk_crtc->eink_paused)
++		r = 1;
++	else if (READ_ONCE(mtk_crtc->event) || READ_ONCE(mtk_crtc->pending_needs_vblank) ||
++		 !mtk_crtc->eink_ops->may_pause(mtk_crtc->eink_ctx))
++		r = -EBUSY;
++	else {
++		r = mtk_dsi_ddp_pause(dsi->dev, depth);
++		if (!r) {
++			mtk_ddp_comp_stop(mtk_crtc->ddp_comp[0]);
++			mtk_crtc->eink_paused = true;
++		} else {
++			mtk_dsi_ddp_pause(dsi->dev, 0);	/* VM_DONE missed: keep scanning out */
++		}
++	}
++	mutex_unlock(&mtk_crtc->eink_scan_lock);
++	return r;
++}
++
++/* lockless snapshot (debugfs, and the engine's check before power on: a pause needs the engine's consent) */
++bool mtk_crtc_eink_paused(struct drm_crtc *crtc)
++{
++	return READ_ONCE(to_mtk_crtc(crtc)->eink_paused);
 +}
 +
 +bool mtk_crtc_is_eink(struct drm_crtc *crtc)
@@ -180,7 +259,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	struct drm_device *dev = mtk_crtc->base.dev;
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
-@@ -721,9 +799,14 @@
+@@ -721,9 +872,14 @@
  int mtk_crtc_plane_check(struct drm_crtc *crtc, struct drm_plane *plane,
  			 struct mtk_plane_state *state)
  {
@@ -195,36 +274,59 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	comp = mtk_ddp_comp_for_plane(crtc, plane, &local_layer);
  	if (comp)
  		return mtk_ddp_comp_layer_check(comp, local_layer, state);
-@@ -800,6 +883,8 @@
+@@ -799,6 +955,15 @@
+ 	}
  
  	drm_crtc_vblank_on(crtc);
- 	mtk_crtc->enabled = true;
-+	if (mtk_crtc->eink)
++	if (mtk_crtc->eink) {
++		mutex_lock(&mtk_crtc->eink_scan_lock);
++		mtk_crtc->eink_paused = false;
++		mtk_crtc->eink_stopping = false;
++		mtk_crtc->enabled = true;
++		mutex_unlock(&mtk_crtc->eink_scan_lock);
 +		mtk_crtc->eink_ops->enable(mtk_crtc->eink_ctx);
++		return;
++	}
+ 	mtk_crtc->enabled = true;
  }
  
- static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
-@@ -814,6 +899,10 @@
+@@ -814,6 +979,16 @@
  	if (!mtk_crtc->enabled)
  		return;
  
-+	/* e-ink: the engine stops using the hardware (finishes or aborts, rails off) before it stops */
-+	if (mtk_crtc->eink)
++	/* e-ink: scanout running again and no new pause (the vblank wait below needs it); then the engine stops using
++	 * the hardware (finishes or aborts, rails off) before it stops */
++	if (mtk_crtc->eink) {
++		mutex_lock(&mtk_crtc->eink_scan_lock);
++		mtk_crtc->eink_stopping = true;
++		mtk_crtc_eink_resume_locked(mtk_crtc);
++		mutex_unlock(&mtk_crtc->eink_scan_lock);
 +		mtk_crtc->eink_ops->disable(mtk_crtc->eink_ctx);
++	}
 +
  	/* Set all pending plane state to disabled */
  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
  		struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -880,6 +969,8 @@
+@@ -879,7 +1054,18 @@
+ 			mtk_ddp_gamma_set(mtk_crtc->ddp_comp[i], crtc->state);
  			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
  		}
++	if (mtk_crtc->eink) {
++		/* scanout runs before the commit's vblank event is armed; a pause sees the event or the engine's
++		 * pending update (commit hook inside the lock) and refuses */
++		mutex_lock(&mtk_crtc->eink_scan_lock);
++		mtk_crtc_eink_resume_locked(mtk_crtc);
++	}
  	mtk_crtc_update_config(mtk_crtc, !!mtk_crtc->event);
-+	if (mtk_crtc->eink && mtk_crtc->enabled)
-+		mtk_crtc->eink_ops->commit(mtk_crtc->eink_ctx, state);
++	if (mtk_crtc->eink) {
++		if (mtk_crtc->enabled)
++			mtk_crtc->eink_ops->commit(mtk_crtc->eink_ctx, state);
++		mutex_unlock(&mtk_crtc->eink_scan_lock);
++	}
  }
  
  static const struct drm_crtc_funcs mtk_crtc_funcs = {
-@@ -961,6 +1052,8 @@
+@@ -961,6 +1147,8 @@
  
  }
  
@@ -233,7 +335,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  static int mtk_crtc_init_comp_planes(struct drm_device *drm_dev,
  				     struct mtk_crtc *mtk_crtc,
  				     int comp_idx, int pipe)
-@@ -969,6 +1062,17 @@
+@@ -969,6 +1157,17 @@
  	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[comp_idx];
  	int i, ret;
  
@@ -251,7 +353,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	for (i = 0; i < num_planes; i++) {
  		ret = mtk_plane_init(drm_dev,
  				&mtk_crtc->planes[mtk_crtc->layer_nr],
-@@ -1097,6 +1201,7 @@
+@@ -1097,6 +1296,7 @@
  		return -ENOMEM;
  
  	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
@@ -259,10 +361,18 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  		ret = mtk_crtc_init_comp_planes(drm_dev, mtk_crtc, i, crtc_i);
  		if (ret)
  			return ret;
+@@ -1117,6 +1317,7 @@
+ 		drm_mode_crtc_set_gamma_size(&mtk_crtc->base, gamma_lut_size);
+ 	drm_crtc_enable_color_mgmt(&mtk_crtc->base, 0, has_ctm, gamma_lut_size);
+ 	mutex_init(&mtk_crtc->hw_lock);
++	mutex_init(&mtk_crtc->eink_scan_lock);
+ 	spin_lock_init(&mtk_crtc->config_lock);
+ 
+ #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_crtc.h
---- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-08 19:06:47.999802963 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-08 20:26:34.344775912 +0100
-@@ -26,4 +26,37 @@
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-10 02:50:43.341755253 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-10 03:02:14.903842478 +0100
+@@ -26,4 +26,44 @@
  			   struct drm_atomic_commit *plane_state);
  struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
  
@@ -277,6 +387,9 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 + *   enable:      after the CRTC is enabled and vblank is on
 + *   disable:     first thing when the CRTC is disabled: stop using the hardware (power off) before it stops
 + *   commit:      atomic_flush of a commit on this CRTC
++ *   may_pause:   process context, under the CRTC's scan lock: true = scanout may stop now (nothing to show)
++ *   resumed:     process context, under the scan lock: scanout was restarted after a pause
++ * mtk_crtc_eink_pause() stops the scanout between updates; the next commit (atomic_flush) or the disable restarts it.
 + */
 +struct mtk_crtc_eink_ops {
 +	bool (*vblank)(void *ctx, struct mtk_plane_state *st);
@@ -286,10 +399,14 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 +	void (*enable)(void *ctx);
 +	void (*disable)(void *ctx);
 +	void (*commit)(void *ctx, struct drm_atomic_commit *state);
++	bool (*may_pause)(void *ctx);
++	void (*resumed)(void *ctx);
 +};
 +
 +bool mtk_crtc_is_eink(struct drm_crtc *crtc);
 +int mtk_crtc_eink_attach(struct drm_crtc *crtc, const struct mtk_crtc_eink_ops *ops, void *ctx);
++int mtk_crtc_eink_pause(struct drm_crtc *crtc, int depth);
++bool mtk_crtc_eink_paused(struct drm_crtc *crtc);
 +
 +#if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK)
 +int mtk_eink_init(struct drm_device *drm);
@@ -300,9 +417,20 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 +#endif
 +
  #endif /* MTK_CRTC_H */
+diff -urN a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-10 02:51:24.499315709 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-10 03:02:14.903061421 +0100
+@@ -49,6 +49,7 @@
+ 
+ void mtk_dsi_ddp_start(struct device *dev);
+ void mtk_dsi_ddp_stop(struct device *dev);
++int mtk_dsi_ddp_pause(struct device *dev, int depth);
+ unsigned int mtk_dsi_encoder_index(struct device *dev);
+ 
+ int mtk_gamma_clk_enable(struct device *dev);
 diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
---- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-08 19:06:48.000590047 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-08 20:26:34.345651450 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-10 02:50:43.341853407 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-10 02:50:43.319902233 +0100
 @@ -588,6 +588,10 @@
  	drm_kms_helper_poll_init(drm);
  	drm_mode_config_reset(drm);
@@ -322,9 +450,76 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mt
  	drm_kms_helper_poll_fini(drm);
  	drm_atomic_helper_shutdown(drm);
  
+diff -urN a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-10 02:51:24.496975274 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-10 03:15:32.691393632 +0100
+@@ -221,6 +221,7 @@
+ 	struct videomode vm;
+ 	struct mtk_phy_timing phy_timing;
+ 	int refcount;
++	int eink_depth;		/* e-ink scanout pause depth (mtk_dsi_ddp_pause), 0 = running */
+ 	bool enabled;
+ 	bool lanes_ready;
+ 	u32 irq_data;
+@@ -918,6 +919,55 @@
+ 	mtk_dsi_poweroff(dsi);
+ }
+ 
++/*
++ * E-ink scanout pause (Bigme B6, mtk_crtc_eink_pause; docs/power-mainline.md). depth 1: leave video mode after the
++ * frame in flight (as mtk_dsi_poweroff does first; data lanes LP-11; clock lane, PHY, clocks stay on); 2: also the
++ * clock lane to LP; 3: the whole mtk_dsi_poweroff sequence (ULPS, lanes pulled down, PHY and DSI clocks off), the
++ * refcount kept. depth 0 resumes from the depth stored at the pause, as bridge pre_enable + output enable do.
++ * Process context: waits up to 500 ms for VM_DONE.
++ */
++int mtk_dsi_ddp_pause(struct device *dev, int depth)
++{
++	struct mtk_dsi *dsi = dev_get_drvdata(dev);
++	int r, rc;
++
++	/* a pause only while the output is enabled; a resume also after the bridge disable (DRM disables the bridges
++	 * before the CRTC, whose disable resumes the scanout for its vblank wait) while the DSI is still powered */
++	if (!dsi->refcount || depth < 0 || depth > 3 || (depth && !dsi->enabled))
++		return -ENODEV;
++	if (depth == 3) {
++		rc = dsi->refcount;
++		dsi->refcount = 1;
++		mtk_dsi_poweroff(dsi);
++		dsi->refcount = rc;
++		dsi->eink_depth = 3;
++		return 0;
++	}
++	if (depth) {
++		mtk_dsi_stop(dsi);
++		r = mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
++		if (!r && depth == 2)
++			mtk_dsi_clk_hs_mode(dsi, 0);
++		dsi->eink_depth = r ? 0 : depth;
++		return r;
++	}
++	if (dsi->eink_depth == 3) {
++		rc = dsi->refcount;
++		dsi->refcount = 0;
++		r = mtk_dsi_poweron(dsi);
++		dsi->refcount = rc;
++		if (r)
++			return r;
++		mtk_dsi_lane_ready(dsi);
++	}
++	if (dsi->eink_depth >= 2)
++		mtk_dsi_clk_hs_mode(dsi, 1);
++	dsi->eink_depth = 0;
++	mtk_dsi_set_mode(dsi);
++	mtk_dsi_start(dsi);
++	return 0;
++}
++
+ static int mtk_dsi_encoder_init(struct drm_device *drm, struct mtk_dsi *dsi)
+ {
+ 	int ret;
 diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_plane.c
---- a/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-08 20:12:54.686016812 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-08 20:26:34.345570138 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-10 02:50:43.341997898 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-10 02:50:43.324336727 +0100
 @@ -20,6 +20,8 @@
  #include "mtk_drm_drv.h"
  #include "mtk_plane.h"
@@ -388,8 +583,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  
  static int mtk_plane_atomic_check(struct drm_plane *plane,
 diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
---- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-08 20:12:54.686540558 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-08 20:26:34.345489107 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.342058292 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.329067337 +0100
 @@ -38,8 +38,14 @@
  struct mtk_plane_state {
  	struct drm_plane_state		base;
@@ -406,8 +601,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_
  to_mtk_plane_state(struct drm_plane_state *state)
  {
 diff -urN a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
---- a/drivers/gpu/drm/panel/Kconfig	2026-12-08 20:12:54.687018029 +0100
-+++ b/drivers/gpu/drm/panel/Kconfig	2026-12-08 20:26:34.345746869 +0100
+--- a/drivers/gpu/drm/panel/Kconfig	2026-12-10 02:50:43.342165924 +0100
++++ b/drivers/gpu/drm/panel/Kconfig	2026-12-10 02:50:43.333927580 +0100
 @@ -8,6 +8,13 @@
  menu "Display Panels"
  	depends on DRM && DRM_PANEL
@@ -423,8 +618,8 @@ diff -urN a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
  	tristate "ABT Y030XX067A 320x480 LCD panel"
  	depends on OF && SPI
 diff -urN a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
---- a/drivers/gpu/drm/panel/Makefile	2026-12-08 20:12:54.687398608 +0100
-+++ b/drivers/gpu/drm/panel/Makefile	2026-12-08 20:26:34.345776885 +0100
+--- a/drivers/gpu/drm/panel/Makefile	2026-12-10 02:50:43.342283344 +0100
++++ b/drivers/gpu/drm/panel/Makefile	2026-12-10 02:50:43.338161858 +0100
 @@ -1,4 +1,5 @@
  # SPDX-License-Identifier: GPL-2.0
 +obj-$(CONFIG_DRM_PANEL_B6_EINK) += panel-b6-eink.o
