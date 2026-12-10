@@ -61,7 +61,9 @@ def main():
         "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);",
         "if (clear) {", "} else if (qid >= MT_TXQ_PSD) {",
         "!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)) {",
-        "if (info->flags & IEEE80211_TX_CTL_LDPC)"]), removed
+        "if (info->flags & IEEE80211_TX_CTL_LDPC)",
+        # regulatory domain: gen4m's own command first, connac's in the else branch
+        "if (mt7615_firmware_offload(phy->dev)) {", "if (mt7615_firmware_offload(dev)) {"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -318,7 +320,8 @@ def main():
     # group-key BSS info update while associated keeps the connected state (trial 41)
     ab = m6[m6.index("int mt6765_mcu_add_bss("):m6.index("int mt6765_mcu_sta_add(")]
     assert "if (enable && vif->cfg.assoc) {" in ab and "return g4_bss_info(phy, vif, ap, true);" in ab
-    assert "(cid == 0x11 || cid == 0x12 || cid == 0x13 || cid == 0x1c)" in m6  # trace: never key commands
+    # trace: connect and domain commands only, never key commands
+    assert "(cid == 0x0f || cid == 0x11 || cid == 0x12 || cid == 0x13 ||\n\t    cid == 0x1c)" in m6
     ini, mn2 = added(p, "init.c"), added(p, "main.c")
     assert ini.count("mt6765_fix_caps(&dev->mphy, dev->soc_mt6765);") == 2
     assert "mt6765_fix_caps(phy->mt76, phy->dev->soc_mt6765);" in ini
@@ -360,6 +363,26 @@ def main():
     je = added(p, "mt6765.c")
     je = je[je.index("void mt6765_join_ended("):]
     assert je.index("if (!dev->mt6765_ch_token)") < je.index("g4_ch_privilege(phy, vif, false);")
+    # regulatory domain: gen4m CMD_SET_DOMAIN_INFO_V2 (0x0f) at start and on every reg change
+    m = added(p, "mt6765.c")
+    assert "#define MCU_CE_CMD_MT6765_SET_DOMAIN_INFO\t0x0f" in m
+    sd = m[m.index("int mt6765_set_domain(struct mt7615_phy *phy)"):]
+    sd = sd[:sd.index("\n}\n")]
+    assert "dev->mt76.alpha2[0] | dev->mt76.alpha2[1] << 8" in sd
+    # never before the firmware runs (reg notifier at wiphy registration; #95 froze the SoC)
+    assert sd.index("if (!(mt6765_quirks & MT6765_G4_DOMAIN) || !test_bit(MT76_STATE_MCU_RUNNING, &dev->mphy.state))\n\t\treturn 0;") < sd.index("g4_send(")
+    # off by default until verified on the device
+    q = p[p.index("unsigned int mt6765_quirks ="):]
+    assert "MT6765_G4_DOMAIN" not in q[:q.index(";")]
+    assert "IEEE80211_CHAN_DISABLED" in sd and "G4_CHAN_FLAGS_419" in sd
+    assert "struct_size(req, ch, n)" in sd
+    assert "(GENMASK(12, 0) & ~BIT(2))" in m
+    # struct layout: 8-byte header + 4-byte list header, 8-byte channel entries (gen4m wsys_cmd_handler_fw.h)
+    st = m[m.index("struct g4_domain_info {"):]
+    st = st[:st.index("} __packed;")]
+    assert [l.split()[0] for l in st.splitlines()[1:] if l.strip()] == ["__le32", "u8", "u8", "u8", "u8", "u8", "u8", "u8", "u8", "struct"]
+    assert "if (dev->mt6765_gen4) {\n\t\tif (test_bit(MT76_STATE_RUNNING, &mphy->state))\n\t\t\tmt6765_set_domain(phy);" in added(p, "init.c")
+    assert "if (dev->mt6765_gen4)\n\t\tmt6765_set_domain(phy);" in added(p, "main.c")
     print("mt76 MT6765 self-test OK")
 
 

@@ -4,7 +4,9 @@
 1. Shell syntax; unknown command -> exit 2.
 2. mac(): the first call generates a locally administered unicast MAC (02:xx:xx:xx:xx:xx) and
    stores it; later calls return the same address; only the address goes to stdout.
-3. Mainline: with a b6-consys directory (B6_CONSYS) "status" reports it; up/down use it, not the Android chroot."""
+3. Mainline: with a b6-consys directory (B6_CONSYS) "status" reports it; up/down use it, not the Android chroot.
+4. Country: automatic from the time zone (zone.tab), configured value wins, "auto" resets, invalid codes
+   rejected without touching the config; every change applied with "iw reg set"; set at every "up"."""
 import os
 import re
 import subprocess
@@ -39,6 +41,46 @@ def main():
     assert um.index('echo 1 > "$CONSYS/wifi"') < um.index("setmac") < um.index("ip link set wlan0 up")
     dn = src[src.index("down() {"):src.index("status() {")]
     assert 'echo 0 > "$CONSYS/wifi"' in dn
+    with tempfile.TemporaryDirectory() as t:
+        conf, tz, zt, iwlog = (os.path.join(t, n) for n in ("b6-wifi.conf", "timezone", "zone.tab", "iw.log"))
+        open(conf, "w").write("# comment\nCOUNTRY=\n")
+        open(tz, "w").write("Europe/Berlin\n")
+        open(zt, "w").write("# comment\nAT\t+4813+01620\tEurope/Vienna\nDE\t+5230+01322\tEurope/Berlin\n")
+        iw = os.path.join(t, "iw")
+        open(iw, "w").write('#!/bin/sh\necho "$*" >> %s\n[ "$1 $2" = "reg get" ] && printf "global\\ncountry DE: DFS-ETSI\\n"\n'
+                            'exit 0\n' % iwlog)
+        os.chmod(iw, 0o755)
+        env = {**os.environ, "B6_WIFI_CONF": conf, "B6_TZ": tz, "B6_ZONETAB": zt, "B6_IW": iw, "B6_RUN": t,
+               "B6_CONSYS": "/nonexistent", "B6_ANDROID": "/nonexistent"}
+
+        def run(*a):
+            return subprocess.run(["sh", B6WIFI, *a], capture_output=True, text=True, env=env)
+        r = run("country")
+        assert r.returncode == 0 and "country: DE (automatic)" in r.stdout and "kernel: DE" in r.stdout, r
+        assert not os.path.exists(iwlog) or "reg set" not in open(iwlog).read()   # reading changes nothing
+        r = run("country", "at")
+        assert r.returncode == 0 and "country: AT (configured)" in r.stdout, r
+        assert open(conf).read() == "# comment\nCOUNTRY=AT\n"
+        assert open(iwlog).read().splitlines()[-3:] == ["reg reload", "reg set AT", "reg get"]   # db once per boot
+        for bad in ("DEU", "d", "1A", "DE;reboot"):
+            r = run("country", bad)
+            assert r.returncode == 2 and "invalid country" in r.stderr, (bad, r)
+        assert open(conf).read() == "# comment\nCOUNTRY=AT\n"
+        r = run("country", "auto")
+        assert "country: DE (automatic)" in r.stdout and open(iwlog).read().splitlines()[-3:] == ["reg get", "reg set DE", "reg get"], r
+        assert open(iwlog).read().count("reg reload") == 1
+        open(tz, "w").write("Pacific/Nowhere\n")
+        assert "country: 00 (automatic)" in run("country").stdout
+        os.unlink(conf)
+        r = run("country", "00")
+        assert "country: 00 (configured)" in r.stdout and open(conf).read() == "COUNTRY=00\n", r
+    um = src[src.index("up_mainline() {"):]
+    um = um[:um.index("\n}\n")]
+    # mainline: before the WiFi start (a domain change during the firmware start hung the driver), once
+    assert um.index("set_country") < um.index('echo 1 > "$CONSYS/wifi"') and um.count("set_country") == 1
+    body = src[src.index("up() {"):]
+    body = body[:body.index("\n}\n")]
+    assert body.index('wait_for /sys/class/net/wlan0') < body.index("set_country") < body.index("setmac")
     print("b6-wifi self-test OK")
 
 

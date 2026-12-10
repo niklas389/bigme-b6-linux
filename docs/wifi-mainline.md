@@ -286,6 +286,33 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
     comparison V1 vs mainline while connected (WTBL entry 6, PLE/ARB queue state) to find the gate.
     Logs `work/device/w4b/run14*.txt` … `run17b.txt`.
 
+### Country / regulatory domain (2026-12-10, #95–#97)
+
+- Host: the mainline root had no `regulatory.db` → world domain 00 (5 GHz and channels 12/13 passive only, world
+  limits). Now `wireless-regdb` in the image (`rootfs/build.sh`). cfg80211 looks for the file once at its init,
+  before p42 is mounted, and stays on 00: `b6-wifi` runs `iw reg reload` once per boot, then `iw reg set`.
+- Backend: `b6-wifi country [XX|auto]` (`/etc/b6-wifi.conf` `COUNTRY=`; empty = from the time zone via
+  `zone.tab`, Europe/Berlin → DE; fallback 00). Applied at every `up`, on mainline **before** the WiFi start
+  (see below). Verified on #97: `country DE: DFS-ETSI` at boot, connected, status bar normal. The UI (Qt later)
+  only calls this command.
+- V1: 4.19 + stock gen4m, no `regulatory.db` either (`iw reg get`: 00). Not changed; `iw reg set` there needs a
+  check (the stock module has its own local regulatory DB and state machine; strong evidence from strings).
+- Firmware: stock (single-SKU build, `rlmDomainSendDomainInfoCmd_V2`) sends CMD 0x0f `CMD_SET_DOMAIN_INFO_V2`
+  (u32 country = alpha2[0] | alpha2[1] << 8, BW 2.4 GHz 20 MHz / 5 GHz 20/40 (stock defaults), active channel
+  list with 4.19 channel flags) at init and from its reg notifier; no per-country TX power table (no
+  `TxPwrLimit` file for this chip). Implemented as `mt6765_set_domain` (patch 0020), **off by default**
+  (quirk bit 14, `MT6765_G4_DOMAIN`), because:
+  - #95/#96: sent during the WiFi start (cfg80211 reg notifier on `iw reg set` right after wlan0 appeared;
+    then from `mt7615_start` before `SET_RX_PATH`): the firmware answers no command after it (`SET_RX_PATH`,
+    `MAC_INIT_CTRL` time out every 22 s), `b6-wifi up` hangs, the services after it (status bar, serial shell)
+    wait; recovery only by reboot. `work/device/w4b/run58-ml95-hang.txt`, `run59-ml96-wifi-stuck.txt`.
+  - #97 runtime test (`run60`): on a connected, started phy the command is accepted (payload as intended,
+    "AT, 13 + 27 channels", ping to the router fine), but scans right after it returned 0 BSS, and the second
+    change (DE) sent no command. With the bit on, a WiFi restart hangs again (command before `SET_RX_PATH`).
+  - Open: send it only at the end of `mt7615_start`; understand the empty scans (how the firmware uses the
+    channel flags; compare with a stock capture of the 0x0f payload on V1 at WiFi on) before enabling it.
+    Without it the firmware runs on its own default domain, as before (#94).
+
 ### Firmware analysis (2026-12-09, `WIFI_RAM_CODE_soc1_0_1_1.bin`, scratchpad only, nothing of it in git)
 
 - CPU Andes NDS32 (strong evidence: 2613 `ret5`); `nds32le-elf-binutils` (Arch extra) disassembles it cleanly.

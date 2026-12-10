@@ -4,7 +4,7 @@
 # Mainline (b6-consys present, docs/wifi-mainline.md): "up" = b6-consys "wifi 1" (full CONNSYS start, mt76
 # probes wlan0), "down" = "wifi 0" (mt76 removed, CONNSYS powered off). Same fixed MAC as below.
 #
-# Usage: b6-wifi up | down | status
+# Usage: b6-wifi up | down | status | country [XX|auto]
 #   up      load wmt_drv, run MediaTek's wmt_loader (chip detect + init) and wmt_launcher (firmware
 #           patch download, stays running) in the Android chroot with the property shim, load the
 #           WiFi modules, power WiFi on (/dev/wmtWifi) and wait for wlan0. Order as Android's
@@ -12,8 +12,14 @@
 #           MAC: the driver has no NVRAM (Android's) and picks a random address on every power-on;
 #           b6-wifi sets a fixed one: generated once (random, locally administered), kept in $MACFILE.
 #   down    wlan0 down, WiFi function off (modules and launcher stay; wlan0 stays registered)
-#   status  modules, launcher, properties, interface
-# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir).
+#   status  modules, launcher, properties, interface, country
+#   country print the country (regulatory domain: allowed channels, active/passive scanning, power limits)
+#           and the kernel's current domain. "country XX" (ISO 3166 alpha-2, or 00 = world) stores it in
+#           $CONFFILE and applies it at once; "country auto" = derived from the time zone (zone.tab:
+#           Europe/Berlin -> DE), the default. Applied at every "up". Needs /lib/firmware/regulatory.db
+#           (wireless-regdb); without it the kernel stays on the world domain 00.
+# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir),
+# B6_WIFI_CONF (config file), B6_TZ (time zone file), B6_ZONETAB (zone.tab), B6_IW (iw command), B6_RUN (/run).
 R=${B6_ANDROID:-/opt/android}
 M=$R/vendor/lib/modules
 PROPS=$R/data/vendor/b6prop
@@ -21,6 +27,11 @@ T=${B6_WIFI_TIMEOUT:-10}
 MACFILE=${B6_WIFI_MAC:-/var/lib/b6-wifi/mac}
 # set for the host chroot command too: musl skips a preload path it cannot find (it is inside $R)
 PRELOAD=LD_PRELOAD=/system/lib64/libb6prop.so
+CONFFILE=${B6_WIFI_CONF:-/etc/b6-wifi.conf}
+TZFILE=${B6_TZ:-/etc/timezone}
+ZONETAB=${B6_ZONETAB:-/usr/share/zoneinfo/zone.tab}
+IW=${B6_IW:-iw}
+RUNDIR=${B6_RUN:-/run}
 
 log() { echo "b6-wifi: $*"; logger -t b6-wifi "$*" 2>/dev/null; }
 die() { log "$*"; exit 1; }
@@ -62,7 +73,49 @@ setmac() {
 	fi
 }
 
+conf_country() { sed -n 's/^COUNTRY=//p' "$CONFFILE" 2>/dev/null | tr -d '"' | tail -n 1; }
+tz_country() { awk -v tz="$(cat "$TZFILE" 2>/dev/null)" '!/^#/ && $3 == tz { print $1; exit }' "$ZONETAB" 2>/dev/null; }
+
+# effective country: configured, else from the time zone, else 00 (world)
+country() {
+	c=$(conf_country)
+	[ -n "$c" ] || c=$(tz_country)
+	echo "${c:-00}"
+}
+
+set_country() {
+	c=$(country)
+	# cfg80211 looks for regulatory.db once, at its init (before the root is mounted on mainline) and stays on
+	# the world domain after that failure: load it now, once per boot (a reload re-applies the domain)
+	if [ ! -e "$RUNDIR/b6-wifi.regdb" ]; then
+		$IW reg reload 2>/dev/null && : > "$RUNDIR/b6-wifi.regdb"
+	fi
+	if $IW reg set "$c" 2>/dev/null; then log "country $c"; else log "cannot set country $c"; fi
+}
+
+country_cmd() {   # [XX|auto]
+	if [ -n "$1" ]; then
+		c=$(echo "$1" | tr a-z A-Z)
+		[ "$c" = AUTO ] && c=
+		[ -z "$c" ] || echo "$c" | grep -qE '^([A-Z]{2}|00)$' || { echo "b6-wifi: invalid country: $1" >&2; exit 2; }
+		mkdir -p "$(dirname "$CONFFILE")"
+		if grep -q '^COUNTRY=' "$CONFFILE" 2>/dev/null; then
+			sed -i "s/^COUNTRY=.*/COUNTRY=$c/" "$CONFFILE"
+		else
+			echo "COUNTRY=$c" >> "$CONFFILE"
+		fi
+		set_country
+	fi
+	if [ -n "$(conf_country)" ]; then src=configured; else src=automatic; fi
+	echo "country: $(country) ($src)"
+	echo "kernel: $($IW reg get 2>/dev/null | sed -n 's/^country \([^:]*\):.*/\1/p' | head -n 1)"
+}
+
 up_mainline() {
+	# country before the WiFi start: a domain change while mt76 starts the firmware hung "iw reg set" and the
+	# driver for minutes (#95/#96, 2026-12-10); set now, the wiphy registers with it and mt76 passes it to the
+	# firmware once that runs
+	set_country
 	if [ "$(cat "$CONSYS/wifi")" != 1 ]; then
 		echo 1 > "$CONSYS/wifi" || die "WiFi start failed (dmesg b6-consys / mt7622-wmac)"
 	fi
@@ -114,6 +167,7 @@ up() {
 		sleep 1
 	done
 	wait_for /sys/class/net/wlan0 "$T" || die "no wlan0"
+	set_country
 	setmac
 	ip link set wlan0 up || die "wlan0 up failed"
 	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), firmware $(prop persist.vendor.connsys.wifi_fw_ver)"
@@ -134,6 +188,7 @@ status() {
 		else
 			echo "wlan0: -"
 		fi
+		country_cmd
 		return
 	fi
 	for m in wmt_drv wmt_chrdev_wifi wlan_drv_gen4m; do
@@ -146,11 +201,13 @@ status() {
 	else
 		echo "wlan0: -"
 	fi
+	country_cmd
 }
 
 case ${1:-status} in
 	up) up ;;
 	down) down ;;
 	status) status ;;
-	*) echo "usage: b6-wifi up|down|status" >&2; exit 2 ;;
+	country) country_cmd "$2" ;;
+	*) echo "usage: b6-wifi up|down|status|country [XX|auto]" >&2; exit 2 ;;
 esac

@@ -54,6 +54,8 @@ def main():
     assert "/usr/local/sbin/b6-serial" in pop
     build = open(os.path.join(RF, "build.sh")).read()
     assert "usr/share/fonts/tabler" in build and "lib/koreader/fonts/noto" in build, "UI fonts not installed"
+    pkgs = re.search(r'^PKGS="([^"]*)"', build, re.M).group(1).split()
+    assert "wireless-regdb" in pkgs and "iw" in pkgs, "WiFi country (b6-wifi country) needs regulatory.db and iw"
 
     img = os.path.join(REPO, "work", "alpine-rootfs.img")
     if os.path.exists(img) and shutil.which("dumpe2fs") and shutil.which("debugfs"):
