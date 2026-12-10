@@ -43,6 +43,9 @@ static const struct blk blks[] = {
 	{ "mcucfg", 0x10200000, 0x1000, 0, 0 },	/* CPU subsystem config, DCM (always on) */
 	{ "chn0_emi", 0x1022d000, 0x1000, 0, 0 },
 	{ "chn1_emi", 0x10235000, 0x1000, 0, 0 },
+	{ "sspm_mbox3", 0x10480000, 0x100, 0, 0 },	/* SSPM mailbox 3 = MCDI (SRAM, plain reads, no IRQ) */
+	{ "dvfsrc", 0x10012000, 0x1000, 0, 0 },	/* DVFSRC (always on; b6-pm P4) */
+	{ "atf_log", 0xbff30000, 0x40000, 0, 0 },	/* LK mblock-8-atf-log-reserved (DRAM, no-map: read() refuses it) */
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
 	{ "mipi_tx0", 0x11c80000, 0x1000, 0, 0 },
 	{ "mmsys_config", MMSYS_BASE, 0x1000, 1, 0 },

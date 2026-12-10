@@ -32,7 +32,7 @@ def main():
 
         def setup(sta, cg):
             with open(mem, "wb") as f:
-                f.truncate(0x14020000)
+                f.truncate(0xbff70000)
                 put(f, SPM + 0x180, sta)
                 put(f, SPM + 0x184, sta)
                 put(f, MMSYS + 0x100, cg)
@@ -69,6 +69,12 @@ def main():
             (("0x10200744",), 0, "10200744: 00000000"),       # mcucfg (DCM)
             (("0x1022d008",), 0, "1022d008: 00000000"),       # chn0_emi
             (("0x10201000",), 2, "refused"),                   # behind mcucfg
+            (("0x10480044",), 0, "10480044: 00000000"),       # sspm mbox3 slot 17 (MCDI AP_READY)
+            (("0x10480100",), 2, "refused"),                   # behind mbox3 (0x100)
+            (("0x10012180",), 0, "10012180: 00000000"),       # dvfsrc
+            (("0xbff30000", "1024"), 0, "bff30ffc: 00000000"),  # ATF log buffer, 4 KiB chunk
+            (("0xbff6fffc",), 0, "bff6fffc: 00000000"),       # ATF log end
+            (("0xbff70000",), 2, "refused"),                   # behind the ATF log
         ]:
             assert run(*args)[0] == code and text in run(*args)[1], (args, run(*args))
             n += 1

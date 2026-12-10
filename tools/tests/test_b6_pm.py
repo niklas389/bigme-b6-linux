@@ -4,9 +4,13 @@
 1. Allowlist: exactly two SiP calls (SPM_FIRMWARE_STATUS 0xC2000221, SPM_ARGS 0xC200022A), one arm_smccc_smc site.
 2. SPM_ARGS only with SPMFW_IDX (0) and an index bounded to the four stock variants.
 3. P2 clock off: only allowlisted PLLs (MFGPLL, MMPLL).
-4. debugfs root-only (0600); Kconfig/Makefile entries (patch 0021), build.sh copies the driver, b6.config enables it."""
+4. P4 dvfsrc: only VCOREFS_CONTROL sub-commands 0-3, register writes only from the stock init tables (checked
+   against the stock Image's of_device_id match data when work/boot/Image exists).
+5. P5 hotplug power-down: POWER_DOWN_CORE, then POWER_DOWN_CLUSTER only for an empty cluster.
+6. debugfs root-only (0600); Kconfig/Makefile entries (patch 0021), build.sh copies the driver, b6.config enables it."""
 import os
 import re
+import struct
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
@@ -14,13 +18,65 @@ REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 def main():
     src = open(os.path.join(REPO, "mainline", "drivers", "b6-pm.c")).read()
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
-    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", code))) == ["0xC2000221", "0xC200022A"], code
+    notab = re.sub(r"b6pm_dvfsrc_(common|type2)\[\] = \{.*?\};", "", code, flags=re.S)
+    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x10012000", "0x10480000", "0xC2000210",
+                                                                   "0xC2000212", "0xC2000221", "0xC200022A",
+                                                                   "0xC2000506"]
+    assert sorted(set(re.findall(r"0x[cC][0-9A-Fa-f]{7}", code))) == ["0xC2000210", "0xC2000212", "0xC2000221",
+                                                                      "0xC200022A", "0xC2000506"]
     assert code.count("arm_smccc_smc(") == 1
-    calls = re.findall(r"b6pm_smc\((B6_SIP_[A-Z_]+), ([^,]+),", code)
-    assert sorted(calls) == [("B6_SIP_SPM_ARGS", "B6_SPM_ARGS_SPMFW_IDX"), ("B6_SIP_SPM_FIRMWARE_STATUS", "0")], calls
+    calls = re.findall(r"b6pm_smc\((B6_SIP_[A-Z_]+), ([^,]+), ([^,]+), ([^,]+),", code)
+    vc = [c for c in calls if c[0] == "B6_SIP_VCOREFS_CONTROL"]
+    # P5: hotplug power-down as the stock cpu_hotplug_cb_notifier (CPU_DEAD): core, then the empty cluster
+    hp = [c for c in calls if c[0].startswith("B6_SIP_POWER_DOWN")]
+    assert hp == [("B6_SIP_POWER_DOWN_CORE", "cpu", "0", "0"), ("B6_SIP_POWER_DOWN_CLUSTER", "c", "0", "0")], hp
+    dead = code[code.index("static int b6pm_cpu_dead"):code.index("static int __init b6pm_init")]
+    assert dead.index("POWER_DOWN_CORE") < dead.index("cpu_online(i)") < dead.index("if (empty)") < dead.index("POWER_DOWN_CLUSTER")
+    assert "#define B6_CPUS_PER_CLUSTER\t\t4" in code
+    assert 'cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN, "b6pm/cpu:dead", NULL, b6pm_cpu_dead)' in code
+    calls = [c for c in calls if c not in hp]
+    assert sorted(c for c in calls if c not in vc) == [("B6_SIP_SPM_ARGS", "B6_SPM_ARGS_SPMFW_IDX", "idx", "0"),
+                                                       ("B6_SIP_SPM_FIRMWARE_STATUS", "0", "0", "0")], calls
+    # P4: every VCOREFS call has zero arguments; sub-commands INIT 0, KICK 1, OPP_TYPE 2, FW_TYPE 3 only
+    assert all(c[2:] == ("0", "0") for c in vc), vc
+    assert sorted(set(c[1] for c in vc)) == ["B6_DVFSRC_FW_TYPE", "B6_DVFSRC_INIT", "B6_DVFSRC_KICK", "B6_DVFSRC_OPP_TYPE"]
+    for name, v in (("INIT", 0), ("KICK", 1), ("OPP_TYPE", 2), ("FW_TYPE", 3)):
+        assert re.search(r"#define B6_DVFSRC_%s\s+%d\n" % (name, v), code), name
+    start = code[code.index("static int b6pm_dvfsrc_start"):code.index("static ssize_t b6pm_dvfsrc_write")]
+    order = re.findall(r"B6_DVFSRC_(FW_TYPE|INIT|OPP_TYPE|KICK), 0, 0", start)
+    assert order == ["FW_TYPE", "INIT", "OPP_TYPE", "FW_TYPE", "KICK"], order
+    assert start.index("writel_relaxed(") > start.index("B6_DVFSRC_INIT") and start.index("writel_relaxed(") < start.index("B6_DVFSRC_OPP_TYPE")
+    assert code.count("writel_relaxed(") == 1 and "writel_relaxed(t[i].val, b6pm_dvfsrc + t[i].off);" in code
+    assert "b6pm_dvfsrc_started = true;" in code and "return -EALREADY;" in code
+    tables = {}
+    for name in ("common", "type2"):
+        body = re.search(r"b6pm_dvfsrc_%s\[\] = \{(.*?)\};" % name, code, re.S).group(1)
+        tables[name] = [(int(o, 16), int(v, 16)) for o, v in re.findall(r"\{ (0x[0-9a-f]+), (0x[0-9a-f]+) \}", body)]
+    assert len(tables["common"]) == 28 and len(tables["type2"]) == 26
+    assert all(o < 0x700 and o % 4 == 0 for t in tables.values() for o, _ in t)
+    image = os.path.join(REPO, "work", "boot", "Image")
+    if os.path.exists(image):
+        d = open(image, "rb").read()
+        link = 0xffffff8008080000
+        o = d.index(b"mediatek,mt6765-dvfsrc\0") - 64
+        dvd = struct.unpack("<Q", d[o + 192:o + 200])[0]
+        cfg = struct.unpack("<Q", d[dvd - link + 32:dvd - link + 40])[0]
+        for k in range(5):
+            ptr, cnt = struct.unpack("<QI", d[cfg - link + 16 * k:cfg - link + 16 * k + 12])
+            regs = [struct.unpack("<II", d[ptr - link + 8 * i:ptr - link + 8 * i + 8]) for i in range(cnt)]
+            assert regs == tables["type2" if k == 2 else "common"], k
+        print("  dvfsrc tables match the stock Image")
     assert "#define B6_SPM_ARGS_SPMFW_IDX\t\t0" in src and "#define B6_SPMFW_IDX_MAX\t\t3" in src
     assert "idx > B6_SPMFW_IDX_MAX" in code and 'strncmp(cmd, "spmfw ", 6)' in code
     assert re.search(r'debugfs_create_file\("spm", 0600,', code)
+    # P3: MCDI mailbox: only slots 7 (AVAIL_CPU_MASK) and 17 (AP_READY) are written, mailbox 3 only
+    assert "#define B6_MCDI_MBOX\t\t0x10480000" in code
+    writes = re.findall(r"writel\(([^;]*)\);", code)
+    assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY"]), writes
+    assert "#define B6_MCDI_AVAIL_CPU_MASK\t7" in code and "#define B6_MCDI_AP_READY\t17" in code
+    assert code.count("ioremap(") == 2 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
+    assert "ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE)" in code and "#define B6_DVFSRC_SIZE\t\t0x700" in code
+    assert re.search(r'debugfs_create_file\("dvfsrc", 0600,', code)
     # P2: clock off only for the allowlisted, unused PLLs
     assert 'b6pm_clk_allow[] = { "mfgpll", "mmpll" };' in code
     assert code.count("__clk_lookup(") == 2 and "__clk_lookup(b6pm_clk_allow[i])" in code

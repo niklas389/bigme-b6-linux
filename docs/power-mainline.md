@@ -86,6 +86,34 @@ Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1
   SODI (screen-on deep idle: SPM gates the mm/26 MHz clocks and puts DRAM into self-refresh when all cores idle),
   which needs cpuidle + SPM (see "Next").
 
+## SPM firmware, MCDI, CPU hotplug (2026-12-10, kernels #104–#107)
+
+- **MCDI mailbox** (b6-pm P3): the SSPM's MCDI firmware runs on mainline (LK starts it; mailbox 3 at 0x10480000,
+  `ACTION_STAT` = 2). `b6pm/mcdi` "ready" writes `AVAIL_CPU_MASK` and `AP_READY` as the stock governor does; hotplug
+  keeps the mask current (#104). It does not make the firmware track the cores (slot 8 stays 0): on V1 the slot
+  changes because cores really enter MCDI off states (`kmod/b6mcdi` snapshot, `work/device/power-mcdi-snap-v1.txt`;
+  V1 `/proc/mcdi`: cpu_off and cluster_off counts in the thousands after minutes, SODI entries in `idle_state`).
+- **SPM firmware** (b6-pm P4): not running on mainline (PCM registers 0x10006020/24 and event vectors 0x10006040–74
+  zero; V1: `IM_PTR` 0x72a35d6c inside LK's `mblock-21-SPM-reserved`, `IM_LEN` 0xb8c). The Motorola source has the
+  helper (`mtk_spmfw_init`) but nothing calls it; the stock Image shows who starts it: the dvfsrc driver (no source)
+  via SiP 0xC2000506 VCOREFS_CONTROL: `mtk_dvfsrc_probe` sends 3 (fw type = SPMFW index), 0 INIT (args 0 0: the DT
+  has no `dvfsrc,mode`/`dvfsrc_vmode`, checked on V1's live DT), writes a register table into DVFSRC 0x10012000
+  (from the `mediatek,mt6765-dvfsrc` match data, 5 configs by fw type, 0/1/3/4 identical), then
+  `mtk_dvfsrc_up_probe` sends 2 (opp type), 3, 1 ("vcore_dvfs kick"). Return convention: a0 status, a1 value.
+  `b6pm/dvfsrc` "start" replays this (after `spm` "spmfw 1"); #106: SPM PCM registers and DVFSRC registers equal
+  to V1, `firmware_status` 2, ATF logs "dvfsrc: release vcore high opp for free run" (certain: register comparison).
+- **CPU hotplug** (b6-pm P5): CPU_ON after CPU_OFF failed on mainline with SPM firmware and MCDI ready too. The ATF
+  log (LK `mblock-8-atf-log-reserved` at 0xbff30000, no-map: read with `b6peek` `atf_log`; on V1
+  `/proc/atf_log/atf_raw_buf`) shows why: on V1 a surviving core sends SiP 0xC2000212 POWER_DOWN_CORE after the
+  CPU_OFF ("mt_core_ops: cpu=7, state=0", "spmc: power off core 1.3"); PSCI CPU_OFF alone only parks the core.
+  Mainline never sent it, so CPU_ON's "spmc: power on core 1.3 successfully" hit a powered core that never reset
+  (no "psci: core 1:3 ON"). Stock: `cpuhp_cpu_dead` → `cpu_hotplug_cb_notifier(CPU_DEAD)`: POWER_DOWN_CORE (cpu),
+  then POWER_DOWN_CLUSTER 0xC2000210 (cpu / 4) when the cluster has no online CPU. b6-pm does the same in a
+  `CPUHP_BP_PREPARE_DYN` teardown, always active. #107: CPU7 off/on 3×, cluster 1 (CPUs 4–7) off and on: all
+  cores boot again (certain).
+- Other findings: the ATF hands over to GenieZone ("bl31_prepare_kernel_entry: return to GZ!"), Linux runs at EL1
+  on both kernels; V1's ATF log is dominated by warm-boot lines of cores leaving MCDI idle (~1 every 4 ms).
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -104,5 +132,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
-3. MCDI/SSPM init for CPU_ON after CPU_OFF, then idle states, SODI.
+3. Hotplug fixed (P5), SPM firmware runs (P4): next PSCI idle states (cpu off 0x10001, cluster off 0x1010001,
+   system timer as broadcast; prepared, not yet in the DT), then SODI (SPM SODI SMCs) and measurement; the dvfsrc
+   screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
 4. Suspend (needs the same SPM path), power-key menu (b6keys on mainline).
