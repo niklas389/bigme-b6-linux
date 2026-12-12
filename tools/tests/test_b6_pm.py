@@ -19,12 +19,19 @@ def main():
     src = open(os.path.join(REPO, "mainline", "drivers", "b6-pm.c")).read()
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
     notab = re.sub(r"b6pm_dvfsrc_(common|type2)\[\] = \{.*?\};", "", code, flags=re.S)
-    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x10012000", "0x10480000", "0xC2000210",
-                                                                   "0xC2000212", "0xC2000221", "0xC200022A",
-                                                                   "0xC2000506"]
-    assert sorted(set(re.findall(r"0x[cC][0-9A-Fa-f]{7}", code))) == ["0xC2000210", "0xC2000212", "0xC2000221",
-                                                                      "0xC200022A", "0xC2000506"]
-    assert code.count("arm_smccc_smc(") == 1
+    notab = re.sub(r"b6pm_wake_regs\[\] = \{.*?\};", "", notab, flags=re.S)
+    # P7 adds SPM (read), SSPM mailbox 1, TOPRGU, GICD, the suspend SiP calls and PSCI's suspend state
+    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x01010005", "0x0c000000", "0x0c100000", "0x10006000",
+                                                                   "0x10007000", "0x10012000", "0x10460000",
+                                                                   "0x10461000", "0x10480000", "0x22000000",
+                                                                   "0xC2000210", "0xC2000212", "0xC2000220",
+                                                                   "0xC2000221", "0xC200022A", "0xC200022B",
+                                                                   "0xC20002A0", "0xC2000506", "0xffffffff"]
+    assert sorted(set(re.findall(r"0x[cC][0-9A-Fa-f]{7}", code))) == ["0xC2000210", "0xC2000212", "0xC2000220",
+                                                                      "0xC2000221", "0xC200022A", "0xC200022B",
+                                                                      "0xC20002A0", "0xC2000506"]
+    assert code.count("arm_smccc_smc(") == 3
+    assert "arm_smccc_smc(B6_SIP_SPM_SUSPEND_ARGS, B6_SPM_SUSPEND_FLAGS, 0, timer, 0, 0, 0, 0, &res);" in code
     calls = re.findall(r"b6pm_smc\((B6_SIP_[A-Z_]+), ([^,]+), ([^,]+), ([^,]+),", code)
     vc = [c for c in calls if c[0] == "B6_SIP_VCOREFS_CONTROL"]
     # P5: hotplug power-down as the stock cpu_hotplug_cb_notifier (CPU_DEAD): core, then the empty cluster
@@ -35,6 +42,11 @@ def main():
     assert "#define B6_CPUS_PER_CLUSTER\t\t4" in code
     assert 'cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN, "b6pm/cpu:dead", NULL, b6pm_cpu_dead)' in code
     calls = [c for c in calls if c not in hp]
+    p7 = [c for c in calls if c[0] == "B6_SIP_SPM_GET_PWR_CTRL_ARGS" or c[1] == "B6_SPM_ARGS_PCM_WDT"]
+    assert p7 == [("B6_SIP_SPM_GET_PWR_CTRL_ARGS", "B6_SPM_PWR_CTRL_SUSPEND", "B6_PW_WAKE_SRC", "0"),
+                  ("B6_SIP_SPM_ARGS", "B6_SPM_ARGS_PCM_WDT", "1", "B6_PCM_WDT_SEC"),
+                  ("B6_SIP_SPM_ARGS", "B6_SPM_ARGS_PCM_WDT", "0", "0")], p7
+    calls = [c for c in calls if c not in p7]
     assert sorted(c for c in calls if c not in vc) == [("B6_SIP_SPM_ARGS", "B6_SPM_ARGS_SPMFW_IDX", "idx", "0"),
                                                        ("B6_SIP_SPM_FIRMWARE_STATUS", "0", "0", "0")], calls
     # P4: every VCOREFS call has zero arguments; sub-commands INIT 0, KICK 1, OPP_TYPE 2, FW_TYPE 3 only
@@ -72,8 +84,22 @@ def main():
     # P3: MCDI mailbox: only slots 7 (AVAIL_CPU_MASK) and 17 (AP_READY) are written, mailbox 3 only
     assert "#define B6_MCDI_MBOX\t\t0x10480000" in code
     writes = re.findall(r"writel\(([^;]*)\);", code)
+    # P7 writes: SSPM mailbox 1 (SPM_SUSPEND slots and IRQ bit), GICD enable bits, TOPRGU restart/mode with keys;
+    # the SPM registers are only read
+    p7w = ["B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl + 4", "buf[i], b6pm_mbox1 + 4 * (B6_SSPM_SLOT_SPM + i)",
+           "B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl", "B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl + 4",
+           "b6pm_gic_saved[i] & ~keep[i], b6pm_gicd + B6_GICD_ICENABLER + 4 * i",
+           "keep[i], b6pm_gicd + B6_GICD_ISENABLER + 4 * i",
+           "~b6pm_gic_saved[i], b6pm_gicd + B6_GICD_ICENABLER + 4 * i",
+           "b6pm_gic_saved[i], b6pm_gicd + B6_GICD_ISENABLER + 4 * i",
+           "B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST",
+           "b6pm_susp_wdt_mode | B6_TOPRGU_MODE_EN | B6_TOPRGU_MODE_KEY, b6pm_toprgu",
+           "(b6pm_susp_wdt_mode & ~B6_TOPRGU_MODE_EN) | B6_TOPRGU_MODE_KEY, b6pm_toprgu",
+           "B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST",
+           "b6pm_susp_wdt_mode | B6_TOPRGU_MODE_KEY, b6pm_toprgu"]
+    assert not any("b6pm_spm," in w or "b6pm_spm +" in w for w in writes)
     assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY",
-                                     "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"]), writes
+                                     "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"] + p7w), writes
     # P6: CLUSTER_x_CAN_POWER_OFF (slots 0/1) only after ready, from the last idle core of the cluster
     assert "#define B6_MCDI_CLUSTER0_CAN_POWER_OFF\t0" in code and "#define B6_MCDI_CLUSTERS\t2" in code
     pmn = code[code.index("static int b6pm_cpu_pm("):code.index("static struct notifier_block b6pm_cpu_pm_nb")]
@@ -91,12 +117,13 @@ def main():
     assert "case CPU_PM_ENTER_FAILED:" in pmn and "case CPU_PM_EXIT:" in pmn
     assert "cpu_pm_register_notifier(&b6pm_cpu_pm_nb);" in code
     assert "#define B6_MCDI_AVAIL_CPU_MASK\t7" in code and "#define B6_MCDI_AP_READY\t17" in code
-    assert code.count("ioremap(") == 2 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
+    assert code.count("ioremap(") == 8 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
     assert "ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE)" in code and "#define B6_DVFSRC_SIZE\t\t0x700" in code
     assert re.search(r'debugfs_create_file\("dvfsrc", 0600,', code)
     # P2: clock off only for the allowlisted, unused PLLs
     assert 'b6pm_clk_allow[] = { "mfgpll", "mmpll" };' in code
-    assert code.count("__clk_lookup(") == 2 and "__clk_lookup(b6pm_clk_allow[i])" in code
+    assert code.count("__clk_lookup(") == 3 and "__clk_lookup(b6pm_clk_allow[i])" in code
+    assert "__clk_lookup(b6pm_i2c_clk_names[i])" in code	# P7: prepare/enable only, never switched off
     assert re.search(r'debugfs_create_file\("clkoff", 0600,', code)
     patch = open(os.path.join(REPO, "mainline", "patches", "0021-misc-b6-pm-kconfig.patch")).read()
     assert "+config B6_PM" in patch and "+obj-$(CONFIG_B6_PM)\t\t+= b6-pm.o" in patch
@@ -118,6 +145,53 @@ def main():
     p22 = open(os.path.join(REPO, "mainline", "patches", "0022-cpuidle-dt-default-off.patch")).read()
     assert '+\tif (of_property_read_bool(state_node, "b6,default-off"))' in p22
     assert "+\t\tidle_state->flags |= CPUIDLE_FLAG_OFF;" in p22
+    # P7: SPM suspend as "deep", stock values (V1 trace kmod/b6spmtrace, stock mtk_spm_suspend.c / sspm pin table)
+    for define, val in (("B6_SIP_SPM_SUSPEND_ARGS", "0xC2000220"), ("B6_SIP_SPM_GET_PWR_CTRL_ARGS", "0xC200022B"),
+                        ("B6_SPM_ARGS_PCM_WDT", "8"), ("B6_SPM_PWR_CTRL_SUSPEND", "17"), ("B6_PW_WAKE_SRC", "12"),
+                        ("B6_SPM_SUSPEND_FLAGS", "0x80098"), ("B6_PSCI_STATE_SUSPEND", "0x01010005"),
+                        ("B6_SSPM_MBOX1", "0x10460000"), ("B6_SSPM_MBOX1_CTRL", "0x10461000"),
+                        ("B6_SSPM_SLOT_SPM", "2"), ("B6_SSPM_BIT_SPM", "BIT(1)"), ("B6_SSPM_SPM_WORDS", "8"),
+                        ("B6_GIC_SPI_EINT", "171"), ("B6_GIC_SPI_SPM", "181"), ("B6_TOPRGU_MODE_KEY", "0x22000000"),
+                        ("B6_TOPRGU_RST_KEY", "0x1971")):
+        assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
+    assert (0x8 | 0x10 | 0x80 | 0x80000) == 0x80098	# DIS_VCORE_DVS|DIS_VCORE_DFS|DIS_ATF_ABORT|SUSPEND_OPTION
+    enter = code[code.index("static int b6pm_spm_enter("):code.index("static const struct platform_suspend_ops")]
+    order = ["B6_SIP_SPM_GET_PWR_CTRL_ARGS", "B6_SPM_ARGS_PCM_WDT, 1,", "b6pm_gic_mask()",
+             "b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND", "B6_SIP_SPM_SUSPEND_ARGS", "cpu_suspend(0, b6pm_spm_finisher)",
+             "b6pm_wake_regs[i].off", "b6pm_sspm_spm(B6_SSPM_SPM_RESUME", "b6pm_gic_restore()",
+             "B6_SPM_ARGS_PCM_WDT, 0, 0"]
+    pos = [enter.index(o) for o in order]
+    assert pos == sorted(pos), order
+    # no sleep when the SSPM did not take the suspend command
+    assert "if (b6pm_susp_ipi[0]) {" in enter and enter.index("if (b6pm_susp_ipi[0]) {") < enter.index("cpu_suspend(")
+    # the watchdog is stopped unless "wdt keep", and restored with its old mode
+    assert "if (b6pm_susp_wdt_keep)\n\t\twritel(b6pm_susp_wdt_mode | B6_TOPRGU_MODE_EN | B6_TOPRGU_MODE_KEY," in enter
+    assert "else if (b6pm_susp_wdt_mode & B6_TOPRGU_MODE_EN)" in enter
+    assert enter.count("writel(b6pm_susp_wdt_mode | B6_TOPRGU_MODE_KEY, b6pm_toprgu);") == 1
+    # I2C2 multi-channel DMA mode restored after the wake (stock mt_i2c_resume_noirq), clocks on around the SiP call
+    for define, val in (("B6_SIP_I2C_SEC_WRITE", "0xC20002A0"), ("B6_I2C2_ID", "2"),
+                        ("B6_I2C_V2_OFFSET_MULTI_DMA", "0xf8c"), ("B6_I2C_SHADOW_REG_MODE", "0x2")):
+        assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
+    assert "arm_smccc_smc(B6_SIP_I2C_SEC_WRITE, B6_I2C2_ID, B6_I2C_V2_OFFSET_MULTI_DMA, B6_I2C_SHADOW_REG_MODE, 0, 0, 0," in code
+    rest = code[code.index("static void b6pm_i2c2_restore("):code.index("static int b6pm_spm_finisher(")]
+    assert rest.index("clk_enable(") < rest.index("arm_smccc_smc(") < rest.index("clk_disable(")
+    assert 'b6pm_i2c_clk_names[] = { "ifr_i2c_ap", "ifr_ap_dma" };' in code
+    assert enter.index("b6pm_sspm_spm(B6_SSPM_SPM_RESUME") < enter.index("b6pm_i2c2_restore();")
+    # the SPM interrupt stays masked (no polarity set on mainline: pending all the time, #131)
+    mask_fn = code[code.index("static void b6pm_gic_mask("):code.index("static void b6pm_gic_restore(")]
+    assert "keep[1 + B6_GIC_SPI_EINT / 32]" in mask_fn and "B6_GIC_SPI_SPM" not in mask_fn
+    assert "psci_ops.cpu_suspend(B6_PSCI_STATE_SUSPEND, __pa_symbol(cpu_resume))" in code
+    assert "readl_poll_timeout_atomic(b6pm_mbox1_ctrl + 4," in code
+    assert ".valid = suspend_valid_only_mem," in code and "suspend_set_ops(&b6pm_spm_ops);" in code
+    assert "if (!READ_ONCE(b6pm_dvfsrc_started))" in code
+    # MCDI cluster-off notices stay off during the SPM suspend
+    assert "!atomic_read(&b6pm_cl_busy[c]) && !READ_ONCE(b6pm_spm_suspending)" in code
+    # s2idle stays the default: "deep" is opt-in
+    assert "mem_sleep_default=s2idle" in open(os.path.join(REPO, "mainline", "build.sh")).read()
+    # wake status registers as stock __spm_get_wakeup_status, R12 names as stock wakesrc_str
+    for name, off in (("r12", "0x608"), ("timer_out", "0x420"), ("req_sta", "0x17c"), ("event_reg", "0x424")):
+        assert '{ "%s", %s }' % (name, off) in code, name
+    assert '[6] = "EINT_EVENT_B"' in code and '[0] = "PCM_TIMER"' in code and '[13] = "PCM_WDT_WAKEUP_B"' in code
     print("b6-pm self-test OK")
 
 

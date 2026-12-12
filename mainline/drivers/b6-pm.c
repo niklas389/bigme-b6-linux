@@ -29,6 +29,25 @@
  * cluster_off_check -> mcdi_notify_cluster_off). Only after "ready", and not while a core of that cluster is being
  * brought up (hotplug, resume). The cluster state itself is the stock DT
  * "mcdi-cluster" PSCI state (0x1010001), coordinated by the ATF.
+ * Step P7: SPM system suspend, as "deep" in /sys/power/mem_sleep (replaces PSCI SYSTEM_SUSPEND, which the stock
+ * kernel never uses; s2idle stays the default through mem_sleep_default=s2idle). Stock spm_go_to_sleep
+ * (mtk_spm_suspend.c), traced on V1 with kmod/b6spmtrace (work/device/spmtrace-v1.txt, 2026-12-12):
+ *   SiP SPM_GET_PWR_CTRL_ARGS(SUSPEND, WAKE_SRC) (query only; V1 0xe87ddef), SiP SPM_ARGS(PCM_WDT, 1, 30),
+ *   watchdog stopped, GIC: every SPI masked but the wake lines (stock: SPM SPI 181; here: EINT SPI 171 and the
+ *   GIC lines of wakeup interrupts, not the SPM interrupt: see b6pm_gic_mask), SSPM IPI SPM_SUSPEND (mailbox 1 0x10460000, slots 2-9, IRQ bit 1: cmd 0,
+ *   sched_clock ns lo/hi, system counter lo/hi, spm_opt 0; ack in slot 2), SiP SPM_SUSPEND_ARGS(pcm flags
+ *   0x80098, flags1 0, PCM timer, resource usage 0), PSCI CPU_SUSPEND 0x01010005 (DT state "suspend", via
+ *   cpu_suspend), then after the wake: SPM wake status registers, IPI SPM_RESUME (cmd 1), GIC and watchdog back,
+ *   SPM_ARGS(PCM_WDT, 0, 0).
+ *   The PCM watchdog resets through TOPRGU if the SPM firmware does not wake within PCM timer + 30 s.
+ * debugfs b6pm/suspend: read = settings, counters, wake status of the last sleep; write "timer SEC" (PCM timer
+ * wake, 0 = off, default 5400 as V1's ~5401), "wdt keep|stop" (keep = TOPRGU watchdog switched on for the
+ * sleep: trials with sleeps < 31 s, a hang then resets), "gic stock|off" (off = no SPI masking, for comparison).
+ * CIRQ (edge interrupts while the GIC sleeps) is not used yet: the wake lines EINT and SPM are level.
+ * I2C2 (11009100, shared with the camera CCU) runs in multi-channel DMA mode, a secure register the sleep resets:
+ * after the wake SiP I2C_SEC_WRITE(2, V2_OFFSET_MULTI_DMA 0xf8c, I2C_SHADOW_REG_MODE 2) with the I2C and AP DMA
+ * clocks on, as the stock mt_i2c_resume_noirq (i2c-mtk.c). Without it every transfer on that bus times out
+ * (#133: frontlight lm3630a -ETIMEDOUT after the first SPM sleep, also after a re-probe).
  * SMC IDs: MediaTek mtk_secure_api.h, SMC64 (0xC2000xxx).
  */
 #include <linux/arm-smccc.h>
@@ -46,6 +65,14 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/uaccess.h>
+#include <linux/iopoll.h>
+#include <linux/irq.h>
+#include <linux/irqdesc.h>
+#include <linux/psci.h>
+#include <linux/sched/clock.h>
+#include <linux/suspend.h>
+#include <asm/suspend.h>
+#include <clocksource/arm_arch_timer.h>
 
 #define B6_SIP_SPM_FIRMWARE_STATUS	0xC2000221
 #define B6_SIP_SPM_ARGS			0xC200022A
@@ -173,6 +200,7 @@ static const struct file_operations b6pm_clk_fops = {
 
 static void __iomem *b6pm_mbox;
 static bool b6pm_mcdi_ready;
+static bool b6pm_spm_suspending;	/* P7 begin..end: MCDI is not part of the stock suspend */
 static int b6pm_hp_ap = -1, b6pm_hp_bp = -1;
 
 /* only these two slots are ever written */
@@ -261,7 +289,7 @@ static int b6pm_cpu_pm(struct notifier_block *nb, unsigned long action, void *da
 	switch (action) {
 	case CPU_PM_ENTER:
 		if (atomic_inc_return(&b6pm_cl_idle[c]) >= b6pm_cl_online(c) && READ_ONCE(b6pm_mcdi_ready) &&
-		    !atomic_read(&b6pm_cl_busy[c])) {
+		    !atomic_read(&b6pm_cl_busy[c]) && !READ_ONCE(b6pm_spm_suspending)) {
 			writel(1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c));
 			atomic_inc(&b6pm_cl_notify[c]);
 		}
@@ -452,6 +480,396 @@ static const struct file_operations b6pm_dvfsrc_fops = {
 
 #define B6_SIP_POWER_DOWN_CLUSTER	0xC2000210
 #define B6_SIP_POWER_DOWN_CORE		0xC2000212
+/* Step P7: SPM system suspend (header) */
+#define B6_SIP_SPM_SUSPEND_ARGS		0xC2000220
+#define B6_SIP_SPM_GET_PWR_CTRL_ARGS	0xC200022B
+#define B6_SPM_ARGS_PCM_WDT		8
+#define B6_SPM_PWR_CTRL_SUSPEND		17
+#define B6_PW_WAKE_SRC			12
+#define B6_SPM_SUSPEND_FLAGS		0x80098	/* DIS_VCORE_DVS | DIS_VCORE_DFS | DIS_ATF_ABORT | SUSPEND_OPTION */
+#define B6_PSCI_STATE_SUSPEND		0x01010005
+#define B6_PCM_WDT_SEC			30
+#define B6_PCM_TIMER_MAX		(0xffffffffu - B6_PCM_WDT_SEC * 32768)
+#define B6_SSPM_MBOX1			0x10460000
+#define B6_SSPM_MBOX1_CTRL		0x10461000
+#define B6_SSPM_SLOT_SPM		2
+#define B6_SSPM_BIT_SPM			BIT(1)
+#define B6_SSPM_SPM_WORDS		8
+#define B6_SSPM_SPM_SUSPEND		0
+#define B6_SSPM_SPM_RESUME		1
+#define B6_SPM_BASE			0x10006000
+#define B6_TOPRGU_BASE			0x10007000
+#define B6_TOPRGU_MODE_EN		BIT(0)
+#define B6_TOPRGU_MODE_KEY		0x22000000
+#define B6_TOPRGU_RST			0x08
+#define B6_TOPRGU_RST_KEY		0x1971
+#define B6_GICD_BASE			0x0c000000
+#define B6_GICD_TYPER			0x004
+#define B6_GICD_ISENABLER		0x100
+#define B6_GICD_ICENABLER		0x180
+#define B6_SIP_I2C_SEC_WRITE		0xC20002A0
+#define B6_I2C2_ID			2
+#define B6_I2C_V2_OFFSET_MULTI_DMA	0xf8c
+#define B6_I2C_SHADOW_REG_MODE		0x2
+#define B6_GIC_SPI_EINT			171
+#define B6_GIC_SPI_SPM			181
+#define B6_GIC_MAX_WORDS		32	/* 1024 lines */
+#define B6_GICD_ISPENDR			0x200
+#define B6_GICR_BASE			0x0c100000	/* first redistributor: CPU0 (checked: GICR_TYPER affinity 0) */
+#define B6_GICR_TYPER			0x008
+#define B6_GICR_SGI			0x10000		/* SGI_base: ISENABLER0 0x100, ISPENDR0 0x200 */
+#define B6_PEND_MAX			8
+
+/* stock __spm_get_wakeup_status (mtk_spm_internal.c) */
+static const struct { const char *name; u16 off; } b6pm_wake_regs[] = {
+	{ "assert_pc", 0x028 }, { "r12", 0x608 }, { "r12_ext", 0x144 }, { "raw_sta", 0x15c },
+	{ "raw_ext_sta", 0x160 }, { "wake_misc", 0x41c }, { "timer_out", 0x420 }, { "r13", 0x134 },
+	{ "idle_sta", 0x170 }, { "req_sta", 0x17c }, { "debug_flag", 0x604 }, { "debug_flag1", 0x780 },
+	{ "event_reg", 0x424 }, { "isr", 0x158 },
+};
+
+/* stock wakesrc_str (R12 bits) */
+static const char *const b6pm_r12_names[32] = {
+	[0] = "PCM_TIMER", [1] = "SSPM_WDT_EVENT_B", [2] = "KP_IRQ_B", [3] = "APWDT_EVENT_B",
+	[4] = "APXGPT1_EVENT_B", [5] = "CONN2AP_SPM_WAKEUP_B", [6] = "EINT_EVENT_B", [7] = "CONN_WDT_IRQ_B",
+	[8] = "CCIF0_EVENT_B", [9] = "LOWBATTERY_IRQ_B", [10] = "SSPM_SPM_IRQ_B", [11] = "SCP_IPC_MD2SPM_B",
+	[12] = "SCP_WDT_EVENT_B", [13] = "PCM_WDT_WAKEUP_B", [14] = "USB_CDSC_B", [15] = "USB_POWERDWN_B",
+	[16] = "SYS_TIMER_EVENT_B", [17] = "EINT_EVENT_SECURE_B", [18] = "CCIF1_EVENT_B", [19] = "UART0_IRQ_B",
+	[20] = "AFE_IRQ_MCU_B", [21] = "THERM_CTRL_EVENT_B", [22] = "SYS_CIRQ_IRQ_B", [23] = "MD2AP_PEER_EVENT_B",
+	[24] = "CSYSPWREQ_B", [25] = "MD1_WDT_B", [26] = "CLDMA_EVENT_B", [27] = "SEJ_WDT_GPT_B",
+	[28] = "ALL_SSPM_WAKEUP_B", [29] = "CPU_IRQ_B", [30] = "CPU_WFI_AND_B", [31] = "MCUSYS_IDLE_TO_EMI_ALL_B",
+};
+
+static void __iomem *b6pm_spm, *b6pm_mbox1, *b6pm_mbox1_ctrl, *b6pm_toprgu, *b6pm_gicd;
+static u32 b6pm_susp_sec = 5400;
+static bool b6pm_susp_wdt_keep, b6pm_susp_gic_off;
+static unsigned int b6pm_susp_count, b6pm_susp_fail;
+static int b6pm_susp_last_ret;
+static int b6pm_susp_ipi[2] = { 1, 1 };
+static u32 b6pm_susp_ack[2], b6pm_susp_wake_src, b6pm_susp_wdt_mode, b6pm_susp_unmasked;
+static u32 b6pm_susp_wake[ARRAY_SIZE(b6pm_wake_regs)];
+static u32 b6pm_gic_saved[B6_GIC_MAX_WORDS];
+static unsigned int b6pm_gic_words;
+static void __iomem *b6pm_gicr;
+
+/*
+ * Diagnosis: interrupts pending and enabled right before PSCI CPU_SUSPEND and right after it returns (a pending
+ * enabled line lets WFI fall through: PSCI returns success without a power-down, cpu_suspend() -EOPNOTSUPP).
+ * INTIDs (0-31 SGI/PPI of CPU0, 32+ SPI), up to B6_PEND_MAX each.
+ */
+struct b6pm_pend { unsigned int n; u16 id[B6_PEND_MAX]; };
+static struct b6pm_pend b6pm_pend_before, b6pm_pend_after;
+
+static void b6pm_pend_snap(struct b6pm_pend *p)
+{
+	unsigned int i, b;
+	u32 w;
+
+	p->n = 0;
+	for (i = 0; i < b6pm_gic_words; i++) {
+		if (i == 0)
+			w = b6pm_gicr ? readl(b6pm_gicr + B6_GICR_SGI + B6_GICD_ISPENDR) &
+					readl(b6pm_gicr + B6_GICR_SGI + B6_GICD_ISENABLER) : 0;
+		else
+			w = readl(b6pm_gicd + B6_GICD_ISPENDR + 4 * i) & readl(b6pm_gicd + B6_GICD_ISENABLER + 4 * i);
+		for (b = 0; w && b < 32; b++)
+			if ((w & BIT(b)) && p->n < B6_PEND_MAX)
+				p->id[p->n++] = 32 * i + b;
+	}
+}
+
+/* One polled IPI on the SPM_SUSPEND pin, with interrupts off (stock sspm_ipi_send_sync, IPI_OPT_POLLING) */
+static int b6pm_sspm_spm(u32 cmd, u32 *ack)
+{
+	u64 ns = local_clock(), cnt = arch_timer_read_counter();
+	u32 buf[B6_SSPM_SPM_WORDS] = { cmd, lower_32_bits(ns), upper_32_bits(ns), lower_32_bits(cnt),
+				       upper_32_bits(cnt), 0, 0, 0 };
+	u32 v;
+	int i, ret;
+
+	if (readl(b6pm_mbox1_ctrl + 4) & B6_SSPM_BIT_SPM)
+		writel(B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl + 4);	/* stale ack */
+	for (i = 0; i < B6_SSPM_SPM_WORDS; i++)
+		writel(buf[i], b6pm_mbox1 + 4 * (B6_SSPM_SLOT_SPM + i));
+	writel(B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl);
+	ret = readl_poll_timeout_atomic(b6pm_mbox1_ctrl + 4, v, v & B6_SSPM_BIT_SPM, 10, 200000);
+	if (ret)
+		return ret;
+	writel(B6_SSPM_BIT_SPM, b6pm_mbox1_ctrl + 4);
+	*ack = readl(b6pm_mbox1 + 4 * B6_SSPM_SLOT_SPM);
+	return (s32)*ack < 0 ? -EIO : 0;
+}
+
+/* GIC line (SPI number) of a Linux interrupt, or -1 */
+static int b6pm_gic_spi(struct irq_data *d)
+{
+	while (d->parent_data)
+		d = d->parent_data;
+	if (!d->chip || !d->chip->name || strcmp(d->chip->name, "GICv3") || d->hwirq < 32 || d->hwirq >= 1020)
+		return -1;
+	return d->hwirq - 32;
+}
+
+/* stock mtk_spm_irq_backup: every SPI masked but the wake lines (count in b6pm_susp_unmasked) */
+static void b6pm_gic_mask(void)
+{
+	u32 keep[B6_GIC_MAX_WORDS] = { };
+	struct irq_desc *desc;
+	unsigned int i, irq;
+	int spi;
+
+	b6pm_gic_words = min_t(unsigned int, (readl(b6pm_gicd + B6_GICD_TYPER) & 0x1f) + 1, B6_GIC_MAX_WORDS);
+	keep[1 + B6_GIC_SPI_EINT / 32] |= BIT(B6_GIC_SPI_EINT % 32);
+	/*
+	 * Not the SPM interrupt (stock keeps it): it is active-low (stock DT) and nothing on mainline sets its sysirq
+	 * polarity, so the GIC sees it pending all the time and WFI falls through (#131: INTID 213 pending before
+	 * PSCI CPU_SUSPEND, which then returned without a power-down).
+	 */
+	for_each_irq_desc(irq, desc) {
+		if (!irqd_is_wakeup_set(&desc->irq_data))
+			continue;
+		spi = b6pm_gic_spi(&desc->irq_data);
+		if (spi >= 0 && 1 + spi / 32 < b6pm_gic_words)
+			keep[1 + spi / 32] |= BIT(spi % 32);
+	}
+	b6pm_susp_unmasked = 0;
+	for (i = 1; i < b6pm_gic_words; i++) {
+		b6pm_gic_saved[i] = readl(b6pm_gicd + B6_GICD_ISENABLER + 4 * i);
+		writel(b6pm_gic_saved[i] & ~keep[i], b6pm_gicd + B6_GICD_ICENABLER + 4 * i);
+		writel(keep[i], b6pm_gicd + B6_GICD_ISENABLER + 4 * i);
+		b6pm_susp_unmasked += hweight32(keep[i]);
+	}
+}
+
+static void b6pm_gic_restore(void)
+{
+	unsigned int i;
+
+	for (i = 1; i < b6pm_gic_words; i++) {
+		writel(~b6pm_gic_saved[i], b6pm_gicd + B6_GICD_ICENABLER + 4 * i);
+		writel(b6pm_gic_saved[i], b6pm_gicd + B6_GICD_ISENABLER + 4 * i);
+	}
+}
+
+/* I2C2 multi-channel DMA mode back (stock mt_i2c_resume_noirq); clocks prepared in begin */
+static const char *const b6pm_i2c_clk_names[] = { "ifr_i2c_ap", "ifr_ap_dma" };
+static struct clk *b6pm_i2c_clk[ARRAY_SIZE(b6pm_i2c_clk_names)];
+static bool b6pm_i2c_clk_prepared;
+static unsigned long b6pm_i2c_ret = ~0ul;
+
+static void b6pm_i2c2_restore(void)
+{
+	struct arm_smccc_res res;
+	int i;
+
+	if (!b6pm_i2c_clk_prepared)
+		return;
+	for (i = 0; i < ARRAY_SIZE(b6pm_i2c_clk); i++)
+		clk_enable(b6pm_i2c_clk[i]);
+	arm_smccc_smc(B6_SIP_I2C_SEC_WRITE, B6_I2C2_ID, B6_I2C_V2_OFFSET_MULTI_DMA, B6_I2C_SHADOW_REG_MODE, 0, 0, 0,
+		      0, &res);
+	b6pm_i2c_ret = res.a0;
+	for (i = ARRAY_SIZE(b6pm_i2c_clk) - 1; i >= 0; i--)
+		clk_disable(b6pm_i2c_clk[i]);
+}
+
+static int b6pm_spm_finisher(unsigned long arg)
+{
+	return psci_ops.cpu_suspend(B6_PSCI_STATE_SUSPEND, __pa_symbol(cpu_resume));
+}
+
+static int b6pm_spm_begin(suspend_state_t state)
+{
+	int i;
+
+	if (!READ_ONCE(b6pm_dvfsrc_started)) {
+		pr_warn("b6-pm: SPM suspend needs the SPM firmware (dvfsrc start)\n");
+		return -ENODEV;
+	}
+	b6pm_i2c_clk_prepared = false;
+	for (i = 0; i < ARRAY_SIZE(b6pm_i2c_clk); i++) {
+		b6pm_i2c_clk[i] = __clk_lookup(b6pm_i2c_clk_names[i]);
+		if (!b6pm_i2c_clk[i] || clk_prepare(b6pm_i2c_clk[i])) {
+			while (--i >= 0)
+				clk_unprepare(b6pm_i2c_clk[i]);
+			pr_warn("b6-pm: SPM suspend: I2C clocks missing, I2C2 will not be restored\n");
+			break;
+		}
+	}
+	b6pm_i2c_clk_prepared = i == ARRAY_SIZE(b6pm_i2c_clk);
+	WRITE_ONCE(b6pm_spm_suspending, true);
+	return 0;
+}
+
+static void b6pm_spm_end(void)
+{
+	int i;
+
+	if (b6pm_i2c_clk_prepared)
+		for (i = 0; i < ARRAY_SIZE(b6pm_i2c_clk); i++)
+			clk_unprepare(b6pm_i2c_clk[i]);
+	b6pm_i2c_clk_prepared = false;
+	WRITE_ONCE(b6pm_spm_suspending, false);
+}
+
+static int b6pm_spm_enter(suspend_state_t state)
+{
+	u32 timer = b6pm_susp_sec ? min_t(u64, (u64)b6pm_susp_sec * 32768, B6_PCM_TIMER_MAX) : B6_PCM_TIMER_MAX;
+	struct arm_smccc_res res;
+	unsigned int i;
+	int ret;
+
+	b6pm_susp_count++;
+	b6pm_susp_ipi[0] = b6pm_susp_ipi[1] = 1;
+	b6pm_susp_wake_src = b6pm_smc(B6_SIP_SPM_GET_PWR_CTRL_ARGS, B6_SPM_PWR_CTRL_SUSPEND, B6_PW_WAKE_SRC, 0, &res);
+	b6pm_smc(B6_SIP_SPM_ARGS, B6_SPM_ARGS_PCM_WDT, 1, B6_PCM_WDT_SEC, &res);
+
+	/*
+	 * mtk_wdt's own suspend has already stopped the watchdog when user space holds it open (the B6 init does):
+	 * MODE without EN here. "stop" makes sure it is off; "keep" switches it on for the sleep (trials: a hang
+	 * resets). Afterwards the saved MODE is written back and mtk_wdt's resume restarts it.
+	 */
+	b6pm_susp_wdt_mode = readl(b6pm_toprgu) & 0xffffff;
+	writel(B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST);
+	if (b6pm_susp_wdt_keep)
+		writel(b6pm_susp_wdt_mode | B6_TOPRGU_MODE_EN | B6_TOPRGU_MODE_KEY, b6pm_toprgu);
+	else if (b6pm_susp_wdt_mode & B6_TOPRGU_MODE_EN)
+		writel((b6pm_susp_wdt_mode & ~B6_TOPRGU_MODE_EN) | B6_TOPRGU_MODE_KEY, b6pm_toprgu);
+
+	if (!b6pm_susp_gic_off)
+		b6pm_gic_mask();
+
+	b6pm_susp_ipi[0] = b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND, &b6pm_susp_ack[0]);
+	if (b6pm_susp_ipi[0]) {
+		ret = b6pm_susp_ipi[0];		/* the SSPM did not take the suspend: do not sleep */
+	} else {
+		arm_smccc_smc(B6_SIP_SPM_SUSPEND_ARGS, B6_SPM_SUSPEND_FLAGS, 0, timer, 0, 0, 0, 0, &res);
+		pm_set_resume_via_firmware();
+		b6pm_pend_snap(&b6pm_pend_before);
+		ret = cpu_suspend(0, b6pm_spm_finisher);
+		b6pm_pend_snap(&b6pm_pend_after);
+		for (i = 0; i < ARRAY_SIZE(b6pm_wake_regs); i++)
+			b6pm_susp_wake[i] = readl(b6pm_spm + b6pm_wake_regs[i].off);
+		b6pm_susp_ipi[1] = b6pm_sspm_spm(B6_SSPM_SPM_RESUME, &b6pm_susp_ack[1]);
+		b6pm_i2c2_restore();
+	}
+
+	if (!b6pm_susp_gic_off)
+		b6pm_gic_restore();
+	writel(B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST);
+	writel(b6pm_susp_wdt_mode | B6_TOPRGU_MODE_KEY, b6pm_toprgu);
+	b6pm_smc(B6_SIP_SPM_ARGS, B6_SPM_ARGS_PCM_WDT, 0, 0, &res);
+
+	b6pm_susp_last_ret = ret;
+	if (ret)
+		b6pm_susp_fail++;
+	return ret;
+}
+
+static const struct platform_suspend_ops b6pm_spm_ops = {
+	.valid = suspend_valid_only_mem,
+	.begin = b6pm_spm_begin,
+	.enter = b6pm_spm_enter,
+	.end = b6pm_spm_end,
+};
+
+static ssize_t b6pm_susp_read(struct file *f, char __user *buf, size_t len, loff_t *ppos)
+{
+	char *out;
+	unsigned int i;
+	u32 r12;
+	int n;
+	ssize_t r;
+
+	out = kzalloc(2048, GFP_KERNEL);
+	if (!out)
+		return -ENOMEM;
+	mutex_lock(&b6pm_lock);
+	n = scnprintf(out, 2048, "timer %u s wdt %s gic %s\ncount %u failed %u last ret %d\n"
+		      "ipi suspend %d ack %#x resume %d ack %#x\n"
+		      "wake_src(atf) %#x wdt_mode %#x gic_unmasked %u i2c2_restore %#lx\n",
+		      b6pm_susp_sec, b6pm_susp_wdt_keep ? "keep" : "stop", b6pm_susp_gic_off ? "off" : "stock",
+		      b6pm_susp_count, b6pm_susp_fail, b6pm_susp_last_ret, b6pm_susp_ipi[0], b6pm_susp_ack[0],
+		      b6pm_susp_ipi[1], b6pm_susp_ack[1], b6pm_susp_wake_src, b6pm_susp_wdt_mode, b6pm_susp_unmasked,
+		      b6pm_i2c_ret);
+	for (i = 0; i < ARRAY_SIZE(b6pm_wake_regs); i++)
+		n += scnprintf(out + n, 2048 - n, "%s %#x\n", b6pm_wake_regs[i].name, b6pm_susp_wake[i]);
+	n += scnprintf(out + n, 2048 - n, "pending before");
+	for (i = 0; i < b6pm_pend_before.n; i++)
+		n += scnprintf(out + n, 2048 - n, " %u", b6pm_pend_before.id[i]);
+	n += scnprintf(out + n, 2048 - n, "\npending after");
+	for (i = 0; i < b6pm_pend_after.n; i++)
+		n += scnprintf(out + n, 2048 - n, " %u", b6pm_pend_after.id[i]);
+	n += scnprintf(out + n, 2048 - n, "\n");
+	r12 = b6pm_susp_wake[1];
+	n += scnprintf(out + n, 2048 - n, "wake by");
+	for (i = 0; i < 32; i++)
+		if (r12 & BIT(i))
+			n += scnprintf(out + n, 2048 - n, " %s", b6pm_r12_names[i] ?: "?");
+	n += scnprintf(out + n, 2048 - n, "\n");
+	mutex_unlock(&b6pm_lock);
+	r = simple_read_from_buffer(buf, len, ppos, out, n);
+	kfree(out);
+	return r;
+}
+
+static ssize_t b6pm_susp_write(struct file *f, const char __user *ubuf, size_t len, loff_t *ppos)
+{
+	char cmd[32];
+	unsigned int v;
+	int ret = len;
+
+	if (len >= sizeof(cmd))
+		return -EINVAL;
+	if (copy_from_user(cmd, ubuf, len))
+		return -EFAULT;
+	cmd[len] = 0;
+	strim(cmd);
+	mutex_lock(&b6pm_lock);
+	if (!strncmp(cmd, "timer ", 6) && !kstrtouint(cmd + 6, 0, &v))
+		b6pm_susp_sec = v;
+	else if (!strcmp(cmd, "wdt keep") || !strcmp(cmd, "wdt stop"))
+		b6pm_susp_wdt_keep = cmd[4] == 'k';
+	else if (!strcmp(cmd, "gic stock") || !strcmp(cmd, "gic off"))
+		b6pm_susp_gic_off = cmd[4] == 'o';
+	else
+		ret = -EINVAL;
+	mutex_unlock(&b6pm_lock);
+	return ret;
+}
+
+static const struct file_operations b6pm_susp_fops = {
+	.owner = THIS_MODULE,
+	.read = b6pm_susp_read,
+	.write = b6pm_susp_write,
+	.llseek = default_llseek,
+};
+
+static void b6pm_spm_suspend_init(void)
+{
+	if (!psci_ops.cpu_suspend) {
+		pr_warn("b6-pm: no PSCI CPU_SUSPEND, SPM suspend off\n");
+		return;
+	}
+	b6pm_spm = ioremap(B6_SPM_BASE, 0x1000);
+	b6pm_mbox1 = ioremap(B6_SSPM_MBOX1, 0x100);
+	b6pm_mbox1_ctrl = ioremap(B6_SSPM_MBOX1_CTRL, 0x8);
+	b6pm_toprgu = ioremap(B6_TOPRGU_BASE, 0x100);
+	b6pm_gicd = ioremap(B6_GICD_BASE, 0x1000);
+	if (!b6pm_spm || !b6pm_mbox1 || !b6pm_mbox1_ctrl || !b6pm_toprgu || !b6pm_gicd) {
+		pr_warn("b6-pm: SPM suspend: ioremap failed\n");
+		return;
+	}
+	b6pm_gicr = ioremap(B6_GICR_BASE, 2 * 0x10000);
+	if (b6pm_gicr && readl(b6pm_gicr + B6_GICR_TYPER + 4) != 0) {	/* affinity of this frame: not CPU0 */
+		iounmap(b6pm_gicr);
+		b6pm_gicr = NULL;
+	}
+	debugfs_create_file("suspend", 0600, b6pm_dir, NULL, &b6pm_susp_fops);
+	suspend_set_ops(&b6pm_spm_ops);
+	pr_info("b6-pm: SPM suspend registered as \"deep\"\n");
+}
+
 #define B6_CPUS_PER_CLUSTER		4
 
 static int b6pm_cpu_dead(unsigned int cpu)
@@ -492,6 +910,7 @@ static int __init b6pm_init(void)
 	b6pm_dvfsrc = ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE);
 	if (b6pm_dvfsrc)
 		debugfs_create_file("dvfsrc", 0600, b6pm_dir, NULL, &b6pm_dvfsrc_fops);
+	b6pm_spm_suspend_init();
 	return 0;
 }
 late_initcall(b6pm_init);

@@ -177,8 +177,8 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 
 - Stock suspends with `SPM_SUSPEND_ARGS` (pcm flags 0x80098, from the Image), the SSPM IPI `SPM_SUSPEND`, GIC
   masked except the SPM interrupt plus CIRQ, then PSCI CPU_SUSPEND 0x1010005 (`mtk_enter_idle_state(7)`); not PSCI
-  SYSTEM_SUSPEND, although the ATF offers it (mainline shows `deep`). Not ported yet; mainline uses **s2idle**
-  (cmdline `mem_sleep_default=s2idle`; "deep" untested, do not use).
+  SYSTEM_SUSPEND, although the ATF offers it (mainline shows `deep`). Ported as "deep" in #130 (section
+  "SPM suspend"); the default stays **s2idle** (cmdline `mem_sleep_default=s2idle`).
 - Mainline's `irq-mtk-cirq` (`mediatek,mt8173-cirq` register layout v1) matches the stock MT6765 CIRQ
   (`mt-plat/mtk_cirq.h`; stock DT `sys_cirq@10204000`, 209 lines from SPI 72): usable for a later SPM suspend.
 - Bring-up with `pm_test` (`CONFIG_PM_DEBUG`, `pm_print_times`): freezer/devices pass; `platform` hung in
@@ -202,6 +202,82 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   0x80098) and the devices left on in s2idle.
 - Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped; auto sleep as on
   V1 (AUTO_SLEEP=10, Niklas 2026-12-10; not while USB is connected to a computer).
+
+## SPM suspend (2026-12-12)
+
+**Stock sequence, traced on V1** (`kmod/b6spmtrace`, read-only kprobes; `work/device/spmtrace-v1.txt`,
+`spmtrace-v1-dmesg.txt`; certain for the traced values, one run). `spm_go_to_sleep` (mtk_spm_suspend.c), CPU0 alone:
+1. SiP `SPM_GET_PWR_CTRL_ARGS(SPM_PWR_CTRL_SUSPEND 17, PW_WAKE_SRC 12)`: a query; the ATF holds the wake mask
+   (V1 log: `wakesrc = 0xe87ddef`, `sec = 5401`, cpu/infra power-down 1/1).
+2. SiP `SPM_ARGS(PCM_WDT 8, 1, 30)`: PCM watchdog = PCM timer + 30 s, resets through TOPRGU (REQ_MODE 0x30 =
+   0x003f0032 is permanent, set before Linux).
+3. Watchdog stopped for the sleep: TOPRGU MODE 0xfd → 0xfc (baseline vs. snapshot in the window); 0x24
+   0x40002000 → 0x40006000 (flag, purpose unknown).
+4. GIC: all SPIs masked except the SPM interrupt (SPI 181), CIRQ cloned from the GIC and enabled.
+5. SSPM IPI `SPM_SUSPEND`: mailbox 1 (0x10460000), slots 2–9, IRQ bit 1 (pin 6 − mailbox start 5), polled:
+   `cmd 0, sched_clock ns lo/hi, system counter lo/hi, spm_opt 0, 0, 0`; ack in slot 2 (V1 read back 0).
+6. SiP `SPM_SUSPEND_ARGS(0x80098, 0, sec × 32768, resource usage)`, then `mtk_enter_idle_state(7)` →
+   `arm_cpuidle_suspend(7)` → PSCI CPU_SUSPEND with the DT state `suspend` = **0x01010005**.
+7. Wake: SPM wake status (`__spm_get_wakeup_status`: r12 = SPM_SW_RSV_0 0x608, timer_out 0x420, req_sta 0x17c,
+   event_reg 0x424 ...), IPI `SPM_RESUME` (cmd 1, same layout), GIC/CIRQ back, watchdog on, `SPM_ARGS(PCM_WDT, 0, 0)`.
+   V1: `wake up by R12_EINT_EVENT_B`, 7.2 s asleep (an Android alarm came before the 20-s RTC alarm).
+
+Not traceable with kprobes on 4.19: the SMCs themselves. arm64 kprobes single-step in hardware there, and the PSCI
+SMC runs inside `cpu_suspend` with debug exceptions masked. The SMC arguments above come from the source and the
+log. The resource-usage argument (SCP user) is assumed 0 (guess: no SCP user on the B6).
+
+**Mainline (b6-pm step P7, kernel #130):** `deep` in `/sys/power/mem_sleep` = this sequence (opt-in; s2idle stays
+the default through the cmdline). Differences from stock:
+- Wake lines kept unmasked: EINT (SPI 171) and SPM (SPI 181) plus the GIC lines of wakeup interrupts. Mainline's
+  PMIC (RTC, power key) arrives through an EINT pin. mtk-eint programs its own wake mask, but its chained GIC line
+  never gets a wake flag.
+- No CIRQ yet (EINT and SPM are level interrupts).
+- The watchdog is stopped like stock (mainline's mtk_wdt stops it only when user space holds it open; the kernel
+  feeds it after patch 0014). Trials use `wdt keep` with sleeps < 31 s: a hang then resets into V1.
+- MCDI cluster-off notices are suppressed between `.begin` and `.end`.
+- `begin` refuses without the started SPM firmware (`dvfsrc start`). No sleep if the SSPM does not ack.
+- debugfs `b6pm/suspend`: settings (`timer SEC`, `wdt keep|stop`, `gic stock|off`), counters, IPI acks, the ATF's
+  wake mask, SPM wake status with R12 names.
+
+**Trial #130 (2026-12-12, `work/device/spm-suspend-ml130-1*.txt`, `atf-log-ml130.bin`):** with `wdt keep`, timer
+15 s and RTC +10 s:
+- The SSPM acked SPM_SUSPEND and SPM_RESUME (0).
+- The ATF returned the stock wake mask 0xe87ddef.
+- `cpu_suspend` returned −95 at once. This is not a PSCI error: arm64 `cpu_suspend()` turns a finisher result of 0
+  into `-EOPNOTSUPP`. PSCI CPU_SUSPEND returned SUCCESS without a power-down, i.e. WFI fell through (certain from
+  the kernel source; cause open).
+- SPM state afterwards: r12 0, debug_flag 0x20010000 (V1 after a real sleep: 0x11000), SPM ISR 0.
+- No hang, WiFi came back through b6-consys. The ATF log shows nothing for the call.
+- V1 ATF log of a stock sleep (`atf-log-v1-suspend.bin`) also has no entry line, only `[ATF GIC] before
+  clear_sec_pol_ctl_en` at the wake.
+- Watchdog MODE read 0x7c: not enabled at that moment.
+
+**#131** (`spm-suspend-ml131-1.txt`): `pending before 213`, same after.
+- INTID 213 = SPI 181, the SPM interrupt, is pending and enabled before CPU_SUSPEND (certain).
+- Cause: the stock DT declares it level-low, and the polarity inversion is set per line in sysirq. Mainline has no
+  driver for it, so the GIC sees the idle line as asserted (strong evidence). The SPM's ISR register is 0.
+- Fix (#132): SPI 181 stays masked during the sleep. The SPM powers the CPU back on itself (guess for the wake path
+  until the trial).
+- Watchdog: the B6 init holds `/dev/watchdog` open, so mainline's `mtk_wdt_suspend` stops it before `enter`
+  (MODE 0x7c). `wdt keep` now switches it on for the sleep; the saved MODE is written back afterwards.
+
+**#133: first SPM sleep on mainline** (2026-12-12, `spm-suspend-ml132-1*.txt`; certain, one run):
+- 14 s asleep (RTC +10 s), `timer_out` 9.2 s, `wake by EINT_EVENT_B`. `event_reg` 0x90100000 = V1, `debug_flag`
+  0x110ff (V1 0x11000).
+- `cpu_suspend` returned 0, both IPIs acked, all CPUs back. WiFi and SSH came back after the b6-wifi restart.
+- Not yet measured: the sleep current.
+
+Regression: the frontlight (lm3630a on I2C2) timed out after the wake, also after rebinding the controller.
+- Bus lines high, enable pin high: the controller itself no longer finished transfers.
+- Cause (certain, vendor source `drivers/i2c/busses/i2c-mtk.c`, sparse checkout added): I2C2 shares its controller
+  with the camera CCU and runs in multi-channel DMA mode. That is a secure register (`V2_OFFSET_MULTI_DMA` 0xf8c)
+  which the stock `mt_i2c_resume_noirq` re-enables after every resume: SiP `I2C_SEC_WRITE` (0xC20002A0) with
+  (bus 2, 0xf8c, 2), clocks on.
+- b6-pm does the same after the wake (#134).
+- Stock vendor hook `mt_i2c_pll_suspend/resume` (Bigme "hxm add", disassembled from the Image):
+  - the I²C clock mux switch UNIVPLL → MAINPLL is inactive on the B6 ("no need switch top pll");
+  - in super standby it sets pins 81–84 (SDA1, SDA0, SCL0, SCL1) to GPIO output low and restores their modes after
+    the wake: a leakage measure, not ported yet (candidate if the sleep current stays above V1).
 
 ## cpufreq and Vcore: study (2026-12-12)
 
