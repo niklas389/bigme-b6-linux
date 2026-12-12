@@ -279,6 +279,28 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 - Trial note: one #119 trial armed and rebooted from the mainline root did not boot (no kernel log, fell back to
   V1); the same image booted when armed from V1 (cause unknown; arm trials from V1).
 
+## Per-chip CPU voltages from V1's EEM (2026-12-12, kernel #122)
+
+- Decision (Niklas 2026-12-12): option 2, a static per-chip table from V1's EEM results; the full EEM port (stock
+  `eem_v2/mt6765`, ~5,400 lines, hardware state machine; or an adaptation of upstream `mtk-svs`) is in the backlog.
+- Stock application (certain: V1 CSRAM dump vs `/proc/eem/*/eem_status`): EEM replaces the VPROC step of each L/LL
+  OPP in the CSRAM table (L word 4 = 0x49 = 975 mV = `EEM_DET_L` OPP 0); the CCI keeps signoff. Stock caps each
+  value at signoff + 10 steps (`MARGIN_ADD_OFF`, 62.5 mV) and VMAX, so at the lowest OPPs V1 runs *above* signoff
+  (L OPP 15 612.5 mV vs 600 mV; i.e. the signoff table is slightly low there for this chip).
+- Temperature: monitor-mode values vary by about one step between boots/captures; at or below 25 °C (until above
+  27 °C) stock switches to the INIT02 table plus a low-temperature offset (0 on MT6765) (certain: `mtk_eem.c`
+  `eem_set_eem_volt`). V1 does not expose the INIT02 table (print compiled out). The static table therefore uses
+  the per-OPP maximum over 8 captures (28–31 °C) plus a margin of 4 steps (25 mV); whether 25 mV covers cold
+  operation (temperature inversion) is a guess.
+- Implementation: `tools/b6_eem_table.py` (V1 `eem_status` captures → `/etc/b6-cpufreq-volt`, per-chip, not in
+  git), `b6-pm` loads it with `CPUFREQ_VOLT_MARGIN` (default 4) into debugfs `b6cpufreq/volt` before `start`; the
+  kernel refuses values above signoff + 10 steps or 1200 mV, below 600 mV, or increasing with the OPP index (the
+  cluster then keeps signoff).
+- #122: tables loaded at boot (L OPP 0–15 1000–637.5 mV, LL 968.75–643.75 mV incl. margin); full load at top
+  OPP 8: VPROC 800 mV (signoff 850 mV), 3 min 8 CPUs hashing 64 MiB: 381/381 correct, 42.9 °C; 2 min bursty load
+  (~700 OPP transitions): 911/911 correct; no kernel errors (certain; `work/device/eem-ml122-*.txt`). Idle VPROC
+  is higher than with signoff (675 mV seen vs 643.75 mV): the low OPPs run above signoff, as on V1.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -297,7 +319,8 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
 2. cpufreq: Vcore done (700 mV = V1); CPU DVFS works through the SSPM (#117, top OPP 8); thermal limits work
-   (#121: stock trips 85/117 °C, calibrated sensors); open: measurement, EEM (per-chip voltages), then the top OPP.
+   (#121: stock trips 85/117 °C, calibrated sensors); per-chip voltages from V1's EEM + 25 mV (#122, 800 vs 850 mV
+   at the top OPP); open: measurement, the top OPP decision; backlog: full EEM port (temperature/aging tracking).
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.

@@ -142,6 +142,33 @@ def main():
             r = run(t, pm, cpu, "up")
             assert r.returncode == 0 and disabled(cpu) == ["0"] * 8, r
             n += 1
+    with tempfile.TemporaryDirectory() as t:   # per-chip voltages + margin before the start (synthetic values)
+        pm, cpu = tree(t)
+        volt = os.path.join(t, "b6cpufreq", "volt")
+        open(volt, "w").close()
+        vf = os.path.join(t, "volt.txt")
+        open(vf, "w").write("# comment\nL " + " ".join(str(60 - i) for i in range(16)) + "\nCCI 1 2\n"
+                            "LL " + " ".join(str(50 - i) for i in range(16)) + "\n")
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("CPUFREQ_VOLT=%s\nCPUFREQ_VOLT_MARGIN=3\n" % vf)
+        r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
+        assert r.returncode == 0 and cfstart(t) == "start 8\n", r
+        assert open(volt).read() == "LL " + " ".join(str(53 - i) for i in range(16)) + "\n", open(volt).read()
+        assert "cpufreq volt L: per-chip + 3 steps" in r.stdout and "cpufreq volt LL: per-chip" in r.stdout, r
+        assert "CCI" not in r.stdout, r
+        n += 1
+        open(os.path.join(t, "b6cpufreq", "start"), "w").close()
+        open(conf, "w").write("CPUFREQ_VOLT=%s\n" % os.path.join(t, "missing"))
+        r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
+        assert r.returncode == 0 and cfstart(t) == "start 8\n" and "signoff voltages" in r.stdout, r
+        n += 1
+        if os.geteuid() != 0:   # refused by the kernel (here: unwritable) -> still started, signoff
+            open(os.path.join(t, "b6cpufreq", "start"), "w").close()
+            os.chmod(volt, stat.S_IRUSR)
+            open(conf, "w").write("CPUFREQ_VOLT=%s\n" % vf)
+            r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
+            assert r.returncode == 0 and cfstart(t) == "start 8\n" and "LL refused: signoff" in r.stdout, r
+            n += 1
     with tempfile.TemporaryDirectory() as t:   # status
         pm, cpu = tree(t, cpus=2)
         open(os.path.join(pm, "dvfsrc"), "w").write("started 0\n000 00000008\n")

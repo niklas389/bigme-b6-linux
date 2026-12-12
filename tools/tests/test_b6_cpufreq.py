@@ -64,6 +64,16 @@ def main():
     assert "CPUFREQ_IS_COOLING_DEV" in code
     for bad in ("regulator_", "clk_set", "clk_get", "arm_smccc", "apmixed"):
         assert bad not in code, bad
+    # per-chip voltages: only before start, stock EEM cap (signoff + 10 steps), 600 mV floor, monotonic, L/LL only
+    assert "#define B6CF_PMIC_EEM_CAP\t10" in code and "#define B6CF_PMIC_MIN\t\t13" in code
+    assert "#define B6CF_PMIC_MAX\t\t0x6d" in code
+    w = code[code.index("static ssize_t b6cf_volt_write"):]
+    w = w[:w.index("\n}\n")]
+    for s_ in ("b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP", "v[i] < B6CF_PMIC_MIN", "v[i] > B6CF_PMIC_MAX",
+               "(i && v[i] > v[i - 1])", "if (c->started) {", "ret = -EBUSY;", '"LL"', "n != 1 + B6CF_NR_OPP"):
+        assert s_ in w, s_
+    assert "u32 pmic = d < B6CF_CLUSTERS ? c->pmic[d][i] : o->pmic;" in code   # CCI keeps signoff
+    assert "c->pmic[i][j] = b6cf_tbl[i][j].pmic;" in code                      # default = signoff
     # mailbox 2 notices are cleared (write 1 to clear)
     assert "writel(v, c->mbox2_ctrl + MBOX_OUT_IRQ)" in code
     # wiring

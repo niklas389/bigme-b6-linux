@@ -11,7 +11,11 @@
 #   cluster on/off: the PSCI cluster-off state ("cluster-sleep"); "up" enables it unless CLUSTER=no in $CONFFILE
 #   cpufreq on: CPU DVFS through the SSPM (b6-cpufreq driver, debugfs b6cpufreq/start "start TOP", TOP =
 #           CPUFREQ_TOP, the fastest allowed OPP index, default 8 = 1750/1050 MHz at 850 mV until thermal limits
-#           exist); "up" does it after the idle setup unless CPUFREQ=no, also when that setup failed
+#           exist); "up" does it after the idle setup unless CPUFREQ=no, also when that setup failed.
+#           Before the start: per-chip voltages from CPUFREQ_VOLT (default /etc/b6-cpufreq-volt, lines
+#           "L s0 .. s15" / "LL s0 .. s15", VPROC steps from V1's EEM, tools/b6_eem_table.py) plus
+#           CPUFREQ_VOLT_MARGIN steps (default 4 = 25 mV) into b6cpufreq/volt; missing file or a refused line =
+#           signoff voltages for that cluster
 #   status  b6pm state, per-CPU idle state usage, b6cpufreq state
 # Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CFDIR (b6cpufreq debugfs dir), B6_CPUDIR
 # (/sys/devices/system/cpu), B6_PM_CONF (config file).
@@ -23,6 +27,8 @@ IDLE=yes
 CLUSTER=yes
 CPUFREQ=yes
 CPUFREQ_TOP=8
+CPUFREQ_VOLT=/etc/b6-cpufreq-volt
+CPUFREQ_VOLT_MARGIN=4
 [ -r "$CONFFILE" ] && . "$CONFFILE"
 
 log() { echo "b6-pm: $*"; logger -t b6-pm "$*" 2>/dev/null; }
@@ -52,9 +58,25 @@ idle() {
 	setstate cpu-sleep "$1" core-off
 }
 
+# per-chip voltage lines + margin into b6cpufreq/volt (the kernel checks the range; refused = signoff)
+cpufreq_volt() {
+	[ -r "$CPUFREQ_VOLT" ] || { log "no $CPUFREQ_VOLT: signoff voltages"; return 0; }
+	case "$CPUFREQ_VOLT_MARGIN" in ''|*[!0-9]*) log "CPUFREQ_VOLT_MARGIN invalid: signoff voltages"; return 0;; esac
+	grep -E '^(L|LL)( [0-9]+){16} *$' "$CPUFREQ_VOLT" | while read -r line; do
+		l=$(echo "$line" | awk -v m="$CPUFREQ_VOLT_MARGIN" '{ printf "%s", $1; for (i = 2; i <= 17; i++) printf " %d", $i + m; print "" }')
+		if echo "$l" > "$CF/volt" 2>/dev/null; then
+			log "cpufreq volt ${l%% *}: per-chip + $CPUFREQ_VOLT_MARGIN steps"
+		else
+			log "cpufreq volt ${l%% *} refused: signoff voltages"
+		fi
+	done
+	return 0
+}
+
 cpufreq_on() {
 	[ -d "$CF" ] || { log "no $CF (kernel without b6-cpufreq)"; return 1; }
 	grep -q "^started 1" "$CF/state" 2>/dev/null && { log "cpufreq already started"; return 0; }
+	cpufreq_volt
 	echo "start $CPUFREQ_TOP" > "$CF/start" || { log "cpufreq start $CPUFREQ_TOP failed"; return 1; }
 	log "cpufreq started (top OPP $CPUFREQ_TOP)"
 }

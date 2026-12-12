@@ -20,7 +20,11 @@
  * - Order as stock: debug repo init + table + INIT_PTBL (fs_initcall), INIT + sched-assist off (cpufreq probe),
  *   CLUSTER_ON per policy, CLUSTER_OFF when a cluster's last CPU goes offline.
  *
- * Voltages: the stock signoff table of this bin (stock Image offset 0x1828da8), not EEM-lowered (EEM not ported).
+ * Voltages: the stock signoff table of this bin (stock Image offset 0x1828da8). EEM is not ported; instead user
+ * space may load per-chip voltages before start (debugfs b6cpufreq/volt "L s0..s15" / "LL s0..s15", PMIC steps,
+ * from V1's EEM results plus a margin, b6-pm): each step must be <= signoff + 10 steps (stock EEM's cap,
+ * MARGIN_ADD_OFF: V1 runs the lowest OPPs above signoff), <= B6CF_PMIC_MAX and >= B6CF_PMIC_MIN, and
+ * non-increasing with the OPP index, else the line is refused. The CCI keeps the signoff voltages (as stock EEM).
  * Not started at probe: debugfs b6cpufreq/start "start [TOP]" (TOP = highest allowed OPP index, default 8:
  * L 1750 MHz / LL 1050 MHz at 850 mV signoff; until thermal limits exist), then the cpufreq driver registers.
  * debugfs b6cpufreq/state: requests, SSPM's current OPPs and voltages, IPI results, mailbox 2 notices.
@@ -41,6 +45,10 @@
 #include <linux/uaccess.h>
 
 #define B6CF_NR_OPP		16
+#define B6CF_PMIC_UV(s)		(518750 + 6250 * (s))	/* MT6357 VPROC step -> uV */
+#define B6CF_PMIC_MAX		0x6d	/* 1200 mV: highest signoff step */
+#define B6CF_PMIC_EEM_CAP	10	/* stock mtk_eem.c MARGIN_ADD_OFF: signoff + 62.5 mV */
+#define B6CF_PMIC_MIN		13	/* 600 mV = stock EEM VMIN (0x10 EEM steps from 500 mV) */
 #define B6CF_CLUSTERS		2	/* L = cpu0-3 (cluster 0), LL = cpu4-7 (cluster 1) */
 #define B6CF_DOMAINS		3	/* + CCI */
 #define B6CF_CPUS_PER_CLUSTER	4
@@ -107,6 +115,8 @@ struct b6cf {
 	unsigned int ipi_count, ipi_errors;
 	atomic_t notices;
 	struct cpufreq_frequency_table ftbl[B6CF_CLUSTERS][B6CF_NR_OPP + 1];
+	u8 pmic[B6CF_CLUSTERS][B6CF_NR_OPP];	/* VPROC steps in use (signoff or loaded per-chip values) */
+	bool volt_loaded[B6CF_CLUSTERS];
 	struct dentry *dir;
 };
 
@@ -183,7 +193,9 @@ static void b6cf_csram_init(struct b6cf *c)
 		for (i = 0; i < B6CF_NR_OPP; i++) {
 			const struct b6cf_opp *o = &b6cf_tbl[d][i];
 
-			writel((u32)o->pmic << 16 | o->mhz, c->csram + 4 * (w + i));
+			u32 pmic = d < B6CF_CLUSTERS ? c->pmic[d][i] : o->pmic;
+
+			writel(pmic << 16 | o->mhz, c->csram + 4 * (w + i));
 			writel((u32)o->clkdiv << 16 | o->postdiv, c->csram + 4 * (w + B6CF_NR_OPP + i));
 		}
 		writel(0xffffffff, c->csram + 4 * (w + 2 * B6CF_NR_OPP));
@@ -342,6 +354,75 @@ static ssize_t b6cf_start_write(struct file *f, const char __user *ubuf, size_t 
 	return ret ? ret : len;
 }
 
+/* "L s0 .. s15" or "LL s0 .. s15": per-chip VPROC steps for one cluster, only before start */
+static ssize_t b6cf_volt_write(struct file *f, const char __user *ubuf, size_t len, loff_t *ppos)
+{
+	struct b6cf *c = b6cf;
+	unsigned int v[B6CF_NR_OPP], i;
+	char buf[160], name[4];
+	int cl, n, ret = len;
+
+	if (len >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, len))
+		return -EFAULT;
+	buf[len] = 0;
+	n = sscanf(buf, "%3s %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", name, &v[0], &v[1], &v[2], &v[3],
+		   &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12], &v[13], &v[14], &v[15]);
+	if (n != 1 + B6CF_NR_OPP)
+		return -EINVAL;
+	if (!strcmp(name, "L"))
+		cl = 0;
+	else if (!strcmp(name, "LL"))
+		cl = 1;
+	else
+		return -EINVAL;
+	for (i = 0; i < B6CF_NR_OPP; i++) {
+		if (v[i] > b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP || v[i] > B6CF_PMIC_MAX || v[i] < B6CF_PMIC_MIN ||
+		    (i && v[i] > v[i - 1])) {
+			dev_err(c->dev, "volt %s: OPP %u step %u refused (signoff %u + %u, range %u-%u)\n", name, i,
+				v[i], b6cf_tbl[cl][i].pmic, B6CF_PMIC_EEM_CAP, B6CF_PMIC_MIN, B6CF_PMIC_MAX);
+			return -ERANGE;
+		}
+	}
+	mutex_lock(&c->lock);
+	if (c->started) {
+		ret = -EBUSY;
+	} else {
+		for (i = 0; i < B6CF_NR_OPP; i++)
+			c->pmic[cl][i] = v[i];
+		c->volt_loaded[cl] = true;
+		dev_info(c->dev, "volt %s: per-chip table loaded (OPP 0 %u mV, OPP 15 %u mV; signoff %u/%u mV)\n",
+			 name, B6CF_PMIC_UV(v[0]) / 1000, B6CF_PMIC_UV(v[15]) / 1000,
+			 B6CF_PMIC_UV(b6cf_tbl[cl][0].pmic) / 1000, B6CF_PMIC_UV(b6cf_tbl[cl][15].pmic) / 1000);
+	}
+	mutex_unlock(&c->lock);
+	return ret;
+}
+
+static ssize_t b6cf_volt_read(struct file *f, char __user *ubuf, size_t len, loff_t *ppos)
+{
+	struct b6cf *c = b6cf;
+	char out[512];
+	int n = 0, cl, i;
+
+	for (cl = 0; cl < B6CF_CLUSTERS; cl++) {
+		n += scnprintf(out + n, sizeof(out) - n, "%s %s", cl ? "LL" : "L",
+			       c->volt_loaded[cl] ? "per-chip" : "signoff");
+		for (i = 0; i < B6CF_NR_OPP; i++)
+			n += scnprintf(out + n, sizeof(out) - n, " %u", c->pmic[cl][i]);
+		n += scnprintf(out + n, sizeof(out) - n, "\n");
+	}
+	return simple_read_from_buffer(ubuf, len, ppos, out, n);
+}
+
+static const struct file_operations b6cf_volt_fops = {
+	.owner = THIS_MODULE,
+	.read = b6cf_volt_read,
+	.write = b6cf_volt_write,
+	.llseek = default_llseek,
+};
+
 static const struct file_operations b6cf_start_fops = {
 	.owner = THIS_MODULE,
 	.write = b6cf_start_write,
@@ -408,7 +489,7 @@ static int b6cf_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct b6cf *c;
-	int irq, ret;
+	int irq, ret, i, j;
 
 	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
 	if (!c)
@@ -428,8 +509,12 @@ static int b6cf_probe(struct platform_device *pdev)
 	ret = devm_request_irq(dev, irq, b6cf_mbox2_irq, 0, "b6-cpufreq-mbox2", c);
 	if (ret)
 		return ret;
+	for (i = 0; i < B6CF_CLUSTERS; i++)
+		for (j = 0; j < B6CF_NR_OPP; j++)
+			c->pmic[i][j] = b6cf_tbl[i][j].pmic;
 	b6cf = c;
 	c->dir = debugfs_create_dir("b6cpufreq", NULL);
+	debugfs_create_file("volt", 0600, c->dir, NULL, &b6cf_volt_fops);
 	debugfs_create_file("start", 0200, c->dir, NULL, &b6cf_start_fops);
 	debugfs_create_file("state", 0400, c->dir, NULL, &b6cf_state_fops);
 	debugfs_create_file("csram", 0400, c->dir, NULL, &b6cf_csram_fops);
