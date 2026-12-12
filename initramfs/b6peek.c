@@ -49,6 +49,7 @@ static const struct blk blks[] = {
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
 	{ "thermal", 0x1100b000, 0x1000, 0, 0 },	/* thermal controller (clocked while mtk-thermal is bound) */
 	{ "auxadc", 0x11001000, 0x1000, 0, 0 },	/* AP AUXADC (clocked while mtk-thermal is bound) */
+	{ "iocfg", 0x10002000, 0xe00, 0, 0 },	/* pin pad config lt/lm/lb/bl/rr/rb/rt (drive, pull; always on) */
 	{ "musb_ep", 0x11200100, 0x100, 0, 0 },	/* musb flat endpoint CSRs only (FIFO data registers 0x20-0x5f excluded: reads pop data) */
 	{ "mipi_tx0", 0x11c80000, 0x1000, 0, 0 },
 	{ "mmsys_config", MMSYS_BASE, 0x1000, 1, 0 },

@@ -293,15 +293,19 @@
 		};
 
 		/*
-		 * Register bases in the stock order (reg_bases: gpio, io_cfg lt/lm/lb/bl/rr/rb/rt) + EINT
-		 * (stock pinctrl@1000b000, SPI 171). The driver changes no pin until a consumer asks; EINT init
+		 * Register bases in the order pinctrl-mt6765.c indexes them (its _i_base): iocfg1 = io_cfg_rt,
+		 * 2 = rr, 3 = rb, 4 = lt, 5 = lm, 6 = lb, 7 = bl (stock DT names/addresses). Ascending order (as
+		 * before 2026-12-12) put every drive/pull field into the wrong block. Checked on the device: lt+0
+		 * holds the MSDC0 drive fields at the driver's bits 6..18 (stock msdc_set_driving_by_id), lb+0 the
+		 * MSDC1 fields at bits 0..6 (the driver comment's 0x10002500 for iocfg6 is wrong: 0x10002400).
+		 * EINT: stock pinctrl@1000b000, SPI 171. The driver changes no pin until a consumer asks; EINT init
 		 * masks all external interrupts.
 		 */
 		pio: pinctrl@10005000 {
 			compatible = "mediatek,mt6765-pinctrl";
-			reg = <0 0x10005000 0 0x1000>, <0 0x10002000 0 0x200>, <0 0x10002200 0 0x200>,
-			      <0 0x10002400 0 0x200>, <0 0x10002600 0 0x200>, <0 0x10002800 0 0x200>,
-			      <0 0x10002a00 0 0x200>, <0 0x10002c00 0 0x200>, <0 0x1000b000 0 0x1000>;
+			reg = <0 0x10005000 0 0x1000>, <0 0x10002c00 0 0x200>, <0 0x10002800 0 0x200>,
+			      <0 0x10002a00 0 0x200>, <0 0x10002000 0 0x200>, <0 0x10002200 0 0x200>,
+			      <0 0x10002400 0 0x200>, <0 0x10002600 0 0x200>, <0 0x1000b000 0 0x1000>;
 			reg-names = "iocfg0", "iocfg1", "iocfg2", "iocfg3", "iocfg4", "iocfg5", "iocfg6",
 				    "iocfg7", "eint";
 			gpio-controller;

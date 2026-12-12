@@ -66,7 +66,9 @@ def main():
             (("0x11c8002c",), 0, "11c8002c: 54000000"),
             (("0x1000c200", "4"), 0, "1000c200: 00000000"),   # apmixedsys (always on, no guard)
             (("0x10000ffc", "2"), 2, "refused"),               # topckgen end, crosses into infracfg_ao
-            (("0x10002000",), 2, "refused"),                   # unlisted
+            (("0x10002000",), 0, "10002000:"),                 # iocfg (pad config, always on)
+            (("0x10002dfc", "2"), 2, "refused"),               # crosses the iocfg end
+            (("0x11230000",), 2, "refused"),                   # eMMC host: clock gated between requests
             (("0x10200744",), 0, "10200744: 00000000"),       # mcucfg (DCM)
             (("0x1022d008",), 0, "1022d008: 00000000"),       # chn0_emi
             (("0x10201000",), 2, "refused"),                   # behind mcucfg

@@ -107,19 +107,27 @@
 };
 
 /*
- * eMMC: 8 bit, HS200 (192 MHz from MSDCPLL 384 MHz; stock: HS400 200 MHz). The eMMC I/O rail is fixed 1.8 V
+ * eMMC: 8 bit, HS400 (DDR at 192 MHz from MSDCPLL 384 MHz; stock: HS400 200 MHz). The eMMC I/O rail is fixed 1.8 V
  * (stock DT: no vqmmc, mmc-hs200/hs400-1_8v): without a vqmmc supply mtk-sd's signal-voltage switch is a no-op.
- * Both pinctrl states are empty (dummy states): LK's pin setup stays; mainline's MT6765 pinctrl has no drive
- * fields for MSDC0 (pins 122-133), so stock's HS200 drive 4 (default 3) cannot be set here. HS400: not yet.
+ * Pin drive: stock HS200/HS400 values (msdc0@hs400 = msdc0@hs200: 4 on DAT/CLK/DSL, 3 on CMD/RSTB; raw register
+ * values: MT6765 pinctrl writes drive-strength raw, as stock msdc_set_driving_by_id). Both states carry them:
+ * mtk-sd selects "state_uhs" only through a vqmmc regulator, which this board has not (stock's 3-everywhere
+ * default state only covers the legacy card init). LK leaves 1 on all (read on the device). Needs the pio register order fix in
+ * mt6765.dtsi (fields at io_cfg_lt). Data strobe: DLY3 fixed at 20 (stock autok_cust.h ds_dly3_hs400; V1 log
+ * "DS [DLY1:13 DLY2:0 DLY3:20]", DLY1 window 3..23); DLY1 is tuned at every card init by mtk-sd
+ * (msdc_execute_hs400_tuning: EXT_CSD reads only, nothing written to the card), logged as "Final PAD_DS_TUNE".
+ * Without DLY3 no DLY1 value worked (#139: card not initialised, nothing written). HS_TIMING is volatile on the card: a reset or power cycle returns it to legacy timing.
  */
 &mmc0 {
 	pinctrl-names = "default", "state_uhs";
-	pinctrl-0 = <>;
-	pinctrl-1 = <>;
+	pinctrl-0 = <&mmc0_pins_uhs>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
 	bus-width = <8>;
 	max-frequency = <200000000>;
 	cap-mmc-highspeed;
 	mmc-hs200-1_8v;
+	mmc-hs400-1_8v;
+	mediatek,hs400-ds-dly3 = <20>;
 	vmmc-supply = <&vmmc_fixed>;
 	non-removable;
 	no-sd;
@@ -596,6 +604,21 @@
 };
 
 &pio {
+	/* eMMC (MSDC0) pins, function 1; drive values: see &mmc0 */
+	mmc0_pins_uhs: mmc0-uhs-pins {
+		pins-cmd-rst {
+			pinmux = <(MTK_PIN_NO(122) | 1)>, <(MTK_PIN_NO(133) | 1)>;
+			drive-strength = <3>;
+		};
+		pins-dat-clk-ds {
+			pinmux = <(MTK_PIN_NO(123) | 1)>, <(MTK_PIN_NO(124) | 1)>, <(MTK_PIN_NO(125) | 1)>,
+				 <(MTK_PIN_NO(126) | 1)>, <(MTK_PIN_NO(127) | 1)>, <(MTK_PIN_NO(128) | 1)>,
+				 <(MTK_PIN_NO(129) | 1)>, <(MTK_PIN_NO(130) | 1)>, <(MTK_PIN_NO(131) | 1)>,
+				 <(MTK_PIN_NO(132) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+
 	consys_pins_on: consys-on-pins {
 		pins {
 			pinmux = <(MTK_PIN_NO(113) | 1)>, <(MTK_PIN_NO(114) | 1)>, <(MTK_PIN_NO(115) | 1)>,
