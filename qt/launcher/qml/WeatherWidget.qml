@@ -37,7 +37,7 @@ Rectangle {
         id: top
         visible: weather.configured
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-        height: Math.min(w.height - 40, 150)
+        height: Math.min(w.height - 40, 190)   // temperature + condition, wind, place stacked
         Image {
             id: icon
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
@@ -52,15 +52,21 @@ Rectangle {
                 text: w.hasData ? w.deg(w.cur.temperature) + (w.wide ? "" : "") : "–"
                 font.pixelSize: Math.min(top.height * 0.55, 72); font.bold: true
             }
-            Text {
+            Text {                             // condition and wind stacked (one line was too wide, panel 2026-12-12)
                 width: parent.width; elide: Text.ElideRight
                 visible: top.height >= 90
-                text: w.hasData ? w.cur.text + (w.wide ? "  ·  wind " + Math.round(w.cur.wind) + (weather.units === "fahrenheit" ? " mph" : " km/h") : "") : ""
+                text: w.hasData ? w.cur.text : ""
                 font.pixelSize: 24
             }
             Text {
                 width: parent.width; elide: Text.ElideRight
-                visible: top.height >= 120
+                visible: top.height >= 90 && w.wide && w.hasData
+                text: w.hasData ? "Wind " + Math.round(w.cur.wind) + (weather.units === "fahrenheit" ? " mph" : " km/h") : ""
+                font.pixelSize: 24
+            }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                visible: top.height >= 150
                 text: weather.place
                 font.pixelSize: 22; color: "#444"
             }

@@ -30,7 +30,7 @@ Rectangle {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: Qt.formatTime(w.now, "hh:mm")
-            font.pixelSize: Math.min(w.height * 0.5, w.width * 0.32)
+            font.pixelSize: Math.min(w.height * 0.38, w.width * 0.22)   // room to the frame (panel 2026-12-12)
             font.bold: true
         }
         Text {

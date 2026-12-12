@@ -120,7 +120,8 @@ int main(int argc, char *argv[])
                 send(QEventPoint::State::Released, pt);
             });
         }
-        QTimer::singleShot(1500 + 400 * taps.size(), &app, [win] {
+        const int delay = qEnvironmentVariableIntValue("LAUNCHER_SHOT_DELAY_MS");   // e.g. wait for the weather
+        QTimer::singleShot(1500 + 400 * taps.size() + delay, &app, [win] {
             win->grabWindow().save(qEnvironmentVariable("LAUNCHER_SCREENSHOT"));
             QCoreApplication::quit();
         });
