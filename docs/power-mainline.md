@@ -203,6 +203,37 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
 - Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped; auto sleep as on
   V1 (AUTO_SLEEP=10, Niklas 2026-12-10; not while USB is connected to a computer).
 
+## cpufreq and Vcore: study (2026-12-12)
+
+- **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware
+  do Vcore DVFS on their own; certain: regulator readback, `work/device/cpufreq-ml116-state.txt`).
+- **CPU: open.** Mainline has no cpufreq; LK leaves ARMPLL_L (cpu0-3) 1.5 GHz, ARMPLL (cpu4-7) 920 MHz, CCIPLL
+  600 MHz, VPROC 800 mV, VSRAM_PROC 900 mV (certain: `clk_summary`, regulators).
+- V1 (`work/device/cpufreq-v1.txt`, read-only): two policies, cpu0-3 "L" 900 MHz–2.2 GHz, cpu4-7 "LL"
+  400 MHz–1.6 GHz, 16 OPPs each, CCI 300–1048 MHz, governor schedutil; one VPROC (MT6357) for both clusters and
+  the CCI. The B6's bin matches none of the 4.14 source tables (`cpufreq_v1/src/mach/mt6765`) nor the DT
+  `dvfsp@110c00` tables (2.0/2.2 GHz tops: not this bin). The signoff table is built into the stock 4.19 Image
+  (offset 0x1828da8, 48 rows `MHz, PMIC step, post-div, clk-div`; 3 more bins before it): L 2200 MHz @ 1200 mV
+  … 1750 @ 850 … 900 @ 600, LL 1600 @ 1200 … 1050 @ 850 … 400 @ 600, CCI 1048 @ 1200 … 300 @ 600. EEM lowers
+  the CPU voltages per chip (L top 1200 → 975 mV, 1750 MHz 850 → 768.75 mV; lowest 612.5/618.75 mV; CCI
+  unchanged) (strong evidence: frequencies equal `/proc/cpufreq`, EEM values equal `/proc/eem/*/eem_status`).
+- DVFS is "hybrid": the kernel writes the OPP table into CSRAM (`dvfsp` reg[1], 0x110c00) and requests an OPP
+  index per cluster; the SSPM firmware switches PLL, VPROC and VSRAM (and the CCI). CSRAM layout on V1
+  (`/proc/cpuhvfs/dbg_repo`): words 0-3 guard, per cluster 16 × `(pmic_step << 16) | MHz` then 16 ×
+  `(clk_div << 16) | post_div` (cluster 0 at word 4, 1 at 40, CCI at 76), PPM limits at 200, current VPROC/VSRAM
+  at 203/204 (µV/10), SSPM log from word 244 (certain: decoded values equal `/proc/cpufreq`). Start: IPI
+  `IPI_ID_CPU_DVFS` (SSPM mailbox 0, slot 3, 4 words: cmd + 3 args) `DVFS_INIT_PTBL`, then `DVFS_INIT`; request:
+  CSRAM write (`cpuhvfs_set_cluster_load_freq` / `cpuhvfs_set_dvfs`) (4.14 source; the 4.19 command numbers and
+  request slot still to be confirmed in the stock Image).
+- Routes for mainline:
+  - A (stock route): SSPM IPI (mailbox 0, also the base for the SPM suspend IPI later) + a small cpufreq driver
+    that writes the stock table into CSRAM and posts OPP indices; the SSPM does the switching as on V1.
+  - B (upstream route): `mediatek-cpufreq` with OPPs in the DT; needs an MT6765 MCUCFG CPU-mux clock driver, CCI
+    scaling (`mtk-cci-devfreq`), a compatible entry; the kernel drives PLLs and the shared VPROC itself.
+  - Both without EEM: signoff voltages from the Image table (25–225 mV above V1's EEM values).
+- Expected gain (guess): little at idle (cluster-off dominates the 62 mA); lower energy under load and up to
+  2.2/1.6 GHz instead of 1.5 GHz/920 MHz.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -220,7 +251,7 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM ruled out (LK sets it for
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
-2. cpufreq/Vcore (VPROC 800 vs 619 mV on V1) for part of the remaining ~11 mA.
+2. cpufreq: Vcore done (700 mV = V1); CPU DVFS studied (section above), route A or B to be decided (Niklas).
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
