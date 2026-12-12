@@ -23,9 +23,18 @@
 ## Watchdog handover
 
 The init starts a pinger child (`b6wdping`, ping 10 s, timeout 31 s, nowayout) that keeps `/dev/watchdog` open
-across the root switch. D1 keeps it: it runs on under systemd (verified #138), systemd's own hardware watchdog stays
-off (the device is single-open). Hand-over to systemd (`RuntimeWatchdogSec`, which also catches a hung PID 1) is a
-later step: the pinger must stop only after systemd has opened the device (nowayout: no gap allowed).
+across the root switch. Since D2 systemd takes over (`b6-watchdog.service`, `usr/local/lib/b6/watchdog-handover`,
+once D-Bus is up): stop the pinger (found by `pgrep -x b6wdping`; `pidof` matches argv[0] = `/init` and missed it),
+then set the manager property `RuntimeWatchdogUSec` = 30 s over D-Bus, and systemd opens the device. No gap: with the
+hardware running and the device closed, the kernel's watchdog core feeds it until the next open (strong evidence:
+watchdog_need_worker). A config value alone does not work: at systemd's start the pinger still holds the device
+(EBUSY; systemd retries on its own afterwards).
+
+Verified #140: PID 1 holds `/dev/watchdog0`, `timeleft` falls from 30 to 15 s and is reset (systemd pings at half
+the timeout); a frozen PID 1 (`echo 1 > /sys/fs/cgroup/init.scope/cgroup.freeze`) stopped the pings and the device
+reset (bootreason Watchdog), ~18 s before `timeleft` reached 0, as in M4-3b. `kill -STOP 1` is no test: the kernel
+ignores signals to PID 1 without a handler. Open: one reset ~5 min after a manual handover on #138 (journal not
+flushed to disk, cause unknown); not seen on #140 (8 min with systemd from boot).
 
 ## Build (host)
 

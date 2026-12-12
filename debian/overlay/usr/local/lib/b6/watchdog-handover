@@ -1,0 +1,22 @@
+#!/bin/sh
+# Watchdog handover from the mainline init's pinger (b6wdping, holds /dev/watchdog, nowayout) to systemd (PID 1:
+# a hung PID 1 then resets the device too). Stopping the pinger leaves no gap: with the hardware running and the
+# device closed, the kernel's watchdog core pings it until the next user opens it. systemd cannot take the
+# device at its start (the pinger holds it), so the timeout is set at runtime: the D-Bus property opens the device.
+# The pinger is found by its process name (pgrep -x): pidof matches argv[0], which is /init.
+# Hardware maximum 31 s (mtk_wdt); systemd pings at half the timeout.
+T=${B6_WDT_USEC:-30000000}
+if [ "$(systemctl show -P RuntimeWatchdogUSec)" != 0 ] && [ -z "$(pgrep -x b6wdping)" ]; then
+	echo "systemd already holds the watchdog"
+	exit 0
+fi
+for p in $(pgrep -x b6wdping); do kill "$p"; done
+i=0
+while [ -n "$(pgrep -x b6wdping)" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+if busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+	RuntimeWatchdogUSec t "$T"; then
+	echo "watchdog: systemd, timeout $((T / 1000000)) s ($(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null))"
+else
+	echo "watchdog: handover to systemd failed: the kernel keeps it alive, a hang is not caught" >&2
+	exit 1
+fi

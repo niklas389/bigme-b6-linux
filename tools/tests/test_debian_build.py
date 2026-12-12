@@ -52,6 +52,18 @@ def main():
     assert open(os.path.join(OVL, "etc/b6-mainline")).read().strip()
     # umtprd from the APKBUILD's commit, hash-checked before unpacking, with our FunctionFS patch
     assert build.index("sha512sum -c") < build.index('tar -xzf "$U/src.tar.gz"') < build.index("patch -d \"$U/uMTP-Responder-$UC\" -p1")
+    # watchdog: pinger found by its process name (pidof matches argv[0] = /init), property set over D-Bus
+    wh = open(os.path.join(OVL, "usr/local/lib/b6/watchdog-handover")).read()
+    assert "pgrep -x b6wdping" in wh and "pidof" not in "\n".join(l for l in wh.splitlines() if not l.startswith("#"))
+    assert wh.index("kill") < wh.index("RuntimeWatchdogUSec t")
+    assert "b6-watchdog.service" in build
+    # CONNSYS firmware: package from the vendor data (version = vendor build), installed by dpkg in the build;
+    # install.sh copies the device's files only when the package is missing
+    fw = open(os.path.join(ROOT, "debian", "firmware-deb.sh")).read()
+    assert "ro\\.vendor\\.build\\.version\\.incremental" in fw and "dpkg-deb --root-owner-group" in fw
+    assert 'case $OUT in "$REPO"/work/*)' in fw                      # stays in work/ (never committed)
+    assert 'chroot \\"\\$1\\" dpkg -i' in build and build.index("dpkg -i") < build.index("systemctl enable")
+    assert "if [ ! -e $D/usr/share/doc/b6-connsys-firmware/copyright ]; then" in inst
     # logind leaves the power key and the cover to b6keys / b6-suspend
     ld = open(os.path.join(OVL, "etc/systemd/logind.conf.d/b6.conf")).read()
     assert "HandlePowerKey=ignore" in ld and "HandleLidSwitch=ignore" in ld

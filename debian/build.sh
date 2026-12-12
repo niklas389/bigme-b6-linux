@@ -56,6 +56,14 @@ patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/reopen-endpoints.pa
 make -s -C "$U/uMTP-Responder-$UC" CC="$CC" CFLAGS="-I./inc -Wall -Os" LDFLAGS="-static -lpthread -lrt" > /dev/null
 install -m 0755 "$U/uMTP-Responder-$UC/umtprd" "$STAGE/usr/local/bin/umtprd"
 "$STRIP" "$STAGE/usr/local/bin/umtprd"
+# CONNSYS firmware as a package (debian/firmware-deb.sh, from work/super/vendor; kept in the image under
+# /var/cache/b6/pkgs and installed with dpkg); without the vendor data install.sh copies the device's files
+mkdir -p "$STAGE/var/cache/b6/pkgs"
+if FWDEB=$(sh "$REPO/debian/firmware-deb.sh" 2> /dev/null); then
+	cp "$FWDEB" "$STAGE/var/cache/b6/pkgs/"
+else
+	echo "no CONNSYS firmware package (work/super/vendor missing): install.sh copies the device's firmware" >&2
+fi
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
 if [ -s "$AUTH_KEYS" ]; then
 	install -d -m 0700 "$STAGE/root/.ssh"
@@ -69,7 +77,7 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 # 2. mmdebstrap in the tool root (paths as seen inside it: work/ is /work)
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
-UNITS="b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
+UNITS="b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
 b6-battlog.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
@@ -77,6 +85,8 @@ python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --vari
 	--include="$(echo $PKGS | tr ' ' ',')" \
 	--customize-hook="cp -a $S/. \"\$1/\"" \
 	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\"" \
+	--customize-hook="for d in \"\$1\"/var/cache/b6/pkgs/*.deb; do [ -e \"\$d\" ] || continue; \
+chroot \"\$1\" dpkg -i \"/var/cache/b6/pkgs/\${d##*/}\"; done" \
 	--customize-hook="chroot \"\$1\" systemctl enable $UNITS" \
 	--customize-hook="chroot \"\$1\" systemctl mask $MASK" \
 	--customize-hook="ln -sf /usr/share/zoneinfo/$TIMEZONE \"\$1/etc/localtime\"; echo $TIMEZONE > \"\$1/etc/timezone\"" \

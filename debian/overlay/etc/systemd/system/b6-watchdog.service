@@ -1,0 +1,14 @@
+# Hardware watchdog: from the init's pinger to systemd (usr/local/lib/b6/watchdog-handover). Runs once D-Bus is
+# up (the property is set over the bus); until then the init's pinger keeps feeding it.
+[Unit]
+Description=Hardware watchdog handover to systemd
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/b6/watchdog-handover
+
+[Install]
+WantedBy=multi-user.target
