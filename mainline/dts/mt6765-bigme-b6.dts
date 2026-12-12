@@ -105,16 +105,19 @@
 };
 
 /*
- * eMMC, conservative: 8 bit, high speed SDR 52 MHz, no HS200/HS400 (no vqmmc switching yet). Both pinctrl
- * states are empty (dummy states): LK's pin setup stays.
+ * eMMC: 8 bit, HS200 (192 MHz from MSDCPLL 384 MHz; stock: HS400 200 MHz). The eMMC I/O rail is fixed 1.8 V
+ * (stock DT: no vqmmc, mmc-hs200/hs400-1_8v): without a vqmmc supply mtk-sd's signal-voltage switch is a no-op.
+ * Both pinctrl states are empty (dummy states): LK's pin setup stays; mainline's MT6765 pinctrl has no drive
+ * fields for MSDC0 (pins 122-133), so stock's HS200 drive 4 (default 3) cannot be set here. HS400: not yet.
  */
 &mmc0 {
 	pinctrl-names = "default", "state_uhs";
 	pinctrl-0 = <>;
 	pinctrl-1 = <>;
 	bus-width = <8>;
-	max-frequency = <52000000>;
+	max-frequency = <200000000>;
 	cap-mmc-highspeed;
+	mmc-hs200-1_8v;
 	vmmc-supply = <&vmmc_fixed>;
 	non-removable;
 	no-sd;

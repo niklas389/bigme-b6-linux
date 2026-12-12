@@ -81,8 +81,10 @@ product "B6 mainline test") with a busybox shell on `ttyGS0`; `tools/b6sh.py /de
 Without a USB host configuring the gadget within 120 s it reboots (back to slot B). Leave with `reboot -f`.
 
 - **eMMC** (certain, trial M2a): `mediatek,mt8183-mmc` (has the `top` block MT6765 has at 0x11cd0000), clocks
-  `msdc50_0_sel` + `ifr_msdc0`, SPI 79. Conservative mode: 8 bit, HS 52 MHz (48 MHz actual), 3.3 V signalling, no
-  HS200/HS400; `vmmc` = fixed-regulator stand-in for the PMIC rail LK left on; pinctrl states empty (dummy: LK's pin
+  `msdc50_0_sel` + `ifr_msdc0`, SPI 79. Since #123: 8 bit HS200 at 192 MHz (MSDCPLL 384 MHz / 2; the I/O rail is
+  fixed 1.8 V, no vqmmc: the voltage switch is a no-op; verified bit-exact reads against the backup, write/read-back,
+  0 CRC/tuning errors, buffered reads 149 MB/s; before: HS 52 MHz, 48 MHz actual, 22.7 MB/s direct reads); no HS400 (stock
+  uses it with MSDC0 drive 4, which mainline's MT6765 pinctrl cannot set); `vmmc` = fixed-regulator stand-in for the PMIC rail LK left on; pinctrl states empty (dummy: LK's pin
   setup stays). All 50 GPT partitions, boot0/1, RPMB; `p50` (Alpine) mounts read-only (`noload`).
 - **USB** (certain, trial M2b-2): MUSB at 0x11200000 (SPI 73), clocks `ifr_icusb`, `usb_top_sel`, `univpll3_d4`
   (mapped from the stock clock enable counts). Needs `MUSB_PIO_ONLY` (or Inventra DMA, untested): without a DMA

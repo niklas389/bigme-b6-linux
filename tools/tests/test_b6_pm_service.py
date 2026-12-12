@@ -28,6 +28,15 @@ def tree(t, cpus=8):
             for f, v in (("name", name), ("disable", "1" if i else "0"), ("usage", "0"), ("time", "0")):
                 open(os.path.join(d, f), "w").write(v + "\n")
     os.makedirs(os.path.join(cpu, "cpufreq"))   # not a cpuN directory
+    for pol, freqs in (("policy0", "2200000 2130000 2068000 2015000 1962000 1909000 1856000 1803000 1750000 "
+                                   "1617000 1484000 1351000 1218000 1085000 979000 900000"),
+                       ("policy4", "1600000 1515000 1439000 1374000 1309000 1244000 1179000 1114000 1050000 "
+                                   "948000 846000 745000 643000 542000 501000 400000")):
+        d = os.path.join(cpu, "cpufreq", pol)
+        os.makedirs(d)
+        open(os.path.join(d, "scaling_available_frequencies"), "w").write(freqs + " \n")
+        open(os.path.join(d, "cpuinfo_max_freq"), "w").write(freqs.split()[0] + "\n")
+        open(os.path.join(d, "scaling_max_freq"), "w").write(freqs.split()[0] + "\n")
     cf = os.path.join(t, "b6cpufreq")
     os.makedirs(cf)
     open(os.path.join(cf, "start"), "w").close()
@@ -37,6 +46,10 @@ def tree(t, cpus=8):
 
 def cfstart(t):
     return open(os.path.join(t, "b6cpufreq", "start")).read()
+
+
+def maxf(cpu):
+    return [open(os.path.join(cpu, "cpufreq", p, "scaling_max_freq")).read().strip() for p in ("policy0", "policy4")]
 
 
 def disabled(cpu, state=1):
@@ -62,7 +75,7 @@ def main():
         assert disabled(cpu) == ["0"] * 8 and disabled(cpu, 0) == ["0"] * 8
         assert "core-off idle on on 8 CPUs" in r.stdout, r.stdout
         assert disabled(cpu, 2) == ["0"] * 8   # cluster off by default (CLUSTER=no keeps it off)
-        assert cfstart(t) == "start 8\n" and "cpufreq started (top OPP 8)" in r.stdout, r.stdout
+        assert cfstart(t) == "start 0\n" and "cpufreq started (top OPP 0)" in r.stdout, r.stdout
         n += 1
         r = run(t, pm, cpu, "cluster", "on")
         assert r.returncode == 0 and disabled(cpu, 2) == ["0"] * 8, r
@@ -93,7 +106,7 @@ def main():
         pm, cpu = tree(t)
         r = run(t, os.path.join(t, "missing"), cpu, "up")
         assert r.returncode == 1 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 2) == ["1"] * 8, r
-        assert cfstart(t) == "start 8\n", r   # cpufreq does not depend on the SPM setup
+        assert cfstart(t) == "start 0\n", r   # cpufreq does not depend on the SPM setup
         n += 1
     with tempfile.TemporaryDirectory() as t:   # CPUFREQ=no, CPUFREQ_TOP
         pm, cpu = tree(t)
@@ -152,7 +165,7 @@ def main():
         conf = os.path.join(t, "b6-pm.conf")
         open(conf, "w").write("CPUFREQ_VOLT=%s\nCPUFREQ_VOLT_MARGIN=3\n" % vf)
         r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
-        assert r.returncode == 0 and cfstart(t) == "start 8\n", r
+        assert r.returncode == 0 and cfstart(t) == "start 0\n", r
         assert open(volt).read() == "LL " + " ".join(str(53 - i) for i in range(16)) + "\n", open(volt).read()
         assert "cpufreq volt L: per-chip + 3 steps" in r.stdout and "cpufreq volt LL: per-chip" in r.stdout, r
         assert "CCI" not in r.stdout, r
@@ -160,15 +173,38 @@ def main():
         open(os.path.join(t, "b6cpufreq", "start"), "w").close()
         open(conf, "w").write("CPUFREQ_VOLT=%s\n" % os.path.join(t, "missing"))
         r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
-        assert r.returncode == 0 and cfstart(t) == "start 8\n" and "signoff voltages" in r.stdout, r
+        assert r.returncode == 0 and cfstart(t) == "start 0\n" and "signoff voltages" in r.stdout, r
         n += 1
         if os.geteuid() != 0:   # refused by the kernel (here: unwritable) -> still started, signoff
             open(os.path.join(t, "b6cpufreq", "start"), "w").close()
             os.chmod(volt, stat.S_IRUSR)
             open(conf, "w").write("CPUFREQ_VOLT=%s\n" % vf)
             r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
-            assert r.returncode == 0 and cfstart(t) == "start 8\n" and "LL refused: signoff" in r.stdout, r
+            assert r.returncode == 0 and cfstart(t) == "start 0\n" and "LL refused: signoff" in r.stdout, r
             n += 1
+    with tempfile.TemporaryDirectory() as t:   # speed modes: up = normal (OPP 8), runtime switch, show
+        pm, cpu = tree(t)
+        r = run(t, pm, cpu, "up")
+        assert maxf(cpu) == ["1750000", "1050000"] and "cpufreq mode normal" in r.stdout, (maxf(cpu), r)
+        r = run(t, pm, cpu, "cpufreq", "mode")
+        assert r.returncode == 0 and r.stdout.strip() == "normal", r
+        r = run(t, pm, cpu, "cpufreq", "mode", "performance")
+        assert r.returncode == 0 and maxf(cpu) == ["2200000", "1600000"], r
+        assert run(t, pm, cpu, "cpufreq", "mode").stdout.strip() == "performance"
+        r = run(t, pm, cpu, "cpufreq", "mode", "normal")
+        assert r.returncode == 0 and maxf(cpu) == ["1750000", "1050000"], r
+        assert run(t, pm, cpu, "cpufreq", "mode", "turbo").returncode == 2
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # CPUFREQ_MODE=performance at boot, CPUFREQ_NORMAL_OPP
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("CPUFREQ_MODE=performance\n")
+        run(t, pm, cpu, "up", conf=conf)
+        assert maxf(cpu) == ["2200000", "1600000"], maxf(cpu)
+        open(conf, "w").write("CPUFREQ_NORMAL_OPP=12\n")
+        run(t, pm, cpu, "cpufreq", "mode", "normal", conf=conf)
+        assert maxf(cpu) == ["1218000", "643000"], maxf(cpu)
+        n += 1
     with tempfile.TemporaryDirectory() as t:   # status
         pm, cpu = tree(t, cpus=2)
         open(os.path.join(pm, "dvfsrc"), "w").write("started 0\n000 00000008\n")

@@ -1,7 +1,7 @@
 #!/bin/sh
 # b6-pm: mainline power setup (docs/power-mainline.md). Uses the b6-pm kernel driver's debugfs (b6pm/).
 #
-# Usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | status
+# Usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | cpufreq mode [normal|performance] | status
 #   up      SPM firmware variant (spm "spmfw 1": LPDDR4X 3200, the index V1 logs), SPM firmware start as the
 #           stock dvfsrc driver (dvfsrc "start"), SSPM MCDI ready (mcdi "ready"); then, only if all three
 #           succeeded and IDLE is not "no" in $CONFFILE, the core-off idle state on every CPU ("idle on").
@@ -10,12 +10,16 @@
 #   idle    on/off: the PSCI core-off state ("cpu-sleep") on every possible CPU (cpuidle stateN/disable)
 #   cluster on/off: the PSCI cluster-off state ("cluster-sleep"); "up" enables it unless CLUSTER=no in $CONFFILE
 #   cpufreq on: CPU DVFS through the SSPM (b6-cpufreq driver, debugfs b6cpufreq/start "start TOP", TOP =
-#           CPUFREQ_TOP, the fastest allowed OPP index, default 8 = 1750/1050 MHz at 850 mV until thermal limits
-#           exist); "up" does it after the idle setup unless CPUFREQ=no, also when that setup failed.
+#           CPUFREQ_TOP, the fastest OPP index the driver offers, default 0 = 2.2/1.6 GHz; thermal limits cap it);
+#           "up" does it after the idle setup unless CPUFREQ=no, also when that setup failed, then applies
+#           CPUFREQ_MODE.
 #           Before the start: per-chip voltages from CPUFREQ_VOLT (default /etc/b6-cpufreq-volt, lines
 #           "L s0 .. s15" / "LL s0 .. s15", VPROC steps from V1's EEM, tools/b6_eem_table.py) plus
 #           CPUFREQ_VOLT_MARGIN steps (default 4 = 25 mV) into b6cpufreq/volt; missing file or a refused line =
 #           signoff voltages for that cluster
+#   cpufreq mode normal|performance: speed cap per policy (scaling_max_freq): normal = OPP CPUFREQ_NORMAL_OPP
+#           (default 8 = 1750/1050 MHz), performance = full range; without an argument prints the mode.
+#           The default at boot is CPUFREQ_MODE (normal); the mode is not stored.
 #   status  b6pm state, per-CPU idle state usage, b6cpufreq state
 # Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CFDIR (b6cpufreq debugfs dir), B6_CPUDIR
 # (/sys/devices/system/cpu), B6_PM_CONF (config file).
@@ -26,7 +30,9 @@ CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
 IDLE=yes
 CLUSTER=yes
 CPUFREQ=yes
-CPUFREQ_TOP=8
+CPUFREQ_TOP=0
+CPUFREQ_MODE=normal
+CPUFREQ_NORMAL_OPP=8
 CPUFREQ_VOLT=/etc/b6-cpufreq-volt
 CPUFREQ_VOLT_MARGIN=4
 [ -r "$CONFFILE" ] && . "$CONFFILE"
@@ -81,10 +87,40 @@ cpufreq_on() {
 	log "cpufreq started (top OPP $CPUFREQ_TOP)"
 }
 
+# speed cap: normal = the CPUFREQ_NORMAL_OPP-th entry of each policy's table (fastest first), performance = max
+cpufreq_mode() {
+	set -- "$CPUS"/cpufreq/policy*
+	[ -d "$1" ] || { log "no cpufreq policies"; return 1; }
+	case "$CPUFREQ_NORMAL_OPP" in ''|*[!0-9]*) log "CPUFREQ_NORMAL_OPP invalid"; return 1;; esac
+	rc=0
+	for p in "$@"; do
+		if [ "$MODE" = performance ]; then
+			f=$(cat "$p/cpuinfo_max_freq")
+		else
+			f=$(awk -v n="$CPUFREQ_NORMAL_OPP" '{ i = n + 1; if (i > NF) i = NF; print $i }' "$p/scaling_available_frequencies")
+		fi
+		[ -n "$f" ] && echo "$f" > "$p/scaling_max_freq" || { log "${p##*/}: cap $f failed"; rc=1; continue; }
+	done
+	[ $rc = 0 ] && log "cpufreq mode $MODE"
+	return $rc
+}
+
+cpufreq_mode_show() {
+	for p in "$CPUS"/cpufreq/policy*; do
+		[ -d "$p" ] || { echo "no cpufreq policies"; return 1; }
+		[ "$(cat "$p/scaling_max_freq")" = "$(cat "$p/cpuinfo_max_freq")" ] || { echo normal; return 0; }
+	done
+	echo performance
+}
+
 up() {
 	pmsetup; r=$?
 	[ "$CPUFREQ" = no ] && { log "cpufreq left off (CPUFREQ=no)"; return $r; }
-	cpufreq_on || r=1
+	if cpufreq_on; then
+		MODE=$CPUFREQ_MODE; cpufreq_mode || r=1
+	else
+		r=1
+	fi
 	return $r
 }
 
@@ -107,7 +143,15 @@ case $1 in
 up) up ;;
 idle) case $2 in on|off) idle "$2" ;; *) echo "usage: b6-pm idle on|off" >&2; exit 2 ;; esac ;;
 cluster) case $2 in on|off) setstate cluster-sleep "$2" cluster-off ;; *) echo "usage: b6-pm cluster on|off" >&2; exit 2 ;; esac ;;
-cpufreq) case $2 in on) cpufreq_on ;; *) echo "usage: b6-pm cpufreq on" >&2; exit 2 ;; esac ;;
+cpufreq) case $2 in
+	on) cpufreq_on ;;
+	mode) case $3 in
+		normal|performance) MODE=$3; cpufreq_mode ;;
+		'') cpufreq_mode_show ;;
+		*) echo "usage: b6-pm cpufreq mode [normal|performance]" >&2; exit 2 ;;
+		esac ;;
+	*) echo "usage: b6-pm cpufreq on | cpufreq mode [normal|performance]" >&2; exit 2 ;;
+	esac ;;
 status)
 	[ -d "$PM" ] && { cat "$PM/spm"; grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc"; grep "ready\|cluster_off" "$PM/mcdi"; }
 	for c in "$CPUS"/cpu[0-9]*; do
@@ -116,6 +160,6 @@ status)
 			echo "${c##*/}: $st disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
 		done
 	done
-	[ -r "$CF/state" ] && cat "$CF/state"; true ;;
-*) echo "usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | status" >&2; exit 2 ;;
+	[ -r "$CF/state" ] && { cat "$CF/state"; echo "mode $(cpufreq_mode_show)"; }; true ;;
+*) echo "usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | cpufreq mode [normal|performance] | status" >&2; exit 2 ;;
 esac

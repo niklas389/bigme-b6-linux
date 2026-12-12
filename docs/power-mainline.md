@@ -301,6 +301,24 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   (~700 OPP transitions): 911/911 correct; no kernel errors (certain; `work/device/eem-ml122-*.txt`). Idle VPROC
   is higher than with signoff (675 mV seen vs 643.75 mV): the low OPPs run above signoff, as on V1.
 
+## Speed modes (2026-12-12, kernel #123)
+
+- Decision (Niklas 2026-12-12): default cap 1750/1050 MHz (OPP 8), optional "performance" mode with the full range.
+- b6-cpufreq is started with the full table (`CPUFREQ_TOP=0`); `b6-pm` sets `scaling_max_freq` per policy:
+  `CPUFREQ_MODE=normal` at boot (OPP `CPUFREQ_NORMAL_OPP`, default 8), runtime switch `b6-pm cpufreq mode
+  normal|performance` (not stored; the settings app can call it later). Thermal limits (85 °C) apply in both modes.
+- #123: boot cap 1750/1050 MHz; performance under 8-CPU load: 2200/1600 MHz, VPROC 1000 mV (per-chip table),
+  53.7 °C after 4 s; back to normal on request (certain; `work/device/cpufreq-mode-ml123.txt`).
+
+## DVFSRC screen-state command (stock, not ported)
+
+- Stock 4.19 `dvfsrc_fb_notifier_call` (Image disassembly, certain): on `FB_EVENT_BLANK` it calls SiP
+  0xC2000506 (VCOREFS_CONTROL) sub-command 8 with 1 for `FB_BLANK_POWERDOWN` and 0 for `FB_BLANK_UNBLANK`: it
+  tells the ATF/SPM firmware that the display is off, so the DVFSRC need not keep the display's Vcore/DRAM level.
+- On the B6 the stock e-ink stack probably never blanks the framebuffer (the panel keeps its image; guess). On
+  mainline it could be sent while the e-ink scanout is paused or during suspend; expected gain unknown (small at
+  idle, the DVFSRC already runs at the lowest level then: guess). Candidate together with the display-path gating.
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
