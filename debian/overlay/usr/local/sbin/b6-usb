@@ -1,5 +1,5 @@
 #!/bin/sh
-# b6-usb start|stop (Debian, b6-usb.service): MTP (books, /root/Books; KOReader settings) through FunctionFS and
+# b6-usb start|stop (Debian, b6-usb.service): MTP (books, /home/b6/Books; KOReader settings) through FunctionFS and
 # umtprd, added to the gadget the mainline init bound (2 x ACM: shell on ttyGS0, b6net on ttyGS1). Logic as the
 # Alpine service rootfs/overlay/etc/init.d/b6-usb: unbind (serial ports drop for a moment), FunctionFS + umtprd,
 # wait for its descriptors, bind again; without MTP the serial ports alone. umtprd runs in this unit's cgroup
@@ -24,7 +24,8 @@ bind() {
 
 mtp_setup() {
 	command -v umtprd > /dev/null && [ -r "$CONF" ] || return 1
-	mkdir -p /root/Books /root/.config/koreader/plugins
+	# storages of user b6 (umtprd.conf: uid/gid 1000, files created as b6)
+	install -d -o b6 -g b6 /home/b6/Books /home/b6/.config /home/b6/.config/koreader
 	mkdir -p "$G/functions/ffs.mtp" "$FFS" || return 1
 	mountpoint -q "$FFS" || mount -t functionfs mtp "$FFS" || return 1
 	[ -e "$G/configs/c.1/ffs.mtp" ] || ln -s "$G/functions/ffs.mtp" "$G/configs/c.1/" || return 1

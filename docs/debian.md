@@ -23,18 +23,20 @@
 ## Watchdog handover
 
 The init starts a pinger child (`b6wdping`, ping 10 s, timeout 31 s, nowayout) that keeps `/dev/watchdog` open
-across the root switch. Since D2 systemd takes over (`b6-watchdog.service`, `usr/local/lib/b6/watchdog-handover`,
+across the root switch. On Debian systemd takes over (`b6-watchdog.service`, `usr/local/lib/b6/watchdog-handover`,
 once D-Bus is up): stop the pinger (found by `pgrep -x b6wdping`; `pidof` matches argv[0] = `/init` and missed it),
-then set the manager property `RuntimeWatchdogUSec` = 30 s over D-Bus, and systemd opens the device. No gap: with the
-hardware running and the device closed, the kernel's watchdog core feeds it until the next open (strong evidence:
-watchdog_need_worker). A config value alone does not work: at systemd's start the pinger still holds the device
-(EBUSY; systemd retries on its own afterwards).
+clear the pretimeout by ioctl (WDIOC_SETPRETIMEOUT 0 through perl; the sysfs file is read-only), then set the
+manager property `RuntimeWatchdogUSec` = 16 s over D-Bus, and systemd opens the device. No gap: with the hardware
+running and the device closed, the kernel's watchdog core feeds it until the next open. A config value alone does
+not work: at systemd's start the pinger still holds the device (EBUSY).
 
-Verified #140: PID 1 holds `/dev/watchdog0`, `timeleft` falls from 30 to 15 s and is reset (systemd pings at half
-the timeout); a frozen PID 1 (`echo 1 > /sys/fs/cgroup/init.scope/cgroup.freeze`) stopped the pings and the device
-reset (bootreason Watchdog), ~18 s before `timeleft` reached 0, as in M4-3b. `kill -STOP 1` is no test: the kernel
-ignores signals to PID 1 without a handler. Open: one reset ~5 min after a manual handover on #138 (journal not
-flushed to disk, cause unknown); not seen on #140 (8 min with systemd from boot).
+Why pretimeout 0 and 16 s: mtk_wdt always uses pretimeout = timeout / 2 and programs the hardware with
+`timeout - pretimeout`; the first stage resets the device (its IRQ never reaches Linux). With 30 s the real deadline
+was 15 s, exactly systemd's ping interval (timeout / 2): two resets under load (#138 after a manual handover, #140
+during the D3 test while KOReader started; journald had not flushed either). Now one stage: deadline 16 s, systemd
+pings every 8 s; frozen PID 1 (`echo 1 > /sys/fs/cgroup/init.scope/cgroup.freeze`) → reset exactly when `timeleft`
+reached 0 (16 s, `work/device/wdt-freeze-16s-ml140.txt`). `kill -STOP 1` is no test: the kernel ignores signals
+to PID 1 without a handler. Panel safety: `docs/m4-display-safety.md` (watchdog result).
 
 ## Build (host)
 
@@ -93,6 +95,23 @@ Fixes found on the way:
 
 Next (D2): USB gadget + MTP (b6-usb as a unit), battery log, frontlight, power key (b6keys/b6-power-key on logind),
 b6-suspend and the sleep settings, cover; idle and sleep current compared with Alpine.
+
+## D3 (2026-12-12, #140)
+
+einkd (KMS backend), einkterm and the interim LVGL UI (status bar, launcher, overlay with quick and power menu,
+Settings; static binaries, unchanged) as units; KOReader from its official arm64 package
+(`debian/koreader-deb.sh`: pinned SHA-256, ARMv8.0-checked, repacked with Depends: libc6 only, version
+`2026.07.1-1+b6.1`) with the B6 port (koreader/) as **user b6** (uid 1000, module overlay in /run/b6/koreader).
+Shared paths for group b6 (`tmpfiles.d/b6.conf`: /run/b6, /run/b6light, /var/lib/b6, /var/lib/b6light; udev rule
+for the backlight `brightness` files); MTP storages create files as b6 (umtprd `uid=1000,gid=1000`); books and
+KOReader settings moved to /home/b6 by install.sh. Locales en_US.UTF-8 (default) and de_DE.UTF-8. The LVGL apps'
+WiFi switch reads OpenRC's `/run/openrc/started/b6-wifi`: b6-wifi.service creates/removes it.
+Verified by Niklas: launcher and status bar, KOReader with a book (runs as b6, writes lastbook), frontlight from
+KOReader, power-key sleep/wake, power menu; 7 min without a reset after the watchdog fix.
+
+Decided (Niklas 2026-12-12): status bar, quick menu and power menu become one resident Qt system app (einkd keeps
+a minimal fallback for power-off/restart); KOReader and later apps run as user b6; languages English (default)
+and German.
 
 ## Open
 

@@ -1,0 +1,14 @@
+# Launcher (Home key): app tiles (interim LVGL UI until the resident Qt system app, docs/debian.md D3)
+[Unit]
+Description=Launcher (Home key): app tiles
+Requires=einkd.service
+After=einkd.service einkterm.service
+
+[Service]
+Environment=B6_FONT_DIR=/usr/share/fonts
+ExecStart=/usr/local/bin/b6-launcher
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

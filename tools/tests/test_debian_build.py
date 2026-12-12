@@ -27,23 +27,26 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-serial", "b6-power-key"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-serial", "b6-power-key", "b6-power", "b6-koreader"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert m and set(m.group(1).split()) == shared, m and m.group(1)
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())
     enabled = re.search(r'UNITS="([^"]+)"', build, re.S).group(1).split()
     for name, text in units().items():
-        assert name in enabled, "%s not enabled" % name
+        # koreader: started on demand by the launcher (rc-service shim), not at boot
+        assert (name in enabled) != (name == "koreader.service"), "%s enabled state" % name
         for cmd in re.findall(r"^Exec(?:Start|Stop|StartPre|StartPost)=(\S+)", text, re.M):
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
             elif cmd.startswith("/usr/local/bin/"):
-                assert cmd.rsplit("/", 1)[1] in helpers | {"reboot-bootloader", "umtprd"}, cmd
+                ui = {"einkd", "einkctl", "einkterm", "b6-statusbar", "b6-launcher", "b6-overlay", "b6-settings"}
+                assert cmd.rsplit("/", 1)[1] in helpers | ui | {"reboot-bootloader", "umtprd"}, cmd
             elif cmd.startswith("/usr/local/lib/"):
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
-                assert cmd in ("/bin/sh",), cmd
-        assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
+                assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm"), cmd
+        if name != "koreader.service":
+            assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled
     assert "systemd-networkd-wait-online.service" in re.search(r'MASK="([^"]+)"', build).group(1)
@@ -55,7 +58,9 @@ def main():
     # watchdog: pinger found by its process name (pidof matches argv[0] = /init), property set over D-Bus
     wh = open(os.path.join(OVL, "usr/local/lib/b6/watchdog-handover")).read()
     assert "pgrep -x b6wdping" in wh and "pidof" not in "\n".join(l for l in wh.splitlines() if not l.startswith("#"))
-    assert wh.index("kill") < wh.index("RuntimeWatchdogUSec t")
+    assert wh.index("kill") < wh.index("ioctl($f, 0xC0045708, $v)") < wh.index("RuntimeWatchdogUSec t")
+    assert 'echo 0 > "$W/pretimeout"' not in wh                    # sysfs pretimeout is read-only
+    assert "T=${B6_WDT_USEC:-16000000}" in wh          # deadline 16 s, systemd pings every 8 s
     assert "b6-watchdog.service" in build
     # CONNSYS firmware: package from the vendor data (version = vendor build), installed by dpkg in the build;
     # install.sh copies the device's files only when the package is missing
@@ -64,6 +69,20 @@ def main():
     assert 'case $OUT in "$REPO"/work/*)' in fw                      # stays in work/ (never committed)
     assert 'chroot \\"\\$1\\" dpkg -i' in build and build.index("dpkg -i") < build.index("systemctl enable")
     assert "if [ ! -e $D/usr/share/doc/b6-connsys-firmware/copyright ]; then" in inst
+    # D3: KOReader as user b6 with its overlay in /run/b6 (b6 cannot write /run), group-writable shared state
+    ko = units()["koreader.service"]
+    assert "User=b6" in ko and "B6_KO_OVERLAY=/run/b6/" in ko and "HOME=/home/b6" in ko
+    tf = open(os.path.join(OVL, "etc/tmpfiles.d/b6.conf")).read()
+    for line in ("d /run/b6 2775 root b6", "f /run/b6light 0664 root b6", "d /var/lib/b6 2775 root b6",
+                 "d /var/lib/b6light 2775 root b6"):
+        assert line in tf, line
+    um = open(os.path.join(OVL, "etc/umtprd/umtprd.conf")).read()
+    assert re.findall(r'^storage "(\S+)" "[^"]+" "rw,uid=1000,gid=1000"', um, re.M) == \
+        ["/home/b6/Books", "/home/b6/.config/koreader"]
+    assert "B6_UID=1000" in build and "useradd -m -u $B6_UID" in build and "LANG=en_US.UTF-8" in build
+    assert build.index("useradd") < build.index("dpkg -i")
+    kd = open(os.path.join(ROOT, "debian", "koreader-deb.sh")).read()
+    assert "KO_SHA256=" in kd and "armv80_check.py" in kd and 'out.insert(i + 1, "Depends: libc6 (>= 2.34)")' in kd
     # logind leaves the power key and the cover to b6keys / b6-suspend
     ld = open(os.path.join(OVL, "etc/systemd/logind.conf.d/b6.conf")).read()
     assert "HandlePowerKey=ignore" in ld and "HandleLidSwitch=ignore" in ld
@@ -92,8 +111,9 @@ def main():
     assert "umask 077" in remote and "chmod 0600 $W" in remote
     # old Debian first; its user data copied (not moved), .ssh from the build
     assert re.search(r'src\(\) \{ if \[ -n "\$O" \] && \[ -e "\$O/\$1" \]; then echo "\$O/\$1"; elif', remote)
-    assert 'U=$O; if [ -z "$U" ]; then U=$A; fi' in remote and "for e in $U/root/* $U/root/.[!.]*; do" in remote
-    assert "case $e in */.ssh|" in remote and "cp -a \"$e\" $D/root/" in remote and "mv $O/root" not in remote
+    assert 'U=$O; if [ -z "$U" ]; then U=$A; fi' in remote
+    assert "cp -a $U/home/b6/. $D/home/b6/" in remote and "cp -a $U/root/Books/. $D/home/b6/Books/" in remote
+    assert remote.index("cp -a $U/root/Books") < remote.index("chown -R 1000:1000 $D/home/b6") and "mv $O/" not in remote
     assert remote.index("mv $D $P/debian") > remote.rindex("cp -")                     # swap after the copies
     code = "\n".join(l for l in inst.splitlines() if not l.lstrip().startswith("#"))
     assert "set-active" not in code and "reboot" not in code

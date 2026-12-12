@@ -1,0 +1,13 @@
+# E-ink terminal (root shell on the panel, app "Terminal"; interim until the Qt apps)
+[Unit]
+Description=E-ink terminal
+Requires=einkd.service
+After=einkd.service
+
+[Service]
+ExecStart=/usr/local/bin/einkterm -f /usr/share/einkd/font.psf -s 2 -r /usr/local/sbin/b6-console
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

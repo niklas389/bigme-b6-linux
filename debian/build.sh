@@ -1,11 +1,14 @@
 #!/bin/sh
-# debian/build.sh [OUT]: Debian trixie root (arm64, systemd) for the mainline kernel, step D1 (docs/debian.md).
+# debian/build.sh [OUT]: Debian trixie root (arm64, systemd) for the mainline kernel, steps D1-D3 (docs/debian.md).
 # Built with mmdebstrap inside the tool root (tools/debian_toolroot.py: no apt/dpkg on the host); output a tarball
 # (default work/debian/b6-debian.tar, owners kept) that debian/install.sh unpacks into /debian on p42.
 # Contents: minbase + systemd, dropbear (key login only), WiFi (wpa_supplicant, networkd/resolved, regdb), the B6
 # scripts shared with the Alpine root (rootfs/overlay: b6-pm, b6-wifi, b6-suspend, b6-battlog, b6-serial and
 # their configs), static helpers (b6net, b6light, b6peek, b6keys, reboot-bootloader, umtprd with our FunctionFS
 # patch from the verified upstream source as rootfs/umtp/APKBUILD), debian/overlay (units, rc-service shim).
+# D3: einkd/einkctl/einkterm, the interim LVGL UI (status bar, launcher, overlay with quick and power menu,
+# Settings), KOReader (debian/koreader-deb.sh) with the B6 port (koreader/) as user b6 (uid 1000), fonts,
+# locales en_US + de_DE (default en_US.UTF-8).
 # Not in the tarball (copied on the device by install.sh, never through git): SSH host keys, WiFi networks, the
 # WiFi MAC, the per-chip CPU voltages, CONNSYS firmware.
 set -eu
@@ -19,7 +22,9 @@ TIMEZONE=${TIMEZONE:-Europe/Berlin}
 case $OUT in "$REPO"/work/*) ;; *) echo "OUT must be under $REPO/work (bound into the tool root)" >&2; exit 1 ;; esac
 
 PKGS="systemd systemd-sysv udev dbus systemd-resolved systemd-timesyncd libpam-systemd dropbear iproute2 iw \
-wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux less ca-certificates tzdata"
+wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux less ca-certificates tzdata locales \
+fonts-dejavu-core"
+B6_UID=1000
 
 [ -x "$TR/usr/bin/mmdebstrap" ] || python3 "$REPO/tools/debian_toolroot.py" build "$TR"
 
@@ -28,16 +33,45 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/usr/local/bin" "$STAGE/usr/local/sbin" "$STAGE/etc"
 cp -a "$REPO/debian/overlay/." "$STAGE/"
 find "$STAGE" -name .keep -delete
-for f in b6-pm b6-wifi b6-suspend b6-battlog b6-serial b6-power-key; do
+for f in b6-pm b6-wifi b6-suspend b6-battlog b6-serial b6-power-key b6-power b6-koreader; do
 	install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/$f" "$STAGE/usr/local/sbin/$f"
 done
-for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf umtprd/umtprd.conf; do
+# (umtprd.conf: Debian's own in debian/overlay, storages of user b6)
+for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf; do
 	install -D -m 0644 "$REPO/rootfs/overlay/etc/$f" "$STAGE/etc/$f"
 done
 for p in b6net b6light b6peek b6keys; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
 done
+# D3: einkd, einkctl, einkterm (static) and the interim LVGL UI (static, ui/build.sh)
+OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" > /dev/null
+CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 > /dev/null
+for u in b6-statusbar b6-launcher b6-overlay b6-settings b6-screen; do
+	install -m 0755 "$REPO/work/ui/aarch64/$u" "$STAGE/usr/local/bin/$u"
+done
+FONT=${FONT:-/usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz}
+mkdir -p "$STAGE/usr/share/einkd"
+case $FONT in
+	*.gz) gzip -dc "$FONT" > "$STAGE/usr/share/einkd/font.psf" ;;
+	*) install -m 0644 "$FONT" "$STAGE/usr/share/einkd/font.psf" ;;
+esac
+# UI fonts: Tabler Icons (ui/fetch-fonts.sh), Noto Sans from KOReader (link), DejaVu from the package
+TABLER=${TABLER:-$REPO/work/src/fonts/x/usr/share/fonts/tabler}
+if [ -f "$TABLER/tabler-icons-200.ttf" ]; then
+	for f in tabler-icons-200.ttf tabler-icons.ttf LICENSE; do
+		install -D -m 0644 "$TABLER/$f" "$STAGE/usr/share/fonts/tabler/$f"
+	done
+else
+	echo "no Tabler Icons in $TABLER (ui/fetch-fonts.sh): the UI shows no icons" >&2
+fi
+ln -sfn ../../lib/koreader/fonts/noto "$STAGE/usr/share/fonts/noto"
+ln -sfn truetype/dejavu "$STAGE/usr/share/fonts/dejavu"
+# KOReader port (Lua) next to the koreader package
+mkdir -p "$STAGE/usr/local/share/koreader-b6"
+cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$STAGE/usr/local/share/koreader-b6/"
+OFF_SCREEN=${OFF_SCREEN:-$REPO/work/off-screen.png}
+if [ -f "$OFF_SCREEN" ]; then install -D -m 0644 "$OFF_SCREEN" "$STAGE/usr/local/share/b6/off-screen.png"; fi
 ${AS:-aarch64-linux-gnu-as} -o "$REPO/work/debian/rb.o" "$REPO/initramfs/reboot-bootloader.S"
 ${LD:-aarch64-linux-gnu-ld} -static -o "$STAGE/usr/local/bin/reboot-bootloader" "$REPO/work/debian/rb.o"
 # umtprd: the commit and SHA-512 of rootfs/umtp/APKBUILD, plus reopen-endpoints.patch, static
@@ -64,6 +98,8 @@ if FWDEB=$(sh "$REPO/debian/firmware-deb.sh" 2> /dev/null); then
 else
 	echo "no CONNSYS firmware package (work/super/vendor missing): install.sh copies the device's firmware" >&2
 fi
+KODEB=$(sh "$REPO/debian/koreader-deb.sh")
+cp "$KODEB" "$STAGE/var/cache/b6/pkgs/"
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
 if [ -s "$AUTH_KEYS" ]; then
 	install -d -m 0700 "$STAGE/root/.ssh"
@@ -77,14 +113,18 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 # 2. mmdebstrap in the tool root (paths as seen inside it: work/ is /work)
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
-UNITS="b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
+UNITS="einkd.service einkterm.service b6-statusbar.service b6-launcher.service b6-overlay.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
 b6-battlog.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \
 	--include="$(echo $PKGS | tr ' ' ',')" \
 	--customize-hook="cp -a $S/. \"\$1/\"" \
-	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\"" \
+	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\" \"\$1/usr/share/b6\" \"\$1/etc/tmpfiles.d\" \"\$1/etc/udev\"" \
+	--customize-hook="chroot \"\$1\" useradd -m -u $B6_UID -U -s /bin/bash -c 'B6 user (KOReader, apps)' b6" \
+	--customize-hook="chroot \"\$1\" install -d -o b6 -g b6 /home/b6/Books /home/b6/.config /home/b6/.config/koreader" \
+	--customize-hook="sed -i 's/^# *\\(en_US.UTF-8 UTF-8\\)/\\1/; s/^# *\\(de_DE.UTF-8 UTF-8\\)/\\1/' \"\$1/etc/locale.gen\" && \
+chroot \"\$1\" locale-gen && echo LANG=en_US.UTF-8 > \"\$1/etc/default/locale\"" \
 	--customize-hook="for d in \"\$1\"/var/cache/b6/pkgs/*.deb; do [ -e \"\$d\" ] || continue; \
 chroot \"\$1\" dpkg -i \"/var/cache/b6/pkgs/\${d##*/}\"; done" \
 	--customize-hook="chroot \"\$1\" systemctl enable $UNITS" \

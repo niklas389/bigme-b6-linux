@@ -1,0 +1,14 @@
+# Status bar (clock, app title, WiFi, USB, battery) (interim LVGL UI until the resident Qt system app, docs/debian.md D3)
+[Unit]
+Description=Status bar (clock, app title, WiFi, USB, battery)
+Requires=einkd.service
+After=einkd.service einkterm.service
+
+[Service]
+Environment=B6_FONT_DIR=/usr/share/fonts
+ExecStart=/usr/local/bin/b6-statusbar
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

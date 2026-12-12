@@ -1,0 +1,2 @@
+# Frontlight (LM3630A cold/warm channels): writable for group b6 (KOReader's powerd runs b6light as user b6)
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp b6 /sys%p/brightness", RUN+="/bin/chmod 0664 /sys%p/brightness"

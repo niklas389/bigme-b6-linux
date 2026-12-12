@@ -384,6 +384,13 @@ Result: from `mtk_wdt` probe on, any kernel hang ends in a reset ≤ 32 s; with 
 with live interrupts ends in a panic with rails dropped at ~16 s. Not covered: the first ~0.46 s of kernel boot
 (rails off: LK dropped them, the PMIC driver probes later and keeps them off).
 
+Measured 2026-12-12 (#140, docs/debian.md "Watchdog handover"): the hardware resets at the first stage, i.e. after
+`timeout - pretimeout` (15 s with 30/15; frozen PID 1 → reset with `timeleft` ~18), not at the full timeout: the
+pretimeout IRQ never arrives and ATF resets. On Debian systemd holds the watchdog with pretimeout 0 (set by ioctl
+before it opens the device) and a 16 s timeout: one stage, reset 16 s after the last ping (measured), pings every
+8 s. Rail safety is unchanged: the panic path never ran anyway, the reset still comes within ~16 s, and the
+PMIC driver's window cap limits rail on-time independently.
+
 ## M4-3c / M4-3d plan (2026-12-08): empty update and watchdog v2, one trial
 
 Image: `CONFIG_B6_EPD_PMIC_POWER=y` (`test_icn6211_table.py` allows it only with nowayout, pretimeout panic,

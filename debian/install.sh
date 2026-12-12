@@ -6,8 +6,8 @@
 # WiFi networks (wpa_supplicant-wlan0.conf, 0600), WiFi MAC, per-chip CPU voltages, power/WiFi settings, and the
 # CONNSYS firmware unless the build has the package b6-connsys-firmware (debian/firmware-deb.sh): from the old
 # /debian when there is one, else from the Alpine root (its wpa_supplicant.conf without the 2.11-only dik lines). User data is copied from the old /debian, on the first install from the Alpine root (not
-# moved: a running Debian keeps it until the reboot): /root (books, KOReader) except .ssh (from the build),
-# /var/lib/b6 (battery history), /var/lib/b6light (frontlight level, presets).
+# moved: a running Debian keeps it until the reboot): /home/b6 (books, KOReader settings; before D3 and on Alpine
+# /root/Books and /root/.config/koreader), /var/lib/b6 (battery history, last book), /var/lib/b6light (frontlight).
 # Then /debian -> /debian.old, /debian.new -> /debian (a running Debian goes on from debian.old until the reboot).
 # --once: write /b6root.once = debian (the next mainline boot starts Debian once; mainline/init-test.c).
 # Does not switch slots or reboot.
@@ -70,9 +70,15 @@ U=$O; if [ -z "$U" ]; then U=$A; fi     # user data: the old Debian, on the firs
 for d in var/lib/b6 var/lib/b6light; do
 	if [ -d $U/$d ]; then mkdir -p $D/$d; cp -a $U/$d/. $D/$d/; fi
 done
-for e in $U/root/* $U/root/.[!.]*; do
-	case $e in */.ssh|*"*") ;; *) cp -a "$e" $D/root/ ;; esac
-done
+# books and KOReader settings belong to user b6 (D3): from /home/b6 of the old Debian, else from /root (Debian
+# before D3, Alpine)
+if [ -d $U/home/b6 ]; then
+	cp -a $U/home/b6/. $D/home/b6/
+else
+	if [ -d $U/root/Books ]; then cp -a $U/root/Books/. $D/home/b6/Books/; fi
+	if [ -d $U/root/.config/koreader ]; then cp -a $U/root/.config/koreader/. $D/home/b6/.config/koreader/; fi
+fi
+chown -R 1000:1000 $D/home/b6
 rm -rf $P/debian.old
 if [ -d $P/debian ]; then mv $P/debian $P/debian.old; fi
 mv $D $P/debian

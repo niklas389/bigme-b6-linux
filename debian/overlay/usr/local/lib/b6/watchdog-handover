@@ -4,8 +4,14 @@
 # device closed, the kernel's watchdog core pings it until the next user opens it. systemd cannot take the
 # device at its start (the pinger holds it), so the timeout is set at runtime: the D-Bus property opens the device.
 # The pinger is found by its process name (pgrep -x): pidof matches argv[0], which is /init.
-# Hardware maximum 31 s (mtk_wdt); systemd pings at half the timeout.
-T=${B6_WDT_USEC:-30000000}
+# Timing: mtk_wdt runs two stages when a pretimeout is set (always timeout / 2): the hardware fires after
+# timeout - pretimeout, and that first stage resets the device (its IRQ never reaches Linux: ATF FIQ, M4-3). With
+# the default 30/15 s the real deadline was 15 s, exactly systemd's ping interval (timeout / 2): resets under load
+# (#138, #140 D3). So the pretimeout goes off (one stage, deadline = timeout) and systemd gets 16 s: it
+# pings every 8 s, a hang resets the device after ~16 s as before. The e-ink rails have their own on-time cap
+# (b6-epd-pmic window), independent of the watchdog.
+T=${B6_WDT_USEC:-16000000}
+W=${B6_WDT_SYSFS:-/sys/class/watchdog/watchdog0}
 if [ "$(systemctl show -P RuntimeWatchdogUSec)" != 0 ] && [ -z "$(pgrep -x b6wdping)" ]; then
 	echo "systemd already holds the watchdog"
 	exit 0
@@ -13,9 +19,14 @@ fi
 for p in $(pgrep -x b6wdping); do kill "$p"; done
 i=0
 while [ -n "$(pgrep -x b6wdping)" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+# pretimeout 0 by ioctl (sysfs "pretimeout" is read-only): open the device while nobody holds it (pinger gone,
+# systemd not yet; nowayout: the close leaves it running, the kernel feeds it until systemd opens it)
+perl -e 'open(my $f, ">", "/dev/watchdog0") or die "open: $!\n"; my $v = pack("i", 0);
+	ioctl($f, 0xC0045708, $v) or die "WDIOC_SETPRETIMEOUT: $!\n";' ||  # _IOWR('W', 8, int)
+	echo "watchdog: pretimeout not cleared: the deadline is half the timeout" >&2
 if busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
 	RuntimeWatchdogUSec t "$T"; then
-	echo "watchdog: systemd, timeout $((T / 1000000)) s ($(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null))"
+	echo "watchdog: systemd, timeout $((T / 1000000)) s, pretimeout $(cat "$W/pretimeout") ($(cat "$W/identity" 2>/dev/null))"
 else
 	echo "watchdog: handover to systemd failed: the kernel keeps it alive, a hang is not caught" >&2
 	exit 1

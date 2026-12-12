@@ -1,0 +1,15 @@
+# E-ink display server (einkd, KMS backend on mainline): owns the panel and input; clients connect to
+# /run/einkd/display.sock (mode 0666). Ready once the socket exists. Options: /etc/default/einkd.
+[Unit]
+Description=E-ink display server
+After=systemd-udevd.service systemd-udev-settle.service
+
+[Service]
+EnvironmentFile=-/etc/default/einkd
+ExecStart=/usr/local/bin/einkd $EINKD_OPTS
+ExecStartPost=/bin/sh -c 'i=0; while [ ! -S /run/einkd/display.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; [ -S /run/einkd/display.sock ]'
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

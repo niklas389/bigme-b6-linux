@@ -9,6 +9,9 @@ Wants=wpa_supplicant@wlan0.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/b6-wifi up
+# OpenRC marker for the interim LVGL apps' WiFi switch (overlay, Settings)
+ExecStartPost=/bin/touch /run/openrc/started/b6-wifi
+ExecStop=/bin/rm -f /run/openrc/started/b6-wifi
 ExecStop=/usr/local/sbin/b6-wifi down
 
 [Install]

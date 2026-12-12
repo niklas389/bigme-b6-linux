@@ -1,0 +1,16 @@
+# KOReader as user b6 (started by the launcher, "rc-service koreader restart" through the shim): the B6 port
+# (einkd framebuffer + input) via b6-koreader; books in /home/b6/Books, settings in /home/b6/.config/koreader.
+# The frontlight (b6light) and /var/lib/b6 are writable for group b6 (tmpfiles.d/b6.conf, udev 60-b6-backlight).
+[Unit]
+Description=KOReader
+Requires=einkd.service
+After=einkd.service
+
+[Service]
+User=b6
+Group=b6
+WorkingDirectory=/home/b6
+Environment=HOME=/home/b6 B6_BOOKS=/home/b6/Books B6_KO_OVERLAY=/run/b6/koreader LANG=en_US.UTF-8
+ExecStart=/usr/local/sbin/b6-koreader
+KillMode=mixed
+TimeoutStopSec=15
