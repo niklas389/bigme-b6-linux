@@ -1,0 +1,19 @@
+# Resident system app (Qt): status bar; quick menu, power menu and notices to follow (docs/system-app.md).
+# Runs as user b6; einkd surfaces through the Qt platform plugin "einkd". Exits when einkd goes away and comes
+# back with it (BindsTo + Restart).
+[Unit]
+Description=B6 system app (status bar)
+BindsTo=einkd.service
+After=einkd.service einkterm.service
+
+[Service]
+User=b6
+Group=b6
+Environment=QT_QPA_PLATFORM=einkd LANG=en_US.UTF-8 HOME=/home/b6
+EnvironmentFile=-/etc/default/locale
+ExecStart=/usr/local/bin/b6-system
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

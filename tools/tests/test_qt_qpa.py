@@ -10,6 +10,7 @@ einkctl sleep returns), Back -> the app quits. Static checks without the SDK."""
 import importlib.util
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -44,9 +45,10 @@ class App:
     def __init__(self, sdk, sock):
         cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", sdk, "env",
                "QT_QPA_PLATFORM=einkd", "QT_PLUGIN_PATH=/work/qt/build-amd64/plugins", "EINKD_SOCK=" + sock,
-               "LANG=C.UTF-8", "QT_LOGGING_RULES=qt.qpa.*=false", "timeout", "60",
+               "LANG=C.UTF-8", "QT_LOGGING_RULES=qt.qpa.*=false",
                "/work/qt/build-amd64/einktest/b6-qt-einktest"]
-        self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  start_new_session=True)
         self.lines, self.cv = [], threading.Condition()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -113,7 +115,7 @@ def live(sdk):
         assert app.p.wait(timeout=15) == 0, app.lines
     finally:
         if app and app.p.poll() is None:
-            app.p.kill()
+            os.killpg(app.p.pid, signal.SIGKILL)   # the app runs inside unshare's namespaces
         err = srv.stop()
     assert "qeinkd:" not in " ".join(app.lines), app.lines
     print("  plugin on host einkd ok (%d app lines)" % len(app.lines))

@@ -26,6 +26,11 @@ def main():
     assert "usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so" in build
     assert build.count("libqeinkd.so") >= 3      # build, install, chown
     assert "b6-qt-einktest" not in build and "b6-qt-hello" not in build
+    # Q2: the Qt status bar replaces the LVGL one; as user b6; icon font with its license
+    assert "b6-system.service" in build and "b6-statusbar" not in build
+    sysu = open(os.path.join(OVL, "etc/systemd/system/b6-system.service")).read()
+    assert "User=b6" in sysu and "QT_QPA_PLATFORM=einkd" in sysu and "BindsTo=einkd.service" in sysu
+    assert "MaterialSymbolsRounded.ttf" in build and "b6-material-symbols/LICENSE" in build
     for s in ("build.sh", "install.sh"):
         subprocess.run(["sh", "-n", os.path.join(DEB, s)], check=True)
         assert os.access(os.path.join(DEB, s), os.X_OK), s
@@ -44,7 +49,7 @@ def main():
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
             elif cmd.startswith("/usr/local/bin/"):
-                ui = {"einkd", "einkctl", "einkterm", "b6-statusbar", "b6-launcher", "b6-overlay", "b6-settings"}
+                ui = {"einkd", "einkctl", "einkterm", "b6-system", "b6-launcher", "b6-overlay", "b6-settings"}
                 assert cmd.rsplit("/", 1)[1] in helpers | ui | {"reboot-bootloader", "umtprd"}, cmd
             elif cmd.startswith("/usr/local/lib/"):
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
