@@ -23,7 +23,7 @@ case $OUT in "$REPO"/work/*) ;; *) echo "OUT must be under $REPO/work (bound int
 
 PKGS="systemd systemd-sysv udev dbus systemd-resolved systemd-timesyncd libpam-systemd dropbear iproute2 iw \
 wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux less ca-certificates tzdata locales \
-fonts-dejavu-core"
+fonts-dejavu-core $("$REPO/qt/sdk.sh" arm64 --print-runtime)"
 B6_UID=1000
 
 [ -x "$TR/usr/bin/mmdebstrap" ] || python3 "$REPO/tools/debian_toolroot.py" build "$TR"
@@ -50,6 +50,11 @@ CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 > /dev/null
 for u in b6-statusbar b6-launcher b6-overlay b6-settings b6-screen; do
 	install -m 0755 "$REPO/work/ui/aarch64/$u" "$STAGE/usr/local/bin/$u"
 done
+# Qt apps (docs/system-app.md): the einkd platform plugin into Debian's Qt plugin directory, so
+# QT_QPA_PLATFORM=einkd is enough; built in the arm64 Qt SDK (qt/sdk.sh, qt/build.sh). Test apps stay out.
+"$REPO/qt/build.sh" arm64 > /dev/null
+install -D -m 0644 "$REPO/work/qt/stage-arm64/usr/local/lib/qt6/plugins/platforms/libqeinkd.so" \
+	"$STAGE/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so"
 FONT=${FONT:-/usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz}
 mkdir -p "$STAGE/usr/share/einkd"
 case $FONT in
@@ -120,7 +125,7 @@ rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \
 	--include="$(echo $PKGS | tr ' ' ',')" \
 	--customize-hook="cp -a $S/. \"\$1/\"" \
-	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\" \"\$1/usr/share/b6\" \"\$1/etc/tmpfiles.d\" \"\$1/etc/udev\"" \
+	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\" \"\$1/usr/share/b6\" \"\$1/etc/tmpfiles.d\" \"\$1/etc/udev\" \"\$1/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so\"" \
 	--customize-hook="chroot \"\$1\" useradd -m -u $B6_UID -U -s /bin/bash -c 'B6 user (KOReader, apps)' b6" \
 	--customize-hook="chroot \"\$1\" install -d -o b6 -g b6 /home/b6/Books /home/b6/.config /home/b6/.config/koreader" \
 	--customize-hook="sed -i 's/^# *\\(en_US.UTF-8 UTF-8\\)/\\1/; s/^# *\\(de_DE.UTF-8 UTF-8\\)/\\1/' \"\$1/etc/locale.gen\" && \

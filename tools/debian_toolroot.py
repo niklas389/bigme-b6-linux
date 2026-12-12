@@ -194,12 +194,15 @@ def build(root):
 
 
 def run(root, cmd):
-    """unshare: user ns (subuid range, root inside), mount + pid ns; /proc, /dev, the repo's work/ bound in"""
+    """unshare: user ns (subuid range, root inside), mount + pid ns; /proc, /dev, the repo's work/ bound in at
+    /work, the whole repo read-only at /repo (sources for builds in an SDK root, qt/sdk.sh)"""
     root = os.path.abspath(root)
     work = os.path.abspath(os.path.join(REPO, "work"))
-    inner = ('set -e; R="$1"; shift; mount --rbind /dev "$R/dev"; mount -t proc proc "$R/proc"; '
-             'mount --rbind /sys "$R/sys"; mount --bind "%s" "$R/work"; '
-             'exec chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin HOME=/root TMPDIR=/tmp "$@"' % work)
+    inner = ('set -e; R="$1"; shift; mkdir -p "$R/work" "$R/repo"; mount --rbind /dev "$R/dev"; '
+             'mount -t proc proc "$R/proc"; mount --rbind /sys "$R/sys"; mount --bind "%s" "$R/work"; '
+             'mount --bind "%s" "$R/repo"; mount -o remount,bind,ro "$R/repo"; '
+             'exec chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin HOME=/root TMPDIR=/tmp "$@"'
+             % (work, os.path.abspath(REPO)))
     return subprocess.run(["unshare", "--map-auto", "--map-root-user", "--mount", "--pid", "--fork", "sh", "-c",
                            inner, "sh", root] + cmd).returncode
 

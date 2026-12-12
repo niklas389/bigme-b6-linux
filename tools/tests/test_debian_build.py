@@ -21,6 +21,11 @@ def units():
 def main():
     build = open(os.path.join(DEB, "build.sh")).read()
     inst = open(os.path.join(DEB, "install.sh")).read()
+    # Qt (docs/system-app.md): runtime packages from qt/sdk.sh, plugin into Debian's Qt plugin dir, owned by root
+    assert '$("$REPO/qt/sdk.sh" arm64 --print-runtime)' in build
+    assert "usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so" in build
+    assert build.count("libqeinkd.so") >= 3      # build, install, chown
+    assert "b6-qt-einktest" not in build and "b6-qt-hello" not in build
     for s in ("build.sh", "install.sh"):
         subprocess.run(["sh", "-n", os.path.join(DEB, s)], check=True)
         assert os.access(os.path.join(DEB, s), os.X_OK), s
@@ -130,7 +135,7 @@ def main():
         assert r == [1, 0, 1, 2], r     # stop: fake systemctl returns 1 for non -q calls
         assert open(os.path.join(t, "calls")).read().splitlines() == [
             "stop b6-wifi.service", "-q is-active b6-wifi.service", "-q is-active b6-usb.service"]
-    print("debian build self-test OK")
+print("debian build self-test OK")
 
 
 if __name__ == "__main__":

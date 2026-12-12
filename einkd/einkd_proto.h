@@ -33,6 +33,9 @@
 #ifndef EINKD_PROTO_H
 #define EINKD_PROTO_H
 #include <stdint.h>
+#if defined(__cplusplus) && !defined(_Static_assert)
+#define _Static_assert static_assert   /* also included from C++ (qt/qpa) */
+#endif
 
 #define EINKD_PROTO_VERSION 2
 #define EINKD_MAGIC2 0x324b4945u          /* "EIK2" */

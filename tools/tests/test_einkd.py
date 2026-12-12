@@ -55,7 +55,9 @@ FULL = "area=" + panel(0, 0, W, H)
 
 
 class Server:
-    def __init__(self, exe, tmp, *args, env=None):
+    def __init__(self, exe, tmp, *args, env=None, shm_dir=None):
+        """shm_dir: where einkd creates surfaces (default tmp; /dev/shm for clients in a chroot,
+        test_qt_qpa.py)"""
         self.sock = os.path.join(tmp, "display.sock")
         self.dump = os.path.join(tmp, "screen")
         self.touch = os.path.join(tmp, "touch")
@@ -68,7 +70,7 @@ class Server:
         self.ca = os.path.join(tmp, "clean_a2")
         self.keys = os.path.join(tmp, "b6-keys.conf")           # soft key actions (absent: defaults)
         self.actions = os.path.join(tmp, "actions")             # sleep/light commands append here
-        self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=tmp, EINKD_DUMP=self.dump,
+        self.env = dict(os.environ, EINKD_SOCK=self.sock, EINKD_SHM_DIR=shm_dir or tmp, EINKD_DUMP=self.dump,
                         EINKD_STATE=self.state, EINKD_ANTI_FLICKER=self.af, EINKD_CLEAN_A2=self.ca,
                         EINKD_KEYS=self.keys, EINKD_SLEEP_CMD="echo sleep >> " + self.actions,
                         EINKD_LIGHT_CMD="echo light >> " + self.actions,

@@ -26,7 +26,8 @@ are the functional reference; they are retired when this app works.
   (role `overlay`). einkd needs no change for this: one connection = one surface, and a process may open
   several (already true; the LVGL bar and overlay are two processes only by history).
 - Qt side: two top-level `QQuickWindow`s; the einkd platform plugin (section 3) maps each window to its own
-  einkd connection, the role taken from a window property (`b6.role` = `statusbar` | `overlay` | `app`).
+  einkd connection, the role taken from a window property (`b6Role` = `statusbar` | `overlay` | `app`; as built
+  in Q1, list in `qt/qpa/qeinkd.h`).
 - Resident: started once at boot, never exits on its own. Start-up cost (QML load, ~1 s guess on the A53) is
   paid once; opening the quick menu or the power menu is a visibility change of an already loaded window.
 - If the process dies or hangs: systemd restarts it (bar back within ~2 s, guess). While it is gone, einkd's
@@ -44,9 +45,8 @@ The system app, the launcher, Settings and every later Qt app draw through one p
     backing store renders straight into the einkd shared-memory surface (Y8, no copy), `flush()` → DAMAGE with
     the dirty region's bounding rectangles;
   - **refresh class per update**: default `auto` (einkd picks the profile mode, A2 for fast sequences);
-    windows/items can ask for a class: a window property for the default (`b6.refresh`) and a small C++/QML API
-    (`B6Eink.requestRefresh(item, "full" | "ui" | "fast" | "a2")`) for the next flush, as PocketBook's inkview
-    does;
+    windows can ask for a class: window property `b6Refresh` (default) and `b6RefreshNext` (next flush only,
+    reset by the plugin); as built in Q1;
   - input: einkd INPUT events → `QWindowSystemInterface` (touch as `QTouchEvent` with MT protocol B already
     reduced by einkd; soft keys as key events: Back = `Qt::Key_Back`, Menu = `Qt::Key_Menu`, …);
   - VISIBLE/HIDDEN → window exposure; PREPARE_SLEEP → a signal to the app (`B6Eink.prepareSleep`) and
@@ -187,3 +187,33 @@ Consequences found:
 - Power-off at 2 %: the gauge's 2 % must lie above the voltage where the PMIC cuts off under load; the discharge
   run to cutoff (still open, `docs/battery-gauge.md`) checks that; until then also a voltage floor (3.45 V,
   proposal: just above the stock SHUTDOWN_GAUGE0_VOLTAGE 3.40 V, `docs/battery-gauge.md`).
+
+## 13. Progress
+
+**Q0 done 2026-12-12.** `qt/sdk.sh arm64|amd64`: Debian trixie roots with Qt 6.8.2 (+ private headers, Linguist)
+in `work/qt/sdk-*` (amd64 1.3 GB, ~1.5 min; arm64 ~3 min under qemu), built by mmdebstrap in the tool root;
+`tools/debian_toolroot.py run` now also binds the repo read-only at `/repo`. `qt/build.sh ARCH`: CMake/Ninja in the
+SDK, output `work/qt/build-ARCH`, staged install `work/qt/stage-ARCH`. `qt/hello`: QML smoke test (software scene
+graph, `--grab` renders one frame). Test `tools/tests/test_qt_build.py` (static; with the amd64 SDK: build and
+offscreen render checked pixel by pixel).
+
+**Q1 done 2026-12-12.** Plugin `qt/qpa/qeinkd.cpp` (`libqeinkd.so`, `QT_QPA_PLATFORM=einkd`): one einkd
+connection per top-level window (HELLO from the window's `b6*` properties, waits ≤ 3 s for CONFIGURE, maps the
+surface), RGB32 backing store converted to Y8 on flush (up to 4 DAMAGE rects, else their bounding rect), touch
+(MT type B → QTouchEvent, mouse synthesised by Qt), soft keys (evdev code → Qt key, code as native scan code),
+VISIBLE/HIDDEN, PREPARE_SLEEP (`b6Sleeping`; SLEEP_READY after the next flush or after deadline / 2, ≤ 1.5 s),
+FOCUS/PROFILE/PAGE/LAUNCH as properties; logical DPI 300 with base DPI 300 (device pixel ratio 1: the tokens are
+pixels; fonts in points come out at true size). Finding: Qt's fontconfig engine setup dereferences
+`QPlatformIntegration::services()`; the plugin must provide it (QGenericUnixServices), else every text crashes.
+`einkd_proto.h` maps `_Static_assert` for C++. Test app `qt/einktest`. Host test `tools/tests/test_qt_qpa.py`
+(fake-panel einkd from `test_einkd.py`, surfaces in /dev/shm shared with the SDK chroot): first frame → focus
+GC16 with the QML content (8 distinct gray steps), tap → non-GC16 update, `b6RefreshNext = "full"` → GC16, Menu
+key, sleep screen before `einkctl sleep` returns, Back quits.
+On the panel (Niklas, Debian #140, app as user b6): taps switch black/white fast, followed by einkd's GL16 self
+clean; "Full" switches with the GC16 (the box changes completely, so the flash is barely visible; GC16 drives
+unchanged pixels too, `awf_dump.py`); Menu key, sleep screen, wake, gray steps even. The Home soft key put the
+launcher in front (einkd as designed); Back inside the app not yet tried on the panel.
+Device: Qt runtime from Debian's packages (`qt/sdk.sh --print-runtime`, now in `debian/build.sh`; plugin in
+`/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms`). The root grows ~600 MB, ~180 MB of it Mesa + LLVM pulled by
+libqt6gui6's hard GL dependencies although nothing renders with GL: to trim later with a dummy GL vendor
+package (open).
