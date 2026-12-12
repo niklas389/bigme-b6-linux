@@ -107,6 +107,14 @@ Linux to give up the filesystem while connected).
   runs. libmtp calls the VID/PID unknown (generic PTP class match works). Not tested: Windows, macOS,
   GNOME, large files, unplug during a transfer.
 
+- **Mainline (2026-12-12, #123): not working yet.** The mainline init binds its own gadget (`acm.GS0/GS1`)
+  before the handover; `b6-usb` now unbinds it once, adds `ffs.mtp` + umtprd and binds again (no duplicate serial
+  ports). The host sees the MTP interface (class 6), but the device never answers the first MTP request:
+  KDE's `kmtpd` and `mtp-detect` time out after 20 s ("Could not open MTP device"); umtprd sits in a bulk-OUT
+  read (`ffs_epfile_io`) on ep2, i.e. the host's command probably never arrives (guess; next: usbmon on the
+  host, FunctionFS/musb OUT path on mainline, endpoint/FIFO allocation of musb-mtk with 3 functions). The serial
+  ports keep working. `work/device/mtp-ml123.txt`.
+
 ## WiFi (2026-12-07)
 
 - `b6-wifi up|down|status` (`/usr/local/sbin`): connsys bring-up in Android's order: `insmod wmt_drv` →

@@ -61,19 +61,29 @@ start() {
 	mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
 	G=/sys/kernel/config/usb_gadget/b6
 	if [ -n "$(cat "$G/UDC" 2>/dev/null)" ]; then
-		eend 0
-		return 0
+		# Mainline: the mainline init bound the gadget (2 x ACM) before the handover; add MTP once by
+		# unbinding (the serial ports drop for a moment), setting up FunctionFS + umtprd and binding again.
+		if [ -e "$G/configs/c.1/ffs.mtp" ] || ! command -v umtprd > /dev/null; then
+			eend 0
+			return 0
+		fi
+		echo "" > "$G/UDC" 2>> "$log"
+		echo "$(date '+%F %T') unbound the init's gadget to add MTP" >> "$log"
 	fi
 	{
 		mkdir -p "$G" && cd "$G" || exit 1
 		echo 0x1d6b > idVendor          # Linux Foundation
 		echo 0x0104 > idProduct         # Multifunction Composite Gadget
-		mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.usb0 functions/acm.usb1
+		mkdir -p strings/0x409 configs/c.1/strings/0x409
 		echo "bigme-b6-linux" > strings/0x409/product
 		echo "Bigme" > strings/0x409/manufacturer
 		echo "acm+acm" > configs/c.1/strings/0x409/configuration
-		[ -e configs/c.1/acm.usb0 ] || ln -s functions/acm.usb0 configs/c.1/
-		[ -e configs/c.1/acm.usb1 ] || ln -s functions/acm.usb1 configs/c.1/
+		# serial ports only if the configuration has none yet (mainline init: acm.GS0/acm.GS1)
+		if ! ls configs/c.1 | grep -q '^acm\.'; then
+			mkdir -p functions/acm.usb0 functions/acm.usb1
+			ln -s functions/acm.usb0 configs/c.1/
+			ln -s functions/acm.usb1 configs/c.1/
+		fi
 	} >> "$log" 2>&1 || { eend 1 "gadget setup failed (see $log)"; return 1; }
 	mtp_setup "$G" >> "$log" 2>&1 || mtp_remove "$G" >> "$log" 2>&1
 	# Bind; check the result (a failed write in a pipeline went unnoticed on the first boot)
