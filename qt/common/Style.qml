@@ -1,4 +1,4 @@
-// Design tokens of the B6 Qt apps (docs/ui-design.md, pixels at 300 dpi). E-ink: black/white for anything that
+// Design tokens of the B6 Qt apps (shared module B6Ui: b6-system, Settings) (docs/ui-design.md, pixels at 300 dpi). E-ink: black/white for anything that
 // changes, gray only for static parts; no animations.
 pragma Singleton
 import QtQuick
@@ -7,6 +7,8 @@ QtObject {
     readonly property int margin: 48
     readonly property int line: 2
     readonly property string font: "Noto Sans"
+    // Material Symbols Rounded; each app loads the font file (QFontDatabase, /usr/share/fonts/material)
+    readonly property string iconFont: "Material Symbols Rounded"
     readonly property color gray: "#555555"
     // status bar (einkd's bar surface, 64 px)
     readonly property int barClock: 34

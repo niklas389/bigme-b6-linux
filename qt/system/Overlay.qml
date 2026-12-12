@@ -10,6 +10,7 @@
 //   notice      battery low (Q5): icon, title, text, OK pill centred at y 400 (x 386..686)
 import QtQuick
 import QtQuick.Window
+import B6Ui
 
 Window {
     id: ov

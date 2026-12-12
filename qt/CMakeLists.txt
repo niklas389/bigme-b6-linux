@@ -9,6 +9,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 add_compile_options(-Wall -Wextra -Werror)
 
 add_subdirectory(hello)
+add_subdirectory(common)
 add_subdirectory(qpa)
 add_subdirectory(einktest)
 add_subdirectory(system)

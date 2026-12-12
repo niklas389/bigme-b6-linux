@@ -2,6 +2,7 @@
 // battery and percent right, 2 px line below. Only changed items redraw (each redraw is a panel update).
 import QtQuick
 import QtQuick.Window
+import B6Ui
 
 Window {
     id: bar
@@ -48,7 +49,7 @@ Window {
         anchors.verticalCenterOffset: 1
         spacing: 14
         component Icon: Text {
-            font.family: Sys.iconFamily
+            font.family: Style.iconFont
             font.pixelSize: Style.barIcon
             font.variableAxes: Style.iconAxes
             anchors.verticalCenter: parent.verticalCenter

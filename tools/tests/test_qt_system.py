@@ -25,6 +25,7 @@ E = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(E)
 W, BAR = E.W, E.BAR
 SYS = os.path.join(REPO, "qt", "system")
+COMMON = os.path.join(REPO, "qt", "common")   # shared QML module B6Ui (Style, Icons, components)
 MAT = os.path.join(REPO, "work", "src", "fonts", "material")
 
 
@@ -42,7 +43,7 @@ def battery_icon(cap, charging):          # same rule as Icons.battery()
 
 
 def static():
-    icons = rd(SYS, "Icons.qml")
+    icons = rd(COMMON, "Icons.qml")
     cps = dict(re.findall(r'readonly property string (\w+): "\\u([0-9a-f]{4})"', icons))
     bars = re.findall(r'\\u([0-9a-f]{4})', icons.split("batteryBars:")[1].split("]")[0])
     assert len(cps) >= 5 and len(bars) == 6
@@ -59,9 +60,10 @@ def static():
         assert bars == [table["battery_android_frame_%d" % i] for i in range(1, 7)], bars
     assert [battery_icon(c, False) for c in (-1, 0, 4, 5, 15, 16, 47, 48, 94, 95, 100)] == \
         ["", "alert", "alert", "bar1", "bar1", "bar2", "bar3", "bar4", "bar6", "full", "full"]
-    for f in os.listdir(SYS):
-        if f.endswith(".qml"):
-            assert not re.search(r"\b(Behavior|NumberAnimation|PropertyAnimation|Transition)\b", rd(SYS, f)), f
+    for d in (SYS, COMMON):
+        for f in os.listdir(d):
+            if f.endswith(".qml"):
+                assert not re.search(r"\b(Behavior|NumberAnimation|PropertyAnimation|Transition)\b", rd(d, f)), f
     bar = rd(SYS, "StatusBar.qml")
     assert 'b6Role: "statusbar"' in bar and "property string b6FocusName" in bar
     st = rd(SYS, "systemstate.cpp")

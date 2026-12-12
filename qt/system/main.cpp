@@ -8,6 +8,9 @@
 #include <QQuickWindow>
 #include <QTranslator>
 #include <QtQml>
+#include <QtQml/qqmlextensionplugin.h>
+
+Q_IMPORT_QML_PLUGIN(B6UiPlugin)          // shared QML module (qt/common), static
 
 int main(int argc, char **argv)
 {

@@ -4,7 +4,7 @@ import QtQuick
 Text {
     property bool filled: false
     property int size: 48
-    font.family: Sys.iconFamily
+    font.family: Style.iconFont
     font.pixelSize: size
     font.variableAxes: filled ? Style.iconAxesFilled : Style.iconAxes
     horizontalAlignment: Text.AlignHCenter
