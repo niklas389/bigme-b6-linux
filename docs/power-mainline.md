@@ -329,7 +329,20 @@ Verified on #137 (Niklas, through the power key and `b6-suspend`): deep sleep, U
 awake (reason `mt6370-irqs`, 1 suspend); cover open woke it (reason `20 cover`, 1 suspend). After the cover wake the
 book cover thumbnail on the home screen was drawn incompletely; the driver's full-screen GC16 refresh ran normally
 (launcher redraw, not pursued: the apps get rewritten). Not tested on the device: the `no` settings (self-test
-only). Still open: an endurance run (~50 cycles).
+only).
+
+### Endurance run (2026-12-12, #137, `work/device/endure-ml137.txt`)
+
+50 × (`echo mem` with RTC +20 s, 15 s awake), WiFi left to the kernel (b6-consys rfkill off/on around the sleep),
+USB connected to the laptop, no `b6-suspend`:
+- SPM: 50/50 entered and woke (RTC via EINT), CPUs 0–7 back every time, counter +1 per cycle (certain).
+- WiFi: never reconnected after the first sleep through the kernel path (`iw` "Not connected"; still down 10 min
+  after the run). `b6-suspend` (WIFI_SLEEP=off: service stop/start) is not affected (all tests today). Open.
+- USB: with a host connected through the sleep, the musb controller no longer answers after the first SPM wake
+  (host: descriptor read -110, then address -62; a replug does not help; until reboot). Sleep unplugged + plug-in
+  works (cable detection). Open: musb suspend/resume across the SPM sleep (clock/PHY context, guess).
+- 2 kernel lines per cycle matched error|fail|timeout|warn (text not kept: dmesg -c, no kernel syslog). Next run:
+  keep the kernel log.
 
 ## cpufreq and Vcore: study (2026-12-12)
 

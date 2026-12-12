@@ -51,7 +51,7 @@ Then the doc for the step you work on.
 ## Host requirements (Arch)
 
 `android-tools` (adb, fastboot), `python`, `curl`, `xz`, `binutils` (ar), `picocom`,
-`erofs-utils`, `e2fsprogs`, `apk-tools`, `qemu-user-static`, `qemu-user-static-binfmt` (rootfs build); optional `mtkclient`, `aarch64-linux-gnu-binutils` / `radare2` / Ghidra for disassembly.
+`erofs-utils`, `e2fsprogs`, `qemu-user-static`, `qemu-user-static-binfmt` (rootfs build), `apk-tools` only for Alpine root builds (removed 2026-12-12; the Debian build needs no apt/dpkg: `tools/debian_toolroot.py`); optional `mtkclient`, `aarch64-linux-gnu-binutils` / `radare2` / Ghidra for disassembly.
 
 ## Tools
 
@@ -89,6 +89,7 @@ Then the doc for the step you work on.
 - `tools/b6_eem_table.py CAPTURE... [-o OUT]` — per-chip CPU voltage table from V1 `/proc/eem/EEM_DET_{L,2L}/eem_status` captures (per-OPP max, VPROC steps) for `/etc/b6-cpufreq-volt` on the mainline root (per-chip data, keep out of git; copy in `work/device/b6-cpufreq-volt`); `b6-pm` loads it plus `CPUFREQ_VOLT_MARGIN` into `b6cpufreq/volt` before the start; test `tools/tests/test_b6_eem_table.py`.
 - `tools/kernel_vcom_patch.py check|patch|unpatch IN [OUT]` — same fix for the stock kernel (PROG at the first e-ink update of every boot); applied by `initramfs/build.sh`.
 - `initramfs/b6vcomread.c` — one-time stored-VCOM read (WAKEUP toggle, reads only; run 2026-12-08, not in any image; do not rerun without Niklas's approval).
+- `tools/debian_toolroot.py build|run` — amd64 Debian trixie tool root (`work/debian/toolroot`: mmdebstrap, apt, dpkg, arch-test) from verified Debian packages, run in a user namespace (subuid range); the host needs no apt/dpkg/AUR (`docs/debian.md`); test `tools/tests/test_debian_toolroot.py`.
 - `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
@@ -115,5 +116,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/power-mainline.md` | mainline power: base consumption, idle states, cpufreq, suspend (findings, stock sources) |
 | `docs/vendor-sources.md` | MediaTek connectivity sources: which version the stock modules are, where to look |
 | `docs/eink-engine.md` | plan: e-ink engine as a mainline kernel driver (KMS UAPI, scanout coupling, user space on top) |
+| `docs/debian.md` | plan: Debian (systemd, trixie) root for the mainline kernel, steps D1–D5 |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |
