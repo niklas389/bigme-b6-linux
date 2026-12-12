@@ -48,6 +48,10 @@
  * after the wake SiP I2C_SEC_WRITE(2, V2_OFFSET_MULTI_DMA 0xf8c, I2C_SHADOW_REG_MODE 2) with the I2C and AP DMA
  * clocks on, as the stock mt_i2c_resume_noirq (i2c-mtk.c). Without it every transfer on that bus times out
  * (#133: frontlight lm3630a -ETIMEDOUT after the first SPM sleep, also after a re-probe).
+ * Pin parking (stock Bigme hook mt_i2c_pll_suspend/resume, "super standby"): the I2C0/I2C1 pins 81-84 (SDA1, SDA0,
+ * SCL0, SCL1) are switched to GPIO output low for the sleep and restored after the wake (MODE 0x3a0 bits 4-19,
+ * DIR 0x20 / DOUT 0x120 bits 17-20 of GPIO 0x10005000). I2C1 carries the TPS65185: its rails are off in suspend
+ * (b6-epd-pmic), as on stock. debugfs "pins park|keep" (default park).
  * SMC IDs: MediaTek mtk_secure_api.h, SMC64 (0xC2000xxx).
  */
 #include <linux/arm-smccc.h>
@@ -511,6 +515,12 @@ static const struct file_operations b6pm_dvfsrc_fops = {
 #define B6_I2C2_ID			2
 #define B6_I2C_V2_OFFSET_MULTI_DMA	0xf8c
 #define B6_I2C_SHADOW_REG_MODE		0x2
+#define B6_GPIO_BASE			0x10005000
+#define B6_GPIO_MODE_81_84		0x3a0	/* pins 80-87, 4 bits each */
+#define B6_GPIO_MODE_81_84_MASK		0x000ffff0
+#define B6_GPIO_DIR_64_95		0x020
+#define B6_GPIO_DOUT_64_95		0x120
+#define B6_GPIO_BITS_81_84		0x001e0000
 #define B6_GIC_SPI_EINT			171
 #define B6_GIC_SPI_SPM			181
 #define B6_GIC_MAX_WORDS		32	/* 1024 lines */
@@ -540,7 +550,10 @@ static const char *const b6pm_r12_names[32] = {
 	[28] = "ALL_SSPM_WAKEUP_B", [29] = "CPU_IRQ_B", [30] = "CPU_WFI_AND_B", [31] = "MCUSYS_IDLE_TO_EMI_ALL_B",
 };
 
-static void __iomem *b6pm_spm, *b6pm_mbox1, *b6pm_mbox1_ctrl, *b6pm_toprgu, *b6pm_gicd;
+static void __iomem *b6pm_spm, *b6pm_mbox1, *b6pm_mbox1_ctrl, *b6pm_toprgu, *b6pm_gicd, *b6pm_gpio;
+static bool b6pm_pins_keep;
+static u32 b6pm_pins_saved[3];	/* MODE, DIR, DOUT */
+static bool b6pm_pins_parked;
 static u32 b6pm_susp_sec = 5400;
 static bool b6pm_susp_wdt_keep, b6pm_susp_gic_off;
 static unsigned int b6pm_susp_count, b6pm_susp_fail;
@@ -673,6 +686,31 @@ static void b6pm_i2c2_restore(void)
 		clk_disable(b6pm_i2c_clk[i]);
 }
 
+/* stock mt_i2c_pll_suspend (super standby): I2C0/I2C1 pins to GPIO output low */
+static void b6pm_pins_park(void)
+{
+	b6pm_pins_parked = false;
+	if (b6pm_pins_keep)
+		return;
+	b6pm_pins_saved[0] = readl(b6pm_gpio + B6_GPIO_MODE_81_84);
+	b6pm_pins_saved[1] = readl(b6pm_gpio + B6_GPIO_DIR_64_95);
+	b6pm_pins_saved[2] = readl(b6pm_gpio + B6_GPIO_DOUT_64_95);
+	writel(b6pm_pins_saved[2] & ~B6_GPIO_BITS_81_84, b6pm_gpio + B6_GPIO_DOUT_64_95);
+	writel(b6pm_pins_saved[1] | B6_GPIO_BITS_81_84, b6pm_gpio + B6_GPIO_DIR_64_95);
+	writel(b6pm_pins_saved[0] & ~B6_GPIO_MODE_81_84_MASK, b6pm_gpio + B6_GPIO_MODE_81_84);
+	b6pm_pins_parked = true;
+}
+
+/* stock mt_i2c_pll_resume: modes back (stock ORs the saved mode bits); here DIR/DOUT too */
+static void b6pm_pins_restore(void)
+{
+	if (!b6pm_pins_parked)
+		return;
+	writel(b6pm_pins_saved[0], b6pm_gpio + B6_GPIO_MODE_81_84);
+	writel(b6pm_pins_saved[1], b6pm_gpio + B6_GPIO_DIR_64_95);
+	writel(b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95);
+}
+
 static int b6pm_spm_finisher(unsigned long arg)
 {
 	return psci_ops.cpu_suspend(B6_PSCI_STATE_SUSPEND, __pa_symbol(cpu_resume));
@@ -738,6 +776,7 @@ static int b6pm_spm_enter(suspend_state_t state)
 
 	if (!b6pm_susp_gic_off)
 		b6pm_gic_mask();
+	b6pm_pins_park();
 
 	b6pm_susp_ipi[0] = b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND, &b6pm_susp_ack[0]);
 	if (b6pm_susp_ipi[0]) {
@@ -754,6 +793,7 @@ static int b6pm_spm_enter(suspend_state_t state)
 		b6pm_i2c2_restore();
 	}
 
+	b6pm_pins_restore();
 	if (!b6pm_susp_gic_off)
 		b6pm_gic_restore();
 	writel(B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST);
@@ -785,10 +825,11 @@ static ssize_t b6pm_susp_read(struct file *f, char __user *buf, size_t len, loff
 	if (!out)
 		return -ENOMEM;
 	mutex_lock(&b6pm_lock);
-	n = scnprintf(out, 2048, "timer %u s wdt %s gic %s\ncount %u failed %u last ret %d\n"
+	n = scnprintf(out, 2048, "timer %u s wdt %s gic %s pins %s\ncount %u failed %u last ret %d\n"
 		      "ipi suspend %d ack %#x resume %d ack %#x\n"
 		      "wake_src(atf) %#x wdt_mode %#x gic_unmasked %u i2c2_restore %#lx\n",
 		      b6pm_susp_sec, b6pm_susp_wdt_keep ? "keep" : "stop", b6pm_susp_gic_off ? "off" : "stock",
+		      b6pm_pins_keep ? "keep" : "park",
 		      b6pm_susp_count, b6pm_susp_fail, b6pm_susp_last_ret, b6pm_susp_ipi[0], b6pm_susp_ack[0],
 		      b6pm_susp_ipi[1], b6pm_susp_ack[1], b6pm_susp_wake_src, b6pm_susp_wdt_mode, b6pm_susp_unmasked,
 		      b6pm_i2c_ret);
@@ -832,6 +873,8 @@ static ssize_t b6pm_susp_write(struct file *f, const char __user *ubuf, size_t l
 		b6pm_susp_wdt_keep = cmd[4] == 'k';
 	else if (!strcmp(cmd, "gic stock") || !strcmp(cmd, "gic off"))
 		b6pm_susp_gic_off = cmd[4] == 'o';
+	else if (!strcmp(cmd, "pins park") || !strcmp(cmd, "pins keep"))
+		b6pm_pins_keep = cmd[5] == 'k';
 	else
 		ret = -EINVAL;
 	mutex_unlock(&b6pm_lock);
@@ -856,7 +899,8 @@ static void b6pm_spm_suspend_init(void)
 	b6pm_mbox1_ctrl = ioremap(B6_SSPM_MBOX1_CTRL, 0x8);
 	b6pm_toprgu = ioremap(B6_TOPRGU_BASE, 0x100);
 	b6pm_gicd = ioremap(B6_GICD_BASE, 0x1000);
-	if (!b6pm_spm || !b6pm_mbox1 || !b6pm_mbox1_ctrl || !b6pm_toprgu || !b6pm_gicd) {
+	b6pm_gpio = ioremap(B6_GPIO_BASE, 0x400);
+	if (!b6pm_spm || !b6pm_mbox1 || !b6pm_mbox1_ctrl || !b6pm_toprgu || !b6pm_gicd || !b6pm_gpio) {
 		pr_warn("b6-pm: SPM suspend: ioremap failed\n");
 		return;
 	}

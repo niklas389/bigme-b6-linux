@@ -21,7 +21,7 @@ def main():
     notab = re.sub(r"b6pm_dvfsrc_(common|type2)\[\] = \{.*?\};", "", code, flags=re.S)
     notab = re.sub(r"b6pm_wake_regs\[\] = \{.*?\};", "", notab, flags=re.S)
     # P7 adds SPM (read), SSPM mailbox 1, TOPRGU, GICD, the suspend SiP calls and PSCI's suspend state
-    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x01010005", "0x0c000000", "0x0c100000", "0x10006000",
+    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x000ffff0", "0x001e0000", "0x01010005", "0x0c000000", "0x0c100000", "0x10005000", "0x10006000",
                                                                    "0x10007000", "0x10012000", "0x10460000",
                                                                    "0x10461000", "0x10480000", "0x22000000",
                                                                    "0xC2000210", "0xC2000212", "0xC2000220",
@@ -96,7 +96,13 @@ def main():
            "b6pm_susp_wdt_mode | B6_TOPRGU_MODE_EN | B6_TOPRGU_MODE_KEY, b6pm_toprgu",
            "(b6pm_susp_wdt_mode & ~B6_TOPRGU_MODE_EN) | B6_TOPRGU_MODE_KEY, b6pm_toprgu",
            "B6_TOPRGU_RST_KEY, b6pm_toprgu + B6_TOPRGU_RST",
-           "b6pm_susp_wdt_mode | B6_TOPRGU_MODE_KEY, b6pm_toprgu"]
+           "b6pm_susp_wdt_mode | B6_TOPRGU_MODE_KEY, b6pm_toprgu",
+           "b6pm_pins_saved[2] & ~B6_GPIO_BITS_81_84, b6pm_gpio + B6_GPIO_DOUT_64_95",
+           "b6pm_pins_saved[1] | B6_GPIO_BITS_81_84, b6pm_gpio + B6_GPIO_DIR_64_95",
+           "b6pm_pins_saved[0] & ~B6_GPIO_MODE_81_84_MASK, b6pm_gpio + B6_GPIO_MODE_81_84",
+           "b6pm_pins_saved[0], b6pm_gpio + B6_GPIO_MODE_81_84",
+           "b6pm_pins_saved[1], b6pm_gpio + B6_GPIO_DIR_64_95",
+           "b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95"]
     assert not any("b6pm_spm," in w or "b6pm_spm +" in w for w in writes)
     assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY",
                                      "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"] + p7w), writes
@@ -117,7 +123,7 @@ def main():
     assert "case CPU_PM_ENTER_FAILED:" in pmn and "case CPU_PM_EXIT:" in pmn
     assert "cpu_pm_register_notifier(&b6pm_cpu_pm_nb);" in code
     assert "#define B6_MCDI_AVAIL_CPU_MASK\t7" in code and "#define B6_MCDI_AP_READY\t17" in code
-    assert code.count("ioremap(") == 8 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
+    assert code.count("ioremap(") == 9 and "ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS)" in code
     assert "ioremap(B6_DVFSRC_BASE, B6_DVFSRC_SIZE)" in code and "#define B6_DVFSRC_SIZE\t\t0x700" in code
     assert re.search(r'debugfs_create_file\("dvfsrc", 0600,', code)
     # P2: clock off only for the allowlisted, unused PLLs
@@ -177,6 +183,20 @@ def main():
     assert rest.index("clk_enable(") < rest.index("arm_smccc_smc(") < rest.index("clk_disable(")
     assert 'b6pm_i2c_clk_names[] = { "ifr_i2c_ap", "ifr_ap_dma" };' in code
     assert enter.index("b6pm_sspm_spm(B6_SSPM_SPM_RESUME") < enter.index("b6pm_i2c2_restore();")
+    # pin parking as the stock mt_i2c_pll_suspend: pins 81-84 (mainline pinctrl-mt6765: MODE 0x300 + 0x10 per 8 pins,
+    # 4 bits; DIR 0x0 / DOUT 0x100 + 0x10 per 32 pins, 1 bit)
+    for define, val in (("B6_GPIO_BASE", "0x10005000"), ("B6_GPIO_MODE_81_84", "0x3a0"),
+                        ("B6_GPIO_MODE_81_84_MASK", "0x000ffff0"), ("B6_GPIO_DIR_64_95", "0x020"),
+                        ("B6_GPIO_DOUT_64_95", "0x120"), ("B6_GPIO_BITS_81_84", "0x001e0000")):
+        assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
+    pins = range(81, 85)
+    assert 0x300 + 0x10 * (81 // 8) == 0x3a0 and sum(0xf << (4 * (p % 8)) for p in pins) == 0x000ffff0
+    assert 0x10 * (81 // 32) == 0x20 and sum(1 << (p % 32) for p in pins) == 0x001e0000
+    park = code[code.index("static void b6pm_pins_park("):code.index("static void b6pm_pins_restore(")]
+    pw = re.findall(r"writel\([^;]*(B6_GPIO_\w+)\);", park)	# output low first, then direction, then GPIO mode
+    assert pw == ["B6_GPIO_DOUT_64_95", "B6_GPIO_DIR_64_95", "B6_GPIO_MODE_81_84"], pw
+    assert enter.index("b6pm_gic_mask()") < enter.index("b6pm_pins_park();") < enter.index("b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND")
+    assert enter.index("b6pm_i2c2_restore();") < enter.index("b6pm_pins_restore();") < enter.index("b6pm_gic_restore()")
     # the SPM interrupt stays masked (no polarity set on mainline: pending all the time, #131)
     mask_fn = code[code.index("static void b6pm_gic_mask("):code.index("static void b6pm_gic_restore(")]
     assert "keep[1 + B6_GIC_SPI_EINT / 32]" in mask_fn and "B6_GIC_SPI_SPM" not in mask_fn

@@ -277,7 +277,40 @@ Regression: the frontlight (lm3630a on I2C2) timed out after the wake, also afte
 - Stock vendor hook `mt_i2c_pll_suspend/resume` (Bigme "hxm add", disassembled from the Image):
   - the I²C clock mux switch UNIVPLL → MAINPLL is inactive on the B6 ("no need switch top pll");
   - in super standby it sets pins 81–84 (SDA1, SDA0, SCL0, SCL1) to GPIO output low and restores their modes after
-    the wake: a leakage measure, not ported yet (candidate if the sleep current stays above V1).
+    the wake: a leakage measure.
+
+#134 (certain, one run): frontlight works after the wake, `i2c2_restore 0x0`, no lm3630a timeouts.
+
+Long-power-press recovery (2026-12-12, #134, Niklas): SPM sleep without timer and with the watchdog stopped
+(`timer 0`, `wdt stop`). Holding the power key woke the system first (einkd refreshed and showed the power menu), then
+the PMIC long-press reset (stock `long-press-mode 1`) rebooted after ~20 s of holding; LK booted V1, boot reason
+`PowerKey`. Long sleeps with the watchdog off are therefore recoverable without a battery pull.
+
+Pin parking (#135, ported from the stock hook): pins 81–84 to GPIO output low after the GIC mask, modes/DIR/DOUT
+restored after the I2C2 restore (`b6pm_pins_park/restore`; GPIO 0x10005000 MODE 0x3a0, DIR 0x20, DOUT 0x120 as
+mainline pinctrl-mt6765; debugfs `pins park|keep`, default park). I2C1 carries the TPS65185; its rails are off in
+suspend. Verified: pins identical in I²C mode after the wake, ICN6211 (I2C1) init table read back equal, charger
+(I2C0) reports normally.
+
+Cover wake (#136): the cover switch (gpio-keys, GPIO5) wakes the SPM sleep on opening: woke after 4 s of a 25-s
+backup alarm, `pm_wakeup_irq` 20 = "cover", SPM `r12` EINT.
+
+### Sleep current (2026-12-12, #136, USB unplugged, WiFi off, coulomb counter `charge_counter`)
+
+| state | duration | charge | average |
+|---|---|---|---|
+| awake idle (display idle, WiFi off) | 60 s | 894 µAh | ~54 mA |
+| **SPM suspend (deep, pins parked, watchdog off)** | 900 s (RTC + PCM timer, `timer_out` 899 s) | 1699 µAh | **6.8 mA** |
+| s2idle (einkd auto sleep afterwards) | 56.6 min | 31170 µAh | 33.0 mA |
+
+Strong evidence (one run each): SPM suspend on mainline ≈ V1 (< ~6.5 mA, V1 estimate), 1/5 of s2idle. Not measured
+separately: the share of pin parking. The 15-min sleep woke by RTC as planned.
+
+Found on the way: plugging USB in did not end the s2idle sleep (b6-power.conf promises it; the MT6371 charger IRQ is
+not a wake source on mainline, guess). `WAKE_ON` gains "cover" (mainline IRQ name).
+
+Before `deep` becomes the default: power-key wake (verified during the long-press test), cover wake (verified),
+endurance (~50 cycles through `b6-suspend`, WiFi, USB plugged/unplugged during the sleep, display after the wake).
 
 ## cpufreq and Vcore: study (2026-12-12)
 
