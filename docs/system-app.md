@@ -287,3 +287,35 @@ host einkd: role, LAUNCH, focus of a running app). Strings are English (inkpad's
 Verified by Niklas on the panel: layout, Continue reading opens the book, a running app is brought to the front,
 Settings, weather place search with the own keyboard, All apps and grid editing. Fixed after the test: digital clock
 smaller (it filled the widget), weather condition and wind on separate lines. Start after a reboot not tried yet.
+
+**Settings (S1) 2026-12-12.** `qt/settings` = `b6-settings`, replaces the LVGL Settings on Debian (Niklas: all LVGL pages
+plus Language, WiFi country and apt updates; user b6 with a root helper; the b6-system style, shared). Shared QML
+module `qt/common` (`B6Ui`, static): Style, Icons, Icon, RoundToggle, Pills, LevelSlider, Keyboard (second sign page
+for passphrases) and the `Frontlight` singleton (moved out of b6-system's Actions); used by b6-system, the launcher
+and Settings.
+- Pages (page stack, Back arrow and Back key; lists in pages of whole rows, no scrolling): WiFi (on/off, state,
+  Scan, networks: current first, then by signal, hidden left out; network page: password with the keyboard, Show,
+  Connect, Forget; WiFi country: automatic or a country from `iso3166.tab`), Display and light (frontlight sliders
+  and presets as the quick menu, display mode for apps without their own), Sleep and power (battery, use per hour
+  awake/asleep, last charge, 24 h graph from `b6-battlog`, sleep after Off/2…60 min, USB stay awake, USB wake,
+  cover wake), Soft keys (5 keys; actions System / Apps / KOReader), Date and time (zone by region and city, network
+  time on/off, Sync now, set by hand with −/+, 12/24 h), Language (English/Deutsch: localed, then b6-system,
+  launcher and Settings restart), Info and updates (battery, storage, interfaces, kernel, Debian, build, uptime;
+  `apt-get update` + simulated upgrade → "Install N updates" → `apt-get upgrade`).
+- Root side, by purpose: `b6-settings-helper` (C, `qt/settings/helper`, socket `/run/b6-settings.sock` root:b6 0660,
+  systemd `Accept=yes`: one process per connection, peer checked again with SO_PEERCRED) does only `conf` (AUTO_SLEEP,
+  USB_STAY_AWAKE, USB_WAKE, COVER_WAKE in `/etc/b6-power.conf`, CLOCK_FORMAT in `/etc/b6-time.conf`, fixed values),
+  `wpa` (allowlisted wpa_supplicant requests; `GET_NETWORK … psk` refused; passphrase 8–63 printable ASCII, SSID as
+  hex), `country` (`b6-wifi country`), `apt check|upgrade`. Time zone, clock, network time and language go to
+  systemd's timedated/localed, allowed for group b6 by polkit (`50-b6.rules`), as are restarts of b6-system,
+  b6-launcher, b6-settings and systemd-timesyncd. einkd requests (keys, default mode, auto sleep) need no rights.
+- Found on the device: localed writes `/etc/default/locale` and `/etc/locale.conf`; timedated sets only the
+  `/etc/localtime` link, not `/etc/timezone` → `b6-wifi country auto` now reads the zone from the link first.
+- WPA3 auto-upgrade of networks saved as WPA2 (requirement in `docs/settings-app.md`): not done. wpa_supplicant
+  never shows whether a saved psk is the passphrase (SAE needs it) or the derived 64-hex key, so an automatic
+  upgrade could break a working network; re-entering the network (Forget, Connect) stores it with SAE.
+- 69 MB RSS on the device. Test `tools/tests/test_qt_settings.py`: helper allowlists (conf, wpa, country, apt) and,
+  offscreen with the real helper behind a socket, fake wpa_supplicant/systemctl/timedatectl/localectl and a host
+  einkd: every page, a WPA2/WPA3 connect with the exact wpa requests, power settings, soft keys, display mode, time
+  zone, network time, language, update check, German. Harness: `SETTINGS_PAGE`, `SETTINGS_SCRIPT` (taps by
+  objectName, text dumps, screenshots).

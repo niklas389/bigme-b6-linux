@@ -1,0 +1,15 @@
+# Root side of the Settings app (qt/settings/helper/b6-settings-helper.c): one helper per connection; only root and
+# group b6 may connect (the helper checks the peer again). docs/system-app.md "Settings"
+[Unit]
+Description=Settings helper socket
+
+[Socket]
+ListenStream=/run/b6-settings.sock
+SocketUser=root
+SocketGroup=b6
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

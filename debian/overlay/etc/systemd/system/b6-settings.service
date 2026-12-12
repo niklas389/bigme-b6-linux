@@ -1,10 +1,14 @@
-# Settings app (interim LVGL, ui/settings.c) as root: it writes /etc/b6-*.conf. Started on demand by the
-# launcher (app file 30-settings.app: systemctl start, allowed for group b6 by polkit); ends when it quits.
+# Settings app (Qt, qt/settings) as user b6. Root actions only through b6-settings-helper.socket and polkit
+# (timedated, localed, restarts after a language change; 50-b6.rules). Started on demand by the launcher (app file
+# 30-settings.app: systemctl start, allowed for group b6 by polkit); ends when it quits.
 [Unit]
 Description=Settings app
 Requires=einkd.service
 After=einkd.service
 
 [Service]
-Environment=B6_FONT_DIR=/usr/share/fonts
+User=b6
+Group=b6
+Environment=QT_QPA_PLATFORM=einkd LANG=en_US.UTF-8 HOME=/home/b6
+EnvironmentFile=-/etc/default/locale
 ExecStart=/usr/local/bin/b6-settings

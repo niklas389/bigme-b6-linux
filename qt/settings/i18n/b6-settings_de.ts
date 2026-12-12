@@ -1,0 +1,678 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="de_DE">
+<context>
+    <name>Actions</name>
+    <message>
+        <source>Menu</source>
+        <translation>Menü</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Zurück</translation>
+    </message>
+    <message>
+        <source>Eink Center</source>
+        <translation>Eink Center</translation>
+    </message>
+    <message>
+        <source>Full refresh</source>
+        <translation>Volle Aktualisierung</translation>
+    </message>
+    <message>
+        <source>Sleep</source>
+        <translation>Ruhezustand</translation>
+    </message>
+    <message>
+        <source>Frontlight</source>
+        <translation>Beleuchtung</translation>
+    </message>
+    <message>
+        <source>Next page</source>
+        <translation>Nächste Seite</translation>
+    </message>
+    <message>
+        <source>Prev. page</source>
+        <translation>Vorige Seite</translation>
+    </message>
+    <message>
+        <source>Nothing</source>
+        <translation>Nichts</translation>
+    </message>
+    <message>
+        <source>Contents</source>
+        <translation>Inhalt</translation>
+    </message>
+    <message>
+        <source>Bookmarks</source>
+        <translation>Lesezeichen</translation>
+    </message>
+    <message>
+        <source>Go to page</source>
+        <translation>Gehe zu Seite</translation>
+    </message>
+    <message>
+        <source>Next chapter</source>
+        <translation>Nächstes Kapitel</translation>
+    </message>
+    <message>
+        <source>Prev. chapter</source>
+        <translation>Voriges Kapitel</translation>
+    </message>
+    <message>
+        <source>Book map</source>
+        <translation>Buchübersicht</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Suche</translation>
+    </message>
+    <message>
+        <source>Night mode</source>
+        <translation>Nachtmodus</translation>
+    </message>
+    <message>
+        <source>KOReader menu</source>
+        <translation>KOReader-Menü</translation>
+    </message>
+    <message>
+        <source>Bottom menu</source>
+        <translation>Unteres Menü</translation>
+    </message>
+    <message>
+        <source>History</source>
+        <translation>Verlauf</translation>
+    </message>
+    <message>
+        <source>Frontlight dlg.</source>
+        <translation>Licht-Dialog</translation>
+    </message>
+</context>
+<context>
+    <name>ClockPage</name>
+    <message>
+        <source>Day</source>
+        <translation>Tag</translation>
+    </message>
+    <message>
+        <source>Month</source>
+        <translation>Monat</translation>
+    </message>
+    <message>
+        <source>Year</source>
+        <translation>Jahr</translation>
+    </message>
+    <message>
+        <source>Hour</source>
+        <translation>Stunde</translation>
+    </message>
+    <message>
+        <source>Minute</source>
+        <translation>Minute</translation>
+    </message>
+    <message>
+        <source>Set</source>
+        <translation>Stellen</translation>
+    </message>
+    <message>
+        <source>Network time is switched off; switch it on again on the previous page.</source>
+        <translation>Die Netzwerkzeit wird ausgeschaltet; auf der vorigen Seite wieder einschalten.</translation>
+    </message>
+</context>
+<context>
+    <name>CountryPage</name>
+    <message>
+        <source>Automatic (time zone)</source>
+        <translation>Automatisch (Zeitzone)</translation>
+    </message>
+</context>
+<context>
+    <name>DisplayPage</name>
+    <message>
+        <source>Frontlight</source>
+        <translation>Beleuchtung</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
+    <message>
+        <source>Day</source>
+        <translation>Tag</translation>
+    </message>
+    <message>
+        <source>Evening</source>
+        <translation>Abend</translation>
+    </message>
+    <message>
+        <source>Night</source>
+        <translation>Nacht</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Eigene</translation>
+    </message>
+    <message>
+        <source>Display mode for apps without their own</source>
+        <translation>Anzeigemodus für Apps ohne eigenen</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>Magazine</source>
+        <translation>Magazin</translation>
+    </message>
+    <message>
+        <source>Comic</source>
+        <translation>Comic</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Each app can have its own mode and values: quick menu → Advanced refresh while the app is open.</source>
+        <translation>Jede App kann eigene Werte haben: Schnellmenü → Erweiterte Aktualisierung, während die App offen ist.</translation>
+    </message>
+</context>
+<context>
+    <name>InfoPage</name>
+    <message>
+        <source>System updates</source>
+        <translation>Systemaktualisierungen</translation>
+    </message>
+    <message>
+        <source>Working …</source>
+        <translation>Läuft …</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>Nach Updates suchen</translation>
+    </message>
+    <message numerus="yes">
+        <source>Install %n update(s)</source>
+        <translation>
+            <numerusform>%n Update installieren</numerusform>
+            <numerusform>%n Updates installieren</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Debian packages only; our own programs are not packaged yet.</source>
+        <translation>Nur Debian-Pakete; unsere eigenen Programme sind noch keine Pakete.</translation>
+    </message>
+</context>
+<context>
+    <name>KeyChoicePage</name>
+    <message>
+        <source>System</source>
+        <translation>System</translation>
+    </message>
+    <message>
+        <source>Apps</source>
+        <translation>Apps</translation>
+    </message>
+    <message>
+        <source>KOReader</source>
+        <translation>KOReader</translation>
+    </message>
+</context>
+<context>
+    <name>KeysPage</name>
+    <message>
+        <source>Key %1</source>
+        <translation>Taste %1</translation>
+    </message>
+    <message>
+        <source>Keys 1 to 5 from left to right below the screen.</source>
+        <translation>Tasten 1 bis 5 von links nach rechts unter dem Bildschirm.</translation>
+    </message>
+</context>
+<context>
+    <name>LanguagePage</name>
+    <message>
+        <source>Switching … the system apps restart.</source>
+        <translation>Wird umgestellt … die System-Apps starten neu.</translation>
+    </message>
+    <message>
+        <source>Status bar, quick menu, launcher and Settings restart in the new language. KOReader has its own language setting.</source>
+        <translation>Statusleiste, Schnellmenü, Startbildschirm und Einstellungen starten in der neuen Sprache neu. KOReader hat eine eigene Spracheinstellung.</translation>
+    </message>
+</context>
+<context>
+    <name>Main</name>
+    <message>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkPage</name>
+    <message>
+        <source>Not in range</source>
+        <translation>Nicht in Reichweite</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>Gespeichert</translation>
+    </message>
+    <message>
+        <source>open</source>
+        <translation>offen</translation>
+    </message>
+    <message>
+        <source>unsupported security</source>
+        <translation>nicht unterstützte Sicherheit</translation>
+    </message>
+    <message>
+        <source>secured</source>
+        <translation>gesichert</translation>
+    </message>
+    <message>
+        <source>signal %1 %</source>
+        <translation>Signal %1 %</translation>
+    </message>
+    <message>
+        <source>not in range</source>
+        <translation>nicht in Reichweite</translation>
+    </message>
+    <message>
+        <source>Password</source>
+        <translation>Passwort</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>Verbergen</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Zeigen</translation>
+    </message>
+    <message>
+        <source>Connecting …</source>
+        <translation>Verbinde …</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Verbinden</translation>
+    </message>
+    <message>
+        <source>Forget</source>
+        <translation>Entfernen</translation>
+    </message>
+</context>
+<context>
+    <name>PowerPage</name>
+    <message>
+        <source>Battery: %1 %</source>
+        <translation>Akku: %1 %</translation>
+    </message>
+    <message>
+        <source>Awake: %1 % per hour</source>
+        <translation>Wach: %1 % pro Stunde</translation>
+    </message>
+    <message>
+        <source>Awake: not enough data yet</source>
+        <translation>Wach: noch zu wenig Daten</translation>
+    </message>
+    <message>
+        <source>Asleep: %1 % per hour</source>
+        <translation>Ruhezustand: %1 % pro Stunde</translation>
+    </message>
+    <message>
+        <source>Asleep: not enough data yet</source>
+        <translation>Ruhezustand: noch zu wenig Daten</translation>
+    </message>
+    <message>
+        <source>On the charger</source>
+        <translation>Am Ladegerät</translation>
+    </message>
+    <message>
+        <source>Last charged %1 ago</source>
+        <translation>Zuletzt geladen vor %1</translation>
+    </message>
+    <message>
+        <source>Last charge: not in the history yet</source>
+        <translation>Letzte Ladung: noch nicht im Verlauf</translation>
+    </message>
+    <message>
+        <source>24 h</source>
+        <translation>24 h</translation>
+    </message>
+    <message>
+        <source>now</source>
+        <translation>jetzt</translation>
+    </message>
+    <message>
+        <source>Sleep after</source>
+        <translation>Ruhezustand nach</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
+    <message>
+        <source>Minutes without touch or key.</source>
+        <translation>Minuten ohne Berührung oder Taste.</translation>
+    </message>
+    <message>
+        <source>Stay awake while USB is connected to a computer</source>
+        <translation>Wach bleiben, solange USB mit einem Computer verbunden ist</translation>
+    </message>
+    <message>
+        <source>Wake when USB is plugged in</source>
+        <translation>Aufwachen beim Einstecken von USB</translation>
+    </message>
+    <message>
+        <source>Wake when the cover is opened</source>
+        <translation>Aufwachen beim Öffnen der Hülle</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>%1 d %2 h</source>
+        <translation>%1 T %2 h</translation>
+    </message>
+    <message>
+        <source>%1 h %2 min</source>
+        <translation>%1 h %2 min</translation>
+    </message>
+    <message>
+        <source>%1 min</source>
+        <translation>%1 min</translation>
+    </message>
+</context>
+<context>
+    <name>Settings</name>
+    <message>
+        <source>Not saved: %1</source>
+        <translation>Nicht gespeichert: %1</translation>
+    </message>
+    <message>
+        <source>Time zone not set: %1</source>
+        <translation>Zeitzone nicht gesetzt: %1</translation>
+    </message>
+    <message>
+        <source>Not changed: %1</source>
+        <translation>Nicht geändert: %1</translation>
+    </message>
+    <message>
+        <source>Clock not set: %1</source>
+        <translation>Uhr nicht gestellt: %1</translation>
+    </message>
+    <message>
+        <source>Language not set: %1</source>
+        <translation>Sprache nicht gesetzt: %1</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>Akku</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Speicher</translation>
+    </message>
+    <message>
+        <source>%1 GB free of %2 GB</source>
+        <translation>%1 GB von %2 GB frei</translation>
+    </message>
+    <message>
+        <source>up</source>
+        <translation>an</translation>
+    </message>
+    <message>
+        <source>down</source>
+        <translation>aus</translation>
+    </message>
+    <message>
+        <source>Kernel</source>
+        <translation>Kernel</translation>
+    </message>
+    <message>
+        <source>Debian</source>
+        <translation>Debian</translation>
+    </message>
+    <message>
+        <source>System build</source>
+        <translation>Systemstand</translation>
+    </message>
+    <message>
+        <source>Uptime</source>
+        <translation>Laufzeit</translation>
+    </message>
+    <message>
+        <source>Checking …</source>
+        <translation>Suche …</translation>
+    </message>
+    <message>
+        <source>Check failed.</source>
+        <translation>Suche fehlgeschlagen.</translation>
+    </message>
+    <message>
+        <source>The system is up to date.</source>
+        <translation>Das System ist aktuell.</translation>
+    </message>
+    <message>
+        <source>Installing …</source>
+        <translation>Installiere …</translation>
+    </message>
+    <message>
+        <source>Updates installed.</source>
+        <translation>Updates installiert.</translation>
+    </message>
+    <message>
+        <source>Update failed.</source>
+        <translation>Update fehlgeschlagen.</translation>
+    </message>
+</context>
+<context>
+    <name>TimePage</name>
+    <message>
+        <source>Time zone</source>
+        <translation>Zeitzone</translation>
+    </message>
+    <message>
+        <source>Network time</source>
+        <translation>Netzwerkzeit</translation>
+    </message>
+    <message>
+        <source>Off: the clock is set by hand</source>
+        <translation>Aus: die Uhr wird von Hand gestellt</translation>
+    </message>
+    <message>
+        <source>Synchronized</source>
+        <translation>Synchronisiert</translation>
+    </message>
+    <message>
+        <source>Not synchronized yet</source>
+        <translation>Noch nicht synchronisiert</translation>
+    </message>
+    <message>
+        <source>last %1 ago</source>
+        <translation>zuletzt vor %1</translation>
+    </message>
+    <message>
+        <source>Sync now</source>
+        <translation>Jetzt synchronisieren</translation>
+    </message>
+    <message>
+        <source>Set date and time</source>
+        <translation>Datum und Uhrzeit stellen</translation>
+    </message>
+    <message>
+        <source>turns network time off</source>
+        <translation>schaltet die Netzwerkzeit aus</translation>
+    </message>
+    <message>
+        <source>Clock format</source>
+        <translation>Uhrzeitformat</translation>
+    </message>
+    <message>
+        <source>24 hours</source>
+        <translation>24 Stunden</translation>
+    </message>
+    <message>
+        <source>12 hours</source>
+        <translation>12 Stunden</translation>
+    </message>
+</context>
+<context>
+    <name>TopPage</name>
+    <message>
+        <source>WiFi</source>
+        <translation>WLAN</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>An</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
+    <message>
+        <source>Display and light</source>
+        <translation>Anzeige und Licht</translation>
+    </message>
+    <message>
+        <source>Sleep and power</source>
+        <translation>Ruhezustand und Energie</translation>
+    </message>
+    <message>
+        <source>Soft keys</source>
+        <translation>Tasten</translation>
+    </message>
+    <message>
+        <source>Date and time</source>
+        <translation>Datum und Uhrzeit</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>Sprache</translation>
+    </message>
+    <message>
+        <source>Info and updates</source>
+        <translation>Info und Updates</translation>
+    </message>
+</context>
+<context>
+    <name>Wifi</name>
+    <message>
+        <source>Connected to %1</source>
+        <translation>Verbunden mit %1</translation>
+    </message>
+    <message>
+        <source>Could not connect to %1 (wrong password or too far away)</source>
+        <translation>Keine Verbindung mit %1 (falsches Passwort oder zu weit weg)</translation>
+    </message>
+    <message>
+        <source>Switching on …</source>
+        <translation>Schalte ein …</translation>
+    </message>
+    <message>
+        <source>Switching off …</source>
+        <translation>Schalte aus …</translation>
+    </message>
+    <message>
+        <source>WiFi is off</source>
+        <translation>WLAN ist aus</translation>
+    </message>
+    <message>
+        <source>Starting …</source>
+        <translation>Startet …</translation>
+    </message>
+    <message>
+        <source>Connecting to %1 …</source>
+        <translation>Verbinde mit %1 …</translation>
+    </message>
+    <message>
+        <source>Connected: %1, no address yet</source>
+        <translation>Verbunden: %1, noch keine Adresse</translation>
+    </message>
+    <message>
+        <source>Connected: %1, %2</source>
+        <translation>Verbunden: %1, %2</translation>
+    </message>
+    <message>
+        <source>Not connected (%1)</source>
+        <translation>Nicht verbunden (%1)</translation>
+    </message>
+    <message>
+        <source>This network&apos;s security (enterprise or WEP) is not supported here.</source>
+        <translation>Die Sicherheit dieses Netzes (Enterprise oder WEP) wird hier nicht unterstützt.</translation>
+    </message>
+    <message>
+        <source>The password has 8 to 63 characters.</source>
+        <translation>Das Passwort hat 8 bis 63 Zeichen.</translation>
+    </message>
+    <message>
+        <source>The password may only contain the letters A–Z, digits and ASCII signs.</source>
+        <translation>Das Passwort darf nur Buchstaben A–Z, Ziffern und ASCII-Zeichen enthalten.</translation>
+    </message>
+    <message>
+        <source>wpa_supplicant did not add the network.</source>
+        <translation>wpa_supplicant hat das Netz nicht angelegt.</translation>
+    </message>
+    <message>
+        <source>wpa_supplicant refused the settings.</source>
+        <translation>wpa_supplicant hat die Einstellungen abgelehnt.</translation>
+    </message>
+    <message>
+        <source>wpa_supplicant did not switch.</source>
+        <translation>wpa_supplicant hat nicht gewechselt.</translation>
+    </message>
+    <message>
+        <source>Forgot %1</source>
+        <translation>%1 entfernt</translation>
+    </message>
+</context>
+<context>
+    <name>WifiPage</name>
+    <message>
+        <source>WiFi</source>
+        <translation>WLAN</translation>
+    </message>
+    <message>
+        <source>Scanning …</source>
+        <translation>Suche …</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
+        <source>Country: %1</source>
+        <translation>Land: %1</translation>
+    </message>
+    <message>
+        <source>(auto)</source>
+        <translation>(auto)</translation>
+    </message>
+    <message>
+        <source>WiFi country</source>
+        <translation>WLAN-Land</translation>
+    </message>
+    <message>
+        <source>connected</source>
+        <translation>verbunden</translation>
+    </message>
+    <message>
+        <source>unsupported</source>
+        <translation>nicht unterstützt</translation>
+    </message>
+    <message>
+        <source>saved</source>
+        <translation>gespeichert</translation>
+    </message>
+    <message>
+        <source>open</source>
+        <translation>offen</translation>
+    </message>
+</context>
+</TS>

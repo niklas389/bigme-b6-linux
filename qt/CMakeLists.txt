@@ -1,6 +1,6 @@
 # B6 Qt apps (docs/system-app.md). Built inside an SDK root (qt/sdk.sh) by qt/build.sh.
 cmake_minimum_required(VERSION 3.24)
-project(b6qt LANGUAGES CXX)
+project(b6qt LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Network)
@@ -14,3 +14,4 @@ add_subdirectory(qpa)
 add_subdirectory(einktest)
 add_subdirectory(system)
 add_subdirectory(launcher)
+add_subdirectory(settings)

@@ -1,0 +1,12 @@
+# One connection of b6-settings-helper.socket: the allowlisted root actions of Settings (power and clock-format
+# keys, wpa_supplicant requests, WiFi country, apt). No PrivateTmp: wpa_supplicant answers to a socket in /tmp.
+[Unit]
+Description=Settings helper
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/libexec/b6-settings-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ProtectHome=read-only

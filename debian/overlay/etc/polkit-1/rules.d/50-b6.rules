@@ -4,7 +4,10 @@
 //   b6-power@{shutdown,reboot,fastboot}.service   start   power menu
 //   b6-power@empty.service                          start   battery empty (b6-system's battery watch)
 //   koreader.service, einkterm.service   start, restart   launcher (app files, rc-service shim)
-//   b6-settings.service                  start            launcher (Settings app)
+//   b6-settings.service                  start, restart   launcher (Settings app); Settings after a language change
+//   b6-system.service, b6-launcher.service   restart      Settings: language change
+//   systemd-timesyncd.service            restart          Settings: "Sync now"
+// Settings also uses timedated (time zone, clock, network time) and localed (language): second rule.
 polkit.addRule(function (action, subject) {
     if (action.id !== "org.freedesktop.systemd1.manage-units" || !subject.isInGroup("b6"))
         return polkit.Result.NOT_HANDLED;
@@ -17,7 +20,20 @@ polkit.addRule(function (action, subject) {
         return polkit.Result.YES;
     if ((unit === "koreader.service" || unit === "einkterm.service") && (verb === "start" || verb === "restart"))
         return polkit.Result.YES;
-    if (unit === "b6-settings.service" && verb === "start")
+    if (unit === "b6-settings.service" && (verb === "start" || verb === "restart"))
+        return polkit.Result.YES;
+    if ((unit === "b6-system.service" || unit === "b6-launcher.service" || unit === "systemd-timesyncd.service") &&
+        verb === "restart")
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});
+
+// Settings (user b6): time zone, clock set by hand, network time on/off, system language
+polkit.addRule(function (action, subject) {
+    if (!subject.isInGroup("b6"))
+        return polkit.Result.NOT_HANDLED;
+    if (["org.freedesktop.timedate1.set-timezone", "org.freedesktop.timedate1.set-time",
+         "org.freedesktop.timedate1.set-ntp", "org.freedesktop.locale1.set-locale"].indexOf(action.id) >= 0)
         return polkit.Result.YES;
     return polkit.Result.NOT_HANDLED;
 });

@@ -64,7 +64,8 @@ def main():
         open(iw, "w").write('#!/bin/sh\necho "$*" >> %s\n[ "$1 $2" = "reg get" ] && printf "global\\ncountry DE: DFS-ETSI\\n"\n'
                             'exit 0\n' % iwlog)
         os.chmod(iw, 0o755)
-        env = {**os.environ, "B6_WIFI_CONF": conf, "B6_TZ": tz, "B6_ZONETAB": zt, "B6_IW": iw, "B6_RUN": t,
+        lt = os.path.join(t, "localtime")                # absent first: /etc/timezone decides (Alpine)
+        env = {**os.environ, "B6_WIFI_CONF": conf, "B6_TZ": tz, "B6_ZONETAB": zt, "B6_IW": iw, "B6_RUN": t, "B6_LOCALTIME": lt,
                "B6_CONSYS": "/nonexistent", "B6_ANDROID": "/nonexistent"}
 
         def run(*a):
@@ -85,6 +86,8 @@ def main():
         assert open(iwlog).read().count("reg reload") == 1
         open(tz, "w").write("Pacific/Nowhere\n")
         assert "country: 00 (automatic)" in run("country").stdout
+        os.symlink("../usr/share/zoneinfo/Europe/Vienna", lt)   # Debian: timedated sets only the link
+        assert "country: AT (automatic)" in run("country").stdout
         os.unlink(conf)
         r = run("country", "00")
         assert "country: 00 (configured)" in r.stdout and open(conf).read() == "COUNTRY=00\n", r

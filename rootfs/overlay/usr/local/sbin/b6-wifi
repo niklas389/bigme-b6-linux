@@ -19,7 +19,8 @@
 #           Europe/Berlin -> DE), the default. Applied at every "up". Needs /lib/firmware/regulatory.db
 #           (wireless-regdb); without it the kernel stays on the world domain 00.
 # Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir),
-# B6_WIFI_CONF (config file), B6_TZ (time zone file), B6_ZONETAB (zone.tab), B6_IW (iw command), B6_RUN (/run).
+# B6_WIFI_CONF (config file), B6_LOCALTIME (/etc/localtime), B6_TZ (time zone file), B6_ZONETAB (zone.tab), B6_IW (iw
+# command), B6_RUN (/run).
 R=${B6_ANDROID:-/opt/android}
 M=$R/vendor/lib/modules
 PROPS=$R/data/vendor/b6prop
@@ -29,6 +30,7 @@ MACFILE=${B6_WIFI_MAC:-/var/lib/b6-wifi/mac}
 PRELOAD=LD_PRELOAD=/system/lib64/libb6prop.so
 CONFFILE=${B6_WIFI_CONF:-/etc/b6-wifi.conf}
 TZFILE=${B6_TZ:-/etc/timezone}
+LOCALTIME=${B6_LOCALTIME:-/etc/localtime}
 ZONETAB=${B6_ZONETAB:-/usr/share/zoneinfo/zone.tab}
 IW=${B6_IW:-iw}
 RUNDIR=${B6_RUN:-/run}
@@ -88,7 +90,12 @@ setmac() {
 }
 
 conf_country() { sed -n 's/^COUNTRY=//p' "$CONFFILE" 2>/dev/null | tr -d '"' | tail -n 1; }
-tz_country() { awk -v tz="$(cat "$TZFILE" 2>/dev/null)" '!/^#/ && $3 == tz { print $1; exit }' "$ZONETAB" 2>/dev/null; }
+# the zone: the /etc/localtime link (timedated on Debian sets only this), else /etc/timezone (Alpine's Settings)
+tz_name() {
+	l=$(readlink "$LOCALTIME" 2>/dev/null)
+	case $l in */zoneinfo/*) echo "${l#*/zoneinfo/}" ;; *) cat "$TZFILE" 2>/dev/null ;; esac
+}
+tz_country() { awk -v tz="$(tz_name)" '!/^#/ && $3 == tz { print $1; exit }' "$ZONETAB" 2>/dev/null; }
 
 # effective country: configured, else from the time zone, else 00 (world)
 country() {

@@ -47,7 +47,7 @@ done
 # D3: einkd, einkctl, einkterm (static) and the interim LVGL UI (static, ui/build.sh)
 OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" > /dev/null
 CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 > /dev/null
-for u in b6-settings b6-screen; do         # the launcher is the Qt one (below)
+for u in b6-screen; do                     # launcher and Settings are the Qt ones (below)
 	install -m 0755 "$REPO/work/ui/aarch64/$u" "$STAGE/usr/local/bin/$u"
 done
 # Qt apps (docs/system-app.md): the einkd platform plugin into Debian's Qt plugin directory, so
@@ -55,9 +55,10 @@ done
 "$REPO/qt/build.sh" arm64 > /dev/null
 install -D -m 0644 "$REPO/work/qt/stage-arm64/usr/local/lib/qt6/plugins/platforms/libqeinkd.so" \
 	"$STAGE/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so"
-for q in b6-system b6-launcher; do
+for q in b6-system b6-launcher b6-settings; do
 	install -m 0755 "$REPO/work/qt/stage-arm64/usr/local/bin/$q" "$STAGE/usr/local/bin/$q"
 done
+install -D -m 0755 "$REPO/work/qt/stage-arm64/usr/local/libexec/b6-settings-helper" "$STAGE/usr/local/libexec/b6-settings-helper"
 # icon font of the Qt apps: Material Symbols Rounded (Apache-2.0, qt/fetch-icons.sh), with its license
 "$REPO/qt/fetch-icons.sh" > /dev/null
 MAT=$REPO/work/src/fonts/material
@@ -127,7 +128,7 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
 UNITS="einkd.service einkterm.service b6-system.service b6-launcher.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
-b6-battlog.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
+b6-battlog.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \

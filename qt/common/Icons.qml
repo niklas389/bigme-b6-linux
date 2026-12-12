@@ -26,6 +26,23 @@ QtObject {
     // battery_android_frame_1 .. _6 (1 bar .. 6 bars)
     readonly property var batteryBars: ["\uf257", "\uf256", "\uf255", "\uf254", "\uf253", "\uf252"]
 
+    // Settings
+    readonly property string keyboard: "\ue312"
+    readonly property string schedule: "\uefd6"
+    readonly property string language: "\uea07"
+    readonly property string info: "\ue88e"
+    readonly property string chevronLeft: "\ue5cb"
+    readonly property string lock: "\ue899"
+    readonly property string lockOpen: "\ue898"
+    readonly property string check: "\ue668"
+    readonly property string systemUpdate: "\uf2cd"
+    readonly property string globe: "\ue80b"
+    readonly property string displaySettings: "\ueb97"
+    readonly property string add: "\ue145"
+    readonly property string remove: "\ue15b"
+    // signal_wifi_0_bar, network_wifi_1/2/3_bar, signal_wifi_4_bar
+    readonly property var wifiBars: ["\uf0b0", "\uebe4", "\uebd6", "\uebe1", "\uf065"]
+
     function battery(cap, charging) {
         if (charging) return batteryBolt
         if (cap < 0) return ""

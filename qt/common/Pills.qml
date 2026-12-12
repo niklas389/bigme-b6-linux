@@ -14,6 +14,7 @@ Row {
         Rectangle {
             required property var modelData
             readonly property bool sel: modelData[1] === r.current
+            objectName: "pill-" + modelData[1]
             width: r.pillWidth
             height: Style.pill
             radius: height / 2
