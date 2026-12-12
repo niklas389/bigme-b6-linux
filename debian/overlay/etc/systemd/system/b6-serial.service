@@ -1,0 +1,13 @@
+# Root shell on the USB serial port ttyGS0 (the mainline init's gadget), as on the Alpine root (b6-serial)
+[Unit]
+Description=Root shell on the USB serial port (ttyGS0)
+After=systemd-udevd.service
+
+[Service]
+ExecStart=/usr/local/sbin/b6-serial
+Restart=always
+RestartSec=1
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# SSH: key login only (-s), all interfaces; keys in /root/.ssh/authorized_keys (debian/build.sh)
+DROPBEAR_EXTRA_ARGS="-s"

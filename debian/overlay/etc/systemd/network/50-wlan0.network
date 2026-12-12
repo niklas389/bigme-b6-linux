@@ -1,0 +1,10 @@
+[Match]
+Name=wlan0
+
+[Network]
+DHCP=ipv4
+
+[DHCPv4]
+RouteMetric=100
+# client ID = MAC as udhcpc (Alpine, V1): the router hands out the same address to all roots
+ClientIdentifier=mac

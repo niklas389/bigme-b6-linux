@@ -1,0 +1,15 @@
+# WiFi: CONNSYS start through b6-consys (b6-wifi up: rfkill, MAC, country), then wpa_supplicant@wlan0 and
+# systemd-networkd (DHCP). "b6-wifi down" switches CONNSYS off.
+[Unit]
+Description=WiFi (MT6765 CONNSYS)
+After=b6-pm.service
+Wants=wpa_supplicant@wlan0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-wifi up
+ExecStop=/usr/local/sbin/b6-wifi down
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# Debian root = /debian on p42 "super", bound over / by the mainline init (mainline/init-test.c); p42 itself:
+/dev/mmcblk0p42	/mnt/p42	ext4	rw,noatime	0 0

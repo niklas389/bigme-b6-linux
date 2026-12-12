@@ -23,11 +23,9 @@
 ## Watchdog handover
 
 The init starts a pinger child (`b6wdping`, ping 10 s, timeout 31 s, nowayout) that keeps `/dev/watchdog` open
-across the root switch. Under systemd: systemd's own hardware watchdog (`RuntimeWatchdogSec=20s`,
-`RebootWatchdogSec=60s` in `system.conf.d`) replaces it; the init stops its pinger only after systemd has opened the
-device: no gap without a pinger (nowayout: a close does not stop the watchdog, so the handover is "pinger pings until
-exit, systemd pings from its start"). Check at D1: `/dev/watchdog` opened by PID 1, pinger gone, a frozen PID 1
-(`kill -STOP 1` is not possible: use a hung test unit / sysrq) still resets the device.
+across the root switch. D1 keeps it: it runs on under systemd (verified #138), systemd's own hardware watchdog stays
+off (the device is single-open). Hand-over to systemd (`RuntimeWatchdogSec`, which also catches a hung PID 1) is a
+later step: the pinger must stop only after systemd has opened the device (nowayout: no gap allowed).
 
 ## Build (host)
 
@@ -61,13 +59,31 @@ exit, systemd pings from its start"). Check at D1: `/dev/watchdog` opened by PID
 
 ## Steps
 
-- **D1**: minimal Debian boots on mainline: systemd PID 1, serial shell on ttyGS0, SSH over b6net, watchdog
+- **D1** (done 2026-12-12, #138, see below): minimal Debian boots on mainline: systemd PID 1, serial shell on ttyGS0, SSH over b6net, watchdog
   handover, `b6-pm` (deep sleep default), journal persistent. Alpine reachable by switching `/b6root` back.
 - **D2**: hardware services at parity: WiFi, USB gadget + MTP, battery, frontlight, power key, sleep/wake settings,
   cover; boot time and idle/sleep current compared with Alpine (same kernel).
 - **D3**: einkd + KOReader on Debian; then the Qt 6 app work starts on this root.
 - **D4**: Debian becomes the default mainline root; Alpine mainline root kept until D5.
 - **D5**: partition plan: kernel A/B slots + shared data partition (needs its own safety review: GPT changes).
+
+## D1 result (2026-12-12, kernel #138)
+
+`debian/build.sh` (tool root, mmdebstrap minbase + systemd, 135 s, 215 MB tarball), `debian/install.sh --once`
+(from V1), trial boot: `b6-debian`, systemd PID 1, `running` with no failed units after one fix; boot 19.5 s (12.7 s
+kernel + 6.8 s userspace); 257 MB RAM used; dropbear with the Alpine host keys (same SSH alias); WiFi through
+b6-wifi + wpa_supplicant@wlan0 + networkd, same address as Alpine (DHCP client ID = MAC); b6-pm (deep default,
+cpufreq), b6net, serial shell; SPM sleep with WiFi off/on through the `rc-service` shim (10 s, RTC wake);
+persistent journal with the kernel log.
+
+Fixes found on the way:
+- wpa_supplicant 2.11 (Alpine) writes global `dik`/`dik_cipher` lines that trixie's 2.10 rejects (whole file
+  refused): install.sh drops them while copying. The error message printed the `dik` value; that boot's journal
+  was vacuumed on the device.
+- networkd's default DHCP client ID (DUID) got a new lease (.27): `ClientIdentifier=mac`.
+
+Next (D2): USB gadget + MTP (b6-usb as a unit), battery log, frontlight, power key (b6keys/b6-power-key on logind),
+b6-suspend and the sleep settings, cover; idle and sleep current compared with Alpine.
 
 ## Open
 

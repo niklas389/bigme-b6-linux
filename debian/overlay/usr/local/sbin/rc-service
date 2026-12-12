@@ -1,0 +1,8 @@
+#!/bin/sh
+# OpenRC compatibility for the B6 scripts written for Alpine (b6-suspend, b6-power-key):
+# rc-service NAME start|stop|restart|status -> systemctl on NAME.service
+case ${2:-} in
+	status) exec systemctl -q is-active "$1.service" ;;
+	start|stop|restart) exec systemctl "$2" "$1.service" ;;
+	*) echo "usage: rc-service NAME start|stop|restart|status" >&2; exit 2 ;;
+esac

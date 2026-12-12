@@ -43,6 +43,19 @@ def main():
           '"/dev", "/proc", "/sys"' in mrb and mrb.index("chroot(\".\")") < mrb.index('execl("/sbin/init"'))
     check("mainroot after the pinger and the gadget bind",
           mn.find("wdt_pinger();") < mn.find("gadget(udc") < mn.find("mainroot();"))
+    # D1: Debian selection: once-file consumed (renamed + sync) before the switch; marker + init required; bind
+    # before the /dev /proc /sys moves
+    pd = re.search(r"static int pick_debian\(void\)\n\{(.*?)\n\}\n", code, re.S)
+    pdb = pd.group(1) if pd else ""
+    check("pick_debian: once-file renamed and synced before use, b6root otherwise",
+          'rename("/newroot/b6root.once", "/newroot/b6root.used")' in pdb and pdb.index("rename(") < pdb.index("sync();")
+          < pdb.index('read_word("/newroot/b6root"'))
+    check("pick_debian: only \"debian\", with /debian/etc/b6-mainline and /debian/sbin/init",
+          'strcmp(sel, "debian")' in pdb and '"/newroot/debian/etc/b6-mainline"' in pdb
+          and '"/newroot/debian/sbin/init"' in pdb)
+    check("mainroot: Debian bound over /newroot after the marker check, before the moves",
+          mrb.index('"/newroot/etc/b6-mainline"') < mrb.index("pick_debian()") < mrb.index("MS_MOVE")
+          and 'mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL)' in mrb)
     check("gadget: two ACM ports (shell, b6net)", '"/functions/acm.GS1"' in code and "acm.GS0" in code)
     root = os.path.join(os.path.dirname(SRC), "..")
     patch = open(os.path.join(root, "mainline", "patches", "0014-watchdog-mtk_wdt-start-at-boot.patch")).read()

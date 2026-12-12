@@ -1,0 +1,13 @@
+# Mainline power setup (b6-pm up): SPM firmware, deep sleep default, idle states, CPU DVFS (docs/power-mainline.md)
+[Unit]
+Description=B6 power setup (SPM, idle states, cpufreq)
+After=sys-kernel-debug.mount
+Requires=sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-pm up
+
+[Install]
+WantedBy=multi-user.target

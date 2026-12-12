@@ -90,6 +90,7 @@ Then the doc for the step you work on.
 - `tools/kernel_vcom_patch.py check|patch|unpatch IN [OUT]` — same fix for the stock kernel (PROG at the first e-ink update of every boot); applied by `initramfs/build.sh`.
 - `initramfs/b6vcomread.c` — one-time stored-VCOM read (WAKEUP toggle, reads only; run 2026-12-08, not in any image; do not rerun without Niklas's approval).
 - `tools/debian_toolroot.py build|run` — amd64 Debian trixie tool root (`work/debian/toolroot`: mmdebstrap, apt, dpkg, arch-test) from verified Debian packages, run in a user namespace (subuid range); the host needs no apt/dpkg/AUR (`docs/debian.md`); test `tools/tests/test_debian_toolroot.py`.
+- `debian/build.sh [OUT]` — Debian trixie root (systemd) for mainline → `work/debian/b6-debian.tar`; `debian/install.sh [--once] [HOST]` unpacks it into `/debian` on p42 (from V1 or Alpine mainline; device-local files copied on the device); the mainline init boots it when p42 has `/b6root` or `/b6root.once` = `debian` (once-file consumed at boot); units in `debian/overlay`; test `tools/tests/test_debian_build.py`. Debian's hostname is `b6-debian`.
 - `sudo tools/b6net.py` — host side of the USB network (SLIP over the 2nd ACM port, NAT, DNS); device 172.16.42.1.
 
 Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`

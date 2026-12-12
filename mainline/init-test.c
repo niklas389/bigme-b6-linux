@@ -17,6 +17,10 @@
  * root marked as the mainline root (/etc/b6-mainline and /sbin/init present), init moves /dev, /proc and /sys
  * into it and switches to its /sbin/init (Alpine, OpenRC; its own shell on ttyGS0). The watchdog pinger keeps
  * running across the switch. Without that root, or on any failure, the test shell above as before.
+ * D1 (docs/debian.md): p42 may hold a second root in /debian (Debian, systemd). /b6root.once on p42 ("debian")
+ * selects it for one boot (renamed to /b6root.used before the switch: the next boot is Alpine again);
+ * otherwise /b6root ("debian") selects it for every boot. The chosen root needs /etc/b6-mainline and /sbin/init
+ * too, else Alpine. Debian's root is /debian bound over /newroot (p42 itself stays mounted underneath).
  * Static, libc only.
  */
 #include <dirent.h>
@@ -268,6 +272,51 @@ static int alpine(void)
 
 static int have_alpine;
 
+/* first word of a small file ("debian") into out; 0 if absent or empty */
+static int read_word(const char *path, char *out, size_t n)
+{
+	int fd = open(path, O_RDONLY);
+	ssize_t r;
+
+	out[0] = 0;
+	if (fd < 0)
+		return 0;
+	r = read(fd, out, n - 1);
+	close(fd);
+	if (r <= 0)
+		return 0;
+	out[r] = 0;
+	out[strcspn(out, " \t\r\n")] = 0;
+	return out[0] != 0;
+}
+
+/* D1: root selection on p42 (mounted at /newroot): 1 = Debian in /newroot/debian */
+static int pick_debian(void)
+{
+	char sel[16];
+	int once = read_word("/newroot/b6root.once", sel, sizeof(sel));
+
+	if (once) {
+		if (rename("/newroot/b6root.once", "/newroot/b6root.used")) {
+			say("mainroot: cannot consume b6root.once (%m): Alpine\n");
+			return 0;
+		}
+		sync();
+	} else if (!read_word("/newroot/b6root", sel, sizeof(sel))) {
+		return 0;
+	}
+	if (strcmp(sel, "debian")) {
+		say("mainroot: root \"%s\" unknown: Alpine\n", sel);
+		return 0;
+	}
+	if (access("/newroot/debian/etc/b6-mainline", F_OK) || access("/newroot/debian/sbin/init", X_OK)) {
+		say("mainroot: /debian is not a mainline root: Alpine\n");
+		return 0;
+	}
+	say("mainroot: Debian (%s)\n", once ? "once" : "b6root");
+	return 1;
+}
+
 /* E3b: switch to the mainline root on "super" (p42); returns only on failure (nothing changed then) */
 static void mainroot(void)
 {
@@ -287,6 +336,8 @@ static void mainroot(void)
 		umount("/newroot");
 		return;
 	}
+	if (pick_debian() && mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL))
+		say("mainroot: bind /debian failed (%m): Alpine\n");
 	for (i = 0; i < sizeof(mv) / sizeof(mv[0]); i++) {
 		char dst[32];
 
