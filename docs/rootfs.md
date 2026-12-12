@@ -107,13 +107,28 @@ Linux to give up the filesystem while connected).
   runs. libmtp calls the VID/PID unknown (generic PTP class match works). Not tested: Windows, macOS,
   GNOME, large files, unplug during a transfer.
 
-- **Mainline (2026-12-12, #123): not working yet.** The mainline init binds its own gadget (`acm.GS0/GS1`)
-  before the handover; `b6-usb` now unbinds it once, adds `ffs.mtp` + umtprd and binds again (no duplicate serial
-  ports). The host sees the MTP interface (class 6), but the device never answers the first MTP request:
-  KDE's `kmtpd` and `mtp-detect` time out after 20 s ("Could not open MTP device"); umtprd sits in a bulk-OUT
-  read (`ffs_epfile_io`) on ep2, i.e. the host's command probably never arrives (guess; next: usbmon on the
-  host, FunctionFS/musb OUT path on mainline, endpoint/FIFO allocation of musb-mtk with 3 functions). The serial
-  ports keep working. `work/device/mtp-ml123.txt`.
+- **Mainline: works since #126 (2026-12-12, certain).** The mainline init binds its own gadget (`acm.GS0/GS1`)
+  before the handover; `b6-usb` unbinds it once, adds `ffs.mtp` + umtprd and binds again (no duplicate serial
+  ports). Verified with KDE (`kioclient`): listing of both storages; uploads of 1, 400, 500, 511, 512, 600, 1024,
+  8180, 8192, 100000 bytes, 1 MiB and 32 MiB, downloads of 7 of them, all sha256/cmp-equal; delete and
+  re-upload. Speed (musb in PIO mode, `CONFIG_MUSB_PIO_ONLY`): 5.2 MB/s up, 9.6 MB/s down for 32 MiB (V1 not
+  measured). Faster: musb Inventra DMA (backlog).
+  - Cause (certain, ftrace of musb/gadget events, `work/device/mtp-trace-ml124.txt`, `mtp-up600-trace-ml125.txt`):
+    upstream `musb_ep_restart()` flushed the RX FIFO whenever a request was queued on an OUT endpoint.
+    (1) An OUT packet that arrived while no request was queued (umtprd re-queues its read only after it
+    answered; the host is often faster) was ACKed by the controller and then flushed: KDE's GetDeviceInfo was
+    lost after OpenSession, 20 s timeout, "Could not open MTP device" (#124). (2) The flush also raced with a
+    packet arriving between its RXCSR read and write: SendObjectInfo's data phase lost, umtprd answered later
+    packets with 0x2005, uploads of some sizes failed and left empty files (#125). Patch 0026 drops the flush
+    and calls `rxstate()` (unloads a waiting packet, no-op without one in PIO); test
+    `tools/tests/test_musb_rx_patch.py`. ACM never hit it (several reads queued).
+  - Debugging notes: `strace -p` on umtprd interrupts its blocking FunctionFS read (request dequeued, -104) and
+    umtprd's io_thread exits: MTP then stays dead until re-enumeration; use ftrace (`B6_EXTRA_CONFIG` debug
+    build, events `musb`, `gadget`). KDE's `kmtpd` keeps one device object per USB port: after a quick
+    unbind/rebind, or after a `kioclient` that was killed mid-transfer, it can keep a stale handle (PTP I/O
+    errors with no USB traffic); unbinding the UDC for ~15 s clears it. Deleting files on the device behind
+    kmtpd's back leaves them in its cache ("Access denied" on overwrite). `rc-service b6-usb stop` also stops
+    `b6net` → `dropbear`, `b6-time` (they need it); use `restart`, or start them again.
 
 ## WiFi (2026-12-07)
 

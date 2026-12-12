@@ -5,7 +5,7 @@
 #   template default dumps/2026-12-06/full/boot_a.bin (header v2 layout, load addresses, AVB properties)
 #   out      default work/mainline/b6-mainline.img
 # Needs: kernel.org source in work/src/mainline/linux-$KVER (sha256 checked when downloaded),
-#        aarch64-linux-gnu-gcc, avbtool, python3.
+#        aarch64-linux-gnu-gcc, avbtool, python3. B6_EXTRA_CONFIG=FILE appends a config fragment (one-off debug builds).
 # Image: arm64 defconfig with every platform but MediaTek off + mainline/b6.config, no modules;
 #        DTB mt6765-bigme-b6 (dtc -@: LK applies the stock dtbo_a overlay); initramfs = mainline/init-test.c;
 #        cmdline keeps the stock "bootopt" (LK reads it) + ignore_loglevel printk.devkmsg=on (init report not
@@ -63,6 +63,8 @@ FRAG=$O/b6-full.config
 	sed -nE 's/^config (ARCH_[A-Z0-9_]+)$/\1/p' "$KSRC/arch/arm64/Kconfig.platforms" |
 		grep -v -x -e ARCH_MEDIATEK | sed 's/.*/# CONFIG_& is not set/'
 	cat "$REPO/mainline/b6.config"
+	# optional extra fragment for one-off debug builds (e.g. tracing), not checked below
+	[ -z "${B6_EXTRA_CONFIG:-}" ] || cat "$B6_EXTRA_CONFIG"
 } > "$FRAG"
 "${MK[@]}" -s defconfig >/dev/null
 (cd "$O" && "$KSRC/scripts/kconfig/merge_config.sh" -m -O "$O" .config "$FRAG" >/dev/null)

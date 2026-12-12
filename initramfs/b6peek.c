@@ -49,6 +49,7 @@ static const struct blk blks[] = {
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
 	{ "thermal", 0x1100b000, 0x1000, 0, 0 },	/* thermal controller (clocked while mtk-thermal is bound) */
 	{ "auxadc", 0x11001000, 0x1000, 0, 0 },	/* AP AUXADC (clocked while mtk-thermal is bound) */
+	{ "musb_ep", 0x11200100, 0x100, 0, 0 },	/* musb flat endpoint CSRs only (FIFO data registers 0x20-0x5f excluded: reads pop data) */
 	{ "mipi_tx0", 0x11c80000, 0x1000, 0, 0 },
 	{ "mmsys_config", MMSYS_BASE, 0x1000, 1, 0 },
 	{ "disp_mutex", 0x14001000, 0x1000, 1, 0 },
@@ -129,10 +130,12 @@ int main(int argc, char **argv)
 			return 3;
 		}
 	}
-	volatile uint32_t *p = map(b->base, b->len);
+	/* blocks may start inside a page (musb_ep): map from the page start, read only inside the block */
+	uint32_t pbase = b->base & ~0xfffu;
+	volatile uint32_t *p = map(pbase, b->len + (b->base - pbase));
 	for (unsigned long long k = 0; k < count; k++) {
 		unsigned long long a = addr + k * 4;
-		printf("%08llx: %08x\n", a, p[(a - b->base) / 4]);
+		printf("%08llx: %08x\n", a, p[(a - pbase) / 4]);
 	}
 	return 0;
 }

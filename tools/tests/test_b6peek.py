@@ -41,6 +41,7 @@ def main():
                 put(f, LARB0 + 0x388, 0x3)
                 put(f, DSI0 + 0x4C, 0x2)
                 put(f, MIPI + 0x2C, 0x54000000)
+                put(f, 0x11200134, 0x00012345)   # musb flat EP3 RXMAXP/RXCSR word
 
         env = dict(os.environ, B6PEEK_MEM=mem)
 
@@ -72,6 +73,9 @@ def main():
             (("0x10480044",), 0, "10480044: 00000000"),       # sspm mbox3 slot 17 (MCDI AP_READY)
             (("0x10480100",), 2, "refused"),                   # behind mbox3 (0x100)
             (("0x10012180",), 0, "10012180: 00000000"),       # dvfsrc
+            (("0x11200134",), 0, "11200134: 00012345"),       # musb EP3 RXCSR (block starts inside a page)
+            (("0x1120002c",), 2, "refused"),                   # musb FIFO data register: reads pop data
+            (("0x112001fc", "2"), 2, "refused"),               # behind the CSR window
             (("0xbff30000", "1024"), 0, "bff30ffc: 00000000"),  # ATF log buffer, 4 KiB chunk
             (("0xbff6fffc",), 0, "bff6fffc: 00000000"),       # ATF log end
             (("0xbff70000",), 2, "refused"),                   # behind the ATF log

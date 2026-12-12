@@ -1,0 +1,31 @@
+--- a/drivers/usb/musb/musb_gadget.c	2026-12-12 04:37:58.546568492 +0100
++++ b/drivers/usb/musb/musb_gadget.c	2026-12-12 04:37:58.563521550 +0100
+@@ -1162,18 +1162,21 @@
+  */
+ void musb_ep_restart(struct musb *musb, struct musb_request *req)
+ {
+-	u16 csr;
+-	void __iomem *epio = req->ep->hw_ep->regs;
+-
+ 	trace_musb_req_start(req);
+ 	musb_ep_select(musb->mregs, req->epnum);
+ 	if (req->tx) {
+ 		txstate(musb, req);
+ 	} else {
+-		csr = musb_readw(epio, MUSB_RXCSR);
+-		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
+-		musb_writew(epio, MUSB_RXCSR, csr);
+-		musb_writew(epio, MUSB_RXCSR, csr);
++		/*
++		 * B6: no RX FIFO flush here. An OUT packet that arrived while
++		 * no request was queued (musb_g_rx found none) is still in the
++		 * FIFO and belongs to this request; and a flush races with a
++		 * packet arriving between the RXCSR read and the write. Both
++		 * lost MTP commands/data with FunctionFS users that keep one
++		 * read in flight (umtprd). rxstate() unloads a waiting packet
++		 * and does nothing in PIO mode when none is there.
++		 */
++		rxstate(musb, req);
+ 	}
+ }
+ 

@@ -210,7 +210,10 @@ against what mainline writes at probe:
 
 ## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
 
-1. `mainline/build.sh` → `work/mainline/b6-mainline.img`.
+1. `mainline/build.sh` → `work/mainline/b6-mainline.img`. One-off debug build: `B6_EXTRA_CONFIG=FILE` appends a
+   config fragment (not checked like `b6.config`), e.g. `CONFIG_FTRACE=y` + `CONFIG_DYNAMIC_DEBUG=y` gives tracefs
+   with the `musb` and `gadget` events (used for MTP, #124–#126). Arm trials from V1: one armed from mainline did
+   not boot (#119).
 2. On the running V1 system (slot B): copy the image, write it to the `boot_a` partition, read back and compare.
 3. `b6slot set-active -t 1 _a`, `reboot`.
 4. Slot A boots once (no visible output: the panel keeps the last image), init logs, offers the USB shell
