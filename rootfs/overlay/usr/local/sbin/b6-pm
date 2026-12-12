@@ -1,7 +1,7 @@
 #!/bin/sh
 # b6-pm: mainline power setup (docs/power-mainline.md). Uses the b6-pm kernel driver's debugfs (b6pm/).
 #
-# Usage: b6-pm up | idle on|off | cluster on|off | status
+# Usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | status
 #   up      SPM firmware variant (spm "spmfw 1": LPDDR4X 3200, the index V1 logs), SPM firmware start as the
 #           stock dvfsrc driver (dvfsrc "start"), SSPM MCDI ready (mcdi "ready"); then, only if all three
 #           succeeded and IDLE is not "no" in $CONFFILE, the core-off idle state on every CPU ("idle on").
@@ -9,13 +9,20 @@
 #           (#108). Safe to run again (dvfsrc "start" works once per boot; EALREADY counts as done).
 #   idle    on/off: the PSCI core-off state ("cpu-sleep") on every possible CPU (cpuidle stateN/disable)
 #   cluster on/off: the PSCI cluster-off state ("cluster-sleep"); "up" enables it unless CLUSTER=no in $CONFFILE
-#   status  b6pm state and per-CPU idle state usage
-# Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CPUDIR (/sys/devices/system/cpu), B6_PM_CONF (config file).
+#   cpufreq on: CPU DVFS through the SSPM (b6-cpufreq driver, debugfs b6cpufreq/start "start TOP", TOP =
+#           CPUFREQ_TOP, the fastest allowed OPP index, default 8 = 1750/1050 MHz at 850 mV until thermal limits
+#           exist); "up" does it after the idle setup unless CPUFREQ=no, also when that setup failed
+#   status  b6pm state, per-CPU idle state usage, b6cpufreq state
+# Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CFDIR (b6cpufreq debugfs dir), B6_CPUDIR
+# (/sys/devices/system/cpu), B6_PM_CONF (config file).
 PM=${B6_PMDIR:-/sys/kernel/debug/b6pm}
+CF=${B6_CFDIR:-/sys/kernel/debug/b6cpufreq}
 CPUS=${B6_CPUDIR:-/sys/devices/system/cpu}
 CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
 IDLE=yes
 CLUSTER=yes
+CPUFREQ=yes
+CPUFREQ_TOP=8
 [ -r "$CONFFILE" ] && . "$CONFFILE"
 
 log() { echo "b6-pm: $*"; logger -t b6-pm "$*" 2>/dev/null; }
@@ -45,7 +52,21 @@ idle() {
 	setstate cpu-sleep "$1" core-off
 }
 
+cpufreq_on() {
+	[ -d "$CF" ] || { log "no $CF (kernel without b6-cpufreq)"; return 1; }
+	grep -q "^started 1" "$CF/state" 2>/dev/null && { log "cpufreq already started"; return 0; }
+	echo "start $CPUFREQ_TOP" > "$CF/start" || { log "cpufreq start $CPUFREQ_TOP failed"; return 1; }
+	log "cpufreq started (top OPP $CPUFREQ_TOP)"
+}
+
 up() {
+	pmsetup; r=$?
+	[ "$CPUFREQ" = no ] && { log "cpufreq left off (CPUFREQ=no)"; return $r; }
+	cpufreq_on || r=1
+	return $r
+}
+
+pmsetup() {
 	[ -d "$PM" ] || { log "no $PM (kernel without b6-pm or debugfs)"; return 1; }
 	echo "spmfw 1" > "$PM/spm" || { log "spm spmfw failed"; return 1; }
 	if ! echo start > "$PM/dvfsrc" 2>/dev/null; then
@@ -64,6 +85,7 @@ case $1 in
 up) up ;;
 idle) case $2 in on|off) idle "$2" ;; *) echo "usage: b6-pm idle on|off" >&2; exit 2 ;; esac ;;
 cluster) case $2 in on|off) setstate cluster-sleep "$2" cluster-off ;; *) echo "usage: b6-pm cluster on|off" >&2; exit 2 ;; esac ;;
+cpufreq) case $2 in on) cpufreq_on ;; *) echo "usage: b6-pm cpufreq on" >&2; exit 2 ;; esac ;;
 status)
 	[ -d "$PM" ] && { cat "$PM/spm"; grep -v '^[0-9a-f]\{3\} ' "$PM/dvfsrc"; grep "ready\|cluster_off" "$PM/mcdi"; }
 	for c in "$CPUS"/cpu[0-9]*; do
@@ -71,6 +93,7 @@ status)
 			s=$(state_of "$c" $st) || continue
 			echo "${c##*/}: $st disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
 		done
-	done ;;
-*) echo "usage: b6-pm up | idle on|off | cluster on|off | status" >&2; exit 2 ;;
+	done
+	[ -r "$CF/state" ] && cat "$CF/state"; true ;;
+*) echo "usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | status" >&2; exit 2 ;;
 esac

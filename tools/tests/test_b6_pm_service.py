@@ -2,7 +2,9 @@
 """Self-test for rootfs/overlay/usr/local/sbin/b6-pm against fake b6pm debugfs and cpuidle sysfs trees:
 up writes spmfw 1 / start / ready in that order and enables cpu-sleep on every CPU; IDLE=no leaves it off;
 a missing b6pm dir or a failing setup step leaves the idle state off (exit 1); a second "up" (dvfsrc already
-started) still succeeds; idle off/on; WFI (state0) is never touched."""
+started) still succeeds; idle off/on; WFI (state0) is never touched; cpufreq: "up" writes "start 8" (or
+CPUFREQ_TOP) to b6cpufreq/start, also after a failed idle setup, not with CPUFREQ=no, not when already started;
+a missing b6cpufreq dir fails "up"."""
 import os
 import stat
 import subprocess
@@ -26,7 +28,15 @@ def tree(t, cpus=8):
             for f, v in (("name", name), ("disable", "1" if i else "0"), ("usage", "0"), ("time", "0")):
                 open(os.path.join(d, f), "w").write(v + "\n")
     os.makedirs(os.path.join(cpu, "cpufreq"))   # not a cpuN directory
+    cf = os.path.join(t, "b6cpufreq")
+    os.makedirs(cf)
+    open(os.path.join(cf, "start"), "w").close()
+    open(os.path.join(cf, "state"), "w").write("started 0 registered 0 top 0\n")
     return pm, cpu
+
+
+def cfstart(t):
+    return open(os.path.join(t, "b6cpufreq", "start")).read()
 
 
 def disabled(cpu, state=1):
@@ -35,7 +45,8 @@ def disabled(cpu, state=1):
 
 
 def run(t, pm, cpu, *args, conf=None):
-    env = dict(os.environ, B6_PMDIR=pm, B6_CPUDIR=cpu, B6_PM_CONF=conf or os.path.join(t, "none.conf"))
+    env = dict(os.environ, B6_PMDIR=pm, B6_CPUDIR=cpu, B6_PM_CONF=conf or os.path.join(t, "none.conf"),
+               B6_CFDIR=os.path.join(t, "b6cpufreq"))
     return subprocess.run(["sh", SCRIPT, *args], env=env, capture_output=True, text=True)
 
 
@@ -51,6 +62,7 @@ def main():
         assert disabled(cpu) == ["0"] * 8 and disabled(cpu, 0) == ["0"] * 8
         assert "core-off idle on on 8 CPUs" in r.stdout, r.stdout
         assert disabled(cpu, 2) == ["0"] * 8   # cluster off by default (CLUSTER=no keeps it off)
+        assert cfstart(t) == "start 8\n" and "cpufreq started (top OPP 8)" in r.stdout, r.stdout
         n += 1
         r = run(t, pm, cpu, "cluster", "on")
         assert r.returncode == 0 and disabled(cpu, 2) == ["0"] * 8, r
@@ -81,6 +93,31 @@ def main():
         pm, cpu = tree(t)
         r = run(t, os.path.join(t, "missing"), cpu, "up")
         assert r.returncode == 1 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 2) == ["1"] * 8, r
+        assert cfstart(t) == "start 8\n", r   # cpufreq does not depend on the SPM setup
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # CPUFREQ=no, CPUFREQ_TOP
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("CPUFREQ=no\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert r.returncode == 0 and cfstart(t) == "" and "CPUFREQ=no" in r.stdout, r
+        open(conf, "w").write("CPUFREQ_TOP=10\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert r.returncode == 0 and cfstart(t) == "start 10\n", r
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # already started: not written again; manual "cpufreq on"
+        pm, cpu = tree(t)
+        open(os.path.join(t, "b6cpufreq", "state"), "w").write("started 1 registered 1 top 8\n")
+        r = run(t, pm, cpu, "cpufreq", "on")
+        assert r.returncode == 0 and cfstart(t) == "" and "already started" in r.stdout, r
+        assert run(t, pm, cpu, "cpufreq", "off").returncode == 2
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # no b6cpufreq: up fails, idle still set up
+        pm, cpu = tree(t)
+        import shutil
+        shutil.rmtree(os.path.join(t, "b6cpufreq"))
+        r = run(t, pm, cpu, "up")
+        assert r.returncode == 1 and disabled(cpu) == ["0"] * 8 and "kernel without b6-cpufreq" in r.stdout, r
         n += 1
     if os.geteuid() != 0:   # read-only files fail the write (root ignores the mode)
         for f in ("spm", "mcdi"):
@@ -112,6 +149,7 @@ def main():
         open(os.path.join(pm, "mcdi"), "w").write(" 7 000000ff\nready 0\n")
         r = run(t, pm, cpu, "status")
         assert r.returncode == 0 and "cpu1: cpu-sleep disable 1" in r.stdout and "000 00000008" not in r.stdout, r
+        assert "started 0 registered 0 top 0" in r.stdout, r
         n += 1
     print("b6-pm service self-test OK (%d cases)" % n)
 

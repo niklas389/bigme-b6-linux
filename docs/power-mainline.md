@@ -233,6 +233,22 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   - Both without EEM: signoff voltages from the Image table (25–225 mV above V1's EEM values).
 - Expected gain (guess): little at idle (cluster-off dominates the 62 mA); lower energy under load and up to
   2.2/1.6 GHz instead of 1.5 GHz/920 MHz.
+- **Route A chosen (Niklas 2026-12-12) and working (#117, 2026-12-12):** `mainline/drivers/b6-cpufreq.c` (patch
+  0023, DT `sspm-dvfs@110c00`). Confirmed before: stock Image `cpuhvfs_set_init_ptbl`/`_init_sta`/
+  `_cluster_on_off` send commands 0/1/2 via `sspm_ipi_send_sync_new(1, polling, buf, 4, &ack, 1)`;
+  `cpuhvfs_set_dvfs` writes CSRAM 0x37c + 4 × cluster; V1 mailbox read-back (`kmod/b6mcdi`, now with SSPM mailboxes
+  0/2): slot 3 = ack 0, slots 4/5 = last CLUSTER_ON args; mailbox 2 slots 3/4 = SSPM log positions (the SSPM sends
+  DVFS log notices, no ack; the driver clears mailbox 2 OUT_IRQ, SPI 207). CSRAM survives a warm reboot (V1's
+  values were still there at probe).
+  - `start 8`: 4 IPIs acked; schedutil on two policies (cpu0-3, cpu4-7); SSPM switches PLLs, VPROC and VSRAM
+    (VSRAM = VPROC + 100 mV, min 850 mV); the regulator read-back follows the SSPM's values (certain).
+  - Speed check (others offline, shell loop): LL 400/745/1050 MHz → 15.43/8.25/5.85 s, L 900/1750 MHz →
+    6.84/3.51 s: time × frequency constant (6.15 G cycles), i.e. the clocks really change (certain;
+    `work/device/cpufreq-ml117-bench2.txt`). Cluster hotplug off/on sends CLUSTER_ON_OFF, no errors.
+  - Idle: VPROC 643.75 mV (before 800 mV; V1 619 mV with EEM).
+  - Default top OPP 8 (1750/1050 MHz at 850 mV signoff; L above LK's 1.5 GHz, LL above 920 MHz) until thermal
+    limits exist; `b6-pm up` starts it (`CPUFREQ`, `CPUFREQ_TOP` in `/etc/b6-pm.conf`).
+  - Open: current measurement (idle, load), thermal limits, EEM.
 
 ## Sources
 
@@ -251,7 +267,8 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM ruled out (LK sets it for
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
-2. cpufreq: Vcore done (700 mV = V1); CPU DVFS studied (section above), route A or B to be decided (Niklas).
+2. cpufreq: Vcore done (700 mV = V1); CPU DVFS works through the SSPM (#117, top OPP 8); open: measurement,
+   thermal limits, EEM (per-chip voltages).
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.

@@ -8,7 +8,10 @@
  *   SSPM mailbox 3 (MCDI, 0x10480000, slots 0-17: stock mcdi/mt6765/mtk_mcdi_reg.h),
  *   SPM 0x10006000 0x000-0x7ff (power status, SPMC/PCM registers),
  *   MCUCFG 0x10200000 0x000-0xbff (CPU subsystem config, DCM),
- *   DVFSRC 0x10012000 0x000-0x6ff (the stock dvfsrc driver's init table and state).
+ *   DVFSRC 0x10012000 0x000-0x6ff (the stock dvfsrc driver's init table and state),
+ *   SSPM mailbox 0 (0x10450000, slots 0-31: send pins, CPU DVFS at slot 3) and its IN/OUT_IRQ (0x10451000),
+ *   SSPM mailbox 2 (0x10470000, slots 0-31: receive pins) and its IN/OUT_IRQ (0x10471000)
+ *   (stock sspm/mt6765 sspm_ipi_mbox_layout.h, sspm_define.h; cpufreq hybrid DVFS, docs/power-mainline.md).
  * debugfs b6mcdi/stat: N=2000 samples of mailbox slots 8 (CPU/cluster power status) and 9 (action state),
  * 50 us apart, as a value histogram (the MCDI controller changes them while cores idle).
  */
@@ -32,6 +35,10 @@ static struct blk blks[] = {
 	{ "spm", 0x10006000, 0x800 },
 	{ "mcucfg", 0x10200000, 0xc00 },
 	{ "dvfsrc", 0x10012000, 0x700 },
+	{ "sspm_mbox0", 0x10450000, 32 * 4 },
+	{ "sspm_mbox0_ctrl", 0x10451000, 8 },
+	{ "sspm_mbox2", 0x10470000, 32 * 4 },
+	{ "sspm_mbox2_ctrl", 0x10471000, 8 },
 };
 
 static struct dentry *dir;

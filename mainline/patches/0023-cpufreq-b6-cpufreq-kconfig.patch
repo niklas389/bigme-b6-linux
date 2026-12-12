@@ -1,0 +1,28 @@
+diff -uNr a/drivers/cpufreq/Kconfig.arm b/drivers/cpufreq/Kconfig.arm
+--- a/drivers/cpufreq/Kconfig.arm	2026-12-12 01:38:35.267746370 +0100
++++ b/drivers/cpufreq/Kconfig.arm	2026-12-12 01:38:42.159858306 +0100
+@@ -141,6 +141,13 @@
+ 	  The driver implements the cpufreq interface for this HW engine.
+ 	  Say Y if you want to support CPUFreq HW.
+ 
++config ARM_B6_CPUFREQ
++	bool "Bigme B6 (MT6765) CPU DVFS through the SSPM"
++	depends on ARCH_MEDIATEK && DEBUG_FS
++	help
++	  The stock MediaTek "hybrid" CPU DVFS: OPP table in CSRAM, the SSPM
++	  firmware switches PLLs and VPROC. Started from debugfs b6cpufreq/start.
++
+ config ARM_QCOM_CPUFREQ_NVMEM
+ 	tristate "Qualcomm nvmem based CPUFreq"
+ 	depends on ARCH_QCOM || COMPILE_TEST
+diff -uNr a/drivers/cpufreq/Makefile b/drivers/cpufreq/Makefile
+--- a/drivers/cpufreq/Makefile	2026-12-12 01:38:35.268977688 +0100
++++ b/drivers/cpufreq/Makefile	2026-12-12 01:38:42.159912247 +0100
+@@ -66,6 +66,7 @@
+ obj-$(CONFIG_ARM_KIRKWOOD_CPUFREQ)	+= kirkwood-cpufreq.o
+ obj-$(CONFIG_ARM_MEDIATEK_CPUFREQ)	+= mediatek-cpufreq.o
+ obj-$(CONFIG_ARM_MEDIATEK_CPUFREQ_HW)	+= mediatek-cpufreq-hw.o
++obj-$(CONFIG_ARM_B6_CPUFREQ)		+= b6-cpufreq.o
+ obj-$(CONFIG_MACH_MVEBU_V7)		+= mvebu-cpufreq.o
+ obj-$(CONFIG_ARM_PXA2xx_CPUFREQ)	+= pxa2xx-cpufreq.o
+ obj-$(CONFIG_PXA3xx)			+= pxa3xx-cpufreq.o

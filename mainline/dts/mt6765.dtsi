@@ -181,6 +181,19 @@
 			clocks = <&clk13m>;
 		};
 
+		/*
+		 * CPU DVFS through the SSPM (stock "hybrid" cpufreq, mainline/drivers/b6-cpufreq.c): CSRAM = stock DT
+		 * dvfsp@110c00 reg[1]; SSPM mailbox 0 (send pin CPU_DVFS) and its IRQ registers, mailbox 2 IRQ
+		 * registers + interrupt (stock sspm@10440000 "mbox2", SPI 207: the SSPM's DVFS log notices).
+		 */
+		sspm-dvfs@110c00 {
+			compatible = "b6,mt6765-sspm-dvfs";
+			reg = <0 0x00110c00 0 0x1400>, <0 0x10450000 0 0x100>, <0 0x10451000 0 0x8>,
+			      <0 0x10471000 0 0x8>;
+			reg-names = "csram", "mbox0", "mbox0_ctrl", "mbox2_ctrl";
+			interrupts = <GIC_SPI 207 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
 		gic: interrupt-controller@c000000 {
 			compatible = "arm,gic-v3";
 			#interrupt-cells = <3>;
