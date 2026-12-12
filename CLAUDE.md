@@ -119,5 +119,6 @@ Run all self-tests: `for t in tools/tests/test_*.py; do python3 $t; done`
 | `docs/vendor-sources.md` | MediaTek connectivity sources: which version the stock modules are, where to look |
 | `docs/eink-engine.md` | plan: e-ink engine as a mainline kernel driver (KMS UAPI, scanout coupling, user space on top) |
 | `docs/debian.md` | plan: Debian (systemd, trixie) root for the mainline kernel, steps D1–D5 |
+| `docs/system-app.md` | design: resident Qt system app (status bar, quick menu, power menu), einkd Qt platform plugin, steps Q0–Q5 |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |
 | `docs/safety.md` | rules that protect the device and the panel |
