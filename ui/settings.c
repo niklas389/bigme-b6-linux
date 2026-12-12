@@ -14,7 +14,8 @@
  *   Sleep and       battery (percent, charging), use per hour awake and asleep (last 24 h), time since
  *   power           the last charge, a 24 h graph of battery % (b6-battlog's log, battlog.h); "Sleep
  *                   after" Off/2/5/10/15/30/60 min (AUTO_SLEEP in /etc/b6-power.conf + einkd CTL_IDLE);
- *                   "Stay awake on USB to a computer" (USB_STAY_AWAKE). Refreshed every minute while
+ *                   "Stay awake on USB to a computer" (USB_STAY_AWAKE), "Wake when USB is plugged in" (USB_WAKE),
+ *                   "Wake when the cover is opened" (COVER_WAKE). Refreshed every minute while
  *                   shown.
  *   Date and time   current date and time; time zone (region, then city: pages of 10 rows; tz.h); network
  *                   time: last sync and "Sync now" (b6-clock sync: NTP over WiFi); set by hand (+/- for day,
@@ -1182,7 +1183,7 @@ static void wifi_pages(lv_obj_t *scr, int w, int h)
 
 static const char *const sleep_map[] = { "Off", "2", "5", "10", "15", "30", "60", "" };
 static const int sleep_min[] = { 0, 2, 5, 10, 15, 30, 60 };
-static lv_obj_t *batt_l, *awake_l, *asleep_l, *charge_l, *graph, *sleep_m, *usb_m;
+static lv_obj_t *batt_l, *awake_l, *asleep_l, *charge_l, *graph, *sleep_m, *usb_m, *usbwake_m, *cover_m;
 static lv_chart_series_t *graph_s;
 
 static const char *power_conf(void)
@@ -1296,6 +1297,9 @@ static void power_read(void)
 		if (sleep_min[i] == m) lv_buttonmatrix_set_button_ctrl(sleep_m, (uint32_t)i, LV_BUTTONMATRIX_CTRL_CHECKED);
 	int usb = conf_get("USB_STAY_AWAKE", v, sizeof v) < 0 || !strcmp(v, "yes");
 	lv_obj_set_state(usb_m, LV_STATE_CHECKED, usb);
+	/* b6-suspend defaults: yes */
+	lv_obj_set_state(usbwake_m, LV_STATE_CHECKED, conf_get("USB_WAKE", v, sizeof v) < 0 || !strcmp(v, "yes"));
+	lv_obj_set_state(cover_m, LV_STATE_CHECKED, conf_get("COVER_WAKE", v, sizeof v) < 0 || !strcmp(v, "yes"));
 }
 
 static void sleep_changed(lv_event_t *e)
@@ -1310,11 +1314,12 @@ static void sleep_changed(lv_event_t *e)
 	power_read();
 }
 
-static void usb_changed(lv_event_t *e)
+/* a power switch: user data = the config key */
+static void power_switch_changed(lv_event_t *e)
 {
-	(void)e;
-	int i = lv_obj_has_state(usb_m, LV_STATE_CHECKED);
-	if (conf_set("USB_STAY_AWAKE", i ? "yes" : "no") < 0)
+	lv_obj_t *sw = lv_event_get_target_obj(e);
+	const char *key = lv_event_get_user_data(e);
+	if (conf_set(key, lv_obj_has_state(sw, LV_STATE_CHECKED) ? "yes" : "no") < 0)
 		fprintf(stderr, "b6-settings: %s: %s\n", power_conf(), strerror(errno));
 	power_read();
 }
@@ -1376,10 +1381,18 @@ static void power_page(lv_obj_t *scr, int w, int h)
 	y += 56 + BUTTON_H + 36;
 	plain_label(pp, text_f, "Stay awake while USB is connected to a computer", MARGIN, y, cw - 170);
 	usb_m = st_switch(pp, MARGIN + cw - 128, y + 10);
-	lv_obj_add_event_cb(usb_m, usb_changed, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(usb_m, power_switch_changed, LV_EVENT_VALUE_CHANGED, (void *)"USB_STAY_AWAKE");
 	y += 110;
-	plain_label(pp, small_f, "A wall charger does not keep the reader awake. WiFi is switched off during sleep "
-				 "(no wake-on-WLAN on this kernel) and on again after it.", MARGIN, y, cw);
+	plain_label(pp, text_f, "Wake when USB is plugged in", MARGIN, y, cw - 170);
+	usbwake_m = st_switch(pp, MARGIN + cw - 128, y + 10);
+	lv_obj_add_event_cb(usbwake_m, power_switch_changed, LV_EVENT_VALUE_CHANGED, (void *)"USB_WAKE");
+	y += 110;
+	plain_label(pp, text_f, "Wake when the cover is opened", MARGIN, y, cw - 170);
+	cover_m = st_switch(pp, MARGIN + cw - 128, y + 10);
+	lv_obj_add_event_cb(cover_m, power_switch_changed, LV_EVENT_VALUE_CHANGED, (void *)"COVER_WAKE");
+	y += 110;
+	plain_label(pp, small_f, "A wall charger wakes the reader but does not keep it awake. WiFi is switched off "
+				 "during sleep and on again after it.", MARGIN, y, cw);
 
 	power_t = lv_timer_create(power_update, 60000, NULL);
 	lv_timer_pause(power_t);

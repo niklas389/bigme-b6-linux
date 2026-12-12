@@ -5,7 +5,8 @@
 suspend "returns" with. b6light is a stub that logs its calls. Checks: re-suspend after
 unwanted wakes, stop on the power key, USB to a computer keeps it awake (a wall charger, DCP, does
 not), cancel file, abort limit, display and frontlight restored, battery history hooks, "auto" (idle
-timeout), policy script (debounce, USB, cancel while running); mainline wake reason from interrupt counts;
+timeout), USB_WAKE (plug ends a sleep, unplug or a charger event does not), COVER_WAKE (and the kernel
+wake sources power/wakeup), policy script (debounce, USB, cancel while running); mainline wake reason from interrupt counts;
 b6-battlog."""
 import os
 import shutil
@@ -189,8 +190,8 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         assert Fake(t).suspend("usb-online").returncode == 1
 
-    # 2b. USB plugged in during sleep: the wake comes before the charger reports online, then the
-    #     wakeup_count read blocks (USB wakeup events): the loop must still end once USB is online
+    # 2b. USB plugged in during sleep (USB_WAKE=yes, default): the wake comes before the charger reports
+    #     online; the plug ends the sleep within USB_WAKE_WAIT
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
         usb_plug = "16 SPM\n163 type_c_port0-IRQ\n"
@@ -200,8 +201,64 @@ def main():
         th.join(5)
         log = f.text(f.log)
         assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
-        assert "sleeping again" in log and "staying awake after 1" in log, log
+        assert "awake after 1" in log and "sleeping again" not in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
+
+    # 2c. USB_WAKE=no: the plug wake is not wanted ("sleeping again"); the loop still ends once USB is online
+    #     (USB_STAY_AWAKE, computer)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(f.conf, "a").write("USB_WAKE=no\n")
+        th = f.wakes([usb_plug], on_mem=lambda i: threading.Timer(
+            1.0, f.w, ("class/power_supply/chg/online", "1\n")).start())
+        r = f.suspend()
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, log)
+        assert "sleeping again" in log and "staying awake after 1" in log, log
+
+    # 2d. charger wake without a plug (USB stays off): wait USB_WAKE_WAIT, then sleep again; unplug wake
+    #     (USB on before, wall charger, USB_STAY_AWAKE=no) is not wanted either
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(f.conf, "a").write("USB_WAKE_WAIT=2\n")
+        th = f.wakes([usb_plug, KEY])
+        r = subprocess.run(SH + [SUSPEND], env=f.env(B6_SLEEP="0.2"), capture_output=True, text=True, timeout=20)
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"] * 2 and log.count("sleeping again") == 1, (f.mems, log)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        f.w("class/power_supply/chg/usb_type", "SDP [DCP]\n")
+        open(f.conf, "a").write("USB_STAY_AWAKE=no\nUSB_WAKE_WAIT=1\n")
+        th = f.wakes([usb_plug, KEY], on_mem=lambda i: i or f.w("class/power_supply/chg/online", "0\n"))
+        r = subprocess.run(SH + [SUSPEND], env=f.env(B6_SLEEP="0.2"), capture_output=True, text=True, timeout=20)
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"] * 2 and log.count("sleeping again") == 1, (f.mems, log)
+
+    # 2e. cover: opening wakes with COVER_WAKE=yes (mainline name "cover", V1 "hall"), not with COVER_WAKE=no;
+    #     kernel wake sources follow USB_WAKE / COVER_WAKE (power/wakeup of the MT6371 and the cover switch)
+    cover = "16 SPM\n20 cover\n"
+    for setting, mems in (("yes", ["mem"]), ("no", ["mem"] * 2)):
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t)
+            open(f.conf, "w").write('WAKE_ON="mtk-pmic-keys"\nUSB_STAY_AWAKE=yes\nCOVER_WAKE=%s\nUSB_WAKE=%s\n'
+                                    % (setting, setting))
+            for d, name in (("bus/i2c/devices/3-0034", "mt6370"), ("bus/i2c/devices/0-0038", "ft5426"),
+                            ("bus/platform/devices/cover-switch", None)):
+                os.makedirs(os.path.join(f.sys, d, "power"))
+                f.w(d + "/power/wakeup", "enabled\n" if setting == "no" else "disabled\n")
+                if name:
+                    f.w(d + "/name", name + "\n")
+            th = f.wakes([cover, KEY])
+            r = f.suspend()
+            th.join(5)
+            assert r.returncode == 0 and f.mems == mems, (setting, f.mems, f.text(f.log))
+            want = "enabled" if setting == "yes" else "disabled"
+            assert f.text(os.path.join(f.sys, "bus/i2c/devices/3-0034/power/wakeup")).strip() == want
+            assert f.text(os.path.join(f.sys, "bus/platform/devices/cover-switch/power/wakeup")).strip() == want
+            assert f.text(os.path.join(f.sys, "bus/i2c/devices/0-0038/power/wakeup")).strip() != want  # untouched
 
     # 3. cancel file created during the first sleep ends the loop after that wake
     with tempfile.TemporaryDirectory() as t:

@@ -7,6 +7,9 @@
 #           succeeded and IDLE is not "no" in $CONFFILE, the core-off idle state on every CPU ("idle on").
 #           The idle state is disabled at boot (DT b6,default-off): entered before this setup it hung the kernel
 #           (#108). Safe to run again (dvfsrc "start" works once per boot; EALREADY counts as done).
+#           After the SPM firmware start: system sleep "deep" (SPM suspend, b6-pm.c P7: 6.8 mA vs 33 mA for
+#           s2idle, #136) as the default of /sys/power/mem_sleep, unless SLEEP=s2idle in $CONFFILE. The kernel
+#           refuses "deep" before the SPM firmware runs, hence here and not on the command line.
 #   idle    on/off: the PSCI core-off state ("cpu-sleep") on every possible CPU (cpuidle stateN/disable)
 #   cluster on/off: the PSCI cluster-off state ("cluster-sleep"); "up" enables it unless CLUSTER=no in $CONFFILE
 #   cpufreq on: CPU DVFS through the SSPM (b6-cpufreq driver, debugfs b6cpufreq/start "start TOP", TOP =
@@ -22,11 +25,13 @@
 #           The default at boot is CPUFREQ_MODE (normal); the mode is not stored.
 #   status  b6pm state, per-CPU idle state usage, b6cpufreq state
 # Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CFDIR (b6cpufreq debugfs dir), B6_CPUDIR
-# (/sys/devices/system/cpu), B6_PM_CONF (config file).
+# (/sys/devices/system/cpu), B6_PM_CONF (config file), B6_SYSPOWER (/sys/power).
 PM=${B6_PMDIR:-/sys/kernel/debug/b6pm}
 CF=${B6_CFDIR:-/sys/kernel/debug/b6cpufreq}
 CPUS=${B6_CPUDIR:-/sys/devices/system/cpu}
 CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
+SYSPOWER=${B6_SYSPOWER:-/sys/power}
+SLEEP=deep
 IDLE=yes
 CLUSTER=yes
 CPUFREQ=yes
@@ -124,6 +129,13 @@ up() {
 	return $r
 }
 
+# system sleep mode after the SPM firmware start (SLEEP=deep|s2idle)
+sleepmode() {
+	case $SLEEP in deep|s2idle) ;; *) log "SLEEP=$SLEEP unknown, kept $(cat "$SYSPOWER/mem_sleep")"; return 1 ;; esac
+	grep -qw "$SLEEP" "$SYSPOWER/mem_sleep" 2>/dev/null || { log "no $SLEEP in mem_sleep"; return 1; }
+	echo "$SLEEP" > "$SYSPOWER/mem_sleep" && log "system sleep: $SLEEP"
+}
+
 pmsetup() {
 	[ -d "$PM" ] || { log "no $PM (kernel without b6-pm or debugfs)"; return 1; }
 	echo "spmfw 1" > "$PM/spm" || { log "spm spmfw failed"; return 1; }
@@ -133,6 +145,7 @@ pmsetup() {
 	fi
 	echo ready > "$PM/mcdi" || { log "mcdi ready failed"; return 1; }
 	log "SPM firmware started, MCDI ready"
+	sleepmode
 	[ "$IDLE" = no ] && { log "idle state left off (IDLE=no)"; return 0; }
 	idle on || return 1
 	[ "$CLUSTER" = yes ] && setstate cluster-sleep on cluster-off

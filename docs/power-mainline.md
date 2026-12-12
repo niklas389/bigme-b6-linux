@@ -309,8 +309,27 @@ separately: the share of pin parking. The 15-min sleep woke by RTC as planned.
 Found on the way: plugging USB in did not end the s2idle sleep (b6-power.conf promises it; the MT6371 charger IRQ is
 not a wake source on mainline, guess). `WAKE_ON` gains "cover" (mainline IRQ name).
 
-Before `deep` becomes the default: power-key wake (verified during the long-press test), cover wake (verified),
-endurance (~50 cycles through `b6-suspend`, WiFi, USB plugged/unplugged during the sleep, display after the wake).
+### Default and wake settings (2026-12-12, #137)
+
+`deep` is the default since #137 (Niklas): `b6-pm up` writes it to `/sys/power/mem_sleep` after the SPM firmware start
+(`SLEEP=deep|s2idle` in `/etc/b6-pm.conf`; the kernel refuses `deep` before the SPM firmware runs, so not on the
+command line). The PCM timer (90 min) and the watchdog stay at the driver defaults (timer 5400 s, `wdt stop`, as
+stock); a PCM timer wake raises no Linux interrupt, so `b6-suspend` sends the device back to sleep.
+
+Wake settings in `/etc/b6-power.conf` (`b6-suspend`, Settings -> Sleep and power):
+- `USB_WAKE=yes`: plugging in USB power (computer or wall charger) ends a sleep. Kernel: `wakeup-source` on the MT6371
+  (EINT 11, armed by the I2C core). `b6-suspend` records USB online before each sleep; after a wake by an
+  `mt6370-*` interrupt it waits up to `USB_WAKE_WAIT` s (5) for the charger to report online. Unplug and charger
+  events send it back to sleep. `USB_STAY_AWAKE` (computer) keeps it awake afterwards.
+- `COVER_WAKE=yes`: opening the cover ends a sleep (reason "cover").
+- `no` disables the kernel wake source (`power/wakeup` of the I2C client `mt6370` / `cover-switch`), so the device
+  does not wake at all.
+
+Verified on #137 (Niklas, through the power key and `b6-suspend`): deep sleep, USB plug-in woke and kept the reader
+awake (reason `mt6370-irqs`, 1 suspend); cover open woke it (reason `20 cover`, 1 suspend). After the cover wake the
+book cover thumbnail on the home screen was drawn incompletely; the driver's full-screen GC16 refresh ran normally
+(launcher redraw, not pursued: the apps get rewritten). Not tested on the device: the `no` settings (self-test
+only). Still open: an endurance run (~50 cycles).
 
 ## cpufreq and Vcore: study (2026-12-12)
 

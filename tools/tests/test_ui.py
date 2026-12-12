@@ -493,7 +493,7 @@ def run(t):
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
         # Sleep and power: the 24 h graph (flat line at 50 %), "Sleep after" 5 -> config + einkd,
-        # USB stay awake Off -> config (other lines kept)
+        # USB stay awake Off -> config (other lines kept), wake on USB plug Off, wake on cover Off/On
         srv.tap(500, BAR + 420)                            # Sleep and power
         time.sleep(1.5)
         scr = srv.screen()
@@ -504,6 +504,15 @@ def run(t):
         srv.tap(*SW(918 + 10 + 34))                        # Stay awake on USB: switch off
         wait_for(lambda: "USB_STAY_AWAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="USB_STAY_AWAKE stored")
         assert open(env["B6_POWER_CONF"]).read() == "# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
+        srv.tap(*SW(918 + 110 + 10 + 34))                  # Wake on USB plug: switch off (default on)
+        wait_for(lambda: "USB_WAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="USB_WAKE stored")
+        srv.tap(*SW(918 + 220 + 10 + 34))                  # Wake on cover: switch off, then on again
+        wait_for(lambda: "COVER_WAKE=no\n" in open(env["B6_POWER_CONF"]).read(), what="COVER_WAKE stored")
+        time.sleep(0.5)
+        srv.tap(*SW(918 + 220 + 10 + 34))
+        wait_for(lambda: "COVER_WAKE=yes\n" in open(env["B6_POWER_CONF"]).read(), what="COVER_WAKE on")
+        assert open(env["B6_POWER_CONF"]).read() == ("# power\nUSB_STAY_AWAKE=no\nWIFI_SLEEP=off\nAUTO_SLEEP=5\n"
+                                                     "USB_WAKE=no\nCOVER_WAKE=yes\n")
         srv.key(T.KEY_BACK)
         time.sleep(0.8)
         # Date and time: Sync now; zone Europe -> Amsterdam; America, page 2, first city (status bar

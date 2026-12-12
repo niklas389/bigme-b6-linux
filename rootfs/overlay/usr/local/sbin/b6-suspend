@@ -9,9 +9,12 @@
 #               off ($RUN/b6-screen.off), so the saved frontlight setting survives.
 #   post        "screen on": display path on, einkd may update again (einkctl resume), frontlight restored
 #   now         (default) pre; suspend; after a wake whose reason matches none of WAKE_ON (charger
-#               alarm, RTC) suspend again; stop when USB power is connected and USB_STAY_AWAKE=yes
+#               alarm, RTC) suspend again; also ends on opening the cover (COVER_WAKE=yes: reason "cover" on
+#               mainline, "hall" on V1) and on plugging in USB power (USB_WAKE=yes: USB was off before the
+#               sleep and is on within USB_WAKE_WAIT s of a charger wake, computer or wall charger); stop when USB power is connected and USB_STAY_AWAKE=yes
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
-#               Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
+#               Kernel wake sources follow the settings (mainline power/wakeup of the MT6371 and the cover
+#               switch): a disabled one does not wake at all. Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
 #               WIFI_SLEEP=off: a running b6-wifi service is stopped before the first suspend and
 #               started again (in the background) after the wake.
 #               SYSTEM_SLEEP=no: nothing, "now" and "auto" only log and exit (screen stays on).
@@ -29,7 +32,7 @@
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,
 # B6_UPTIME, B6_RC (rc-service), B6_BATTLOG (battery history: "asleep" before, "awake" after a sleep),
-# B6_INTERRUPTS (/proc/interrupts).
+# B6_INTERRUPTS (/proc/interrupts), B6_SLEEP (sleep between USB checks after a charger wake).
 SYS=${B6_SYS:-/sys}
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
@@ -40,6 +43,9 @@ RC=${B6_RC:-rc-service}
 BATTLOG=${B6_BATTLOG:-/usr/local/sbin/b6-battlog}
 INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
 WAKE_ON="mtk-pmic-keys"
+COVER_WAKE=yes
+USB_WAKE=yes
+USB_WAKE_WAIT=5
 USB_STAY_AWAKE=yes
 ABORT_TIMEOUT=60
 WIFI_SLEEP=off
@@ -106,13 +112,49 @@ reason() {
 		"$RUN/b6-suspend.irqs" - 2>/dev/null
 }
 
+# Kernel wake sources per setting (mainline; absent on V1): MT6371 interrupt = USB plug, cover switch
+wake_dev() {
+	[ -w "$1/power/wakeup" ] || return 0
+	if [ "$2" = yes ]; then echo enabled; else echo disabled; fi > "$1/power/wakeup" 2>/dev/null
+}
+
+wake_setup() {
+	for d in "$SYS"/bus/i2c/devices/*; do
+		[ "$(cat "$d/name" 2>/dev/null)" = mt6370 ] && wake_dev "$d" "$USB_WAKE"
+	done
+	wake_dev "$SYS/bus/platform/devices/cover-switch" "$COVER_WAKE"
+}
+
+# USB power state before the sleep, for usb_plugged
+usb_snapshot() {
+	if usb_online; then echo 1; else echo 0; fi > "$RUN/b6-suspend.usb"
+}
+
+# USB_WAKE: USB power was off before the sleep and the wake came from the charger (mainline: MT6371
+# "mt6370-*" interrupts; V1: charger/type_c); the charger reports online only after its detection: wait
+# up to USB_WAKE_WAIT s. An unplug wake (USB was on) is not wanted.
+usb_plugged() {
+	[ "$USB_WAKE" = yes ] && [ "$(cat "$RUN/b6-suspend.usb" 2>/dev/null)" = 0 ] || return 1
+	case $1 in *mt6370*|*charger*|*type_c*) ;; *) return 1 ;; esac
+	i=0
+	while :; do
+		usb_online && return 0
+		[ $i -ge "$USB_WAKE_WAIT" ] && return 1
+		sleep "${B6_SLEEP:-1}"
+		i=$((i + 1))
+	done
+}
+
 # Should the last wake end the sleep?
 wanted() {
 	r=$(reason)
-	for w in $WAKE_ON; do
+	w_on=$WAKE_ON
+	[ "$COVER_WAKE" = yes ] && w_on="$w_on cover hall"
+	for w in $w_on; do
 		case $r in *"$w"*) return 0 ;; esac
 	done
 	[ "$USB_STAY_AWAKE" = yes ] && usb_host && return 0
+	usb_plugged "$r" && return 0
 	return 1
 }
 
@@ -190,6 +232,7 @@ sleep_loop() {
 		fi
 		wifi_off
 		irq_snapshot
+		usb_snapshot
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
 		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
 			aborts=$((aborts + 1))
@@ -242,6 +285,7 @@ case ${1:-now} in
 		flock -n 9 || { log "already running"; exit 0; }
 		rm -f "$RUN/b6-suspend.cancel"
 		log "suspending, battery $(battery)"
+		wake_setup
 		pre
 		battlog asleep
 		sleep_loop

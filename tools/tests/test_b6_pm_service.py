@@ -4,7 +4,8 @@ up writes spmfw 1 / start / ready in that order and enables cpu-sleep on every C
 a missing b6pm dir or a failing setup step leaves the idle state off (exit 1); a second "up" (dvfsrc already
 started) still succeeds; idle off/on; WFI (state0) is never touched; cpufreq: "up" writes "start 8" (or
 CPUFREQ_TOP) to b6cpufreq/start, also after a failed idle setup, not with CPUFREQ=no, not when already started;
-a missing b6cpufreq dir fails "up"."""
+a missing b6cpufreq dir fails "up"; system sleep: "up" writes deep to mem_sleep after the SPM start (SLEEP=s2idle:
+s2idle), not when the SPM setup fails."""
 import os
 import stat
 import subprocess
@@ -37,6 +38,8 @@ def tree(t, cpus=8):
         open(os.path.join(d, "scaling_available_frequencies"), "w").write(freqs + " \n")
         open(os.path.join(d, "cpuinfo_max_freq"), "w").write(freqs.split()[0] + "\n")
         open(os.path.join(d, "scaling_max_freq"), "w").write(freqs.split()[0] + "\n")
+    os.makedirs(os.path.join(t, "power"))
+    open(os.path.join(t, "power", "mem_sleep"), "w").write("[s2idle] deep\n")
     cf = os.path.join(t, "b6cpufreq")
     os.makedirs(cf)
     open(os.path.join(cf, "start"), "w").close()
@@ -46,6 +49,10 @@ def tree(t, cpus=8):
 
 def cfstart(t):
     return open(os.path.join(t, "b6cpufreq", "start")).read()
+
+
+def memsleep(t):
+    return open(os.path.join(t, "power", "mem_sleep")).read()
 
 
 def maxf(cpu):
@@ -59,7 +66,7 @@ def disabled(cpu, state=1):
 
 def run(t, pm, cpu, *args, conf=None):
     env = dict(os.environ, B6_PMDIR=pm, B6_CPUDIR=cpu, B6_PM_CONF=conf or os.path.join(t, "none.conf"),
-               B6_CFDIR=os.path.join(t, "b6cpufreq"))
+               B6_CFDIR=os.path.join(t, "b6cpufreq"), B6_SYSPOWER=os.path.join(t, "power"))
     return subprocess.run(["sh", SCRIPT, *args], env=env, capture_output=True, text=True)
 
 
@@ -76,6 +83,8 @@ def main():
         assert "core-off idle on on 8 CPUs" in r.stdout, r.stdout
         assert disabled(cpu, 2) == ["0"] * 8   # cluster off by default (CLUSTER=no keeps it off)
         assert cfstart(t) == "start 0\n" and "cpufreq started (top OPP 0)" in r.stdout, r.stdout
+        assert memsleep(t) == "deep\n" and "system sleep: deep" in r.stdout, r.stdout
+        assert r.stdout.index("SPM firmware started") < r.stdout.index("system sleep: deep") < r.stdout.index("idle on")
         n += 1
         r = run(t, pm, cpu, "cluster", "on")
         assert r.returncode == 0 and disabled(cpu, 2) == ["0"] * 8, r
@@ -94,6 +103,18 @@ def main():
         open(conf, "w").write("IDLE=no\n")
         r = run(t, pm, cpu, "up", conf=conf)
         assert r.returncode == 0 and disabled(cpu) == ["1"] * 8 and "IDLE=no" in r.stdout, r
+        assert memsleep(t) == "deep\n"   # independent of the idle states
+        n += 1
+    with tempfile.TemporaryDirectory() as t:   # SLEEP=s2idle, SLEEP unknown
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("SLEEP=s2idle\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert r.returncode == 0 and memsleep(t) == "s2idle\n", r
+        open(os.path.join(t, "power", "mem_sleep"), "w").write("[s2idle] deep\n")
+        open(conf, "w").write("SLEEP=mem\n")
+        r = run(t, pm, cpu, "up", conf=conf)
+        assert memsleep(t) == "[s2idle] deep\n" and "SLEEP=mem unknown" in r.stdout, r
         n += 1
     with tempfile.TemporaryDirectory() as t:   # CLUSTER=no
         pm, cpu = tree(t)
@@ -106,6 +127,7 @@ def main():
         pm, cpu = tree(t)
         r = run(t, os.path.join(t, "missing"), cpu, "up")
         assert r.returncode == 1 and disabled(cpu) == ["1"] * 8 and disabled(cpu, 2) == ["1"] * 8, r
+        assert memsleep(t) == "[s2idle] deep\n", r   # no SPM firmware: deep would be refused
         assert cfstart(t) == "start 0\n", r   # cpufreq does not depend on the SPM setup
         n += 1
     with tempfile.TemporaryDirectory() as t:   # CPUFREQ=no, CPUFREQ_TOP
