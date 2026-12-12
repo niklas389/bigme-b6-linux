@@ -43,6 +43,7 @@ Window {
         if (b6Visible) {
             if (page === 3) noticeLevel = -1   // shown
             Act.refresh()
+            Frontlight.read()
             return
         }
         page = 0                               // closed: the quick menu next time
@@ -99,26 +100,26 @@ Window {
 
         LevelSlider {
             y: 260; x: Style.margin; width: parent.width - 2 * Style.margin
-            icon: Icons.brightness; iconFilled: Act.lightOn
-            value: Act.lightOn ? Act.lightLevel : 0
-            valueText: Act.lightOn ? Act.lightLevel + "%" : qsTr("Off")
-            onIconTapped: Act.toggleLight()
-            onReleased: (v) => Act.setLight(v)
+            icon: Icons.brightness; iconFilled: Frontlight.on
+            value: Frontlight.on ? Frontlight.level : 0
+            valueText: Frontlight.on ? Frontlight.level + "%" : qsTr("Off")
+            onIconTapped: Frontlight.toggle()
+            onReleased: (v) => Frontlight.setLevel(v)
         }
         LevelSlider {
             y: 370; x: Style.margin; width: parent.width - 2 * Style.margin
             icon: Icons.warmth
-            value: Act.lightWarmth
-            onIconTapped: Act.setWarmth(Act.lightWarmth >= 50 ? 0 : 100)
-            onReleased: (v) => Act.setWarmth(v)
+            value: Frontlight.warmth
+            onIconTapped: Frontlight.setWarmth(Frontlight.warmth >= 50 ? 0 : 100)
+            onReleased: (v) => Frontlight.setWarmth(v)
         }
         Pills {
             y: 490; x: Style.margin
             pillWidth: (ov.width - 2 * Style.margin - 3 * spacing) / 4
             model: [[qsTr("Day"), "day"], [qsTr("Evening"), "evening"], [qsTr("Night"), "night"],
                     [qsTr("Custom"), "custom"]]
-            current: Act.lightPreset
-            onPicked: (v) => Act.setLightPreset(v)
+            current: Frontlight.preset
+            onPicked: (v) => Frontlight.setPreset(v)
         }
 
         Text {

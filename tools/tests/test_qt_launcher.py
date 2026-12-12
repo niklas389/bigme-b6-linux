@@ -48,7 +48,8 @@ def static():
         assert bad not in allq, bad
     assert "virtualkeyboard" not in rd(REPO, "qt", "sdk.sh")
     assert 'property string b6Role: "launcher"' in qml["Main.qml"] and "onB6LaunchSerialChanged" in qml["Main.qml"]
-    assert "Keyboard {" in qml["Main.qml"] and "target.insert(" in qml["Keyboard.qml"]
+    assert "Keyboard {" in qml["Main.qml"] and "import B6Ui" in qml["Main.qml"]
+    assert "target.insert(" in rd(REPO, "qt", "common", "Keyboard.qml")      # shared keyboard (B6Ui)
     assert "98c2509" in rd(L, "launcher.h")                      # source commit noted
     for f in qml:                                                 # every QML file is in the module
         assert f in rd(L, "CMakeLists.txt"), f

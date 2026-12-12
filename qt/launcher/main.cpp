@@ -19,6 +19,9 @@
 #include <QTimer>
 #include <QTranslator>
 #include <qpa/qwindowsysteminterface.h>
+#include <QtQml/qqmlextensionplugin.h>
+
+Q_IMPORT_QML_PLUGIN(B6UiPlugin)          // shared QML module (qt/common): Keyboard
 
 // image://icons/<app id>/normal|pressed?<rev>: own PNG icons from the config
 class IconProvider : public QQuickImageProvider

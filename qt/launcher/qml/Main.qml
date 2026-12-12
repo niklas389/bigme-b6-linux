@@ -1,4 +1,5 @@
 import QtQuick
+import B6Ui
 import QtQuick.Window
 
 // B6 home screen (einkd role launcher, below the status bar). From inkpad-office device/launcher (98c2509).
