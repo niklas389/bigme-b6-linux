@@ -4,7 +4,8 @@
 # (default work/debian/b6-debian.tar, owners kept) that debian/install.sh unpacks into /debian on p42.
 # Contents: minbase + systemd, dropbear (key login only), WiFi (wpa_supplicant, networkd/resolved, regdb), the B6
 # scripts shared with the Alpine root (rootfs/overlay: b6-pm, b6-wifi, b6-suspend, b6-battlog, b6-serial and
-# their configs), static helpers (b6net, b6light, b6peek), debian/overlay (units, rc-service shim).
+# their configs), static helpers (b6net, b6light, b6peek, b6keys, reboot-bootloader, umtprd with our FunctionFS
+# patch from the verified upstream source as rootfs/umtp/APKBUILD), debian/overlay (units, rc-service shim).
 # Not in the tarball (copied on the device by install.sh, never through git): SSH host keys, WiFi networks, the
 # WiFi MAC, the per-chip CPU voltages, CONNSYS firmware.
 set -eu
@@ -27,16 +28,34 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/usr/local/bin" "$STAGE/usr/local/sbin" "$STAGE/etc"
 cp -a "$REPO/debian/overlay/." "$STAGE/"
 find "$STAGE" -name .keep -delete
-for f in b6-pm b6-wifi b6-suspend b6-battlog b6-serial; do
+for f in b6-pm b6-wifi b6-suspend b6-battlog b6-serial b6-power-key; do
 	install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/$f" "$STAGE/usr/local/sbin/$f"
 done
-for f in b6-pm.conf b6-wifi.conf b6-power.conf; do
-	install -m 0644 "$REPO/rootfs/overlay/etc/$f" "$STAGE/etc/$f"
+for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf umtprd/umtprd.conf; do
+	install -D -m 0644 "$REPO/rootfs/overlay/etc/$f" "$STAGE/etc/$f"
 done
-for p in b6net b6light b6peek; do
+for p in b6net b6light b6peek b6keys; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
 done
+${AS:-aarch64-linux-gnu-as} -o "$REPO/work/debian/rb.o" "$REPO/initramfs/reboot-bootloader.S"
+${LD:-aarch64-linux-gnu-ld} -static -o "$STAGE/usr/local/bin/reboot-bootloader" "$REPO/work/debian/rb.o"
+# umtprd: the commit and SHA-512 of rootfs/umtp/APKBUILD, plus reopen-endpoints.patch, static
+UC=$(sed -n 's/^_commit=//p' "$REPO/rootfs/umtp/APKBUILD")
+USUM=$(awk '/^sha512sums=/ { f = 1; next } f && /tar\.gz/ { print $1; exit }' "$REPO/rootfs/umtp/APKBUILD")
+U=$REPO/work/src/umtp
+[ -n "$UC" ] && [ -n "$USUM" ] || { echo "umtprd: no commit/sha512 in rootfs/umtp/APKBUILD" >&2; exit 1; }
+if ! echo "$USUM  $U/src.tar.gz" | sha512sum -c - > /dev/null 2>&1; then
+	mkdir -p "$U"
+	curl -sfL "https://github.com/viveris/uMTP-Responder/archive/$UC.tar.gz" -o "$U/src.tar.gz"
+	echo "$USUM  $U/src.tar.gz" | sha512sum -c - > /dev/null
+fi
+rm -rf "$U/uMTP-Responder-$UC"
+tar -xzf "$U/src.tar.gz" -C "$U"
+patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/reopen-endpoints.patch"
+make -s -C "$U/uMTP-Responder-$UC" CC="$CC" CFLAGS="-I./inc -Wall -Os" LDFLAGS="-static -lpthread -lrt" > /dev/null
+install -m 0755 "$U/uMTP-Responder-$UC/umtprd" "$STAGE/usr/local/bin/umtprd"
+"$STRIP" "$STAGE/usr/local/bin/umtprd"
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
 if [ -s "$AUTH_KEYS" ]; then
 	install -d -m 0700 "$STAGE/root/.ssh"
@@ -50,8 +69,8 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 # 2. mmdebstrap in the tool root (paths as seen inside it: work/ is /work)
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
-UNITS="b6-serial.service b6net.service b6-pm.service b6-wifi.service systemd-networkd.service systemd-resolved.service \
-systemd-timesyncd.service"
+UNITS="b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
+b6-battlog.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \

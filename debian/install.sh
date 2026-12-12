@@ -1,10 +1,14 @@
 #!/bin/sh
 # debian/install.sh [--once] [HOST]: install work/debian/b6-debian.tar into /debian on p42 (docs/debian.md D1).
 # Runs from the host over SSH (work/ssh/b6; HOST default 192.168.1.26) against V1 (p42 mounted at /mnt/p42 for the
-# install) or the Alpine mainline root (p42 = /). Unpacks into /debian.new (numeric owners), copies the
-# device-local files from the Alpine root on the device itself (never through the host): SSH host keys, WiFi
-# networks (wpa_supplicant.conf -> wpa_supplicant-wlan0.conf, 0600), WiFi MAC, per-chip CPU voltages, power/WiFi
-# settings, CONNSYS firmware; then /debian -> /debian.old, /debian.new -> /debian.
+# install), the Alpine mainline root (p42 = /) or the running Debian (p42 at /mnt/p42). Unpacks into /debian.new
+# (numeric owners) and copies the device-local files on the device itself (never through the host): SSH host keys,
+# WiFi networks (wpa_supplicant-wlan0.conf, 0600), WiFi MAC, per-chip CPU voltages, power/WiFi settings, CONNSYS
+# firmware: from the old /debian when there is one, else from the Alpine root (its wpa_supplicant.conf without the
+# 2.11-only dik lines). User data is copied from the old /debian, on the first install from the Alpine root (not
+# moved: a running Debian keeps it until the reboot): /root (books, KOReader) except .ssh (from the build),
+# /var/lib/b6 (battery history), /var/lib/b6light (frontlight level, presets).
+# Then /debian -> /debian.old, /debian.new -> /debian (a running Debian goes on from debian.old until the reboot).
 # --once: write /b6root.once = debian (the next mainline boot starts Debian once; mainline/init-test.c).
 # Does not switch slots or reboot.
 set -eu
@@ -16,10 +20,13 @@ HOST=${1:-192.168.1.26}
 SSH="$REPO/work/ssh/b6 $HOST"
 [ -s "$TAR" ] || { echo "no $TAR (debian/build.sh)" >&2; exit 1; }
 
-# P = p42's mount point on the device (empty: p42 is the root, Alpine mainline)
+# P = p42's mount point on the device; V1 = p42 mounted for the install (unmounted at the end)
 PREP='set -e
-if [ -e /etc/b6-mainline ] && grep -q "^/dev/mmcblk0p42 / " /proc/mounts; then P=; else
-	P=/mnt/p42; mkdir -p $P; grep -q " $P " /proc/mounts || mount -o rw,noatime /dev/mmcblk0p42 $P; fi'
+if [ -e /etc/debian_version ] && [ -e /etc/b6-mainline ]; then P=/mnt/p42; V1=no
+elif [ -e /etc/b6-mainline ]; then P=; V1=no
+else P=/mnt/p42; V1=yes; fi
+mkdir -p /mnt/p42
+if [ -n "$P" ] && ! grep -q " $P " /proc/mounts; then mount -o rw,noatime /dev/mmcblk0p42 $P; fi'
 
 echo "unpacking $(du -h "$TAR" | cut -f1) on $HOST ..."
 # shellcheck disable=SC2086
@@ -30,29 +37,43 @@ test -x $P/debian.new/sbin/init && test -e $P/debian.new/etc/b6-mainline' < "$TA
 
 # shellcheck disable=SC2086
 $SSH "$PREP"'
-A=$P; D=$P/debian.new
-for k in $A/etc/dropbear/dropbear_*_host_key*; do
+A=$P; O=$P/debian; D=$P/debian.new
+[ -e $O/etc/b6-mainline ] || O=
+# source of a device-local file: the old Debian, else the Alpine root (same path)
+src() { if [ -n "$O" ] && [ -e "$O/$1" ]; then echo "$O/$1"; elif [ -e "$A/$1" ]; then echo "$A/$1"; fi; }
+K=$A/etc/dropbear; if [ -n "$O" ]; then K=$O/etc/dropbear; fi
+for k in $K/dropbear_*_host_key*; do
 	if [ -e "$k" ]; then cp -p "$k" $D/etc/dropbear/; fi
 done
-if [ -e $A/etc/wpa_supplicant/wpa_supplicant.conf ]; then
+W=$D/etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+if [ -n "$O" ] && [ -e $O/etc/wpa_supplicant/wpa_supplicant-wlan0.conf ]; then
+	(umask 077; cp $O/etc/wpa_supplicant/wpa_supplicant-wlan0.conf $W)
+elif [ -e $A/etc/wpa_supplicant/wpa_supplicant.conf ]; then
 	# without the global dik/dik_cipher lines of wpa_supplicant 2.11 (Alpine): trixie'"'"'s 2.10 rejects the file
-	(umask 077; sed "/^dik_cipher=/d; /^dik=/d" $A/etc/wpa_supplicant/wpa_supplicant.conf \
-		> $D/etc/wpa_supplicant/wpa_supplicant-wlan0.conf)
-	chmod 0600 $D/etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+	(umask 077; sed "/^dik_cipher=/d; /^dik=/d" $A/etc/wpa_supplicant/wpa_supplicant.conf > $W)
 else
-	(umask 077; printf "ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n" > $D/etc/wpa_supplicant/wpa_supplicant-wlan0.conf)
+	(umask 077; printf "ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n" > $W)
 fi
+chmod 0600 $W
 for f in var/lib/b6-wifi/mac etc/b6-cpufreq-volt etc/b6-power.conf etc/b6-wifi.conf etc/b6-pm.conf; do
-	if [ -e $A/$f ]; then cp -p $A/$f $D/$f; fi
+	s=$(src $f); if [ -n "$s" ]; then cp -p "$s" $D/$f; fi
 done
 mkdir -p $D/usr/lib/firmware
-for f in $A/lib/firmware/soc1_0_* $A/lib/firmware/WIFI_RAM_CODE_* $A/lib/firmware/WMT_SOC.cfg; do
+F=$A/lib/firmware; if [ -n "$O" ]; then F=$O/usr/lib/firmware; fi
+for f in $F/soc1_0_* $F/WIFI_RAM_CODE_* $F/WMT_SOC.cfg; do
 	if [ -e "$f" ]; then cp -p "$f" $D/usr/lib/firmware/; fi
+done
+U=$O; if [ -z "$U" ]; then U=$A; fi     # user data: the old Debian, on the first install the Alpine root
+for d in var/lib/b6 var/lib/b6light; do
+	if [ -d $U/$d ]; then mkdir -p $D/$d; cp -a $U/$d/. $D/$d/; fi
+done
+for e in $U/root/* $U/root/.[!.]*; do
+	case $e in */.ssh|*"*") ;; *) cp -a "$e" $D/root/ ;; esac
 done
 rm -rf $P/debian.old
 if [ -d $P/debian ]; then mv $P/debian $P/debian.old; fi
 mv $D $P/debian
 '"if [ $ONCE = yes ]; then echo debian > \$P/b6root.once; fi"'
 sync
-echo "installed: $(cat $P/debian/etc/b6-release); host keys $(ls $P/debian/etc/dropbear | grep -c _host_key$), firmware $(ls $P/debian/usr/lib/firmware | grep -c soc1_0_), once: $(cat $P/b6root.once 2>/dev/null || echo -)"
-if [ -n "$P" ]; then umount $P; fi'
+echo "installed: $(cat $P/debian/etc/b6-release); host keys $(ls $P/debian/etc/dropbear | grep -c _host_key$), firmware $(ls $P/debian/usr/lib/firmware | grep -c soc1_0_), from old Debian: ${O:+yes}, once: $(cat $P/b6root.once 2>/dev/null || echo -)"
+if [ $V1 = yes ]; then umount $P; fi'

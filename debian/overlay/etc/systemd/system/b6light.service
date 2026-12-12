@@ -1,0 +1,12 @@
+# Frontlight: restore the saved level at boot (b6light)
+[Unit]
+Description=Restore the frontlight
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/b6light restore
+
+[Install]
+WantedBy=multi-user.target

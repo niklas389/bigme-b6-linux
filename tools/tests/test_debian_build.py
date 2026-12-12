@@ -27,7 +27,7 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-serial"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-serial", "b6-power-key"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert m and set(m.group(1).split()) == shared, m and m.group(1)
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())
@@ -38,7 +38,7 @@ def main():
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
             elif cmd.startswith("/usr/local/bin/"):
-                assert cmd.rsplit("/", 1)[1] in helpers, cmd
+                assert cmd.rsplit("/", 1)[1] in helpers | {"reboot-bootloader", "umtprd"}, cmd
             elif cmd.startswith("/usr/local/lib/"):
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
@@ -50,6 +50,11 @@ def main():
     drop = open(os.path.join(OVL, "etc/systemd/system/wpa_supplicant@wlan0.service.d/b6.conf")).read()
     assert "PartOf=b6-wifi.service" in drop and "Wants=wpa_supplicant@wlan0.service" in units()["b6-wifi.service"]
     assert open(os.path.join(OVL, "etc/b6-mainline")).read().strip()
+    # umtprd from the APKBUILD's commit, hash-checked before unpacking, with our FunctionFS patch
+    assert build.index("sha512sum -c") < build.index('tar -xzf "$U/src.tar.gz"') < build.index("patch -d \"$U/uMTP-Responder-$UC\" -p1")
+    # logind leaves the power key and the cover to b6keys / b6-suspend
+    ld = open(os.path.join(OVL, "etc/systemd/logind.conf.d/b6.conf")).read()
+    assert "HandlePowerKey=ignore" in ld and "HandleLidSwitch=ignore" in ld
     assert "-s" in open(os.path.join(OVL, "etc/default/dropbear")).read()       # key login only
 
     # secrets: nothing device-local in the overlay or the build; private host keys removed; root locked
@@ -63,12 +68,21 @@ def main():
 
     # install: numeric owners; device-local copies inside the remote script (A=$P on the device), wpa 0600
     assert "tar --numeric-owner -xpf - -C $P/debian.new" in inst
-    remote = inst[inst.index("A=$P; D=$P/debian.new"):]
+    # where p42 is: the running Debian is recognised before the Alpine mainline root (both carry b6-mainline);
+    # only V1 unmounts
+    prep = inst[inst.index("PREP='"):inst.index("echo \"unpacking")]
+    assert prep.index("/etc/debian_version") < prep.index("elif [ -e /etc/b6-mainline ]; then P=; V1=no")
+    assert "if [ $V1 = yes ]; then umount $P; fi" in inst
+    remote = inst[inst.index("A=$P; O=$P/debian; D=$P/debian.new"):]
     for f in ("dropbear_*_host_key*", "wpa_supplicant-wlan0.conf", "var/lib/b6-wifi/mac", "etc/b6-cpufreq-volt"):
         assert f in remote, f
     assert 'sed "/^dik_cipher=/d; /^dik=/d"' in remote          # wpa_supplicant 2.11 lines unknown to 2.10
-    assert "umask 077" in remote and "chmod 0600 $D/etc/wpa_supplicant/wpa_supplicant-wlan0.conf" in remote
-    assert remote.index("mv $D $P/debian") > remote.index("cp -p")                     # swap after the copies
+    assert "umask 077" in remote and "chmod 0600 $W" in remote
+    # old Debian first; its user data copied (not moved), .ssh from the build
+    assert re.search(r'src\(\) \{ if \[ -n "\$O" \] && \[ -e "\$O/\$1" \]; then echo "\$O/\$1"; elif', remote)
+    assert 'U=$O; if [ -z "$U" ]; then U=$A; fi' in remote and "for e in $U/root/* $U/root/.[!.]*; do" in remote
+    assert "case $e in */.ssh|" in remote and "cp -a \"$e\" $D/root/" in remote and "mv $O/root" not in remote
+    assert remote.index("mv $D $P/debian") > remote.rindex("cp -")                     # swap after the copies
     code = "\n".join(l for l in inst.splitlines() if not l.lstrip().startswith("#"))
     assert "set-active" not in code and "reboot" not in code
 

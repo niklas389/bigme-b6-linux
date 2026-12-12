@@ -1,0 +1,13 @@
+# MTP on the init's USB gadget (b6-usb); restart = rebind with a fresh umtprd (applies a changed umtprd.conf)
+[Unit]
+Description=USB gadget: MTP next to the serial ports
+After=b6-serial.service b6net.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-usb start
+ExecStop=/usr/local/sbin/b6-usb stop
+
+[Install]
+WantedBy=multi-user.target

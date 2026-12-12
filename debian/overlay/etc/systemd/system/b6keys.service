@@ -1,0 +1,13 @@
+# Power key: short press -> b6-power-key (sleep policy, /etc/b6-power.conf), 1.5 s -> power menu (einkd),
+# 8 s -> reboot into fastboot. logind leaves the key alone (logind.conf.d/b6.conf).
+[Unit]
+Description=Power key (short: sleep, 1.5 s: power menu, 8 s: fastboot)
+After=systemd-udevd.service
+
+[Service]
+ExecStart=/usr/local/bin/b6keys -t 8000 -x /usr/local/bin/reboot-bootloader -s /usr/local/sbin/b6-power-key -M "/usr/local/bin/einkctl overlay power" -m 1500
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
