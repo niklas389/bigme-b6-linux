@@ -230,3 +230,21 @@ once after a sleep; re-armed when the time is set), 5 min fallback. Icons: **Mat
 12/24 h, glyphs differ). On the device: 49 MB RSS, idle 2 wake-ups per 45 s, no CPU time.
 Verified by Niklas: look and icons, KOReader covering the bar and the bar coming back current, USB unplug/plug
 (icon, charging bolt), clock correct right after a sleep.
+
+**Q3 done 2026-12-12** (with the power menu from Q4). `qt/system/Overlay.qml` (einkd role overlay, replaces the LVGL
+`b6-overlay` on Debian): quick menu as decided (toggles WiFi / USB / Full refresh, Rotate hidden until Q6;
+brightness and warmth sliders with Day/Evening/Night/Custom; refresh modes of the focused app; Advanced refresh |
+Settings), the Advanced refresh page (the app's einkd policy, as the LVGL page) and the power menu (Power off,
+Restart, Fastboot with a second tap, Cancel; Slot A dropped: Debian itself runs on slot A). Black and white only
+(rings for off, black discs with filled icons for on): crisp with DU. No Light toggle (not in the layout): the sun
+icon switches the light, the warmth icon jumps cold/warm. Actions (`actions.cpp`): einkd control requests on own
+connections; `b6light`; `systemctl` as user b6, allowed by polkit only for start/stop `b6-wifi`, restart
+`b6-usb`, start `b6-power@{shutdown,reboot,fastboot}` (`etc/polkit-1/rules.d/50-b6.rules`; checked: other units and
+`b6-power@slot-a` refused). USB off: flag `/var/lib/b6/usb-off`, `b6-usb` keeps the whole gadget unbound while it
+exists (Niklas: kept until switched on). Plugin fix: screen format ARGB32 (Grayscale8 made the transparent corners
+of Qt's cached rounded shapes black). Host test drives every page (`test_qt_system.py`).
+Verified by Niklas: layout, light sliders/icon/presets, refresh mode, Advanced refresh, Settings link, Full refresh,
+WiFi off/on, USB off/on, power menu at 1.5 s, Fastboot confirmation, Cancel. Restart run as user b6 through the same
+path (polkit, `b6-power@reboot`): message, reboot (LK reports mainline restarts as "Watchdog": the restart goes
+through the watchdog reset, strong evidence). Power off not tried yet (shutdown on mainline untested).
+Open for Q4: einkd's own minimal power menu when no overlay client answers.
