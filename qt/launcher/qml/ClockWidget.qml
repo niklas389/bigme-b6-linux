@@ -33,11 +33,13 @@ Rectangle {
             font.pixelSize: Math.min(w.height * 0.38, w.width * 0.22)   // room to the frame (panel 2026-12-12)
             font.bold: true
         }
-        Text {
+        Text {                                 // weekday above day and month (panel 2026-12-12)
             anchors.horizontalCenter: parent.horizontalCenter
             visible: w.height > 150
-            text: Qt.formatDate(w.now, w.width > 420 ? "dddd, d MMMM" : "ddd, d MMM")
-            font.pixelSize: Math.max(22, Math.min(w.height * 0.12, 40))
+            horizontalAlignment: Text.AlignHCenter
+            text: w.now.toLocaleDateString(Qt.locale(), "dddd") + "\n" +
+                  w.now.toLocaleDateString(Qt.locale(), w.width > 420 ? "d MMMM" : "d MMM")
+            font.pixelSize: Math.max(22, Math.min(w.height * 0.09, 32))
             color: "#333"
         }
     }

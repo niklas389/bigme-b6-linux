@@ -32,44 +32,45 @@ Rectangle {
         }
     }
 
-    // current weather
-    Item {
+    // current weather: icon and temperature in one row, condition, wind and place below (panel 2026-12-12)
+    Column {
         id: top
         visible: weather.configured
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-        height: Math.min(w.height - 40, 190)   // temperature + condition, wind, place stacked
-        Image {
-            id: icon
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            width: Math.min(parent.height, 110); height: width
-            source: w.hasData ? "qrc:/qt/qml/B6Launcher/icons/weather/" + w.cur.icon + ".png" : ""
-            sourceSize: Qt.size(96, 96)
-            smooth: true
+        spacing: 4
+        Row {
+            spacing: 16
+            Image {
+                id: icon
+                anchors.verticalCenter: parent.verticalCenter
+                width: 96; height: 96
+                source: w.hasData ? "qrc:/qt/qml/B6Launcher/icons/weather/" + w.cur.icon + ".png" : ""
+                sourceSize: Qt.size(96, 96)
+                smooth: true
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: w.hasData ? w.deg(w.cur.temperature) : "–"
+                font.pixelSize: 80; font.bold: true
+            }
         }
-        Column {
-            anchors { left: icon.right; leftMargin: 16; right: parent.right; verticalCenter: parent.verticalCenter }
-            Text {
-                text: w.hasData ? w.deg(w.cur.temperature) + (w.wide ? "" : "") : "–"
-                font.pixelSize: Math.min(top.height * 0.55, 72); font.bold: true
-            }
-            Text {                             // condition and wind stacked (one line was too wide, panel 2026-12-12)
-                width: parent.width; elide: Text.ElideRight
-                visible: top.height >= 90
-                text: w.hasData ? w.cur.text : ""
-                font.pixelSize: 24
-            }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                visible: top.height >= 90 && w.wide && w.hasData
-                text: w.hasData ? "Wind " + Math.round(w.cur.wind) + (weather.units === "fahrenheit" ? " mph" : " km/h") : ""
-                font.pixelSize: 24
-            }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                visible: top.height >= 150
-                text: weather.place
-                font.pixelSize: 22; color: "#444"
-            }
+        Text {
+            width: parent.width; elide: Text.ElideRight
+            visible: w.hasData && w.height >= 200
+            text: w.hasData ? w.cur.text : ""
+            font.pixelSize: 30
+        }
+        Text {
+            width: parent.width; elide: Text.ElideRight
+            visible: w.hasData && w.height >= 240
+            text: w.hasData ? "Wind " + Math.round(w.cur.wind) + (weather.units === "fahrenheit" ? " mph" : " km/h") : ""
+            font.pixelSize: 30
+        }
+        Text {
+            width: parent.width; elide: Text.ElideRight
+            visible: w.height >= 280
+            text: weather.place
+            font.pixelSize: 26; color: "#444"
         }
     }
 
