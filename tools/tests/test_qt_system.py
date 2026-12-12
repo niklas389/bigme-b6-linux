@@ -105,7 +105,7 @@ def live(sdk):
     srv = E.Server(exe, tmp, shm_dir="/dev/shm")
     t = "/work/qt/t2"
     cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", sdk, "env", "QT_QPA_PLATFORM=einkd",
-           "QT_PLUGIN_PATH=/work/qt/build-amd64/plugins", "EINKD_SOCK=%s/display.sock" % t, "LANG=C.UTF-8",
+           "QT_PLUGIN_PATH=/work/qt/build-amd64/plugins", "EINKD_SOCK=%s/display.sock" % t, "LANG=de_DE.UTF-8",
            "B6_SYS=%s/sys" % t, "B6_APPS=%s/apps" % t, "B6_TIME_CONF=%s/b6-time.conf" % t, "B6_POLL_MS=300",
            "B6_ICON_FONT=%s/icons.ttf" % t,
            "B6_SYSTEMCTL=%s/bin/systemctl" % t, "B6_LIGHT=%s/bin/b6light" % t, "B6LIGHT_STATE=%s/light" % t,
@@ -185,6 +185,9 @@ def overlay(srv, ctl, tmp, calls):
     changed = sum(1 for i in range(BAR * W, (BAR + 880) * W, 97) if scr[i] != before[i])
     assert changed > 100 and ovl_open(), "quick menu not drawn"
     shot("quick.pgm")
+    # German (LANG=de_DE): "Vollbild-Refresh" under the third toggle is wider than "Full refresh" (x 798..952)
+    assert sum(1 for y in range(BAR + 170, BAR + 206) for x in range(745, 792) if scr[y * W + x] < 128) > 20, \
+        "no German translation"
     # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 132..260, y 32..160) stays white
     assert scr[(BAR + 36) * W + 136] == 255 and scr[(BAR + 156) * W + 256] == 255, "black corners"
     tap(196, 96)
@@ -221,6 +224,49 @@ def overlay(srv, ctl, tmp, calls):
     tap(536, 498)                                               # Cancel
     assert not ovl_open()
     print("  overlay: quick menu, advanced refresh, power menu ok")
+    battery(srv, tmp, tap, log, shot, ovl_open)
+
+
+def battery(srv, tmp, tap, log, shot, ovl_open):
+    """Q5: notices at 15 % and 5 % while discharging (overlay page 3, OK closes, once per level), power off
+    (b6-power@empty) at 2 % or after two reads below 3.45 V; the charger re-arms everything."""
+    fs = os.path.join(tmp, "sys")
+    cap = "/sys/class/power_supply/battery/capacity"
+    write(fs, "/sys/class/power_supply/battery/voltage_now", "3800000")
+    write(fs, cap, "16")
+    write(fs, "/sys/class/power_supply/battery/status", "Discharging")
+    srv.drain(0.8)
+    assert not ovl_open(), "notice above 15 %"
+    write(fs, cap, "15")
+    srv.drain(1.0)
+    assert ovl_open(), "no notice at 15 %"
+    shot("notice.pgm")
+    tap(536, 400)                                               # OK
+    assert not ovl_open()
+    write(fs, cap, "12")
+    srv.drain(0.8)
+    assert not ovl_open(), "second notice for 15 %"
+    write(fs, cap, "5")
+    srv.drain(1.0)
+    assert ovl_open(), "no notice at 5 %"
+    tap(536, 400)
+    assert not any("b6-power@empty" in l for l in log())
+    write(fs, "/sys/class/power_supply/battery/voltage_now", "3440000")   # one read below the floor: not yet
+    time.sleep(0.2)
+    write(fs, "/sys/class/power_supply/battery/voltage_now", "3460000")
+    srv.drain(0.8)
+    assert not any("b6-power@empty" in l for l in log()), "power off after a single low read"
+    write(fs, "/sys/class/power_supply/battery/voltage_now", "3440000")
+    srv.drain(1.0)
+    assert log().count("systemctl start --no-block b6-power@empty.service") == 1, log()
+    write(fs, "/sys/class/power_supply/battery/voltage_now", "3800000")
+    write(fs, "/sys/class/power_supply/battery/status", "Charging")      # charger: re-armed
+    srv.drain(0.8)
+    write(fs, "/sys/class/power_supply/battery/status", "Discharging")
+    write(fs, cap, "2")
+    srv.drain(1.0)
+    assert log().count("systemctl start --no-block b6-power@empty.service") == 2, log()
+    print("  battery: notices 15 / 5 %, power off at 2 % and below the voltage floor ok")
 
 
 static()

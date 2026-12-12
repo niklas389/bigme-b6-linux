@@ -125,6 +125,7 @@ void Actions::setPolicy(const QString &key, const QString &value, bool keepOpen)
 }
 
 void Actions::closeOverlay() { ctl(EINKD_CTL_OVERLAY, 0); }
+void Actions::openOverlay() { ctl(EINKD_CTL_OVERLAY, 1); }
 void Actions::setOverlayHeight(int h) { ctl(EINKD_CTL_OVERLAY_HEIGHT, h); }
 void Actions::launch(const QString &app) { ctl(EINKD_CTL_LAUNCH, 0, app.toUtf8()); }
 
@@ -194,7 +195,8 @@ void Actions::toggleUsb()
 
 void Actions::power(const QString &action)
 {
-    static const QStringList ok = { QStringLiteral("shutdown"), QStringLiteral("reboot"), QStringLiteral("fastboot") };
+    static const QStringList ok = { QStringLiteral("shutdown"), QStringLiteral("reboot"), QStringLiteral("fastboot"),
+                                    QStringLiteral("empty") };
     if (!ok.contains(action)) return;
     systemctl({ QStringLiteral("start"), QStringLiteral("--no-block"),
                 QStringLiteral("b6-power@%1.service").arg(action) });

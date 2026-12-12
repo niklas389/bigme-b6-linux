@@ -52,6 +52,9 @@ def main():
         assert c[0].startswith("screen -i eb0d -I %s/default.png " % t), c
         for name in ("default.png", "custom.png"):
             os.unlink(os.path.join(t, name))
+        rc, c = run("empty")                         # battery empty (b6-system): message, then poweroff
+        assert rc == 0 and c[0] == "screen -i ea34 Battery empty Connect the charger, then hold the power key to start" \
+            and c[1:] == ["einkctl sleep", "poweroff "], c
         rc, c = run("reboot")
         assert rc == 0 and c[0].startswith("screen -i eb13 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
         rc, c = run("fastboot")

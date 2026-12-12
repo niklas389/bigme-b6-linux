@@ -7,6 +7,7 @@
 //               bottom row y 822: Advanced refresh left, Settings right; 2 px edge at the bottom of each page
 //   advanced    back arrow x 0..112 y 0..112; row i centred at y 168 + 92 i, pills from x 310
 //   power       toggles at x 196 / 536 / 876 (y 214): Power off, Restart, Fastboot; Cancel y 498
+//   notice      battery low (Q5): icon, title, text, OK pill centred at y 400 (x 386..686)
 import QtQuick
 import QtQuick.Window
 
@@ -28,8 +29,9 @@ Window {
     property int b6Page: 0
     property int b6PageSerial: 0
 
-    property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power
-    readonly property var heights: [890, 1060, 570]
+    property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice
+    readonly property var heights: [890, 1060, 570, 470]
+    property int noticeLevel: -1               // battery % of a notice not shown yet (einkd asleep: retried)
     readonly property string appTitle: b6FocusRole ? Sys.appTitle(b6FocusName, b6FocusRole) : ""
     property string powerPending: ""
     property bool powerBusy: false
@@ -37,13 +39,31 @@ Window {
     onPageChanged: Act.setOverlayHeight(heights[page])
     Component.onCompleted: Act.setOverlayHeight(heights[0])
     onB6VisibleChanged: {
-        if (b6Visible) { Act.refresh(); return }
+        if (b6Visible) {
+            if (page === 3) noticeLevel = -1   // shown
+            Act.refresh()
+            return
+        }
         page = 0                               // closed: the quick menu next time
         powerPending = ""
         powerBusy = false
     }
     onB6FocusNameChanged: Act.refresh()
     onB6PageSerialChanged: if (b6Page === 1) { powerPending = ""; powerBusy = false; page = 2 }
+
+    Connections {
+        target: Sys
+        function onBatteryNotice(level) { ov.noticeLevel = level; ov.showNotice() }
+        function onBatteryEmpty() { Act.power("empty") }
+        function onClockChanged() { if (ov.noticeLevel >= 0) ov.showNotice() }   // retry after a sleep
+    }
+    property int noticeShown: -1
+    function showNotice() {
+        if (b6Visible && page !== 3 && page !== 0) return   // the user is busy in a menu: later
+        noticeShown = noticeLevel
+        page = 3
+        if (b6Visible) noticeLevel = -1; else Act.openOverlay()
+    }
 
     function pv(k) { return Act.policy[k] !== undefined ? String(Act.policy[k]) : "" }
 
@@ -258,6 +278,40 @@ Window {
             border.width: Style.border
             border.color: "black"
             Text { anchors.centerIn: parent; text: qsTr("Cancel"); font.family: Style.font; font.pixelSize: Style.small }
+            TapHandler { onTapped: Act.closeOverlay() }
+        }
+    }
+
+    // ------------------------------------------------------------ notice (battery low)
+    Item {
+        anchors.fill: parent
+        visible: ov.page === 3
+
+        Icon {
+            x: Style.margin; y: 40
+            text: Icons.batteryAlert; size: 96
+        }
+        Text {
+            x: Style.margin + 130; y: 40; width: parent.width - x - Style.margin
+            text: qsTr("Battery low")
+            font.family: Style.font
+            font.pixelSize: Style.text
+            font.weight: Font.Bold
+        }
+        Text {
+            x: Style.margin + 130; y: 100; width: parent.width - x - Style.margin
+            wrapMode: Text.WordWrap
+            text: qsTr("%1 % left. Connect the charger; at %2 % the reader switches itself off.")
+                  .arg(ov.noticeShown).arg(2)
+            font.family: Style.font
+            font.pixelSize: Style.small
+        }
+        Rectangle {
+            y: 400 - height / 2; width: 300; height: Style.pill
+            anchors.horizontalCenter: parent.horizontalCenter
+            radius: height / 2
+            color: "black"
+            Text { anchors.centerIn: parent; text: qsTr("OK"); color: "white"; font.family: Style.font; font.pixelSize: Style.small }
             TapHandler { onTapped: Act.closeOverlay() }
         }
     }

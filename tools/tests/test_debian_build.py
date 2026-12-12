@@ -35,7 +35,7 @@ def main():
     assert "b6-overlay" not in build and " polkitd " in build and "50-b6.rules" in build
     rules = open(os.path.join(OVL, "etc/polkit-1/rules.d/50-b6.rules")).read()
     assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 3
-    assert "b6-power@(shutdown|reboot|fastboot)" in rules and "slot" not in rules
+    assert "b6-power@(shutdown|empty|reboot|fastboot)" in rules and "slot" not in rules
     pw = open(os.path.join(OVL, "etc/systemd/system/b6-power@.service")).read()
     assert "ExecStart=/usr/local/sbin/b6-power %i" in pw and "[Install]" not in pw
     usb = open(os.path.join(OVL, "usr/local/sbin/b6-usb")).read()

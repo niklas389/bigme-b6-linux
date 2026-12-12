@@ -42,6 +42,11 @@
  * (KEY_PAGEDOWN/UP) and "ko:ACTION" (KEY_MACRO1 + N - 1; KOReader runs ACTION) go to the focused app;
  * "home", "overlay", "refresh", "sleep", "light", "app:NAME" (LAUNCH to the launcher), "none" are
  * done here. Back closes an open overlay first.
+ * Power menu fallback (docs/system-app.md Q4): "einkctl overlay power" (b6keys, power key held 1.5 s) sends PAGE
+ * to the overlay client; if there is none, or it does not redraw within PW_WAIT_MS, einkd draws its own minimal
+ * menu (Power off, Restart, Cancel; PSF font EINKD_FONT, default /usr/share/einkd/font.psf) and runs
+ * EINKD_POWER_CMD (default /usr/local/sbin/b6-power) shutdown|reboot itself. Back, Cancel or a touch outside
+ * close it. No dependency on Qt, D-Bus or the system app.
  * Build: einkd/build.sh. Self-test: tools/tests/test_einkd.py (logic part with -DEINKD_SELFTEST).
  */
 #define _GNU_SOURCE
@@ -69,6 +74,7 @@
 #include "einkd_client.h"
 #ifndef EINKD_SELFTEST
 #include "einkd_kms.h"
+#include "psf.h"
 #endif
 
 _Static_assert(EINKD_W == PANEL_H && EINKD_H == PANEL_W, "screen is the rotated panel layer");
@@ -558,7 +564,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 #define EDGE_PX 40             /* overlay gesture: swipe down starting this close to the top edge ... */
 #define SWIPE_PX 120           /* ... and moving at least this far down */
 #define PROF_TABLE 64          /* stored per-app profiles */
-enum { OWNER_NONE = -1, OWNER_CLOSE = -2, OWNER_BAR = -3, OWNER_EDGE = -4 };  /* touch owners besides clients */
+enum { OWNER_NONE = -1, OWNER_CLOSE = -2, OWNER_BAR = -3, OWNER_EDGE = -4, OWNER_FB = -5 };  /* touch owners besides clients */
 
 struct client {
 	int fd;                    /* -1 = free */
@@ -598,6 +604,9 @@ struct srv {
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
 	int bar, bar_h, bar_shown; /* status bar client (-1 = none), height, last VISIBLE/HIDDEN sent */
 	int ovl, ovl_h, ovl_open;  /* overlay client (-1 = none), its height, shown */
+	long long pw_wait;         /* PAGE power sent: the overlay must redraw by then, else the fallback (0 = none) */
+	int fb_open;               /* einkd's own power menu shown (Q4) */
+	struct font *font;         /* for it (NULL: buttons without text) */
 	int def_profile;           /* profile of apps without their own (einkd -p, CTL_PROFILE) */
 	int def_stored;            /* def_profile chosen with CTL_PROFILE: kept in the policy file ("*") */
 	const char *state_path;    /* stored per-app profiles */
@@ -664,6 +673,7 @@ static int bar_visible(struct srv *s)
 
 static int is_visible(struct srv *s, int i)
 {
+	if (s->fb_open) return 0;              /* einkd's power menu is modal: surfaces only update their memory */
 	if (s->cl[i].role == EINKD_ROLE_OVERLAY) return s->ovl_open;
 	return s->cl[i].role == EINKD_ROLE_STATUSBAR ? bar_visible(s) : i == focused(s);
 }
@@ -697,6 +707,51 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 }
 
 /* Recompose the whole screen (focus or layout change) and queue a clean full update. */
+/* ---- einkd's own power menu (fallback, Q4): box FB_Y0..FB_Y1, three buttons ---- */
+#define PW_WAIT_MS 1000
+#define FB_Y0 360
+#define FB_Y1 1100
+#define FB_BTN_X0 96
+#define FB_BTN_X1 975
+#define FB_BTN_H 150
+static const int fb_btn_y[3] = { 520, 710, 900 };
+static const char *const fb_btn_text[3] = { "Power off", "Restart", "Cancel" };
+static const struct rect FB_BOX = { 0, FB_Y0, EINKD_W - 1, FB_Y1 };
+
+static void fb_fill(uint8_t *scr, int x0, int y0, int x1, int y1, uint8_t v)
+{
+	for (int y = y0; y <= y1; y++) memset(scr + (size_t)y * EINKD_W + x0, v, (size_t)(x1 - x0 + 1));
+}
+
+static void fb_frame(uint8_t *scr, int x0, int y0, int x1, int y1, int t)
+{
+	fb_fill(scr, x0, y0, x1, y0 + t - 1, 0);
+	fb_fill(scr, x0, y1 - t + 1, x1, y1, 0);
+	fb_fill(scr, x0, y0, x0 + t - 1, y1, 0);
+	fb_fill(scr, x1 - t + 1, y0, x1, y1, 0);
+}
+
+static void fb_text(struct srv *s, const char *t, int cx, int y, int scale)
+{
+	if (!s->font) return;
+	struct canvas cv = { s->p.screen, EINKD_W, EINKD_H };
+	int w = (int)strlen(t) * s->font->w * scale, x = cx - w / 2;
+	for (const char *c = t; *c; c++, x += s->font->w * scale) font_draw(&cv, s->font, x, y, scale, (uint8_t)*c, 0);
+}
+
+static void fb_draw(struct srv *s)
+{
+	uint8_t *scr = s->p.screen;
+	fb_fill(scr, 0, FB_Y0, EINKD_W - 1, FB_Y1, 0xff);
+	fb_fill(scr, 0, FB_Y0, EINKD_W - 1, FB_Y0 + 3, 0);
+	fb_fill(scr, 0, FB_Y1 - 3, EINKD_W - 1, FB_Y1, 0);
+	fb_text(s, "Power", EINKD_W / 2, FB_Y0 + 40, 4);
+	for (int b = 0; b < 3; b++) {
+		fb_frame(scr, FB_BTN_X0, fb_btn_y[b], FB_BTN_X1, fb_btn_y[b] + FB_BTN_H - 1, 5);
+		fb_text(s, fb_btn_text[b], EINKD_W / 2, fb_btn_y[b] + (FB_BTN_H - (s->font ? s->font->h : 0) * 4) / 2, 4);
+	}
+}
+
 static void compose_all(struct srv *s, long long now)
 {
 	/* An app that has not drawn yet: its surface holds whatever its first, unfinished frame left
@@ -722,6 +777,7 @@ static void compose_all(struct srv *s, long long now)
 		struct client *o = &s->cl[s->ovl];
 		blit(s, o, (struct rect){ 0, 0, o->w - 1, o->h - 1 });
 	}
+	if (s->fb_open) fb_draw(s);
 	panel_request(&s->p, EINKD_GC16, SCREEN, now);
 }
 
@@ -735,6 +791,7 @@ static void compose_rect(struct srv *s, struct rect r, int mode, long long now)
 		struct client *c = &s->cl[order[k]];
 		blit(s, c, (struct rect){ r.x0 - c->x, r.y0 - c->y, r.x1 - c->x, r.y1 - c->y });
 	}
+	if (s->fb_open) fb_draw(s);
 	panel_request(&s->p, mode, r, now);
 }
 
@@ -988,6 +1045,44 @@ static void ovl_open(struct srv *s, long long now)
 	/* GC16: the app's mode (HD/REGAL/DU) over the page below left the page visible in the overlay's
 	 * black areas (panel 2026-12-07) */
 	compose_rect(s, ovl_rect(s), EINKD_GC16, now);
+}
+
+static const char *env_or(const char *name, const char *def);
+static void spawn(const char *cmd);
+
+static void fb_show(struct srv *s, long long now)
+{
+	s->pw_wait = 0;
+	if (s->fb_open || s->asleep || s->sleep_phase != SLEEP_NONE) return;
+	fprintf(stderr, "einkd: power menu: %s, showing einkd's own\n", s->ovl < 0 ? "no overlay client" : "overlay did not answer");
+	ovl_close(s, now, 0);
+	s->fb_open = 1;
+	fb_draw(s);
+	panel_request(&s->p, EINKD_GC16, FB_BOX, now);
+}
+
+static void fb_close(struct srv *s, long long now)
+{
+	if (!s->fb_open) return;
+	s->fb_open = 0;
+	compose_rect(s, FB_BOX, EINKD_GC16, now);
+}
+
+/* a tap released at screen (x, y) while the menu is open (touch-down position) */
+static void fb_tap(struct srv *s, int x, int y, long long now)
+{
+	if (y < FB_Y0 || y > FB_Y1) { fb_close(s, now); return; }       /* outside: close */
+	int b = -1;
+	for (int k = 0; k < 3; k++)
+		if (x >= FB_BTN_X0 && x <= FB_BTN_X1 && y >= fb_btn_y[k] && y < fb_btn_y[k] + FB_BTN_H) b = k;
+	if (b < 0) return;
+	fb_close(s, now);
+	if (b == 2) return;
+	char cmd[300];
+	snprintf(cmd, sizeof cmd, "%s %s", env_or("EINKD_POWER_CMD", "/usr/local/sbin/b6-power"),
+		 b == 0 ? "shutdown" : "reboot");
+	fprintf(stderr, "einkd: power menu: %s\n", cmd);
+	spawn(cmd);                       /* its message screen comes as an app */
 }
 
 static void focus_changed(struct srv *s, int old, long long now)
@@ -1351,6 +1446,7 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 		c->drawn = 1;
 		if (s->await == i) { compose_all(s, now); return; }   /* the waiting focus GC16, with this frame */
 	}
+	if (i == s->ovl) s->pw_wait = 0;        /* the overlay answers (power page drawn) */
 	int refresh = d->refresh < EINKD_RF_N ? d->refresh : EINKD_RF_AUTO;
 	int mode = resolve_mode(s, c, refresh, now), base = mode;
 	if (!is_visible(s, i)) return;          /* content stays in the surface for later */
@@ -1473,11 +1569,14 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		app_policy(s, c, ctext, q->arg & EINKD_POLICY_KEEP_OVERLAY, now);
 		return;
 	case EINKD_CTL_OVERLAY:
+		if (q->arg == 2 && s->ovl < 0) { fb_show(s, now); ctl_reply(c, 0, NULL); return; }
 		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
 		if (q->arg == 2) {               /* power menu: the overlay switches to that page, then opens */
 			struct einkd_page pg = { .page = EINKD_PAGE_POWER };
 			einkd_hdr_init(&pg.h, EINKD_PAGE, sizeof pg);
 			send_msg(&s->cl[s->ovl], &pg, sizeof pg);
+			/* from closed it must redraw (page change); no frame in time: hung or gone -> own menu */
+			if (!s->ovl_open && !s->fb_open) s->pw_wait = now + PW_WAIT_MS;
 		}
 		if (q->arg) ovl_open(s, now); else ovl_close(s, now, 1);
 		ctl_reply(c, 0, NULL);
@@ -1749,7 +1848,7 @@ static void process_frame(struct srv *s, long long now)
 	for (int k = 0; k < SLOTS && first < 0; k++)
 		if (s->cur[k].id >= 0) first = k;
 	if (before == 0 && after > 0) {
-		s->owner = touch_target(s, s->cur[first].x, s->cur[first].y);
+		s->owner = s->fb_open ? OWNER_FB : touch_target(s, s->cur[first].x, s->cur[first].y);
 		s->g_x = s->cur[first].x;
 		s->g_y = s->cur[first].y;
 		s->g_dy = 0;
@@ -1778,6 +1877,7 @@ static void process_frame(struct srv *s, long long now)
 	if (before > 0 && after == 0) out_ev(&o, &t, EV_KEY, BTN_TOUCH, 0);
 	if (changed) out_ev(&o, &t, EV_SYN, SYN_REPORT, 0);
 	out_flush(&o);
+	if (before > 0 && after == 0 && s->owner == OWNER_FB) fb_tap(s, s->g_x, s->g_y, now);
 	if (before > 0 && after == 0) {
 		if (s->owner == OWNER_BAR || (s->owner == OWNER_EDGE && s->g_dy >= SWIPE_PX)) {
 			ovl_open(s, now);
@@ -1813,6 +1913,11 @@ static void process_frame(struct srv *s, long long now)
 		if (i < NKEYS) {                /* soft key: its configured action */
 			if (e->value != 1 && s->key_swallow[i]) { if (e->value == 0) s->key_swallow[i] = 0; continue; }
 			code = key_code(s, i);
+			if (s->fb_open || (e->value == 1 && s->pw_wait)) {   /* own power menu: Back closes, the rest waits */
+				if (e->value == 1 && code == KEY_BACK) { fb_close(s, now); s->pw_wait = 0; }
+				if (e->value == 1) s->key_swallow[i] = 1;
+				continue;
+			}
 			if (e->value == 1) {
 				/* Back (any key set to back) closes an open overlay instead */
 				if (code == KEY_BACK && s->ovl_open) { ovl_close(s, now, 1); s->key_swallow[i] = 1; continue; }
@@ -2055,6 +2160,10 @@ int main(int argc, char **argv)
 		fake ? "fake panel" : hw.kms ? "KMS backend" : "stock backend", einkd_profile_names[profile],
 		s.p.regal_ok ? "on" : "off (no " REGAL_KEY ")", bar_h, s.keyzone ? "on" : "off", path);
 	if (!no_init) panel_clean(&s.p, now_ms());
+	static struct font fb_font;   /* power menu fallback (Q4); without it the buttons have no labels */
+	const char *fp = env_or("EINKD_FONT", "/usr/share/einkd/font.psf");
+	if (font_load(&fb_font, fp) == 0) s.font = &fb_font;
+	else fprintf(stderr, "einkd: no font %s: power menu fallback without labels\n", fp);
 
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
@@ -2079,6 +2188,10 @@ int main(int argc, char **argv)
 			sleep_finish(&s, 0);
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;
+		if (s.pw_wait) {
+			if (now >= s.pw_wait) { fb_show(&s, now); next = now; }
+			else if (s.pw_wait < next) next = s.pw_wait;
+		}
 		if (s.await >= 0) {
 			if (now >= s.await_until) {
 				s.cl[s.await].drawn = 1;         /* no frame in time: show what is there */

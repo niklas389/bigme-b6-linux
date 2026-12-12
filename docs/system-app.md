@@ -248,3 +248,22 @@ WiFi off/on, USB off/on, power menu at 1.5 s, Fastboot confirmation, Cancel. Res
 path (polkit, `b6-power@reboot`): message, reboot (LK reports mainline restarts as "Watchdog": the restart goes
 through the watchdog reset, strong evidence). Power off not tried yet (shutdown on mainline untested).
 Open for Q4: einkd's own minimal power menu when no overlay client answers.
+
+**Q4 done 2026-12-12.** einkd's own power menu: `einkctl overlay power` (b6keys, 1.5 s hold) without an overlay
+client, or with one that does not redraw within 1 s, makes einkd draw a box (y 360..1100) with Power off / Restart /
+Cancel in the console PSF font (`EINKD_FONT`, default `/usr/share/einkd/font.psf`) and run
+`EINKD_POWER_CMD` (`/usr/local/sbin/b6-power`) shutdown|reboot as root itself; modal (app updates only reach the
+surfaces), Back / Cancel / a tap outside close it. English only (fallback). Host test `test_einkd.py`
+`test_power_fallback`. Verified by Niklas with `b6-system` frozen (SIGSTOP): menu after the hold, Cancel, tap
+outside and Back close it, Back does not reach the app.
+
+**Q5 done on the host 2026-12-12.** Battery watch in `SystemState` (only while the status is "Discharging"):
+notice at 15 % and 5 % (overlay page 3 "Battery low", OK; once per level, a rise of 3 points or the charger
+re-arms), power off at <= 2 % or after two reads in a row below 3.45 V (`voltage_now`; floor until the discharge run
+to cutoff checks the gauge's 2 %), through `b6-power empty` ("Battery empty" screen, then poweroff; polkit allows
+`b6-power@empty`); below 5 % re-read every 30 s. A notice while einkd sleeps is retried at the next minute.
+German translation (Qt Linguist, `qt/system/i18n/b6-system_de.ts`, embedded; language from `LANG`); the host test
+runs in German. LVGL status bar and overlay were already retired (Q2/Q3); launcher, Settings and `b6-screen` stay
+LVGL until their Qt versions. Not on the panel yet: the notice and the power-off (battery full); open: the
+"charging complete" notice from the table in section 2, and a wake from system sleep at low battery (the app
+cannot act while the system sleeps).

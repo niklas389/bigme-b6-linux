@@ -2,6 +2,7 @@
 //   b6-wifi.service   start, stop            quick menu WiFi
 //   b6-usb.service    restart                quick menu USB on/off (flag /var/lib/b6/usb-off)
 //   b6-power@{shutdown,reboot,fastboot}.service   start   power menu
+//   b6-power@empty.service                          start   battery empty (b6-system's battery watch)
 polkit.addRule(function (action, subject) {
     if (action.id !== "org.freedesktop.systemd1.manage-units" || !subject.isInGroup("b6"))
         return polkit.Result.NOT_HANDLED;
@@ -10,7 +11,7 @@ polkit.addRule(function (action, subject) {
         return polkit.Result.YES;
     if (unit === "b6-usb.service" && verb === "restart")
         return polkit.Result.YES;
-    if (/^b6-power@(shutdown|reboot|fastboot)\.service$/.test(unit) && verb === "start")
+    if (/^b6-power@(shutdown|empty|reboot|fastboot)\.service$/.test(unit) && verb === "start")
         return polkit.Result.YES;
     return polkit.Result.NOT_HANDLED;
 });

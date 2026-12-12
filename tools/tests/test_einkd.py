@@ -1039,6 +1039,98 @@ def test_keyzone(exe, tmp):
     assert "soft-key zone on" in err, err
 
 
+def test_power_fallback(exe, ctl, tmp):
+    """Q4: "einkctl overlay power" without an overlay client, or with one that does not redraw within 1 s,
+    shows einkd's own power menu (box y 360..1100, buttons Power off / Restart / Cancel at y 520 / 710 / 900,
+    x 96..975); Restart runs EINKD_POWER_CMD reboot; a tap outside or Back closes it; an overlay that answers
+    keeps the menu its own."""
+    d = os.path.join(tmp, "powerfb")
+    os.makedirs(d)
+    font = os.path.join(d, "f.psf")                 # 8x16 PSF2: printable glyphs solid
+    glyphs = b"".join((b"\xff" if 0x21 <= i < 0x7F else b"\x00") * 16 for i in range(128))
+    with open(font, "wb") as f:
+        f.write(struct.pack("<8I", 0x864AB572, 0, 32, 0, 128, 16, 16, 8) + glyphs)
+    act = os.path.join(d, "actions")
+    srv = Server(exe, d, env={"EINKD_FONT": font, "EINKD_POWER_CMD": "echo power >> " + act})
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def px(x, y):
+        return srv.screen()[y * W + x]
+
+    def actions():
+        return open(act).read() if os.path.exists(act) else ""
+
+    try:
+        a = Client(srv.sock, APP, 0, "app")
+        a.fill(0, 0, a.w, a.h, 0xC0)
+        a.damage()
+        srv.drain()
+        # 1. no overlay client: the menu at once (GC16 of the box), app pixels outside it untouched
+        assert einkctl("overlay", "power").returncode == 0
+        u = srv.gc16()
+        assert "area=" + panel(0, 360, W, 741) in u, u
+        assert px(500, 520) == 0 and px(536, 362) == 0 and px(200, 600) == 0xFF and px(500, 200) == 0xC0
+        a.fill(0, 0, a.w, a.h, 0x80)                 # app draws meanwhile: modal, nothing reaches the panel
+        a.damage()
+        srv.no_update()
+        srv.tap(536, 785)                            # Restart
+        u = srv.gc16()
+        assert "area=" + panel(0, 360, W, 741) in u and px(500, 520) == 0x80, u   # app's newest content
+        for _ in range(20):
+            if actions():
+                break
+            time.sleep(0.05)
+        assert actions() == "power reboot\n", actions()
+        # 2. overlay client that does not answer: the fallback after 1 s; touch outside closes, no action
+        ov = Client(srv.sock, OVERLAY, 0, "overlay")
+        time.sleep(0.3)
+        srv.drain()
+        t0 = time.time()
+        assert einkctl("overlay", "power").returncode == 0
+        lines = srv.drain(1.5)
+        assert any("area=" + panel(0, 360, W, 741) in l for l in lines), lines
+        assert time.time() - t0 >= 0.9
+        assert px(500, 520) == 0
+        srv.tap(500, 200)                            # outside
+        srv.gc16()
+        assert px(500, 520) == 0x80 and actions() == "power reboot\n"
+        # Back closes it and does not reach the app
+        assert einkctl("overlay", "power").returncode == 0
+        srv.drain(1.5)
+        assert px(500, 520) == 0
+        while True:
+            try:
+                a.recv(0.1)
+            except socket.timeout:
+                break
+        srv.key(KEY_BACK)
+        srv.gc16()
+        assert px(500, 520) == 0x80
+        try:
+            m = a.recv(0.3)
+            assert m[0] != INPUT, "Back reached the app"
+        except socket.timeout:
+            pass
+        # 3. the overlay answers (redraws its power page): no fallback
+        while True:
+            try:
+                ov.recv(0.1)
+            except socket.timeout:
+                break
+        assert einkctl("overlay", "power").returncode == 0
+        ov.fill(0, 0, ov.w, ov.h, 0x40)
+        ov.damage()
+        time.sleep(1.4)
+        srv.drain()
+        assert px(500, 520) != 0 and px(500, 120) == 0x40
+    finally:
+        err = srv.stop()
+    assert err.count("showing einkd's own") == 3, err
+    assert "power menu: echo power" in err
+
+
 def test_kms_static():
     """KMS backend rules (einkd_kms.h; runs only on the device): blocking commits, the enabling commit is a
     whole-plane GC16 from a fully written buffer, sleep = CRTC off, waveform values from the enum by name,
@@ -1083,6 +1175,7 @@ def main():
         test_keys(exe, ctl, t)
         test_keyzone(exe, t)
         test_idle(exe, ctl, t)
+        test_power_fallback(exe, ctl, t)
         test_first_frame(exe, t)
         test_term(exe, term, t)
 

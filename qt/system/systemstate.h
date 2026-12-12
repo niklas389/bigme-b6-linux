@@ -6,7 +6,13 @@
 //                         cancelled and re-armed when the time is set); 24/12 h from CLOCK_FORMAT in
 //                         /etc/b6-time.conf, time zone from /etc/localtime (glibc re-reads it)
 //   fallback              re-read everything every 5 min (env B6_POLL_MS for tests)
-// Env (tests): B6_SYS (prefix for /sys), B6_APPS (app list dir), B6_TIME_CONF, B6_POLL_MS, B6_ICON_FONT.
+// Battery watch (Q5, docs/system-app.md section 12), only while the battery status is "Discharging":
+//   batteryNotice(level)  once when the capacity reaches 15 % and 5 % (again after it rose 3 points above)
+//   batteryEmpty()        once at <= 2 %, or when voltage_now stays below 3.45 V on two reads in a row (the
+//                         gauge's percent is not yet checked against the cutoff under load); below 5 % the state
+//                         is re-read every 30 s
+// Env (tests): B6_SYS (prefix for /sys), B6_APPS (app list dir), B6_TIME_CONF, B6_POLL_MS, B6_ICON_FONT,
+//   B6_LOW_POLL_MS, B6_BATT_FLOOR_MV.
 #pragma once
 #include <QHash>
 #include <QObject>
@@ -34,6 +40,7 @@ public:
     bool usb() const { return m_usb; }
     bool wifi() const { return m_wifi; }
     QString iconFamily() const { return m_iconFamily; }
+    static constexpr int NoticeHigh = 15, NoticeLow = 5, EmptyPercent = 2, FloorMv = 3450;
 
     Q_INVOKABLE void refresh();
     // status bar title for einkd's focused client: the app list's name, "Home" for the launcher
@@ -42,6 +49,8 @@ public:
 signals:
     void clockChanged();
     void changed();
+    void batteryNotice(int level);
+    void batteryEmpty();
 
 private:
     QByteArray readSys(const QString &path) const;
@@ -49,6 +58,7 @@ private:
     void armClock();
     void setupEvents();
     void loadApps();
+    void watchBattery(int cap, bool discharging, int mv);
 
     QString m_sys, m_clock, m_iconFamily;
     int m_battery = -1;
@@ -56,6 +66,8 @@ private:
     int m_clockFd = -1, m_ueventFd = -1, m_routeFd = -1;
     QList<int> m_udcFds;
     QList<QSocketNotifier *> m_notifiers;
-    QTimer m_debounce, m_fallback;
+    QTimer m_debounce, m_fallback, m_lowPoll;
+    int m_noticed = 100, m_lowVolt = 0, m_floorMv = FloorMv;
+    bool m_empty = false;
     QHash<QString, QString> m_apps;    // client -> name
 };

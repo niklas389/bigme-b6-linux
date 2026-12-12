@@ -3,6 +3,8 @@
 #   shutdown  off screen, then poweroff: the image set in KOReader (/var/lib/b6/off-screen.png, plugin
 #             b6offscreen), else the default (/usr/local/share/b6/off-screen.png), else "Switched off"
 #   reboot    "Restarting" screen, then reboot
+#   empty     battery empty (b6-system's battery watch, docs/system-app.md Q5): "Battery empty" screen, then
+#             poweroff
 #   fastboot  "Fastboot" screen, then LK fastboot (reboot-bootloader, as the 8 s power key)
 #   slot-a    slot A (the test slot, since 2026-12-08) active (b6slot set-active _a), "Starting slot A"
 #             screen, then reboot. The way back: fastboot set_active b from the computer, or the test
@@ -50,6 +52,10 @@ shutdown)
 	for f in "$OFF_IMAGE" "$OFF_DEFAULT"; do [ -s "$f" ] && { img=$f; break; }; done
 	show eb0d "Switched off" "Hold the power key to start" "$img"
 	$POWEROFF || failed poweroff ;;
+empty)
+	log "battery empty: shutdown"
+	show ea34 "Battery empty" "Connect the charger, then hold the power key to start"
+	$POWEROFF || failed poweroff ;;
 reboot)
 	log "reboot"
 	show eb13 "Restarting" ""
@@ -64,6 +70,6 @@ slot-a)
 	show eb31 "Starting slot A" "Back: fastboot set_active b from the computer"
 	$REBOOT || { "$SLOT" set-active _b > /dev/null; failed "reboot to slot A"; } ;;
 *)
-	echo "usage: b6-power shutdown|reboot|fastboot|slot-a" >&2
+	echo "usage: b6-power shutdown|empty|reboot|fastboot|slot-a" >&2
 	exit 2 ;;
 esac

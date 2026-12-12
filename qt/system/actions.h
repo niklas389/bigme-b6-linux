@@ -48,9 +48,10 @@ public:
     Q_INVOKABLE void setLightPreset(const QString &name);
     Q_INVOKABLE void setPolicy(const QString &key, const QString &value, bool keepOpen);
     Q_INVOKABLE void closeOverlay();
+    Q_INVOKABLE void openOverlay();                      // the page is set by the overlay itself (notices)
     Q_INVOKABLE void setOverlayHeight(int h);
     Q_INVOKABLE void launch(const QString &app);
-    Q_INVOKABLE void power(const QString &action);       // shutdown, reboot, fastboot
+    Q_INVOKABLE void power(const QString &action);       // shutdown, reboot, fastboot, empty (battery)
 
 signals:
     void wifiChanged();

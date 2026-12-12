@@ -38,6 +38,11 @@ SystemState::SystemState(QObject *parent) : QObject(parent)
     m_fallback.setInterval(ok && poll > 0 ? poll : 300000);
     connect(&m_fallback, &QTimer::timeout, this, &SystemState::refresh);
     m_fallback.start();
+    const int low = qEnvironmentVariableIntValue("B6_LOW_POLL_MS", &ok);
+    m_lowPoll.setInterval(ok && low > 0 ? low : 30000);
+    connect(&m_lowPoll, &QTimer::timeout, this, &SystemState::refresh);
+    const int floor = qEnvironmentVariableIntValue("B6_BATT_FLOOR_MV", &ok);
+    if (ok && floor > 0) m_floorMv = floor;
 
     loadApps();
     setupEvents();
@@ -64,7 +69,10 @@ void SystemState::refresh()
     bool ok = false;
     int cap = readSys(QStringLiteral("/sys/class/power_supply/battery/capacity")).toInt(&ok);
     if (!ok) cap = -1;
-    const bool charging = readSys(QStringLiteral("/sys/class/power_supply/battery/status")) == "Charging";
+    const QByteArray status = readSys(QStringLiteral("/sys/class/power_supply/battery/status"));
+    const bool charging = status == "Charging";
+    const int uv = readSys(QStringLiteral("/sys/class/power_supply/battery/voltage_now")).toInt(&ok);
+    watchBattery(cap, status == "Discharging", ok && uv > 0 ? uv / 1000 : 0);
     const bool wifi = readSys(QStringLiteral("/sys/class/net/wlan0/operstate")) == "up";
     bool usb = false;
     const QDir udc(m_sys + QStringLiteral("/sys/class/udc"));
@@ -78,6 +86,33 @@ void SystemState::refresh()
         emit changed();
     }
     updateClock();      // after a sleep or a time zone change: right away, not at the next minute
+}
+
+void SystemState::watchBattery(int cap, bool discharging, int mv)
+{
+    if (!discharging || cap < 0) {                               // charger in: all armed again
+        m_noticed = 100;
+        m_empty = false;
+        m_lowVolt = 0;
+        m_lowPoll.stop();
+        return;
+    }
+    if (cap > NoticeHigh + 2) m_noticed = 100;                   // hysteresis: a rise of 3 points re-arms
+    else if (cap > NoticeLow + 2 && m_noticed < NoticeHigh) m_noticed = NoticeHigh;
+    if (cap <= NoticeLow) m_lowPoll.start(); else m_lowPoll.stop();
+    m_lowVolt = mv > 0 && mv < m_floorMv ? m_lowVolt + 1 : 0;
+    if (!m_empty && (cap <= EmptyPercent || m_lowVolt >= 2)) {
+        m_empty = true;
+        qWarning("b6-system: battery empty (%d %%, %d mV): power off", cap, mv);
+        emit batteryEmpty();
+        return;
+    }
+    for (int level : { NoticeLow, NoticeHigh })
+        if (cap <= level && m_noticed > level) {
+            m_noticed = level;
+            emit batteryNotice(cap);
+            return;
+        }
 }
 
 void SystemState::updateClock()
