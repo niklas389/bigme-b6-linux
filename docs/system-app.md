@@ -2,7 +2,7 @@
 
 Decided (Niklas 2026-12-12): status bar, quick menu and power menu become **one resident Qt app** on the Debian
 mainline root; einkd keeps a minimal fallback for power-off/restart. KOReader and later apps run as user `b6`;
-languages English (default) and German. This document is the design for review; nothing is built yet.
+languages English (default) and German. Design reviewed by Niklas 2026-12-12 (decisions in section 12).
 
 Context: einkd v2 protocol and roles (`docs/user-environment.md` "einkd v2"), visual tokens (`docs/ui-design.md`),
 Settings/quick panel decisions (`docs/settings-app.md`), target architecture (`docs/eink-engine.md`: Qt 6 with an
@@ -142,6 +142,7 @@ Qt Linguist translations (`.ts` → `.qm`), English source strings, German trans
 | Q3 | quick menu (replaces the overlay's quick panel and refresh-mode page) + polkit rules | all actions work as user b6 |
 | Q4 | power menu + einkd fallback + off-screen path | power off/restart from both; fallback with `b6-system` stopped |
 | Q5 | notices (battery), German translation, LVGL bar/overlay retired on Debian | — |
+| Q6 | rotation (einkd composition + touch, CONFIGURE on change, plugin orientation), Rotate toggle | bar and a Qt app in landscape, touch correct |
 
 Afterwards: launcher and Settings as Qt apps on the same plugin.
 
@@ -157,3 +158,32 @@ Afterwards: launcher and Settings as Qt apps on the same plugin.
 - **Q4 Quick menu contents:** frontlight, WiFi, refresh mode + full refresh, sleep now, Settings — anything else
   (e.g. rotation, USB/MTP on/off, screenshot)?
 - **Q5 Battery thresholds:** notice at 15 % and 5 %, power off at 3 % (or the gauge's empty voltage)?
+
+## 12. Decisions (Niklas 2026-12-12)
+
+- **Q1**: launcher and Settings are separate apps; `b6-system` holds bar, quick menu, power menu, notices.
+- **Q2**: Qt Quick (QML) + C++, to reuse parts of `inkpad-office`.
+- **Q3**: `b6-system` runs as user b6; root actions only through the narrow polkit rules of section 5.
+- **Q4** quick menu layout, top to bottom:
+  1. row of circle toggles: **WiFi**, **Rotate**, **USB on/off**, **Full refresh**;
+  2. **brightness** and **warmth** sliders, **presets** below them;
+  3. **refresh modes** (of the focused app);
+  4. divider, then a bottom row: **Advanced refresh** (per-app modes) on the left, **Settings** shortcut on the
+     right.
+  "Sleep now" is not in the menu (the power key does it).
+- **Q5**: battery notice at 15 % and 5 %, automatic power-off at **2 %**.
+
+Consequences found:
+- **Rotate** needs work outside the system app: einkd composes, lays out the bar and maps touch for portrait
+  only, and CONFIGURE is sent once. Rotation = einkd rotates composition and touch (90° steps), sends a new
+  CONFIGURE to every surface (bar width changes to 1448), apps re-lay out (Qt: screen orientation change in the
+  plugin); KOReader rotates internally and needs its own handling (it keeps a portrait surface or follows the
+  CONFIGURE). Own step **Q6** after Q5; the toggle stays hidden until then.
+- **USB off** stops the gadget (`b6-usb`: MTP, both serial ports, the USB network). That also removes SSH over
+  USB and the serial fallback shell; WiFi SSH remains. Proposal: USB off lasts until the next unplug/replug or
+  reboot, not permanently, so a lost WiFi never locks the device out.
+- **Full refresh** as a toggle-styled button: one GC16 of the whole screen after the menu closes (the menu
+  itself would otherwise be in the refreshed picture).
+- Power-off at 2 %: the gauge's 2 % must lie above the voltage where the PMIC cuts off under load; the discharge
+  run to cutoff (still open, `docs/battery-gauge.md`) checks that; until then also a voltage floor (3.45 V,
+  proposal: just above the stock SHUTDOWN_GAUGE0_VOLTAGE 3.40 V, `docs/battery-gauge.md`).
