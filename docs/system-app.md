@@ -255,7 +255,7 @@ Cancel in the console PSF font (`EINKD_FONT`, default `/usr/share/einkd/font.psf
 `EINKD_POWER_CMD` (`/usr/local/sbin/b6-power`) shutdown|reboot as root itself; modal (app updates only reach the
 surfaces), Back / Cancel / a tap outside close it. English only (fallback). Host test `test_einkd.py`
 `test_power_fallback`. Verified by Niklas with `b6-system` frozen (SIGSTOP): menu after the hold, Cancel, tap
-outside and Back close it, Back does not reach the app.
+outside and Back close it, Back does not reach the app. After the thaw the hold shows the Qt power menu again (Niklas).
 
 **Q5 done on the host 2026-12-12.** Battery watch in `SystemState` (only while the status is "Discharging"):
 notice at 15 % and 5 % (overlay page 3 "Battery low", OK; once per level, a rise of 3 points or the charger
