@@ -284,3 +284,6 @@ Multimedia, ~130 MB of codecs. Runs as user b6; app starts that need root go thr
 (`koreader`, `einkterm` start/restart, `b6-settings` start; Settings is still the LVGL app, now
 `b6-settings.service`). 83 MB RSS on the device. Test `tools/tests/test_qt_launcher.py` (offscreen pages and taps,
 host einkd: role, LAUNCH, focus of a running app). Strings are English (inkpad's); German later.
+Verified by Niklas on the panel: layout, Continue reading opens the book, a running app is brought to the front,
+Settings, weather place search with the own keyboard, All apps and grid editing. Fixed after the test: digital clock
+smaller (it filled the widget), weather condition and wind on separate lines. Start after a reboot not tried yet.
