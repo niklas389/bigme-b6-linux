@@ -126,8 +126,10 @@ int eink_mode_slot(u32 mode)
 		return EINK_GL16;
 	case 0x40: case 0xb4:
 		return EINK_GLR16;
-	case 0x10: case 0x11: case 0x89: case 0xb3:
-		return EINK_EOPNOTSUPP;		/* A2: only after a stock A2 capture (stock fast path) */
+	case 0x10: case 0x89: case 0xb3:	/* A2: the file's table, general index path (stock captures 2026-12-13) */
+		return EINK_A2;
+	case 0x11:				/* built auto-clean A2 4-bit table: not reverse-engineered */
+		return EINK_EOPNOTSUPP;
 	case 0x21: case 0xb1:			/* HD: built GLX16 table, not reverse-engineered yet */
 	case 0x04: case 0xb0:
 	default:				/* stock: "This mode is not support" -> GC16 */

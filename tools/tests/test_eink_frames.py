@@ -6,6 +6,7 @@ and build -> b6trace_check -> verify round trip through the CLI with a synthetic
 import io
 import os
 from array import array
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -138,6 +139,25 @@ def main():
     r16 = E.layer_to_screen(E.named_image("ramp16"))               # portrait: black left, white right, 16 bands
     assert r16[0] == 0 and r16[E.LH - 1] == 255 and len(set(r16[:E.LH])) == 16 and r16[5 * E.LH + 300] == r16[300]
     assert E.named_image("white") == bytes([255]) * (E.LW * E.LH) and not any(E.named_image("black"))
+    # stock dither type 3: black stays 0, white -> 240, only B/W, grey share rises with the level; area only
+    ramp = bytes(x * 255 // (E.LW - 1) for _ in range(E.LH) for x in range(E.LW))
+    d = E.dither3(ramp)
+    assert set(d) <= {0, 240} and d[0] == 0 and d[E.LW - 1] == 240
+    share = [sum(d[y * E.LW + x] == 240 for y in range(E.LH)) / E.LH for x in (300, 724, 1100)]
+    assert share[0] < share[1] < share[2] and 0.35 < share[1] < 0.65, share
+    p = E.dither3(ramp, (101, 203, 700, 650))
+    assert all(p[y * E.LW + x] == ramp[y * E.LW + x] for y in (202, 651) for x in range(0, E.LW, 37))
+    assert all(p[y * E.LW + x] in (0, 240) for y in (203, 650) for x in range(101, 701, 13))
+    # optional: byte-exact against the stock A2 capture (local data, never committed)
+    cap = os.path.join(HERE, "..", "..", "work", "device", "2026-12-13_a2cap")
+    wfp = os.path.join(HERE, "..", "..", "dumps", "waveform.bin")
+    if os.path.exists(os.path.join(cap, "frames2")) and os.path.exists(wfp):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "eink_frames.py"), "verify", "--slot", "A2",
+                            "--temp-index", "8", "--old", os.path.join(cap, "A.pgm"), "--new",
+                            os.path.join(cap, "B.pgm"), "--dither3", os.path.join(cap, "frames2"), wfp],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and " 0 bytes differ" in r.stdout, r.stdout + r.stderr
+        print("stock A2 capture: byte-exact")
     print("eink_frames self-test OK")
 
 

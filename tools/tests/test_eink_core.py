@@ -97,12 +97,12 @@ def main():
             got = int(run(exe, "range", wfpath, t).stdout)
             assert got == E.temp_index(info["temps"], min(max(t, 1), 48)), (t, got)
 
-        # mode map (phase 1: HD -> GC16, A2 refused, unknown -> GC16)
+        # mode map (HD -> GC16, A2 from the file, built auto-clean A2 0x11 refused, unknown -> GC16)
         slot = {k: A.SLOTS.index(k) for k in A.SLOTS}
         modes = {0x01: slot["INIT"], 0x02: slot["DU"], 0xb2: slot["DU"], 0x04: slot["GC16"], 0xb0: slot["GC16"],
                  0x20: slot["GL16"], 0x40: slot["GLR16"], 0xb4: slot["GLR16"], 0x21: slot["GC16"],
-                 0xb1: slot["GC16"], 0x800000b1: slot["GC16"], 0x08: slot["GC4"], 0x10: -95, 0x11: -95,
-                 0xb3: -95, 0x89: -95, 0x77: slot["GC16"]}
+                 0xb1: slot["GC16"], 0x800000b1: slot["GC16"], 0x08: slot["GC4"], 0x10: slot["A2"], 0x11: -95,
+                 0xb3: slot["A2"], 0x89: slot["A2"], 0x77: slot["GC16"]}
         for m, s in modes.items():
             assert int(run(exe, "mode", m).stdout) == s, hex(m)
 

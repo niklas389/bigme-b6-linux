@@ -128,7 +128,7 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
 | E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; E2a rails off (mode split, UAPI, scripted updates vs `eink_frames.py`, fault injection), E2b rails on (INIT / GC16 / DU / GL16 / GLR16 trials). Plan and safety review: `docs/m4-display-safety.md` "E2 review and plan". **E2a passed 2026-12-08** (rails off); **E2b passed 2026-12-08** (rails on: INIT, GC16, DU, GL16, GLR16 through KMS, Niklas watching): patch 0015 (e-ink CRTC: logical mode via `panel-b6-eink`, hardware timing via `mode_fixup`/`adjusted_mode`, engine owns layer 0), engine rewrite `mtk_eink.c`, PMIC in-kernel interface, `b6e2`; see "E2a build" | trials |
 | E3 | einkd KMS backend; einkd, einkterm and KOReader on mainline | trial |
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
-| E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates | RE first |
+| E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates. **A2 + dither type 3 done 2026-12-13** (host; panel trial pending) | RE first |
 
 ## E3 plan (2026-12-08, not started): einkd on the KMS driver
 
@@ -150,10 +150,11 @@ GC16 clean after fast modes, follow-up rects, policies) stays.
    makes one **blocking** atomic commit with `FB_DAMAGE_CLIPS` = the rect and `eink waveform` = the mapped mode
    (`eink full refresh` for einkd's full GC16). The driver copies the damage during the commit, so after the
    ioctl returns the buffer may be reused: one buffer is enough (stock needs two because the kernel reads later).
-3. **Mode map** (phase-1 scope): FAST → du, EXTREME (A2) → du, HD → gc16, REGAL → glr16 (no `eink_key`
+3. **Mode map** (phase-1 scope; A2 since 2026-12-13): FAST → du, EXTREME (A2) → a2 (du on kernels without it), HD → gc16, REGAL → glr16 (no `eink_key`
    needed on mainline), GC16 → gc16, start-up full refresh → gc16 full; INIT only when einkd starts with `-i`
    "init" (never by default: the kernel forces INIT on the first update after boot anyway).
-4. **Dithering (D1: Bayer now):** stock dithers grey content for DU/A2 (dither 3) in the kernel; ours does
+4. **Dithering (since 2026-12-13: the stock type 3, see `docs/eink-driver.md` "Stock A2 and dither type 3"; einkd
+   dithers DU/A2 updates with dither 3 always, as stock, no longer tied to `anti_flicker`). Original plan (D1: Bayer):** stock dithers grey content for DU/A2 (dither 3) in the kernel; ours does
    not. Recommendation: einkd dithers the rect itself for du updates on the KMS backend (ordered 4 × 4 Bayer to
    black/white, only when `anti_flicker` is on, as the stock switch), and writes the true greys for every gc16/glr16
    commit, so the delayed GC16 clean restores the greys. Alternative: plain threshold until the stock dither types
@@ -242,9 +243,9 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
 
 ## Open questions
 
-1. A2 on the stock kernel uses a separate fast path (8-bit code, frame-table entries 0–3 forced to fixed
-   black/white shortcuts, `docs/eink-driver.md`): our model covers it only through the general index path. A
-   stock A2 capture (b6trace on V1, read-only module, approval) is needed before A2 on mainline.
+1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table
+   after the type-3 dither (byte-exact, three full-screen captures). Open: partial A2 (29 frames observed), dither
+   history, anti-flicker blend.
 2. Frame deadlines in a kernel thread under load (one frame per 12.13 ms vblank); measured in E2.
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. Battery temperature on mainline (fuel gauge) — separate mainline item.

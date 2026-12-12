@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for einkd/ (display server, protocol v2).
 
-1. Host build of einkd.c with -DEINKD_SELFTEST: rotation, coalescing, mode switch, REGAL fallback,
+1. Host build of einkd.c with -DEINKD_SELFTEST: rotation, coalescing, mode switch, REGAL fallback, KMS stock
+   dither 3 vs tools/eink_frames.py,
    no delayed clean (driver clean_a2 switch per app), hold/noclean (sleep), profiles, double-buffer invariant.
 2. Host einkd (fake panel -F, touch from a FIFO, screen dump) with a Python protocol client:
    surfaces and layout, composition, damage -> waveform, focus and visibility, status bar hidden by
@@ -1139,16 +1140,35 @@ def test_kms_static():
     d = open(os.path.join(SRC, "einkd.c")).read()
     assert "NONBLOCK" not in k and "TEST_ONLY" not in k                 # every commit waits for the copy
     assert "k->wf[modeset ? 0 : wf]" in k and '{ "gc16", "du", "glr16", "gl16" }' in k
-    assert "KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16" in d                           # same order as the names above
+    assert "KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16, KWF_A2" in d                   # same order as the names above
+    assert '{ "a2" }' in k and "&k->wf[4], 1)) k->wf[4] = k->wf[1];" in k   # a2 optional: older kernels -> du
     assert '"eink waveform"' in k and "if (!k->plane) goto no;" in k     # no e-ink plane -> stock backend
     for bad in ("i2c", "I2C", "0x68", "b6_epd", "/sys/", "debug"):
         assert bad not in k, bad
     send = d[d.index("static int hw_send"):d.index("static int hw_open")]
-    assert send.index("if (!hw->k.active)") < send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN, 0)")
-    assert "wf == KWF_DU && dither && hw->anti_flicker && *hw->anti_flicker" in send
+    assert send.index("if (!hw->k.active)") < send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN)")
+    assert "(wf == KWF_DU || wf == KWF_A2) && dither == 3" in send and "kms_dither3(hw->k.map" in send
     sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]
     assert sleep.index("kms_commit(&hw.k, 0,") < sleep.index("sleep_finish(&s, 0)")
     assert ': fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker"' in d   # no stock debugfs
+
+
+def test_dither3(st, t):
+    """einkd's stock dither (KMS backend) equals tools/eink_frames.py dither3 (byte-exact against stock A2
+    captures) on synthetic images: full screen (four bands) and partial areas (one pass, overlapping rows)."""
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    import eink_frames as E
+    import random
+    rnd = random.Random(7)
+    ramp = bytes((x * 255 // (E.LW - 1) + (y % 7)) & 0xff for y in range(E.LH) for x in range(E.LW))
+    noise = bytes(rnd.randrange(256) for _ in range(E.LW * E.LH))
+    src, out = os.path.join(t, "d3.in"), os.path.join(t, "d3.out")
+    for img, area in ((ramp, (0, 0, E.LW - 1, E.LH - 1)), (noise, (0, 0, E.LW - 1, E.LH - 1)),
+                      (ramp, (101, 203, 700, 650)), (noise, (0, 0, 15, 2)), (noise, (1400, 1000, 1447, 1071))):
+        open(src, "wb").write(E.layer_to_screen(img))
+        subprocess.run([st, "dither3", src, out, "%d,%d,%d,%d" % area], check=True)
+        got = E.screen_to_layer(open(out, "rb").read())
+        assert got == bytes(E.dither3(img, area)), area
 
 
 def main():
@@ -1160,6 +1180,7 @@ def main():
         cc(st, "einkd.c", "-DEINKD_SELFTEST")
         out = subprocess.run([st], check=True, capture_output=True, text=True).stdout
         assert "self-test OK" in out, out
+        test_dither3(st, t)
         exe, ctl, term = (os.path.join(t, n) for n in ("einkd", "einkctl", "einkterm"))
         cc(exe, "einkd.c")
         cc(ctl, "einkctl.c")

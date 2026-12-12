@@ -439,6 +439,27 @@ Touch: `fts_ts_b6` reports X 0..1072, Y 0..1448 (EVIOCGABS) = canvas pixels 1:1 
 ≥ 0 (the first version counted each report: 7 characters per tap). Verified by Niklas 2026-12-06: typing works,
 one character per tap.
 
+## Stock A2 and dither type 3 (trace 2026-12-13)
+
+Captures: `b6trace` on V1, `eink-test -p file:` with known layer images (A = grey ramp, B = 90° ramp, C =
+black/white checker), logs and frames in `work/device/2026-12-13_a2cap/` (not in git). Disassembly:
+`dither_process`, `dithering_Y8_to_Y1`, `thread_para_init`, `d_thread_0`, `err_dither_final`, `need_dither_again`.
+
+| Finding | Confidence |
+|---|---|
+| A2 (0xb3 → map 0x10, `clean_a2` = 0): 8 frames at 27 °C. The frames equal the general model (index `(last >> 3) << 5 \| new >> 3`, the file's A2 table) **after** the new image is dithered; no separate fast path is visible in the frames. Byte-exact for three full-screen updates (ramp → ramp, ramp → checker, checker → ramp; `tools/eink_frames.py verify --dither3`) | certain |
+| `dither_process` types: 1 = threshold 160; 2 = 512 × 512 blue-noise table; 3, 4, 6, 7, 8 = `dithering_Y8_to_Y1` (jump table: 3 = 1-bit, 4 = 16-level for HD, others not read). A2's default type is 3 (`dither=0(def=3)` in the log: dither 0 still dithers) | certain |
+| Type 3 without anti-flicker: Atkinson in layer order, `v = pixel + err` (int16), white (written as **240**) if `v >= 150`, `e = (v - out) >> 3` to x+1, x+2 / x−1, x, x+1 (next row) / x (row after). Error buffer: flat int16, `3·1448 + 48` entries, row r at `(r % 3)·L`, `L = x1 − x0 + 17`, pixel x at `x + 1` (absolute x: rows overlap for partial areas). Every pass starts 3 rows early (error only) | certain |
+| Full-screen areas: four threads, row bands `[y0, y0+h/4)`, `[…, y0+h/2)`, `[…, y0+3h/4)`, `[…, y1]`, each with a zeroed buffer; the seam pass `err_dither_final` does not reach the frames. Other areas: one pass | certain (full screen); strong evidence (partial: code read, frames not matched, below) |
+| With anti-flicker on, type 3 takes a second branch: `v = s/2 + s/4 + (s + t)/8 + err` with a second image t (not identified) | certain (code), not modelled |
+| Dither history (`need_dither_again`): the driver keeps the last 10 dithered areas with their type; later updates covering one are dithered again. Seen: full-screen GC16 updates (dither 0) after a dithered full-screen update came out black/white | certain (frames), mechanism strong evidence |
+| Partial A2 (area (101,203)–(700,650), `clean_a2` 0, anti-flicker 0, after a dithered GC16): 29 frames, not the A2 table; `auto_clean(0, 1, 1)` in the log | certain (observed), not understood |
+| `clean_a2` = 1: A2 maps to 0x11 (built auto-clean A2, 30 frames) | certain |
+
+Mainline: einkd applies the same type-3 dither (four bands for full-screen areas) to DU/A2 updates with dither 3
+on the KMS backend; the driver has waveform `a2` (file table). Not ported: anti-flicker blend, dither history,
+partial-A2 behaviour, auto-clean tables.
+
 ## Ghosting and stray images (2026-12-07)
 
 Logs: `work/device/2026-12-07-einkd-zones-v.log`, `-restart-dmesg-full.log`, `-reboot-koreader.log`,

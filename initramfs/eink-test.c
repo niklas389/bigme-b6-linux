@@ -6,9 +6,10 @@
  * waveform, sets VCOM and drives the panel itself; this program never touches the
  * PMIC or panel timing.
  *
- * Usage: eink-test [-m mode] [-p white|black|gray|halves|bars|rbars|frame] [-a x0,y0,x1,y1]
+ * Usage: eink-test [-m mode] [-p white|black|gray|halves|bars|rbars|frame|file:PATH] [-a x0,y0,x1,y1]
  *                  [-s WxH] [-b 1|3] [-f format] [-d dither] [-c] [-n]
  *   -m  waveform mode (default 0x04, GC16 by analogy with Allwinner)
+ *   -p  file:PATH = raw Y8 layer image, w*h bytes (known images for b6trace captures; -b 1 only)
  *   -a  update area, inclusive (default: whole layer)
  *   -s  layer size (default 1448x1072)
  *   -b  bytes per pixel: 1 = Y8 (default; what the driver reads for format 1), 3 = RGB888
@@ -118,7 +119,13 @@ int main(int argc, char **argv)
 	if (ioctl(ion, ION_IOC_SHARE, &sh) < 0) { perror("ION_IOC_SHARE"); return 1; }
 	uint8_t *buf = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, sh.fd, 0);
 	if (buf == MAP_FAILED) { perror("mmap"); return 1; }
-	fill(buf, w, h, bpp, pat);
+	if (!strncmp(pat, "file:", 5)) {
+		FILE *f = fopen(pat + 5, "rb");
+		if (bpp != 1 || !f || fread(buf, 1, (size_t)w * h, f) != (size_t)w * h) { fprintf(stderr, "%s: need %u bytes\n", pat + 5, w * h); return 2; }
+		fclose(f);
+	} else {
+		fill(buf, w, h, bpp, pat);
+	}
 	printf("ion: handle=%d fd=%d len=%zu, pattern %s %ux%u, %u byte/px\n", al.handle, sh.fd, len, pat, w, h, bpp);
 
 	int disp = open("/dev/mtk_disp_mgr", O_RDWR | O_CLOEXEC);

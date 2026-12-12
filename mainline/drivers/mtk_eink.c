@@ -6,7 +6,7 @@
  * from panel-b6-eink) and a primary plane in R8 or XRGB8888 that is never scanned out. Each commit's damage
  * (FB_DAMAGE_CLIPS, else the whole plane) is copied into the engine's screen image (rotated to the driver layer,
  * 1448 x 1072); a worker thread turns pending damage into one update at a time:
- *   mode (plane property "eink waveform": auto, gc16, du, init, gl16, glr16; "eink full refresh"), temperature
+ *   mode (plane property "eink waveform": auto, gc16, du, init, gl16, glr16, a2; "eink full refresh"), temperature
  *   range, per-pixel index / last (eink_core), all frames generated before power on (3 threads, fast path),
  *   power on (b6-epd-pmic, window = frames x 12.13 ms + 150 ms), frames streamed one per vblank through the
  *   CRTC's vblank IRQ (ring of 3 + the all-zero idle frame), idle frame latched, power off.
@@ -82,13 +82,13 @@
 #define RESUME_VBL	2		/* vblanks of a restarted scanout before the rails may go on */
 #define RESUME_WAIT_MS	200
 
-enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_N };
+enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_A2, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
 	{ WF_AUTO, "auto" }, { WF_GC16, "gc16" }, { WF_DU, "du" },
-	{ WF_INIT, "init" }, { WF_GL16, "gl16" }, { WF_GLR16, "glr16" },
+	{ WF_INIT, "init" }, { WF_GL16, "gl16" }, { WF_GLR16, "glr16" }, { WF_A2, "a2" },
 };
-static const int wf_slot[WF_N] = { -1, EINK_GC16, EINK_DU, EINK_INIT, EINK_GL16, EINK_GLR16 };
-static const int wf_rank[WF_N] = { 0, 4, 1, 5, 2, 3 };	/* merging pending requests: the stronger wins */
+static const int wf_slot[WF_N] = { -1, EINK_GC16, EINK_DU, EINK_INIT, EINK_GL16, EINK_GLR16, EINK_A2 };
+static const int wf_rank[WF_N] = { 0, 5, 2, 6, 3, 4, 1 };	/* merging pending requests: the stronger wins */
 
 enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
 

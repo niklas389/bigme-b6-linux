@@ -16,13 +16,25 @@ Model (stock driver, disassembly + trace 2026-12-08):
            trace 2026-12-08).
   after the last frame: one idle frame (all zero).
 
+Stock dither type 3 (`dithering_Y8_to_Y1`, anti_flicker 0; disassembly + trace 2026-12-13, byte-exact against three
+full-screen A2 updates): DU/A2 updates with dither 3 (A2's default) are dithered to black/white in place, in layer
+order, before the index: per pixel v = pixel + err (int16), white (stored as 240) if v >= 150 else 0, e = (v - out) >> 3
+(arithmetic) added to x+1, x+2 of the row, x-1, x, x+1 of the next row and stored into x of the row after (Atkinson).
+Error buffer: one flat int16 array of 3*1448+48 entries, row r at (r % 3) * L with L = (x1 - x0) + 17, pixel x at
+x + 1 (absolute x: rows overlap for x0 > 16, as the driver does). Full-screen updates run in four row bands
+[y0, y0+h/4), [.., y0+h/2), [.., y0+3h/4), [.., y1] (one thread each, own zeroed buffer); every pass starts 3 rows
+early (warm-up: error only, pixels unchanged). The driver's seam pass (`err_dither_final`) does not reach the frames.
+Other areas: one pass. Not modelled: anti_flicker (blends a second image), the driver's dither history
+(`need_dither_again`: later updates covering a dithered area are dithered again), partial A2 (took 29 frames).
+
 Usage:
   eink_frames.py verify FRAMES WAVEFORM --slot GC16 --temp-index 8 [--first N] [--count N] [--png OUT.png]
       Decode the drive sequences of a b6trace capture (FRAMES from tools/b6trace_check.py's input) to per-pixel
       index classes through the waveform table, regenerate the frames with this model, compare byte for byte.
       --png writes the reconstructed new image (rotated to the portrait screen) for a visual check.
       --old A.pgm --new B.pgm: build from known images instead (independent check of the grey conversion);
-      the last row's 6 pad clocks are excluded (memory after the index buffer).
+      the last row's 6 pad clocks are excluded (memory after the index buffer). --dither3: apply the stock
+      dither type 3 to --new first (DU/A2 with dither 3).
   eink_frames.py build WAVEFORM OLD.pgm NEW.pgm --slot GC16 --temp-index 8 -o OUT
       Frames for one full update (PGM: 1448x1072 layer, or 1072x1448 portrait screen, rotated like einkd);
       OUT has the b6trace format (B6FR headers), so b6trace_check.py reads it.
@@ -56,6 +68,48 @@ import b6trace_check as C  # noqa: E402
 
 LW, LH = 1448, 1072            # driver layer (landscape); row = DSI line, column = pixel along the line
 READ_W = 1472                  # pixels the decoder emits per line (368 clocks)
+
+
+def _s16(v):
+    v &= 0xffff
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def _dither3_pass(img, x0, x1, start, end, buf):
+    L = (x1 - x0) + 17
+    r = max(start - 3, 0)
+    while r < end:
+        cur, nxt, nn = (r % 3) * L, ((r + 1) % 3) * L, ((r + 2) % 3) * L
+        o = r * LW
+        for x in range(x0, x1 + 1):
+            i = x + 1
+            v = _s16(buf[cur + i] + img[o + x])
+            q = 240 if v >= 150 else 0
+            if r >= start:
+                img[o + x] = q
+            e = (v - q) >> 3
+            buf[cur + i + 1] = _s16(buf[cur + i + 1] + e)
+            buf[cur + i + 2] = _s16(buf[cur + i + 2] + e)
+            buf[nxt + i - 1] = _s16(buf[nxt + i - 1] + e)
+            buf[nxt + i] = _s16(buf[nxt + i] + e)
+            buf[nxt + i + 1] = _s16(buf[nxt + i + 1] + e)
+            buf[nn + i] = e
+        r += 1
+
+
+def dither3(img, area=None):
+    """Stock dither type 3 (module docstring) of a layer image (LW x LH bytes) over area (inclusive, unaligned, as
+    the update's area); returns a new bytearray."""
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, LW - 1, LH - 1)
+    if (x0, y0, x1, y1) == (0, 0, LW - 1, LH - 1):
+        h = y1 - y0 + 1
+        b = [y0, y0 + h // 4, y0 + h // 2, y0 + h * 3 // 4, y1 + 1]
+        for k in (3, 2, 1, 0):         # each band's warm-up reads the band above before that band is written
+            _dither3_pass(out, x0, x1, b[k], b[k + 1], [0] * (3 * LW + 48))
+    else:
+        _dither3_pass(out, x0, x1, y0, y1 + 1, [0] * (3 * LW + 48))
+    return out
 
 
 def table(wf, slot, temp_index):
@@ -283,7 +337,10 @@ def verify(a):
         if not (a.old and a.new):
             raise SystemExit("--old and --new go together")
         old = read_pgm(a.old) if a.old_last else bytes(v & 0xf0 for v in read_pgm(a.old))
-        idx, _ = index_map(old, read_pgm(a.new))
+        new = read_pgm(a.new)
+        if a.dither3:
+            new = dither3(new, tuple(int(v) for v in a.area.split(",")) if a.area else None)
+        idx, _ = index_map(old, new)
         tail, unknown = None, 0
     else:
         idx, tail, unknown = reconstruct([f["data"] for f in upd], tab)
@@ -351,6 +408,7 @@ def main(argv=None):
     v.add_argument("--new", help="known new image (PGM)")
     v.add_argument("--old-last", action="store_true", help="--old is already the driver's 16-level last image")
     v.add_argument("--area", help="update area left,top,right,bottom (layer, from the driver's 'update image' log)")
+    v.add_argument("--dither3", action="store_true", help="stock dither type 3 on --new first (DU/A2, dither 3)")
     t = sp.add_parser("template")
     t.add_argument("-o", "--output", required=True)
     q = sp.add_parser("square")

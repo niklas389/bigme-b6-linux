@@ -68,7 +68,7 @@ int eink_wf_table(const struct eink_wf *wf, int slot, int ti, const u8 **frames,
 int eink_wf_check(const struct eink_wf *wf);
 /* Stock temperature rule: clamp to 1..48 C, range i with breakpoint i < t <= breakpoint i+1, at most 13. */
 int eink_temp_range(const struct eink_wf *wf, int temp_c);
-/* Bigme / einkd mode code -> slot, phase 1 (docs/eink-engine.md): HD falls back to GC16, A2 not yet. */
+/* Bigme / einkd mode code -> slot (docs/eink-engine.md): HD falls back to GC16, A2 from the file, 0x11 refused. */
 int eink_mode_slot(u32 mode);
 
 /* Control-line template, one byte per clock (EINK_FW x EINK_FH), as init_eink_ctrl_data_std builds it. */

@@ -27,7 +27,7 @@ struct kms {
 	int fd, active;
 	uint32_t crtc, conn, plane, mode_blob, fb, pitch;
 	uint8_t *map;
-	uint64_t wf[4];                /* enum values of "eink waveform": KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16 */
+	uint64_t wf[5];                /* enum values of "eink waveform": KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16, KWF_A2 */
 	struct { uint32_t active, mode_id, crtc_id, fb, pcrtc, sx, sy, sw, sh, cx, cy, cw, ch, damage, wf; } P;
 	struct drm_mode_modeinfo mode;
 	int commits;
@@ -102,6 +102,8 @@ static int kms_open(struct kms *k, const char *path, int w, int h)
 			k->plane = planes[i];
 	}
 	if (!k->plane) goto no;        /* a DRM device without the e-ink plane */
+	static const char *const a2_name[1] = { "a2" };   /* kernels before 2026-12-13 have no a2: DU instead */
+	if (!kms_prop(k, k->plane, DRM_MODE_OBJECT_PLANE, "eink waveform", a2_name, &k->wf[4], 1)) k->wf[4] = k->wf[1];
 	for (uint32_t i = 0; i < res.count_connectors && !k->conn; i++) {
 		struct drm_mode_get_connector c = { .connector_id = conns[i] };
 		struct drm_mode_modeinfo modes[8];

@@ -152,32 +152,65 @@ static struct rect to_screen(struct rect p)
 	return (struct rect){ PANEL_H - 1 - p.y1, p.x0, PANEL_H - 1 - p.y0, p.x1 };
 }
 
-/* stock driver code -> mainline waveform (phase 1, docs/eink-engine.md): A2 and DU -> du, HD -> gc16 until the
- * GLX16 builder is known, REGAL -> glr16 (no eink_key needed on mainline) */
-enum { KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16 };
+/* stock driver code -> mainline waveform (docs/eink-engine.md): A2 -> a2 (falls back to du on kernels without it,
+ * einkd_kms.h), DU -> du, HD -> gc16 until the GLX16 builder is known, REGAL -> glr16 (no eink_key on mainline) */
+enum { KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16, KWF_A2, KWF_N };
 #define CODE_SELF_CLEAN 0x24u   /* einkd-internal: auto clean on the KMS backend (never sent to the stock driver) */
 static int kms_wf(uint32_t code)
 {
 	switch (code) {
-	case 0xb2: case 0xb3: return KWF_DU;
+	case 0xb2: return KWF_DU;
+	case 0xb3: return KWF_A2;
 	case 0xb4: return KWF_GLR16;
 	case CODE_SELF_CLEAN: return KWF_GL16;
 	default: return KWF_GC16;
 	}
 }
 
-/* Screen rect into the KMS buffer. dither: ordered 4x4 Bayer to black/white (DU with anti_flicker, as the
- * stock driver dithers 1-bit updates; the true greys come back with the next GC16 over the area). Fixed to
- * screen coordinates, so neighbouring updates continue the pattern. 0 stays 0, 255 stays 255. */
-static const uint8_t BAYER4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-static void kms_fill(uint8_t *dst, size_t pitch, const uint8_t *screen, struct rect c, int dither)
+/* Screen rect into the KMS buffer, true greys. */
+static void kms_fill(uint8_t *dst, size_t pitch, const uint8_t *screen, struct rect c)
 {
-	for (int y = c.y0; y <= c.y1; y++) {
-		const uint8_t *s = screen + (size_t)y * EINKD_W;
-		uint8_t *d = dst + (size_t)y * pitch;
-		if (!dither) { memcpy(d + c.x0, s + c.x0, (size_t)(c.x1 - c.x0 + 1)); continue; }
-		for (int x = c.x0; x <= c.x1; x++)
-			d[x] = s[x] >= BAYER4[y & 3][x & 3] * 16 + 8 ? 0xff : 0x00;
+	for (int y = c.y0; y <= c.y1; y++)
+		memcpy(dst + (size_t)y * pitch + c.x0, screen + (size_t)y * EINKD_W + c.x0, (size_t)(c.x1 - c.x0 + 1));
+}
+
+/* The stock driver's dither type 3 (dithering_Y8_to_Y1 without anti_flicker; tools/eink_frames.py dither3,
+ * byte-exact against stock A2 captures 2026-12-13), which it applies to DU/A2 updates with dither 3: Atkinson in
+ * layer order, white (stored as 240) for v >= 150, e = (v - out) >> 3 to x+1, x+2 / x-1, x, x+1 / x. One flat
+ * int16 error buffer of 3 * PANEL_W + 48, row r at (r % 3) * L, L = x1 - x0 + 17, pixel x at x + 1 (rows overlap for
+ * x0 > 16, as in the driver). Every pass starts 3 rows early (error only). Full screen: four row bands, each with a
+ * zeroed buffer; other areas: one pass. Reads the true greys from the screen, writes only the area of the KMS
+ * buffer; layer (lx, ly) = screen (PANEL_H - 1 - ly, lx). */
+static void dither3_pass(uint8_t *dst, size_t pitch, const uint8_t *screen, int x0, int x1, int start, int end)
+{
+	static int16_t buf[3 * PANEL_W + 48];
+	const int L = x1 - x0 + 17;
+	memset(buf, 0, sizeof buf);
+	for (int r = start > 3 ? start - 3 : 0; r < end; r++) {
+		int16_t *cur = buf + (r % 3) * L + 1, *nxt = buf + ((r + 1) % 3) * L + 1, *nn = buf + ((r + 2) % 3) * L + 1;
+		const int sx = PANEL_H - 1 - r;   /* screen column of layer row r */
+		for (int x = x0; x <= x1; x++) {
+			int v = (int16_t)(cur[x] + screen[(size_t)x * EINKD_W + sx]);
+			int q = v >= 150 ? 240 : 0;
+			if (r >= start) dst[(size_t)x * pitch + sx] = (uint8_t)q;
+			int e = (v - q) >> 3;
+			cur[x + 1] = (int16_t)(cur[x + 1] + e);
+			cur[x + 2] = (int16_t)(cur[x + 2] + e);
+			nxt[x - 1] = (int16_t)(nxt[x - 1] + e);
+			nxt[x] = (int16_t)(nxt[x] + e);
+			nxt[x + 1] = (int16_t)(nxt[x + 1] + e);
+			nn[x] = (int16_t)e;
+		}
+	}
+}
+static void kms_dither3(uint8_t *dst, size_t pitch, const uint8_t *screen, struct rect p)   /* p: layer area */
+{
+	if (p.x0 == 0 && p.y0 == 0 && p.x1 == PANEL_W - 1 && p.y1 == PANEL_H - 1) {
+		const int h = p.y1 - p.y0 + 1, b[5] = { p.y0, p.y0 + h / 4, p.y0 + h / 2, p.y0 + h * 3 / 4, p.y1 + 1 };
+		for (int k = 3; k >= 0; k--)   /* each band's warm-up rows read true greys: the screen is never written */
+			dither3_pass(dst, pitch, screen, p.x0, p.x1, b[k], b[k + 1]);
+	} else {
+		dither3_pass(dst, pitch, screen, p.x0, p.x1, p.y0, p.y1 + 1);
 	}
 }
 
@@ -1989,7 +2022,6 @@ struct hw {
 	const uint8_t *screen;
 	int kms;                   /* mainline e-ink driver (einkd_kms.h); else the stock driver */
 	struct kms k;
-	const int *anti_flicker;   /* KMS: dither DU updates (policy anti_flicker) */
 };
 
 static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct rect p)
@@ -2009,10 +2041,11 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		struct rect c = to_screen(p);
 		int wf = kms_wf(code);
 		if (!hw->k.active)             /* enabling commit: whole plane, so the whole buffer, true greys */
-			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN, 0);
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
+		else if ((wf == KWF_DU || wf == KWF_A2) && dither == 3)   /* as the stock driver (anti_flicker: not modelled) */
+			kms_dither3(hw->k.map, hw->k.pitch, hw->screen, p);
 		else
-			kms_fill(hw->k.map, hw->k.pitch, hw->screen, c,
-				 wf == KWF_DU && dither && hw->anti_flicker && *hw->anti_flicker);
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, c);
 		return kms_commit(&hw->k, 1, wf, c.x0, c.y0, c.x1, c.y1);
 	}
 	struct eink_update_config cfg = {
@@ -2115,7 +2148,6 @@ int main(int argc, char **argv)
 	state_profile(&s.p, profile, NULL);
 	s.p.verbose = verbose;
 	s.p.regal_ok = hw.kms || access(REGAL_KEY, R_OK) == 0;   /* mainline: GLR16 from the file, no key */
-	hw.anti_flicker = &s.p.pol.anti_flicker;
 	s.p.self_clean = hw.kms;
 	s.bar = -1;
 	s.bar_h = bar_h;
@@ -2290,9 +2322,21 @@ static int panel_matches_screen(struct state *st)
 	return 1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	static uint8_t screen[EINKD_W * EINKD_H], b0[PANEL_W * PANEL_H], b1[PANEL_W * PANEL_H];
+	if (argc == 5 && !strcmp(argv[1], "dither3")) {   /* dither3 SCREEN.raw OUT.raw X0,Y0,X1,Y1 (layer): vs Python */
+		static uint8_t out[EINKD_W * EINKD_H];
+		struct rect p;
+		FILE *f = fopen(argv[2], "rb");
+		if (!f || fread(screen, 1, sizeof screen, f) != sizeof screen ||
+		    sscanf(argv[4], "%d,%d,%d,%d", &p.x0, &p.y0, &p.x1, &p.y1) != 4) return 2;
+		fclose(f);
+		memcpy(out, screen, sizeof out);
+		kms_dither3(out, EINKD_W, screen, p);
+		f = fopen(argv[3], "wb");
+		return !f || fwrite(out, 1, sizeof out, f) != sizeof out || fclose(f);
+	}
 	struct state st;
 	long long t;
 	memset(screen, 0xff, sizeof screen);
@@ -2309,26 +2353,30 @@ int main(void)
 		struct rect b = to_screen(to_panel(c));
 		assert(b.x0 == c.x0 && b.y0 == c.y0 && b.x1 == c.x1 && b.y1 == c.y1);
 	}
-	assert(kms_wf(0xb2) == KWF_DU && kms_wf(0xb3) == KWF_DU && kms_wf(0xb1) == KWF_GC16 &&
-	       kms_wf(0xb4) == KWF_GLR16 && kms_wf(0x04) == KWF_GC16);
+	assert(kms_wf(0xb2) == KWF_DU && kms_wf(0xb3) == KWF_A2 && kms_wf(0xb1) == KWF_GC16 &&
+	       kms_wf(0xb4) == KWF_GLR16 && kms_wf(0x04) == KWF_GC16 && kms_wf(CODE_SELF_CLEAN) == KWF_GL16);
 	{
+		/* stock dither 3: black stays 0, white becomes 240, grey 128 about half white; only the area is written
+		 * (layer area x 100..163 = screen rows, y 500..563 = screen columns 508..571) */
 		static uint8_t src[EINKD_W * EINKD_H], dst[EINKD_W * EINKD_H];
-		for (int y = 0; y < 8; y++)
-			for (int x = 0; x < 8; x++) src[y * EINKD_W + x] = (uint8_t)(x < 4 ? (y < 4 ? 0 : 255) : (y < 4 ? 128 : 200));
+		for (int y = 0; y < EINKD_H; y++)
+			for (int x = 0; x < EINKD_W; x++) src[y * EINKD_W + x] = (uint8_t)(x < 540 ? (y & 1 ? 0 : 255) : 128);
 		memset(dst, 0x55, sizeof dst);
-		kms_fill(dst, EINKD_W, src, (struct rect){ 0, 0, 7, 7 }, 1);
-		int on128 = 0, on200 = 0;
-		for (int y = 0; y < 4; y++)
-			for (int x = 0; x < 4; x++) {
-				assert(dst[y * EINKD_W + x] == 0 && dst[(y + 4) * EINKD_W + x] == 255);   /* B/W unchanged */
-				on128 += dst[y * EINKD_W + x + 4] == 255;
-				on200 += dst[(y + 4) * EINKD_W + x + 4] == 255;
-				assert(dst[y * EINKD_W + x + 4] % 255 == 0);                              /* only B/W */
+		struct rect p = { 100, 500, 163, 563 }, c = to_screen(p);
+		assert(c.x0 == 508 && c.x1 == 571 && c.y0 == 100 && c.y1 == 163);
+		kms_dither3(dst, EINKD_W, src, p);
+		int white = 0, grey = 0;
+		for (int y = 0; y < EINKD_H; y++)
+			for (int x = 0; x < EINKD_W; x++) {
+				uint8_t d = dst[y * EINKD_W + x], v = src[y * EINKD_W + x];
+				if (x < c.x0 || x > c.x1 || y < c.y0 || y > c.y1) { assert(d == 0x55); continue; }
+				assert(d == 0 || d == 240);
+				if (v != 128) assert(d == (v ? 240 : 0));
+				else { grey++; white += d == 240; }
 			}
-		assert(on128 == 8 && on200 == 13);   /* thresholds 8..248: 128 -> 8/16 white, 200 -> 13/16 */
-		assert(dst[8] == 0x55 && dst[8 * EINKD_W] == 0x55);                               /* outside: untouched */
-		kms_fill(dst, EINKD_W, src, (struct rect){ 4, 0, 7, 3 }, 0);
-		assert(dst[5] == 128);                                                            /* no dither: true grey */
+		assert(grey == 64 * 32 && white > grey * 2 / 5 && white < grey * 3 / 5);
+		kms_fill(dst, EINKD_W, src, (struct rect){ 600, 0, 603, 3 });
+		assert(dst[601] == 128);                                                          /* no dither: true grey */
 	}
 	assert(keyzone_key(0) == 0 && keyzone_key(160) == 0 && keyzone_key(352) == 1 && keyzone_key(562) == 2 &&
 	       keyzone_key(739) == 3 && keyzone_key(970) == 4 && keyzone_key(1071) == 4 && keyzone_key(255) == 0 &&
