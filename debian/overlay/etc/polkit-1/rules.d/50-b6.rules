@@ -3,6 +3,8 @@
 //   b6-usb.service    restart                quick menu USB on/off (flag /var/lib/b6/usb-off)
 //   b6-power@{shutdown,reboot,fastboot}.service   start   power menu
 //   b6-power@empty.service                          start   battery empty (b6-system's battery watch)
+//   koreader.service, einkterm.service   start, restart   launcher (app files, rc-service shim)
+//   b6-settings.service                  start            launcher (Settings app)
 polkit.addRule(function (action, subject) {
     if (action.id !== "org.freedesktop.systemd1.manage-units" || !subject.isInGroup("b6"))
         return polkit.Result.NOT_HANDLED;
@@ -12,6 +14,10 @@ polkit.addRule(function (action, subject) {
     if (unit === "b6-usb.service" && verb === "restart")
         return polkit.Result.YES;
     if (/^b6-power@(shutdown|empty|reboot|fastboot)\.service$/.test(unit) && verb === "start")
+        return polkit.Result.YES;
+    if ((unit === "koreader.service" || unit === "einkterm.service") && (verb === "start" || verb === "restart"))
+        return polkit.Result.YES;
+    if (unit === "b6-settings.service" && verb === "start")
         return polkit.Result.YES;
     return polkit.Result.NOT_HANDLED;
 });

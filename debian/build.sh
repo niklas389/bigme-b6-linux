@@ -47,7 +47,7 @@ done
 # D3: einkd, einkctl, einkterm (static) and the interim LVGL UI (static, ui/build.sh)
 OUT=$STAGE/usr/local/bin CC=$CC STRIP=$STRIP bash "$REPO/einkd/build.sh" > /dev/null
 CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 > /dev/null
-for u in b6-launcher b6-settings b6-screen; do
+for u in b6-settings b6-screen; do         # the launcher is the Qt one (below)
 	install -m 0755 "$REPO/work/ui/aarch64/$u" "$STAGE/usr/local/bin/$u"
 done
 # Qt apps (docs/system-app.md): the einkd platform plugin into Debian's Qt plugin directory, so
@@ -55,7 +55,9 @@ done
 "$REPO/qt/build.sh" arm64 > /dev/null
 install -D -m 0644 "$REPO/work/qt/stage-arm64/usr/local/lib/qt6/plugins/platforms/libqeinkd.so" \
 	"$STAGE/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so"
-install -m 0755 "$REPO/work/qt/stage-arm64/usr/local/bin/b6-system" "$STAGE/usr/local/bin/b6-system"
+for q in b6-system b6-launcher; do
+	install -m 0755 "$REPO/work/qt/stage-arm64/usr/local/bin/$q" "$STAGE/usr/local/bin/$q"
+done
 # icon font of the Qt apps: Material Symbols Rounded (Apache-2.0, qt/fetch-icons.sh), with its license
 "$REPO/qt/fetch-icons.sh" > /dev/null
 MAT=$REPO/work/src/fonts/material

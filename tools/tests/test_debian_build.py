@@ -34,7 +34,7 @@ def main():
     # Q3: the Qt overlay replaces the LVGL one; root actions only through the polkit rule (exact units and verbs)
     assert "b6-overlay" not in build and " polkitd " in build and "50-b6.rules" in build
     rules = open(os.path.join(OVL, "etc/polkit-1/rules.d/50-b6.rules")).read()
-    assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 3
+    assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 5
     assert "b6-power@(shutdown|empty|reboot|fastboot)" in rules and "slot" not in rules
     pw = open(os.path.join(OVL, "etc/systemd/system/b6-power@.service")).read()
     assert "ExecStart=/usr/local/sbin/b6-power %i" in pw and "[Install]" not in pw
@@ -52,8 +52,9 @@ def main():
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())
     enabled = re.search(r'UNITS="([^"]+)"', build, re.S).group(1).split()
     for name, text in units().items():
-        # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit)
-        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service")), "%s enabled state" % name
+        # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit),
+        # b6-settings (launcher)
+        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service")), "%s enabled state" % name
         for cmd in re.findall(r"^Exec(?:Start|Stop|StartPre|StartPost)=(\S+)", text, re.M):
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
@@ -64,7 +65,7 @@ def main():
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
                 assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm"), cmd
-        if name not in ("koreader.service", "b6-power@.service"):
+        if name not in ("koreader.service", "b6-power@.service", "b6-settings.service"):
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled

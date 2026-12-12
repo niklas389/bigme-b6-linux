@@ -1,14 +1,21 @@
-# Launcher (Home key): app tiles (interim LVGL UI until the resident Qt system app, docs/debian.md D3)
+# Launcher (home screen, Home key): Qt port of the inkpad-office launcher (qt/launcher, docs/system-app.md).
+# Runs as user b6; apps start through their app files' exec lines (systemctl, allowed by polkit: 50-b6.rules).
+# Data in /home/b6/.config/b6-launcher; /run/b6-launcher (kept until reboot) marks the boot app as started.
 [Unit]
-Description=Launcher (Home key): app tiles
-Requires=einkd.service
+Description=Launcher (home screen)
+BindsTo=einkd.service
 After=einkd.service einkterm.service
 
 [Service]
-Environment=B6_FONT_DIR=/usr/share/fonts
+User=b6
+Group=b6
+Environment=QT_QPA_PLATFORM=einkd LANG=en_US.UTF-8 HOME=/home/b6 B6_RUNTIME_DIR=/run/b6-launcher
+EnvironmentFile=-/etc/default/locale
+RuntimeDirectory=b6-launcher
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/bin/b6-launcher
 Restart=always
-RestartSec=2
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target

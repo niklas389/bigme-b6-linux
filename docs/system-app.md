@@ -267,3 +267,20 @@ runs in German. LVGL status bar and overlay were already retired (Q2/Q3); launch
 LVGL until their Qt versions. Not on the panel yet: the notice and the power-off (battery full); open: the
 "charging complete" notice from the table in section 2, and a wake from system sleep at low battery (the app
 cannot act while the system sleeps).
+
+**Launcher (L1) 2026-12-12.** `qt/launcher` = `b6-launcher`, a copy of Niklas's inkpad-office launcher
+(`device/launcher`, commit 98c2509; Niklas: copy, then adapt), replaces the LVGL launcher on Debian. Kept: home
+grid with widgets (Continue reading, Clock analog/digital, Weather with details and sub-views, Open-Meteo), dock,
+All apps with categories, hide/show, own PNG icons, boot app, on-device editing of grid and dock (Niklas: keep
+all). Changed for the B6: apps from `/usr/share/b6/apps/*.app` (new key `symbol=` = Material Symbols code point,
+shown on tiles; id = file name without the `NN-` prefix); start = `/bin/sh -c exec` detached, a running app
+(einkd LIST, its `client`) is brought to the front (einkd FOCUS); einkd LAUNCH (soft key `app:NAME`) through the
+plugin's `b6Launch`; "Continue reading" from b6home's `/var/lib/b6/lastbook` + cover (new: cover and progress bar)
+and the open request `/run/b6/koreader-open`; config, icons and weather cache in `~/.config/b6-launcher`; boot app
+once per boot (marker in `/run/b6-launcher`, `RuntimeDirectoryPreserve`). Removed: Planner and Notes widgets
+(apps not on the B6), InkView task API, PocketBook theme icons, crash-loop hand-over (systemd restarts it). Text
+fields use an own QML keyboard (`Keyboard.qml`, QWERTZ + umlauts under de_DE): Qt Virtual Keyboard needs Qt
+Multimedia, ~130 MB of codecs. Runs as user b6; app starts that need root go through units allowed by polkit
+(`koreader`, `einkterm` start/restart, `b6-settings` start; Settings is still the LVGL app, now
+`b6-settings.service`). 83 MB RSS on the device. Test `tools/tests/test_qt_launcher.py` (offscreen pages and taps,
+host einkd: role, LAUNCH, focus of a running app). Strings are English (inkpad's); German later.

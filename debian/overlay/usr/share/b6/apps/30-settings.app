@@ -1,4 +1,5 @@
 name=Settings
 icon=eb20
-exec=/usr/local/bin/b6-settings
+symbol=e8b8
+exec=systemctl start b6-settings.service
 client=settings

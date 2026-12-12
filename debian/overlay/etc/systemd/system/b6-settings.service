@@ -1,0 +1,10 @@
+# Settings app (interim LVGL, ui/settings.c) as root: it writes /etc/b6-*.conf. Started on demand by the
+# launcher (app file 30-settings.app: systemctl start, allowed for group b6 by polkit); ends when it quits.
+[Unit]
+Description=Settings app
+Requires=einkd.service
+After=einkd.service
+
+[Service]
+Environment=B6_FONT_DIR=/usr/share/fonts
+ExecStart=/usr/local/bin/b6-settings
