@@ -217,3 +217,16 @@ Device: Qt runtime from Debian's packages (`qt/sdk.sh --print-runtime`, now in `
 `/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms`). The root grows ~600 MB, ~180 MB of it Mesa + LLVM pulled by
 libqt6gui6's hard GL dependencies although nothing renders with GL: to trim later with a dummy GL vendor
 package (open).
+
+**Q2 done 2026-12-12.** `qt/system` = `b6-system` (unit `b6-system`, user b6, replaces the LVGL `b6-statusbar`
+on Debian): status bar in QML (`StatusBar.qml`, tokens `Style.qml`, icons `Icons.qml`), state in C++
+(`systemstate.cpp`): battery and charging from the gauge's uevents, WiFi from rtnetlink, USB from any
+`/sys/class/udc/*/state` = configured (sysfs_notify, POLLPRI; mainline names it `musb-hdrc.3.auto`, so the LVGL
+bar never showed USB on Debian), clock from a CLOCK_REALTIME timerfd at the next minute (absolute: correct at
+once after a sleep; re-armed when the time is set), 5 min fallback. Icons: **Material Symbols Rounded** (Niklas
+2026-12-12: Material icons for a fresher look in the Qt apps; Google, Apache-2.0, variable font, axes FILL/wght;
+`qt/fetch-icons.sh` pins commit and SHA-256; 15 MB, subsetting possible later): `wifi`, `usb`,
+`battery_android_frame_1..6/full/bolt/alert`. Host test `tools/tests/test_qt_system.py` (fake /sys, focus title,
+12/24 h, glyphs differ). On the device: 49 MB RSS, idle 2 wake-ups per 45 s, no CPU time.
+Verified by Niklas: look and icons, KOReader covering the bar and the bar coming back current, USB unplug/plug
+(icon, charging bolt), clock correct right after a sleep.
