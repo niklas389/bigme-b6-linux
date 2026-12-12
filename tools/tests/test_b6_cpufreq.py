@@ -57,7 +57,11 @@ def main():
                                       "cpufreq_register_driver")]
     assert order == sorted(order), order
     # requests outside [top, 15] are refused; nothing touches PLLs or regulators
-    assert "if (index < c->top || index >= B6CF_NR_OPP)" in code
+    assert "if (opp < c->top || opp >= B6CF_NR_OPP)" in code
+    # compact table without invalid entries (cpufreq_cooling indexes it by cooling state)
+    assert "CPUFREQ_ENTRY_INVALID" not in code.replace("no CPUFREQ_ENTRY_INVALID", "")
+    assert "c->ftbl[cl][i].driver_data = top + i;" in code
+    assert "CPUFREQ_IS_COOLING_DEV" in code
     for bad in ("regulator_", "clk_set", "clk_get", "arm_smccc", "apmixed"):
         assert bad not in code, bad
     # mailbox 2 notices are cleared (write 1 to clear)

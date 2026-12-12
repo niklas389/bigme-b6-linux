@@ -11,6 +11,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/power/mt6765-power.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	compatible = "mediatek,mt6765";
@@ -38,21 +39,29 @@
 		};
 
 		cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu1: cpu@1 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu2: cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu3: cpu@3 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu4: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu5: cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu6: cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 		cpu7: cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci";
-			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>; };
+			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
+			#cooling-cells = <2>; };
 
 		/*
 		 * PSCI idle states of the stock DT (MediaTek MCDI "mcdi-cpu", "mcdi-cluster"): core off, cluster off
@@ -164,6 +173,24 @@
 		#clock-cells = <1>;
 	};
 
+	/*
+	 * eFuse words as LK passes them (/chosen/atag,devinfo; the eFuse block 0x11c50000 reads as zeros from Linux,
+	 * #118): nvmem offset 4 * N = stock devinfo index N (mainline/drivers/b6-devinfo.c, patch 0025).
+	 */
+	devinfo: devinfo {
+		compatible = "b6,lk-devinfo";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		cpu_segment: segment@78 {
+			reg = <0x78 0x4>;		/* index 30: CPU speed bin */
+		};
+
+		thermal_calibration: calib@190 {
+			reg = <0x190 0xc>;		/* indices 100-102: thermal sensors */
+		};
+	};
+
 	soc {
 		compatible = "simple-bus";
 		#address-cells = <2>;
@@ -192,6 +219,32 @@
 			      <0 0x10471000 0 0x8>;
 			reg-names = "csram", "mbox0", "mbox0_ctrl", "mbox2_ctrl";
 			interrupts = <GIC_SPI 207 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		/* AP AUXADC (stock auxadc@11001000); channel 11 = the thermal controller's sensor input */
+		ap_auxadc: adc@11001000 {
+			compatible = "mediatek,mt6765-auxadc";
+			reg = <0 0x11001000 0 0x1000>;
+			clocks = <&infracfg CLK_IFR_AUXADC>;
+			clock-names = "main";
+			#io-channel-cells = <1>;
+		};
+
+		/*
+		 * Thermal controller (stock therm_ctrl@1100b000, SPI 78): 5 CPU sensors on 2 controllers, calibration
+		 * from the eFuse (patch 0024, stock MT6765 formula).
+		 */
+		thermal: thermal-sensor@1100b000 {
+			compatible = "mediatek,mt6765-thermal";
+			reg = <0 0x1100b000 0 0x1000>;
+			interrupts = <GIC_SPI 78 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_THERM>, <&infracfg CLK_IFR_AUXADC>;
+			clock-names = "therm", "auxadc";
+			mediatek,auxadc = <&ap_auxadc>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			nvmem-cells = <&thermal_calibration>;
+			nvmem-cell-names = "calibration-data";
+			#thermal-sensor-cells = <1>;
 		};
 
 		gic: interrupt-controller@c000000 {
@@ -459,6 +512,43 @@
 			clocks = <&clk26m>, <&clk26m>;
 			clock-names = "baud", "bus";
 			status = "disabled";
+		};
+	};
+
+	/*
+	 * CPU thermal zone with the stock Android policy (vendor/etc/.tp/thermal.conf, decoded): tzcpu trips
+	 * 117 degC system reset ("mtktscpu-sysrst"), adaptive CPU power control ("cpu_adaptive") from 55 degC with
+	 * the target Tj 85 degC (clctm), sampling 200 ms. Here: passive trip at 85 degC on both CPU clusters
+	 * (step_wise), critical 117 degC (orderly power-off); polling 1 s while cool (stock 200 ms; fewer wake-ups),
+	 * 200 ms while throttling.
+	 */
+	thermal-zones {
+		cpu-thermal {
+			polling-delay-passive = <200>;
+			polling-delay = <1000>;
+			thermal-sensors = <&thermal 0>;
+
+			trips {
+				cpu_target: cpu-target {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu-crit {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_target>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
 		};
 	};
 };

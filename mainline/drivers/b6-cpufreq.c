@@ -244,11 +244,16 @@ static int b6cf_target_index(struct cpufreq_policy *policy, unsigned int index)
 {
 	struct b6cf *c = b6cf;
 	int cl = (long)policy->driver_data;
+	unsigned int opp;
 
-	if (index < c->top || index >= B6CF_NR_OPP)
+	/* compact table: entry i = OPP top + i (driver_data); OPPs above top never appear */
+	if (index >= B6CF_NR_OPP - c->top)
 		return -EINVAL;
-	WRITE_ONCE(c->req[cl], index);
-	writel(index, c->csram + CS_REQ + 4 * cl);	/* stock cpuhvfs_set_dvfs */
+	opp = c->ftbl[cl][index].driver_data;
+	if (opp < c->top || opp >= B6CF_NR_OPP)
+		return -EINVAL;
+	WRITE_ONCE(c->req[cl], opp);
+	writel(opp, c->csram + CS_REQ + 4 * cl);	/* stock cpuhvfs_set_dvfs */
 	return 0;
 }
 
@@ -264,7 +269,7 @@ static unsigned int b6cf_get(unsigned int cpu)
 
 static struct cpufreq_driver b6cf_driver = {
 	.name		= "b6-cpufreq",
-	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK,
+	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK | CPUFREQ_IS_COOLING_DEV,
 	.verify		= cpufreq_generic_frequency_table_verify,
 	.target_index	= b6cf_target_index,
 	.get		= b6cf_get,
@@ -286,11 +291,15 @@ static int b6cf_start(struct b6cf *c, unsigned int top)
 	}
 	c->top = top;
 	for (cl = 0; cl < B6CF_CLUSTERS; cl++) {
-		for (i = 0; i < B6CF_NR_OPP; i++) {
-			c->ftbl[cl][i].driver_data = i;
-			c->ftbl[cl][i].frequency = i < top ? CPUFREQ_ENTRY_INVALID : b6cf_tbl[cl][i].mhz * 1000;
+		/*
+		 * Only the allowed OPPs, fastest first, no CPUFREQ_ENTRY_INVALID: cpufreq_cooling indexes the
+		 * table by cooling state (#120: invalid leading entries made every cooling state a no-op).
+		 */
+		for (i = 0; i < B6CF_NR_OPP - top; i++) {
+			c->ftbl[cl][i].driver_data = top + i;
+			c->ftbl[cl][i].frequency = b6cf_tbl[cl][top + i].mhz * 1000;
 		}
-		c->ftbl[cl][B6CF_NR_OPP].frequency = CPUFREQ_TABLE_END;
+		c->ftbl[cl][i].frequency = CPUFREQ_TABLE_END;
 	}
 	b6cf_csram_init(c);
 	ret = b6cf_ipi(c, IPI_INIT_PTBL, 0, 0, 0);

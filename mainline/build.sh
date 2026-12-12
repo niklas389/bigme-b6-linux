@@ -49,6 +49,8 @@ cp "$REPO/mainline/drivers/b6-consys.c" "$KSRC/drivers/misc/"
 cp "$REPO/mainline/drivers/b6-pm.c" "$KSRC/drivers/misc/"
 # CPU DVFS through the SSPM (docs/power-mainline.md "cpufreq"; patch 0023 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/b6-cpufreq.c" "$KSRC/drivers/cpufreq/"
+# eFuse copy from LK as nvmem (thermal calibration; patch 0025 adds Kconfig/Makefile entries)
+cp "$REPO/mainline/drivers/b6-devinfo.c" "$KSRC/drivers/nvmem/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"

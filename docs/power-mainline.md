@@ -250,6 +250,35 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
     limits exist; `b6-pm up` starts it (`CPUFREQ`, `CPUFREQ_TOP` in `/etc/b6-pm.conf`).
   - Open: current measurement (idle, load), thermal limits, EEM.
 
+## Thermal limits (2026-12-12, kernels #118–#121)
+
+- Stock: thermal controller at 0x1100b000 (5 CPU sensors TS1-TS5 on two controllers: TS1-3 at offset 0, TS4/5 at
+  0x100, AUXADC channel 11, TS buffer = apmixedsys TS_CON0 bits 29:28), calibration from eFuse words 100-102
+  (stock `get_devinfo_with_index`), formula `raw_to_temperature_roomt` (slope 153.4 + O_SLOPE, ADC_GE gain, ADC_OE
+  cancels) (certain: `thermal/mt6765/src/mtk_tc.c`, 4.14 source). Same register layout as the upstream MT8183/MT8365
+  entries of `auxadc_thermal.c`; calibration bit fields = upstream V1.
+- Stock Android policy (`vendor/etc/.tp/thermal.conf`, obfuscated, decoded to `work/thermal/`, not committed):
+  `tzcpu` trips 117 °C system reset, `cpu_adaptive` from 55 °C with target Tj 85 °C (`clctm`), sampling 200 ms;
+  battery 60 °C, PMIC 136 °C reset (certain: decoded text).
+- Mainline (patch 0024): `mediatek,mt6765-thermal` entry (5 sensors, 2 controllers, per-controller sensing points
+  0x7/0x3, TS_CON0 buffer bits 29:28) with the stock formula; DT `cpu-thermal` zone: passive 85 °C (step_wise,
+  both cpufreq policies as cooling devices), critical 117 °C (orderly power-off), polling 1 s (200 ms while
+  passive). The stock hardware protection (TEMPPROT → SPM reset at 117 °C) is not ported.
+- The eFuse block (0x11c50000) reads as zeros from Linux (#118, certain); LK passes the eFuse words in
+  `/chosen/atag,devinfo` (count + 200 words; word i = stock devinfo index i, certain: the thermal words equal V1's
+  log). `mainline/drivers/b6-devinfo.c` (patch 0025) exposes them read-only as nvmem with fixed cells (thermal
+  calibration at 0x190, CPU segment at 0x78); `add_legacy_fixed_of_cells` is required, otherwise
+  `auxadc_thermal` silently runs on default calibration (#119: 11.7 °C).
+- #120/#121: idle 29.7–30.6 °C (V1 31.1 °C, host calculation with this chip's calibration 29.5–30.3 °C; certain);
+  8 busy CPUs at top OPP 8 (L 1750 / LL 1050 MHz) for 30 s: 44.5 °C, back to 30.8 °C 10 s after the load
+  (`work/device/thermal-ml121-load.txt`). Emulated 90 °C (`emul_temp`): cooling state 1 on both clusters, max
+  1617/948 MHz, released at the real temperature (#121). #120 showed no limit: b6-cpufreq's table had invalid
+  entries above the top OPP, and `cpufreq_cooling` indexes the table by state → compact table since #121.
+- Raising `CPUFREQ_TOP` above 8 is now possible thermally (open: decision, measurement, EEM first: the top OPPs
+  run at 1100–1200 mV signoff without EEM).
+- Trial note: one #119 trial armed and rebooted from the mainline root did not boot (no kernel log, fell back to
+  V1); the same image booted when armed from V1 (cause unknown; arm trials from V1).
+
 ## Sources
 
 Motorola `kernel-mtk`, branch `android-12-release-s2rk32.92-11-21` (kernel 4.14.186, MT6765 power code; no 4.19
@@ -267,8 +296,8 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM ruled out (LK sets it for
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
    in-kernel stand-in for SODI (decision Niklas).
-2. cpufreq: Vcore done (700 mV = V1); CPU DVFS works through the SSPM (#117, top OPP 8); open: measurement,
-   thermal limits, EEM (per-chip voltages).
+2. cpufreq: Vcore done (700 mV = V1); CPU DVFS works through the SSPM (#117, top OPP 8); thermal limits work
+   (#121: stock trips 85/117 °C, calibrated sensors); open: measurement, EEM (per-chip voltages), then the top OPP.
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
