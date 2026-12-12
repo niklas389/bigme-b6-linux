@@ -1,0 +1,16 @@
+// B6 system app (user b6, docs/system-app.md section 5): exactly these systemd units and verbs, nothing else.
+//   b6-wifi.service   start, stop            quick menu WiFi
+//   b6-usb.service    restart                quick menu USB on/off (flag /var/lib/b6/usb-off)
+//   b6-power@{shutdown,reboot,fastboot}.service   start   power menu
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || !subject.isInGroup("b6"))
+        return polkit.Result.NOT_HANDLED;
+    var unit = action.lookup("unit"), verb = action.lookup("verb");
+    if (unit === "b6-wifi.service" && (verb === "start" || verb === "stop"))
+        return polkit.Result.YES;
+    if (unit === "b6-usb.service" && verb === "restart")
+        return polkit.Result.YES;
+    if (/^b6-power@(shutdown|reboot|fastboot)\.service$/.test(unit) && verb === "start")
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

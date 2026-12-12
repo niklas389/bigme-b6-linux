@@ -1,0 +1,9 @@
+# Power menu action (b6-system's power menu, docs/system-app.md): b6-power shutdown|reboot|fastboot as root
+# (message screen, then poweroff / reboot / LK fastboot). Started by user b6 through polkit (50-b6.rules).
+[Unit]
+Description=B6 power action: %i
+After=einkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/b6-power %i

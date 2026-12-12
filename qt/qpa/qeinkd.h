@@ -33,8 +33,10 @@ class QEinkdScreen : public QPlatformScreen
 {
 public:
     QRect geometry() const override;
-    int depth() const override { return 8; }
-    QImage::Format format() const override { return QImage::Format_Grayscale8; }
+    // what Qt renders into (pixmaps, caches): with alpha, else transparent parts (rounded corners of cached
+    // shapes) come out black; the panel's Y8 is made on flush
+    int depth() const override { return 32; }
+    QImage::Format format() const override { return QImage::Format_ARGB32_Premultiplied; }
     QSizeF physicalSize() const override;
     QDpi logicalDpi() const override { return QDpi(300, 300); }
     QDpi logicalBaseDpi() const override { return QDpi(300, 300); }   // device pixel ratio 1: tokens are pixels

@@ -32,6 +32,7 @@ def rd(*p):
 def static():
     c, h = rd("qt", "qpa", "qeinkd.cpp"), rd("qt", "qpa", "qeinkd.h")
     assert "QDpi logicalBaseDpi() const override { return QDpi(300, 300); }" in h   # dpr 1: pixel tokens
+    assert "return QImage::Format_ARGB32_Premultiplied;" in h                   # rounded corners not black
     assert "SOCK_SEQPACKET | SOCK_CLOEXEC" in c and "EINKD_PROTO_VERSION" in c
     assert "w->setProperty(\"b6RefreshNext\", QString())" in c                    # one-shot class
     assert "if (m_sleepPending) sendSleepReady();" in c                           # answer after the sleep frame

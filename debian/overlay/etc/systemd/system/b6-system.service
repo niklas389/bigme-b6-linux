@@ -1,8 +1,9 @@
-# Resident system app (Qt): status bar; quick menu, power menu and notices to follow (docs/system-app.md).
+# Resident system app (Qt): status bar, overlay with quick menu, advanced refresh and power menu; notices to
+# follow (docs/system-app.md). Root actions only through polkit (etc/polkit-1/rules.d/50-b6.rules).
 # Runs as user b6; einkd surfaces through the Qt platform plugin "einkd". Exits when einkd goes away and comes
 # back with it (BindsTo + Restart).
 [Unit]
-Description=B6 system app (status bar)
+Description=B6 system app (status bar, quick menu, power menu)
 BindsTo=einkd.service
 After=einkd.service einkterm.service
 

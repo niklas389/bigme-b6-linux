@@ -4,7 +4,11 @@
 # Alpine service rootfs/overlay/etc/init.d/b6-usb: unbind (serial ports drop for a moment), FunctionFS + umtprd,
 # wait for its descriptors, bind again; without MTP the serial ports alone. umtprd runs in this unit's cgroup
 # (stopped with it). Log: /var/log/b6-usb.log.
+# USB off (quick menu, docs/system-app.md section 12): while /var/lib/b6/usb-off exists the whole gadget stays
+# unbound (no MTP, no serial ports, no USB network; charging is not affected); kept across replugs and reboots
+# until the quick menu (or removing the file + systemctl restart b6-usb) switches it on again.
 G=/sys/kernel/config/usb_gadget/b6
+OFF=${B6_USB_OFF:-/var/lib/b6/usb-off}
 FFS=/dev/ffs-mtp
 CONF=/etc/umtprd/umtprd.conf
 LOG=/var/log/b6-usb.log
@@ -48,6 +52,12 @@ mtp_remove() {
 case ${1:-} in
 start)
 	[ -d "$G" ] || { log "no gadget $G (the mainline init binds it)"; exit 1; }
+	if [ -e "$OFF" ]; then
+		[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC" 2>> "$LOG"
+		[ -e "$G/configs/c.1/ffs.mtp" ] && mtp_remove >> "$LOG" 2>&1
+		log "USB off ($OFF): gadget unbound"
+		exit 0
+	fi
 	[ -e "$G/configs/c.1/ffs.mtp" ] && exit 0
 	[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC" 2>> "$LOG"
 	log "unbound the init's gadget to add MTP"
@@ -56,11 +66,11 @@ start)
 	log "bound: $(cat "$G/configs/c.1/strings/0x409/configuration")"
 	;;
 stop)
-	# unbind, stop umtprd, bind the serial ports again (the shell and b6net live on them)
+	# unbind, stop umtprd, bind the serial ports again (the shell and b6net live on them); USB off: stays unbound
 	[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC"
 	mtp_remove >> "$LOG" 2>&1
 	echo "acm+acm" > "$G/configs/c.1/strings/0x409/configuration"
-	bind
+	[ -e "$OFF" ] || bind
 	;;
 *) echo "usage: b6-usb start|stop" >&2; exit 2 ;;
 esac

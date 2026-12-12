@@ -1,0 +1,279 @@
+// Overlay (einkd role overlay, docs/system-app.md section 12): quick menu, advanced refresh settings of the
+// focused app, power menu. einkd opens it on a tap on the status bar or a swipe down (quick menu) and on a 1.5 s
+// power-key hold (PAGE power); a touch outside or Back closes it. Shown height per page (CTL_OVERLAY_HEIGHT).
+// Fixed positions (surface coordinates; tools/tests/test_qt_system.py taps them):
+//   quick menu  toggles centred at x 196 / 536 / 876 (y 96); brightness y 310, warmth y 420 (icon x 48..148);
+//               light presets y 528 (4 pills over 48..1024); refresh modes y 690 (5 pills over 48..1024);
+//               bottom row y 822: Advanced refresh left, Settings right; 2 px edge at the bottom of each page
+//   advanced    back arrow x 0..112 y 0..112; row i centred at y 168 + 92 i, pills from x 310
+//   power       toggles at x 196 / 536 / 876 (y 214): Power off, Restart, Fastboot; Cancel y 498
+import QtQuick
+import QtQuick.Window
+
+Window {
+    id: ov
+    visible: true
+    width: 1072
+    height: 1100
+    color: "white"
+    title: "overlay"
+
+    property string b6Role: "overlay"
+    property string b6Name: "overlay"
+    property string b6Refresh: "ui"
+    property string b6RefreshNext: ""
+    property bool b6Visible: false
+    property string b6FocusName: ""
+    property int b6FocusRole: 0
+    property int b6Page: 0
+    property int b6PageSerial: 0
+
+    property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power
+    readonly property var heights: [890, 1060, 570]
+    readonly property string appTitle: b6FocusRole ? Sys.appTitle(b6FocusName, b6FocusRole) : ""
+    property string powerPending: ""
+    property bool powerBusy: false
+
+    onPageChanged: Act.setOverlayHeight(heights[page])
+    Component.onCompleted: Act.setOverlayHeight(heights[0])
+    onB6VisibleChanged: {
+        if (b6Visible) { Act.refresh(); return }
+        page = 0                               // closed: the quick menu next time
+        powerPending = ""
+        powerBusy = false
+    }
+    onB6FocusNameChanged: Act.refresh()
+    onB6PageSerialChanged: if (b6Page === 1) { powerPending = ""; powerBusy = false; page = 2 }
+
+    function pv(k) { return Act.policy[k] !== undefined ? String(Act.policy[k]) : "" }
+
+    // ------------------------------------------------------------ quick menu
+    Item {
+        anchors.fill: parent
+        visible: ov.page === 0
+
+        Row {
+            y: 32
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 120
+            RoundToggle {
+                label: qsTr("WiFi"); icon: Act.wifiOn ? Icons.wifi : Icons.wifiOff
+                on: Act.wifiOn; busy: Act.wifiBusy
+                onClicked: Act.toggleWifi()
+            }
+            RoundToggle {                      // rotation: step Q6 (einkd), hidden until then
+                visible: false
+                label: qsTr("Rotate"); icon: Icons.rotate
+            }
+            RoundToggle {
+                label: qsTr("USB"); icon: Act.usbOn ? Icons.usb : Icons.usbOff
+                on: Act.usbOn
+                onClicked: Act.toggleUsb()
+            }
+            RoundToggle {
+                label: qsTr("Full refresh"); icon: Icons.refresh
+                onClicked: Act.fullRefresh()
+            }
+        }
+
+        LevelSlider {
+            y: 260; x: Style.margin; width: parent.width - 2 * Style.margin
+            icon: Icons.brightness; iconFilled: Act.lightOn
+            value: Act.lightOn ? Act.lightLevel : 0
+            valueText: Act.lightOn ? Act.lightLevel + "%" : qsTr("Off")
+            onIconTapped: Act.toggleLight()
+            onReleased: (v) => Act.setLight(v)
+        }
+        LevelSlider {
+            y: 370; x: Style.margin; width: parent.width - 2 * Style.margin
+            icon: Icons.warmth
+            value: Act.lightWarmth
+            onIconTapped: Act.setWarmth(Act.lightWarmth >= 50 ? 0 : 100)
+            onReleased: (v) => Act.setWarmth(v)
+        }
+        Pills {
+            y: 490; x: Style.margin
+            pillWidth: (ov.width - 2 * Style.margin - 3 * spacing) / 4
+            model: [[qsTr("Day"), "day"], [qsTr("Evening"), "evening"], [qsTr("Night"), "night"],
+                    [qsTr("Custom"), "custom"]]
+            current: Act.lightPreset
+            onPicked: (v) => Act.setLightPreset(v)
+        }
+
+        Text {
+            y: 600; x: Style.margin
+            text: ov.appTitle ? qsTr("Refresh mode · %1").arg(ov.appTitle) : qsTr("Refresh mode")
+            font.family: Style.font
+            font.pixelSize: Style.small
+        }
+        Pills {
+            y: 652; x: Style.margin
+            pillWidth: (ov.width - 2 * Style.margin - 4 * spacing) / 5
+            model: [[qsTr("Default"), "default"], [qsTr("Magazine"), "magazine"], [qsTr("Comic"), "comic"],
+                    [qsTr("Video"), "video"], [qsTr("Custom"), "custom"]]
+            current: ov.pv("preset")
+            onPicked: (v) => Act.setPolicy("preset", v, false)
+        }
+
+        Rectangle { y: 760; width: parent.width; height: Style.line; color: "black" }
+        Item {
+            y: 762; x: 0; width: parent.width / 2; height: 120
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                x: Style.margin
+                spacing: 16
+                Icon { text: Icons.tune; size: 52 }
+                Text { text: qsTr("Advanced refresh"); font.family: Style.font; font.pixelSize: Style.text
+                       anchors.verticalCenter: parent.verticalCenter }
+            }
+            TapHandler { onTapped: ov.page = 1 }
+        }
+        Rectangle { y: 782; x: parent.width / 2; width: Style.line; height: 80; color: "black" }
+        Item {
+            y: 762; x: parent.width / 2; width: parent.width / 2; height: 120
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: Style.margin
+                spacing: 16
+                Icon { text: Icons.settings; size: 52 }
+                Text { text: qsTr("Settings"); font.family: Style.font; font.pixelSize: Style.text
+                       anchors.verticalCenter: parent.verticalCenter }
+            }
+            TapHandler { onTapped: Act.launch("Settings") }
+        }
+    }
+
+    // ------------------------------------------------------------ advanced refresh (focused app's policy)
+    Item {
+        anchors.fill: parent
+        visible: ov.page === 1
+
+        Item {
+            width: Style.header; height: Style.header
+            Icon { anchors.centerIn: parent; text: Icons.back; size: 56 }
+            TapHandler { onTapped: ov.page = 0 }
+        }
+        Text {
+            x: Style.header; height: Style.header
+            verticalAlignment: Text.AlignVCenter
+            text: ov.appTitle ? qsTr("Advanced refresh · %1").arg(ov.appTitle) : qsTr("Advanced refresh")
+            font.family: Style.font
+            font.pixelSize: Style.text
+            font.weight: Font.Bold
+        }
+        Rectangle { y: Style.header; width: parent.width; height: Style.line; color: "black" }
+
+        Repeater {
+            model: [
+                [qsTr("Waveform"), "mode", [[qsTr("Fast"), "fast"], ["A2", "extreme"], ["HD", "hd"], [qsTr("Regal"), "regal"]]],
+                [qsTr("Auto clean"), "auto_clean", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]],
+                [qsTr("Refresh every"), "clean_every", [[qsTr("Off"), "0"], ["3", "3"], ["6", "6"], ["12", "12"]]],
+                [qsTr("Scroll in A2"), "scroll", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]],
+                [qsTr("Contrast"), "contrast", [["-30", "-30"], ["0", "0"], ["+20", "20"], ["+40", "40"], ["+60", "60"]]],
+                [qsTr("Brightness"), "brightness", [["-40", "-40"], ["-20", "-20"], ["0", "0"], ["+20", "20"], ["+40", "40"]]],
+                [qsTr("Dark level"), "dark", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
+                [qsTr("Bleach"), "bleach", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
+                [qsTr("Text enhance"), "text_enhance", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
+                [qsTr("Anti-flicker"), "anti_flicker", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]]
+            ]
+            Item {
+                required property var modelData
+                required property int index
+                y: 168 + 92 * index - Style.pill / 2
+                width: ov.width
+                height: Style.pill
+                Text {
+                    x: Style.margin
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData[0]
+                    font.family: Style.font
+                    font.pixelSize: Style.small
+                }
+                Pills {
+                    x: 310
+                    spacing: 10
+                    model: modelData[2]
+                    pillWidth: (ov.width - Style.margin - 310 - (modelData[2].length - 1) * 10) / modelData[2].length
+                    current: ov.pv(modelData[1])
+                    onPicked: (v) => Act.setPolicy(modelData[1], v, true)
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ power menu
+    Item {
+        anchors.fill: parent
+        visible: ov.page === 2
+
+        Text {
+            x: Style.margin; height: Style.header
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Power")
+            font.family: Style.font
+            font.pixelSize: Style.text
+            font.weight: Font.Bold
+        }
+        Item {
+            x: parent.width - Style.header; width: Style.header; height: Style.header
+            Icon { anchors.centerIn: parent; text: Icons.close; size: 56 }
+            TapHandler { onTapped: Act.closeOverlay() }
+        }
+        Rectangle { y: Style.header; width: parent.width; height: Style.line; color: "black" }
+
+        Row {
+            y: 150
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 120
+            RoundToggle {
+                label: qsTr("Power off"); icon: Icons.powerOff
+                onClicked: ov.powerAction("shutdown")
+            }
+            RoundToggle {
+                label: qsTr("Restart"); icon: Icons.restart
+                onClicked: ov.powerAction("reboot")
+            }
+            RoundToggle {
+                label: qsTr("Fastboot"); icon: Icons.fastboot
+                on: ov.powerPending === "fastboot"
+                onClicked: ov.powerAction("fastboot")
+            }
+        }
+        Text {
+            y: 380; x: Style.margin; width: parent.width - 2 * Style.margin
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            text: ov.powerBusy ? qsTr("One moment …")
+                : ov.powerPending === "fastboot"
+                  ? qsTr("Tap Fastboot again: the reader restarts into the bootloader (fastboot, USB to the computer).")
+                  : ""
+            font.family: Style.font
+            font.pixelSize: Style.small
+        }
+        Rectangle {
+            y: 460; width: 300; height: Style.pill
+            anchors.horizontalCenter: parent.horizontalCenter
+            radius: height / 2
+            border.width: Style.border
+            border.color: "black"
+            Text { anchors.centerIn: parent; text: qsTr("Cancel"); font.family: Style.font; font.pixelSize: Style.small }
+            TapHandler { onTapped: Act.closeOverlay() }
+        }
+    }
+
+    Rectangle {                                // lower edge of the shown page, over the app below
+        y: ov.heights[ov.page] - Style.line
+        width: parent.width
+        height: Style.line
+        color: "black"
+    }
+
+    function powerAction(a) {
+        if (powerBusy) return
+        if (a === "fastboot" && powerPending !== a) { powerPending = a; return }
+        powerPending = ""
+        powerBusy = true
+        Act.power(a)                           // b6-power's message screen takes the focus and closes this
+    }
+}

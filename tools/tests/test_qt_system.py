@@ -5,7 +5,11 @@ Static: icon code points in Icons.qml exist in the Material Symbols codepoints f
 icon mapping, no animations, the bar's einkd properties. Live (amd64 SDK + qt/fetch-icons.sh): host einkd (fake
 panel) + b6-system in the SDK on a fake /sys (B6_SYS) and app list: bar drawn (2 px line, clock, battery icon),
 WiFi up -> icon appears, charging -> a different glyph (icons render as glyphs, not one placeholder box), focus of
-the client "koreader" -> title from the app list, CLOCK_FORMAT=12 -> longer clock, and only the bar redraws."""
+the client "koreader" -> title from the app list, CLOCK_FORMAT=12 -> longer clock, and only the bar redraws.
+Overlay (Q3, fake systemctl and b6light logging their calls): quick menu drawn when einkd opens it, WiFi toggle
+-> start b6-wifi, USB -> flag + restart b6-usb, light icon and preset -> b6light, Advanced refresh -> waveform HD
+in einkd's policy with the overlay still open, Back, refresh mode Magazine -> policy + overlay closed, power page
+-> Fastboot needs a second tap -> b6-power@fastboot, Cancel closes."""
 import importlib.util
 import os
 import re
@@ -86,15 +90,26 @@ def live(sdk):
     write(fs, "/sys/class/udc/musb-hdrc.3.auto/state", "not attached")
     write(tmp, "/apps/10-koreader.app", "name=KOReader\nclient=koreader")
     write(tmp, "/b6-time.conf", "CLOCK_FORMAT=24")
+    calls = os.path.join(tmp, "calls")
+    for name in ("systemctl", "b6light"):                       # fakes: log their arguments
+        write(tmp, "/bin/" + name, '#!/bin/sh\necho "%s $*" >> /work/qt/t2/calls\n' % name)
+        os.chmod(os.path.join(tmp, "bin", name), 0o755)
+    write(tmp, "/light", "0 0")
+    write(tmp, "/light.on", "40 40")
+    write(tmp, "/light.presets", "active day")
+    os.makedirs(os.path.join(tmp, "state"))
     shutil.copy(os.path.join(MAT, "MaterialSymbolsRounded.ttf"), os.path.join(tmp, "icons.ttf"))
-    exe = os.path.join(tmp, "einkd")
+    exe, ctl = os.path.join(tmp, "einkd"), os.path.join(tmp, "einkctl")
     E.cc(exe, "einkd.c")
+    E.cc(ctl, "einkctl.c")
     srv = E.Server(exe, tmp, shm_dir="/dev/shm")
     t = "/work/qt/t2"
     cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", sdk, "env", "QT_QPA_PLATFORM=einkd",
            "QT_PLUGIN_PATH=/work/qt/build-amd64/plugins", "EINKD_SOCK=%s/display.sock" % t, "LANG=C.UTF-8",
            "B6_SYS=%s/sys" % t, "B6_APPS=%s/apps" % t, "B6_TIME_CONF=%s/b6-time.conf" % t, "B6_POLL_MS=300",
-           "B6_ICON_FONT=%s/icons.ttf" % t, "/work/qt/build-amd64/system/b6-system"]
+           "B6_ICON_FONT=%s/icons.ttf" % t,
+           "B6_SYSTEMCTL=%s/bin/systemctl" % t, "B6_LIGHT=%s/bin/b6light" % t, "B6LIGHT_STATE=%s/light" % t,
+           "B6_STATE_DIR=%s/state" % t, "/work/qt/build-amd64/system/b6-system"]
     app = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
 
     def bar():
@@ -129,15 +144,83 @@ def live(sdk):
         b4 = settle()
         assert dark(b4, 0, 330) > c24 + 50, "12 h clock not longer"
         assert dark(b4, 330, 740) == dark(b3, 330, 740), ("title changed", dark(b3, 330, 740), dark(b4, 330, 740))
-        cl.s.close()
         with open(os.path.join(tmp, "bar.pgm"), "wb") as f:
             f.write(b"P5 %d %d 255\n" % (W, BAR) + b4)
+        overlay(srv, ctl, tmp, calls)
+        cl.s.close()
     finally:
         os.killpg(app.pid, signal.SIGKILL)         # the app runs inside unshare's namespaces
         out = app.communicate(timeout=10)[0]
         srv.stop()
     assert "icon font missing" not in out and "qeinkd:" not in out, out
     print("  status bar on host einkd ok")
+
+
+def overlay(srv, ctl, tmp, calls):
+    def einkctl(*a):
+        r = subprocess.run([ctl, *a], env=srv.env, capture_output=True, text=True, timeout=10)
+        assert r.returncode == 0, (a, r.stderr)
+        return r.stdout
+
+    def tap(x, y):                                              # overlay surface coordinates
+        srv.tap(x, BAR + y)
+        time.sleep(0.4)
+
+    def log():
+        time.sleep(0.4)
+        return open(calls).read().splitlines() if os.path.exists(calls) else []
+
+    def shot(name):                                             # screen dumps for a look (work/qt/t2)
+        with open(os.path.join(tmp, name), "wb") as f:
+            f.write(b"P5 %d %d 255\n" % (W, E.H) + srv.screen())
+
+    def ovl_open():
+        return any(l.split()[1] == "overlay" and "visible" in l for l in einkctl("list").splitlines())
+
+    assert "overlay" in einkctl("list"), "b6-system has no overlay client"
+    before = srv.screen()
+    einkctl("overlay", "open")
+    srv.drain(0.8)
+    scr = srv.screen()
+    changed = sum(1 for i in range(BAR * W, (BAR + 880) * W, 97) if scr[i] != before[i])
+    assert changed > 100 and ovl_open(), "quick menu not drawn"
+    shot("quick.pgm")
+    # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 132..260, y 32..160) stays white
+    assert scr[(BAR + 36) * W + 136] == 255 and scr[(BAR + 156) * W + 256] == 255, "black corners"
+    tap(196, 96)
+    assert "systemctl start b6-wifi.service" in log(), log()
+    tap(536, 96)
+    assert os.path.exists(os.path.join(tmp, "state", "usb-off")), "USB off flag"
+    assert "systemctl restart b6-usb.service" in log(), log()
+    tap(98, 310)                                                # light icon: off -> on at the kept level
+    assert "b6light toggle" in log(), log()
+    tap(622, 528)
+    assert "b6light preset night" in log(), log()
+    srv.drain(0.5)
+    tap(200, 822)                                               # Advanced refresh
+    srv.drain(0.5)
+    shot("advanced.pgm")
+    tap(310 + 85 + 2 * 181, 168)                                # Waveform: HD
+    pol = einkctl("app-policy")
+    assert "mode=hd" in pol and "preset=custom" in pol and ovl_open(), pol
+    tap(56, 56)                                                 # back to the quick menu
+    srv.drain(0.5)
+    tap(324, 690)                                               # refresh mode: Magazine (closes)
+    pol = einkctl("app-policy")
+    assert "preset=magazine" in pol and not ovl_open(), pol
+    einkctl("overlay", "power")
+    srv.drain(0.8)
+    assert ovl_open()
+    shot("power.pgm")
+    tap(876, 214)
+    assert not any("b6-power" in l for l in log()), "fastboot without confirmation"
+    tap(876, 214)
+    assert "systemctl start --no-block b6-power@fastboot.service" in log(), log()
+    einkctl("overlay", "power")                                 # PAGE again: fresh power page
+    srv.drain(0.5)
+    tap(536, 498)                                               # Cancel
+    assert not ovl_open()
+    print("  overlay: quick menu, advanced refresh, power menu ok")
 
 
 static()
