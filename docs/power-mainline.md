@@ -344,4 +344,5 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
 4. Suspend works as s2idle with the power key (#115), ~33 mA asleep. **Backlog (Niklas 2026-12-10, later):** SPM
    suspend (SPM_SUSPEND_ARGS, SSPM IPI SPM_SUSPEND/RESUME, CIRQ, PSCI 0x1010005; opt-in, s2idle default; verify
-   the PMIC long-press reset first), expected < ~6.5 mA asleep as V1. Power-key menu.
+   the PMIC long-press reset first) — without UART (Niklas 2026-12-12: device stays closed); debug through
+   ramoops, the ATF log buffer (0xbff30000), SPM/SSPM registers read after resume or after the watchdog reset, expected < ~6.5 mA asleep as V1. Power-key menu.

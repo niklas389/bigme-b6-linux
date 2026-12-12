@@ -208,6 +208,20 @@ against what mainline writes at probe:
   algorithm (JEITA, temperature steps, termination handling) is not replicated.
 - Mainline bus numbering: i2c0 = 0, i2c2 = 1, i2c5 = 2 (`b6i2cget 2 0x34 ...`).
 
+## Kernel updates: automation (plan, Niklas 2026-12-12, not built)
+
+Goal: kernel updates without manual flashing, for the later Debian base system (V1 and Alpine unchanged).
+- **CI** (GitHub Actions on the repo; Forgejo Actions works the same way): on a tag, build `mainline/build.sh`
+  in a container (kernel.org tarball checked by sha256, cross toolchain), run `tools/tests/`, publish a
+  `linux-image-b6` `.deb` (Image.gz, DTB, modules if any) + the boot image as release artifacts / apt repository.
+- **Signing:** the AVB test key must not sit in CI in plain form: either a CI secret, or the device signs
+  (`tools/avb_footer.sh` on the device with its own key; LK accepts any key while unlocked). Open.
+- **Device:** a kernel install hook (like Debian's `flash-kernel` for Android bootloaders) repacks the boot image,
+  writes it to the **inactive** slot only, checks the read-back hash and arms a trial (`b6slot set-active -t 1`);
+  the next boot marks it successful (`b6slot` service) or LK falls back to the old slot. Never other partitions.
+- Before: the watchdog must run from early boot in every image (a hanging trial must reset), and the hook must
+  pre-arm `para` like the manual procedure.
+
 ## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
 
 1. `mainline/build.sh` → `work/mainline/b6-mainline.img`. One-off debug build: `B6_EXTRA_CONFIG=FILE` appends a

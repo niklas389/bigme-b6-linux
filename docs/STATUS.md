@@ -173,7 +173,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
 
 ## Open questions for Niklas
 
-- UART test pads: has the device been opened / willing to look? (raises mainline odds)
+- UART test pads: **answered 2026-12-12: no.** Niklas will not open the device (no known teardown, risk of
+  damage, poor vendor support). All mainline work continues without a serial console: ramoops/pstore, LK's
+  expdb log store, USB serial shell, watchdog + `para` recovery.
 - Bootloader was relocked by Niklas after unrooting (answered); loop persists while locked. Unlocked again 2026-12-06 via `fastboot flashing unlock`.
 - Android was factory-reset 2026-12-06 (SystemUI crash loop); `veritymode=eio` then — cleared by the loop fix (now `enforcing`).
 - Were the OTAs installed after the March dump and before unlocking, or after? (Relates the loop to a build.)
