@@ -63,6 +63,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
+#include <linux/rfkill.h>
 #include <linux/timekeeping.h>
 #include <linux/suspend.h>
 #include <linux/unaligned.h>
@@ -175,6 +176,11 @@ struct b6_consys {
 	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
 	/* W4: WiFi MAC (mt76, child node "mediatek,mt6765-wmac"), created on demand */
 	bool wifi_on;
+	/* WiFi power through rfkill (type wlan, "b6-consys-wifi"): unblock = CONNSYS start + mt76, block = off */
+	struct rfkill *rfk;
+	struct work_struct wifi_work;
+	bool wifi_block;		/* wanted state, from rfkill (set_block) or debugfs wifi */
+	bool wifi_resume;		/* switched off for system sleep: start again after resume */
 	struct work_struct rx_work;
 	struct mutex tx_lock;		/* BTIF TX; also guards rx_expect for the ack field */
 	bool stp_full;			/* full STP (seq/ack/checksum/CRC) after SET_STP */
@@ -1076,6 +1082,75 @@ static void consys_put(struct b6_consys *c, unsigned long user)
 		consys_off(c);
 }
 
+/* WiFi on/off with c->lock held */
+static int wifi_start_locked(struct b6_consys *c)
+{
+	int ret;
+
+	if (c->wifi_on)
+		return 0;
+	ret = consys_get(c, CONSYS_USER_WIFI);
+	if (ret)
+		return ret;
+	ret = wifi_on(c);
+	if (ret)
+		consys_put(c, CONSYS_USER_WIFI);
+	return ret;
+}
+
+static void wifi_stop_locked(struct b6_consys *c)
+{
+	/* mt76 keeps no state in the chip it could reuse: the next WiFi on starts from a powered-off CONNSYS */
+	wifi_off(c);
+	consys_put(c, CONSYS_USER_WIFI);
+}
+
+/*
+ * rfkill: set_block only records the wanted state; the work switches. Removing mt76 unregisters its wiphy and
+ * that wiphy's own rfkill, which takes the rfkill core lock set_block is called under.
+ */
+static void wifi_work_fn(struct work_struct *w)
+{
+	struct b6_consys *c = container_of(w, struct b6_consys, wifi_work);
+	bool failed = false;
+	int ret;
+
+	mutex_lock(&c->lock);
+	if (READ_ONCE(c->wifi_block)) {
+		if (c->wifi_on || (c->users & CONSYS_USER_WIFI)) {
+			wifi_stop_locked(c);
+			dev_info(c->dev, "WiFi off (rfkill)\n");
+		}
+	} else if (!c->wifi_on) {
+		ret = wifi_start_locked(c);
+		if (ret) {
+			dev_err(c->dev, "WiFi start failed: %d, blocked again\n", ret);
+			WRITE_ONCE(c->wifi_block, true);
+			failed = true;
+		}
+	}
+	mutex_unlock(&c->lock);
+	if (failed)
+		rfkill_set_sw_state(c->rfk, true);
+}
+
+static int wifi_set_block(void *data, bool blocked)
+{
+	struct b6_consys *c = data;
+
+	WRITE_ONCE(c->wifi_block, blocked);
+	queue_work(system_long_wq, &c->wifi_work);
+	return 0;
+}
+
+static const struct rfkill_ops wifi_rfkill_ops = {
+	.set_block = wifi_set_block,
+};
+
+static bool wifi_boot;
+module_param(wifi_boot, bool, 0444);
+MODULE_PARM_DESC(wifi_boot, "start WiFi at boot (rfkill unblocked); default: blocked until user space unblocks it");
+
 static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
@@ -1084,26 +1159,26 @@ static ssize_t wifi_write(struct file *f, const char __user *ub, size_t len, lof
 
 	if (copy_from_user(t, ub, min(len, sizeof(t) - 1)))
 		return -EFAULT;
+	if (!sysfs_streq(t, "1") && !sysfs_streq(t, "0"))
+		return -EINVAL;
+	flush_work(&c->wifi_work);
 	mutex_lock(&c->lock);
 	if (sysfs_streq(t, "1")) {
 		if (c->wifi_on) {
 			ret = -EBUSY;
 		} else {
-			ret = consys_get(c, CONSYS_USER_WIFI);
-			if (!ret) {
-				ret = wifi_on(c);
-				if (ret)
-					consys_put(c, CONSYS_USER_WIFI);
-			}
+			ret = wifi_start_locked(c);
+			if (!ret)
+				WRITE_ONCE(c->wifi_block, false);
 		}
-	} else if (sysfs_streq(t, "0")) {
-		/* mt76 keeps no state in the chip it could reuse: the next WiFi on starts from a powered-off CONNSYS */
-		wifi_off(c);
-		consys_put(c, CONSYS_USER_WIFI);
 	} else {
-		ret = -EINVAL;
+		wifi_stop_locked(c);
+		WRITE_ONCE(c->wifi_block, true);
 	}
 	mutex_unlock(&c->lock);
+	/* debugfs is synchronous (b6-wifi waits for the result); the rfkill switch follows */
+	if (c->rfk && !ret)
+		rfkill_set_sw_state(c->rfk, READ_ONCE(c->wifi_block));
 	return ret ?: len;
 }
 
@@ -1339,34 +1414,76 @@ static int b6_consys_probe(struct platform_device *pdev)
 		debugfs_create_file("fwlog", 0400, c->dbg, c, &fwlog_fops);
 		debugfs_create_file("peek", 0600, c->dbg, c, &peek_fops);
 	}
+	INIT_WORK(&c->wifi_work, wifi_work_fn);
+	c->wifi_block = !wifi_boot;
+	if (c->btif) {
+		c->rfk = rfkill_alloc("b6-consys-wifi", dev, RFKILL_TYPE_WLAN, &wifi_rfkill_ops, c);
+		if (c->rfk) {
+			/*
+			 * Persistent: no sync to the global state. With CONFIG_RFKILL_INPUT (needs EXPERT to switch
+			 * off) registering blocked also sets the global WLAN state to blocked, so mt76's wiphy switch
+			 * (phyN) registers blocked: user space unblocks it (b6-wifi, as NetworkManager does).
+			 */
+			rfkill_init_sw_state(c->rfk, c->wifi_block);
+			ret = rfkill_register(c->rfk);
+			if (ret) {
+				dev_warn(dev, "rfkill: %d\n", ret);
+				rfkill_destroy(c->rfk);
+				c->rfk = NULL;
+			}
+		}
+		if (c->rfk && !c->wifi_block)
+			queue_work(system_long_wq, &c->wifi_work);
+	}
 	c->pm_nb.notifier_call = b6_consys_pm_notify;
 	register_pm_notifier(&c->pm_nb);
-	dev_info(dev, "ready (off), shared memory %pa, BTIF %s\n", &c->emi_base, c->btif ? "yes" : "no");
+	dev_info(dev, "ready (off), shared memory %pa, BTIF %s, WiFi %s\n", &c->emi_base, c->btif ? "yes" : "no",
+		 !c->rfk ? "debugfs only" : c->wifi_block ? "blocked" : "starting");
 	return 0;
 }
 
 /*
  * System suspend with CONNSYS powered hangs the resume: the noirq phases leave the chip in a state mt76's
- * wiphy_resume cannot talk to (#114, last callback wiphy_resume, then watchdog). WiFi off first (b6-wifi down,
- * b6-suspend does it); the kernel only refuses, it does not switch WiFi itself (wlan0, MAC and country are set up
- * by user space).
+ * wiphy_resume cannot talk to (#114, last callback wiphy_resume, then watchdog). So WiFi goes off before the
+ * sleep and starts again after it (wlan0 disappears and comes back, as with rfkill block/unblock; user space sets
+ * MAC and connection again). Other users (debugfs power) still refuse the sleep.
  */
 static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, void *data)
 {
 	struct b6_consys *c = container_of(nb, struct b6_consys, pm_nb);
-	int on;
+	int on, ret = NOTIFY_OK;
 	unsigned long users;
 
-	if (action != PM_SUSPEND_PREPARE && action != PM_HIBERNATION_PREPARE)
-		return NOTIFY_DONE;
-	mutex_lock(&c->lock);
-	on = c->on;
-	users = c->users;
-	mutex_unlock(&c->lock);
-	if (!on)
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		flush_work(&c->wifi_work);
+		mutex_lock(&c->lock);
+		if (c->wifi_on || (c->users & CONSYS_USER_WIFI)) {
+			wifi_stop_locked(c);
+			c->wifi_resume = true;
+			dev_info(c->dev, "WiFi off for system sleep\n");
+		}
+		on = c->on;
+		users = c->users;
+		mutex_unlock(&c->lock);
+		if (on) {
+			dev_warn(c->dev, "suspend refused: CONNSYS on (level %d, users %#lx)\n", on, users);
+			ret = notifier_from_errno(-EBUSY);
+		}
+		return ret;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		mutex_lock(&c->lock);
+		if (c->wifi_resume) {
+			c->wifi_resume = false;
+			if (!READ_ONCE(c->wifi_block))
+				queue_work(system_long_wq, &c->wifi_work);
+		}
+		mutex_unlock(&c->lock);
 		return NOTIFY_OK;
-	dev_warn(c->dev, "suspend refused: CONNSYS on (level %d, users %#lx), switch WiFi off first\n", on, users);
-	return notifier_from_errno(-EBUSY);
+	}
+	return NOTIFY_DONE;
 }
 
 static void b6_consys_remove(struct platform_device *pdev)
@@ -1374,6 +1491,11 @@ static void b6_consys_remove(struct platform_device *pdev)
 	struct b6_consys *c = platform_get_drvdata(pdev);
 
 	unregister_pm_notifier(&c->pm_nb);
+	if (c->rfk) {
+		rfkill_unregister(c->rfk);
+		rfkill_destroy(c->rfk);
+	}
+	cancel_work_sync(&c->wifi_work);
 	debugfs_remove_recursive(c->dbg);
 	mutex_lock(&c->lock);
 	if (c->on)

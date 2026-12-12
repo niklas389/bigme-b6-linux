@@ -29,6 +29,9 @@ mkdir -p "$O" "$REPO/work/mainline"
 for p in "$REPO"/mainline/patches/*.patch; do
 	[ -e "$p" ] || continue
 	if patch -d "$KSRC" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then continue; fi
+	# forward dry run first: a patch that fails half-way would leave the tree changed (hunks applied twice)
+	patch -d "$KSRC" -p1 -s -N -f --dry-run < "$p" >/dev/null 2>&1 ||
+		{ echo "patch failed (tree unchanged; overlapping context with a later patch?): $p" >&2; exit 1; }
 	patch -d "$KSRC" -p1 -s -N < "$p" || { echo "patch failed: $p" >&2; exit 1; }
 	echo "applied $(basename "$p")"
 done

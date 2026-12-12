@@ -233,8 +233,12 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
 4. Slot A boots once (no visible output: the panel keeps the last image), init logs, offers the USB shell
    (host: new `ttyACMx`, product "B6 mainline test"), or reboots after 120 s without a host; LK falls back to
    slot B. If nothing happens within ~2 min: long power press, power on (slot B).
-   The USB cable must be connected at boot: MUSB has no VBUS detection in our DT, a cable plugged in later is
-   not seen (M4-0). Cold boot: unplug USB first (otherwise off-mode charging), power off from V1 over WiFi, then a
+   USB cable: since #129 the MT6371 charger sets the musb role from VBUS/BC1.2 (patches 0027/0028, DT
+   `usb-role-switch`): device on a computer port, none on unplug or a wall charger (PHY off, UDC "not attached");
+   unplug/replug verified (MTP back without a manual step). Before #129 VBUS was forced valid and the UDC never
+   saw an unplug. A cable absent at boot and plugged in later: not tested yet (expected to work, strong evidence).
+   Open: after an s2idle resume with a computer connected the host lost the device until a replug (#128;
+   `b6-suspend` does not sleep on a computer port by default). Cold boot: unplug USB first (otherwise off-mode charging), power off from V1 over WiFi, then a
    **short** power press (1–2 s); the screen stays unchanged for ~6 s before the logo, holding longer triggers
    the long-press reset. Without USB the init logs to ramoops and returns to V1 after 120 s.
 5. In slot B: save `/sys/fs/pstore/console-ramoops-0` and the LK log of that boot (`expdb`,

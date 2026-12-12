@@ -35,12 +35,26 @@ def main():
         r = subprocess.run(["sh", B6WIFI, "status"], capture_output=True, text=True,
                            env={**os.environ, "B6_CONSYS": t, "B6_ANDROID": "/nonexistent"})
         assert r.returncode == 0 and "b6-consys: wifi 0, power 0" in r.stdout and "module" not in r.stdout, r
+    # rfkill switch (kernel #127+): found by name among other rfkill devices, preferred over debugfs
+    with tempfile.TemporaryDirectory() as t:
+        for n, name, soft in (("rfkill0", "phy0", "0"), ("rfkill3", "b6-consys-wifi", "1")):
+            os.mkdir(os.path.join(t, n))
+            open(os.path.join(t, n, "name"), "w").write(name + "\n")
+            open(os.path.join(t, n, "soft"), "w").write(soft + "\n")
+        r = subprocess.run(["sh", B6WIFI, "status"], capture_output=True, text=True,
+                           env={**os.environ, "B6_RFKILL_CLASS": t, "B6_CONSYS": "/nonexistent",
+                                "B6_ANDROID": "/nonexistent"})
+        assert r.returncode == 0 and "rfkill rfkill3 b6-consys-wifi: soft 1" in r.stdout and "module" not in r.stdout, r
     up = src[src.index("up() {"):]
     assert up.index("if mainline; then up_mainline; return; fi") < up.index("insmod")
     um = src[src.index("up_mainline() {"):src.index("up() {")]
-    assert um.index('echo 1 > "$CONSYS/wifi"') < um.index("setmac") < um.index("ip link set wlan0 up")
+    assert um.index('echo 0 > "$r/soft"') < um.index('echo 1 > "$CONSYS/wifi"') < um.index("setmac") < \
+        um.index("ip link set wlan0 up")
+    assert '[ "$(cat "$r/soft")" = 1 ] && die' in um     # a failed kernel start blocks the switch again
+    assert um.index("wait_for /sys/class/net/wlan0") < um.index('[ "$(cat "$w/type" 2>/dev/null)" = wlan ]') < \
+        um.index("setmac")                               # wiphy switch (phy0) unblocked before the interface goes up
     dn = src[src.index("down() {"):src.index("status() {")]
-    assert 'echo 0 > "$CONSYS/wifi"' in dn
+    assert dn.index('echo 1 > "$r/soft"') < dn.index("wait_gone /sys/class/net/wlan0") < dn.index('echo 0 > "$CONSYS/wifi"')
     with tempfile.TemporaryDirectory() as t:
         conf, tz, zt, iwlog = (os.path.join(t, n) for n in ("b6-wifi.conf", "timezone", "zone.tab", "iw.log"))
         open(conf, "w").write("# comment\nCOUNTRY=\n")
@@ -77,7 +91,8 @@ def main():
     um = src[src.index("up_mainline() {"):]
     um = um[:um.index("\n}\n")]
     # mainline: before the WiFi start (a domain change during the firmware start hung the driver), once
-    assert um.index("set_country") < um.index('echo 1 > "$CONSYS/wifi"') and um.count("set_country") == 1
+    assert um.index("set_country") < um.index('echo 0 > "$r/soft"') < um.index('echo 1 > "$CONSYS/wifi"')
+    assert um.count("set_country") == 1
     body = src[src.index("up() {"):]
     body = body[:body.index("\n}\n")]
     assert body.index('wait_for /sys/class/net/wlan0') < body.index("set_country") < body.index("setmac")

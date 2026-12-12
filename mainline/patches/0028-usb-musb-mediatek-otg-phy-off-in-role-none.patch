@@ -1,0 +1,28 @@
+--- a/drivers/usb/musb/mediatek.c	2026-12-12 10:45:46.909955522 +0100
++++ b/drivers/usb/musb/mediatek.c	2026-12-12 10:45:46.924975849 +0100
+@@ -284,6 +284,15 @@
+ 
+ 	phy_set_mode(glue->phy, glue->phy_mode);
+ 
++	/*
++	 * B6: OTG starts in role none. mtk_otg_switch_set() powers the PHY on
++	 * when leaving none and off when entering it; with the power-on above
++	 * the count never reached zero, so "none" kept VBUSVALID forced and the
++	 * PHY on. Leave it off until a role is set.
++	 */
++	if (musb->port_mode == MUSB_OTG && glue->role == USB_ROLE_NONE)
++		phy_power_off(glue->phy);
++
+ #if defined(CONFIG_USB_INVENTRA_DMA)
+ 	musb_writel(musb->mregs, MUSB_HSDMA_INTR,
+ 		    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
+@@ -337,7 +346,8 @@
+ 	struct mtk_glue *glue = dev_get_drvdata(dev->parent);
+ 
+ 	mtk_otg_switch_exit(glue);
+-	phy_power_off(glue->phy);
++	if (glue->role != USB_ROLE_NONE)
++		phy_power_off(glue->phy);
+ 	phy_exit(glue->phy);
+ 	clk_bulk_disable_unprepare(MTK_MUSB_CLKS_NUM, glue->clks);
+ 

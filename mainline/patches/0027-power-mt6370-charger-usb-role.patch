@@ -1,0 +1,100 @@
+--- a/drivers/power/supply/mt6370-charger.c	2026-12-12 11:15:37.659877277 +0100
++++ b/drivers/power/supply/mt6370-charger.c	2026-12-12 11:15:37.674509555 +0100
+@@ -14,6 +14,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
+ #include <linux/linear_range.h>
++#include <linux/usb/role.h>	/* B6 (patch 0027); kept out of patch 0006's context */
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -98,6 +99,10 @@
+ 	struct workqueue_struct *wq;
+ 	struct work_struct bc12_work;
+ 	struct delayed_work mivr_dwork;
++	/* B6: USB role from the attach state (usb-role-switch phandle in DT) */
++	struct delayed_work role_dwork;
++	struct usb_role_switch *role_sw;
++	enum usb_role role;
+ 	unsigned int irq_nums[MT6370_IRQ_MAX];
+ 	int attach;
+ 	int psy_usb_type;
+@@ -305,6 +310,16 @@
+ 		break;
+ 	}
+ 
++	/*
++	 * B6: data role. Detach or a dedicated charger: none (PHY off, gadget
++	 * disconnected). Everything else, including an unknown port type:
++	 * device, so a host is never missed.
++	 */
++	priv->role = (attach == MT6370_ATTACH_STAT_DETACH ||
++		      priv->psy_usb_type == POWER_SUPPLY_USB_TYPE_DCP) ?
++		     USB_ROLE_NONE : USB_ROLE_DEVICE;
++	mod_delayed_work(priv->wq, &priv->role_dwork, 0);
++
+ bc12_work_func_out:
+ 	mutex_unlock(&priv->attach_lock);
+ 
+@@ -424,6 +439,48 @@
+ 		dev_err(priv->dev, "Failed to start attach/detach flow\n");
+ }
+ 
++static void mt6370_chg_role_dwork_func(struct work_struct *work)
++{
++	struct mt6370_priv *priv = container_of(work, struct mt6370_priv,
++						role_dwork.work);
++	struct usb_role_switch *sw;
++	enum usb_role role;
++	int ret;
++
++	if (!priv->role_sw) {
++		sw = usb_role_switch_get(priv->dev);
++		if (!sw)
++			return;		/* no usb-role-switch in DT */
++		if (IS_ERR(sw)) {
++			if (PTR_ERR(sw) == -EPROBE_DEFER)
++				queue_delayed_work(priv->wq, &priv->role_dwork,
++						   msecs_to_jiffies(500));
++			else
++				dev_err(priv->dev, "usb role switch: %pe\n", sw);
++			return;
++		}
++		priv->role_sw = sw;
++	}
++
++	mutex_lock(&priv->attach_lock);
++	role = priv->role;
++	mutex_unlock(&priv->attach_lock);
++
++	ret = usb_role_switch_set_role(priv->role_sw, role);
++	if (ret)
++		dev_err(priv->dev, "Failed to set usb role %d: %d\n", role, ret);
++	else
++		dev_dbg(priv->dev, "usb role %d\n", role);
++}
++
++static void mt6370_chg_role_sw_put(void *data)
++{
++	struct mt6370_priv *priv = data;
++
++	cancel_delayed_work_sync(&priv->role_dwork);
++	usb_role_switch_put(priv->role_sw);
++}
++
+ static int mt6370_chg_get_online(struct mt6370_priv *priv,
+ 				 union power_supply_propval *val)
+ {
+@@ -924,6 +981,12 @@
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "Failed to init mivr delayed work\n");
+ 
++	priv->role = USB_ROLE_NONE;
++	INIT_DELAYED_WORK(&priv->role_dwork, mt6370_chg_role_dwork_func);
++	ret = devm_add_action_or_reset(dev, mt6370_chg_role_sw_put, priv);
++	if (ret)
++		return ret;
++
+ 	ret = mt6370_chg_init_setting(priv);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret,

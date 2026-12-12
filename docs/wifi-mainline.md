@@ -313,6 +313,23 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
     channel flags; compare with a stock capture of the 0x0f payload on V1 at WiFi on) before enabling it.
     Without it the firmware runs on its own default domain, as before (#94).
 
+### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
+
+- b6-consys registers an rfkill switch `b6-consys-wifi` (type wlan). Unblock = CONNSYS start (W3b sequence) +
+  mt76 device (`wlan0` appears ~1.4 s later); block = mt76 removed, CONNSYS off. The switching runs in a work item:
+  removing mt76 unregisters its wiphy rfkill, which takes the rfkill core lock `set_block` is called under.
+  Blocked at boot (`b6_consys.wifi_boot=1` starts it): user space sets the country first (a domain change during
+  the firmware start hung it, #95/#96). A failed start blocks the switch again. debugfs `wifi` stays (synchronous,
+  keeps the rfkill state in step).
+- `CONFIG_RFKILL_INPUT` (only switchable off with `CONFIG_EXPERT`): registering a blocked persistent switch also
+  sets the global WLAN state to blocked, so mt76's own switch (`phyN`) registers blocked; `b6-wifi` unblocks it
+  (NetworkManager does the same). #128 failed "wlan0 up" because of that.
+- System sleep: the kernel switches WiFi off before the sleep (was: refused) and starts it again after the resume
+  if unblocked (#128: RTC wake after 15 s, `wlan0` back 1.4 s after resume). User space still has to set MAC and
+  connection on the new `wlan0`; `b6-suspend` (WIFI_SLEEP=off) stops and starts `b6-wifi` around the sleep, so its
+  path is unchanged. mt76 logs one `page_pool_release_retry() stalled` 60 s after the removal (harmless, guess).
+- Verified on #129: WiFi at boot through `b6-wifi` (rfkill), off/on cycles, CONNSYS off within ms of the removal.
+
 ### Firmware analysis (2026-12-09, `WIFI_RAM_CODE_soc1_0_1_1.bin`, scratchpad only, nothing of it in git)
 
 - CPU Andes NDS32 (strong evidence: 2613 `ret5`); `nds32le-elf-binutils` (Arch extra) disassembles it cleanly.

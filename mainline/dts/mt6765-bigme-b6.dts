@@ -125,9 +125,15 @@
 	status = "okay";
 };
 
-/* USB device port only (gadget: CDC ACM shell). PHY tuning = stock values read from its debugfs (usb20_phy). */
+/*
+ * USB device port (gadget: CDC ACM, MTP). PHY tuning = stock values read from its debugfs (usb20_phy).
+ * OTG mode only for the role switch: the MT6371 charger sets the role from VBUS/BC1.2 (patch 0027): device on
+ * a host port, none on detach or a wall charger (PHY off, gadget disconnected; patch 0028). Host role never set
+ * (no VBUS boost).
+ */
 &usb {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
 	status = "okay";
 };
 
@@ -482,6 +488,8 @@
 			io-channels = <&mt6370_adc MT6370_CHAN_IBUS>;
 			/* as the stock driver (mt6370_enable_te: CHG_CTRL2 bit 4); mainline/patches/0006 */
 			mediatek,charge-termination-enable;
+			/* USB data role from attach/BC1.2 (mainline/patches/0027) */
+			usb-role-switch = <&usb>;
 		};
 	};
 };

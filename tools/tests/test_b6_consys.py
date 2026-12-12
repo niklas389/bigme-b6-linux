@@ -186,12 +186,26 @@ def main():
     assert "0x07" not in pk.split("u8 cmd[20] =")[1].split("};")[0][:30]   # no other opcode
     assert "vfree(c->peek);" in src and 'debugfs_create_file("peek", 0600' in src
     # WiFi off/on: use count; first user runs the full start (with one retry), last user powers CONNSYS off
-    g = src[src.index("static int consys_get("):src.index("static ssize_t wifi_write(")]
+    g = src[src.index("static int consys_get("):src.index("static int wifi_start_locked(")]
     assert "for (i = 0; i < 2 && c->on != 3; i++) {" in g and "consys_on(c, 3);" in g
     assert "if (!c->users && c->on)\n\t\tconsys_off(c);" in g
+    ws = src[src.index("static int wifi_start_locked("):src.index("static void wifi_stop_locked(")]
+    assert ws.index("consys_get(c, CONSYS_USER_WIFI)") < ws.index("ret = wifi_on(c);")
+    assert ws.index("ret = wifi_on(c);") < ws.index("consys_put(c, CONSYS_USER_WIFI);")
+    wt = src[src.index("static void wifi_stop_locked("):src.index("static void wifi_work_fn(")]
+    assert wt.index("wifi_off(c);") < wt.index("consys_put(c, CONSYS_USER_WIFI);")
     ww = src[src.index("static ssize_t wifi_write("):src.index("static ssize_t wifi_read(")]
-    assert ww.index("consys_get(c, CONSYS_USER_WIFI)") < ww.index("ret = wifi_on(c);")
-    assert ww.index("wifi_off(c);") < ww.index("consys_put(c, CONSYS_USER_WIFI);", ww.index("wifi_off(c);"))
+    assert "wifi_start_locked(c)" in ww and "wifi_stop_locked(c)" in ww and "flush_work(&c->wifi_work);" in ww
+    # rfkill: set_block only queues (mt76 removal takes the rfkill core lock), boot state persistent (no sync to
+    # the global state), blocked by default, failed start blocks again
+    sb = src[src.index("static int wifi_set_block("):src.index("static const struct rfkill_ops wifi_rfkill_ops")]
+    assert "queue_work(system_long_wq, &c->wifi_work);" in sb
+    assert "mutex_lock" not in sb and "wifi_o" not in sb and "consys_" not in sb
+    wf = src[src.index("static void wifi_work_fn("):src.index("static int wifi_set_block(")]
+    assert wf.index("mutex_unlock(&c->lock);") < wf.index("rfkill_set_sw_state(c->rfk, true);")
+    assert "static bool wifi_boot;" in src and "c->wifi_block = !wifi_boot;" in src
+    assert src.index("rfkill_init_sw_state(c->rfk, c->wifi_block);") < src.index("ret = rfkill_register(c->rfk);")
+    assert 'rfkill_alloc("b6-consys-wifi", dev, RFKILL_TYPE_WLAN' in src
     off = src[src.index("static void consys_off("):]
     off = off[:off.index("\n}\n")]
     assert off.index("wifi_off(c);") < off.index("regulator_disable(c->vcn18);") and "c->off_time = ktime_get();" in off
@@ -209,12 +223,19 @@ def main():
     st = src[src.index("static void btif_stop("):src.index("static int btif_tx(")]
     assert "if (c->irq_on)\n\t\tfree_irq(" in st
     assert 'sysfs_streq(t, "off")' in src and "irq_high" not in src
-    # suspend: refused while CONNSYS is powered (#114 wiphy_resume hang), notifier registered and removed
+    # suspend: CONNSYS powered hangs the resume (#114 wiphy_resume): WiFi off before the sleep, started again after
+    # it if still wanted; other users (debug power) still refuse; notifier registered and removed
     pn = src[src.index("static int b6_consys_pm_notify("):src.index("static void b6_consys_remove(")]
-    assert "action != PM_SUSPEND_PREPARE && action != PM_HIBERNATION_PREPARE" in pn
-    assert "return notifier_from_errno(-EBUSY);" in pn and "if (!on)\n\t\treturn NOTIFY_OK;" in pn
+    prep = pn[pn.index("case PM_SUSPEND_PREPARE:"):pn.index("case PM_POST_SUSPEND:")]
+    assert "case PM_HIBERNATION_PREPARE:" in prep
+    assert prep.index("flush_work(&c->wifi_work);") < prep.index("wifi_stop_locked(c);") < prep.index("on = c->on;")
+    assert "c->wifi_resume = true;" in prep and "ret = notifier_from_errno(-EBUSY);" in prep
+    post = pn[pn.index("case PM_POST_SUSPEND:"):]
+    assert "case PM_POST_HIBERNATION:" in post and "if (!READ_ONCE(c->wifi_block))" in post
+    assert "queue_work(system_long_wq, &c->wifi_work);" in post and "wifi_start" not in post
     assert "register_pm_notifier(&c->pm_nb);" in src and "unregister_pm_notifier(&c->pm_nb);" in src
-    assert "wifi_off(" not in pn and "consys_off(" not in pn
+    rm = src[src.index("static void b6_consys_remove("):src.index("static void b6_consys_shutdown(")]
+    assert rm.index("rfkill_unregister(c->rfk);") < rm.index("cancel_work_sync(&c->wifi_work);")
 print("b6-consys self-test OK")
 
 
