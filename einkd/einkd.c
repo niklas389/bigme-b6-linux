@@ -1611,6 +1611,8 @@ static int make_surface(struct srv *s, struct client *c)
 	return 0;
 }
 
+static void send_orient(struct srv *s, struct client *c);
+
 /* CONFIGURE (the surface) and ORIENT (the rotation) to a client */
 static void send_configure(struct srv *s, struct client *c)
 {
@@ -1622,6 +1624,11 @@ static void send_configure(struct srv *s, struct client *c)
 	cf.stride = (uint16_t)c->w;
 	memcpy(cf.shm, c->shm, sizeof cf.shm);
 	send_msg(c, &cf, sizeof cf);
+	send_orient(s, c);
+}
+
+static void send_orient(struct srv *s, struct client *c)
+{
 	struct einkd_orient o;
 	memset(&o, 0, sizeof o);
 	einkd_hdr_init(&o.h, EINKD_ORIENT, sizeof o);
@@ -1826,11 +1833,15 @@ static void rot_set(struct srv *s, int rot)
 	s->scr = s->rot ? s->lbuf : s->p.screen;
 }
 
-/* CTL_ROTATE: every surface client gets a new surface in the new size (a self-rotating app keeps its
- * portrait one) and ORIENT; the screen is recomposed when the focused app has drawn (await, compose_all). */
+/* CTL_ROTATE: on a size change (portrait <-> landscape) every surface client gets a new surface and CONFIGURE, and
+ * the screen is recomposed when the focused app has drawn (await, compose_all). Between the two landscapes (or
+ * portraits) the layout is the same: surfaces and their content stay, only ORIENT (an app that kept its surface
+ * would not redraw it: Qt saw no size change, panel 2026-12-13). A self-rotating app keeps its portrait surface
+ * and redraws after ORIENT. */
 static void rotate_to(struct srv *s, int rot, long long now)
 {
 	if ((rot & 3) == s->rot) return;
+	int resize = ((rot ^ s->rot) & 1) != 0;
 	ovl_close(s, now, 0);
 	s->fb_open = 0;
 	s->pw_wait = 0;
@@ -1839,6 +1850,10 @@ static void rotate_to(struct srv *s, int rot, long long now)
 	for (int i = 0; i < MAXCL; i++) {
 		struct client *c = &s->cl[i];
 		if (c->fd < 0 || !c->hello || c->role == EINKD_ROLE_CONTROL || !c->mem) continue;
+		if (!(c->flags & EINKD_FL_ROTATES) && !resize) {
+			send_orient(s, c);              /* same layout: surface and content stay */
+			continue;
+		}
 		if (!(c->flags & EINKD_FL_ROTATES)) {
 			munmap(c->mem, c->len);
 			if (c->shm[0]) unlink(c->shm);

@@ -192,6 +192,15 @@ class Client:
         os.close(fd)
         self.rot = struct.unpack("<H", self.expect(ORIENT, timeout)[:2])[0]
 
+    def orient(self, timeout=2.0):
+        """only ORIENT (rotation with the same layout: no new surface); other messages before it dropped"""
+        t, body = self.recv(timeout)
+        while t not in (ORIENT, 0):
+            assert t != CONFIGURE, "new surface for a rotation with the same size"
+            t, body = self.recv(timeout)
+        assert t == ORIENT, t
+        self.rot = struct.unpack("<H", body[:2])[0]
+
     def recv(self, timeout=2.0):
         self.s.settimeout(timeout)
         d = self.s.recv(2048)
@@ -1190,17 +1199,24 @@ def test_rotation(exe, ctl, tmp):
         srv.drain()
         assert einkctl("rotate").stdout.strip() == "0"
         assert einkctl("rotate", "5").returncode != 0
-        for rot in (1, 3, 2):
+        prev = 0
+        for rot in (1, 3, 0, 2):
             assert einkctl("rotate", str(rot)).stdout.strip() == str(rot)
             lw, lh = (H, W) if rot & 1 else (W, H)
-            b.configure(skip=True)
-            assert (b.x, b.y, b.w, b.h, b.rot) == (0, 0, lw, BAR, rot), (b.w, b.h, b.rot)
-            a.configure(skip=True)
-            assert (a.x, a.y, a.w, a.h, a.rot) == (0, BAR, lw, lh - BAR, rot), (a.w, a.h, a.rot)
-            srv.no_update(0.3)                       # the focus GC16 waits for the app's frame
-            a.fill(0, 0, a.w, a.h, 255)
-            a.fill(10, 20, 3, 2, 0)                  # 3 x 2 black at surface (10, 20) = screen (10, 84)
-            a.damage()
+            if (rot ^ prev) & 1:                     # size change: new surfaces, the app redraws
+                b.configure(skip=True)
+                assert (b.x, b.y, b.w, b.h, b.rot) == (0, 0, lw, BAR, rot), (b.w, b.h, b.rot)
+                a.configure(skip=True)
+                assert (a.x, a.y, a.w, a.h, a.rot) == (0, BAR, lw, lh - BAR, rot), (a.w, a.h, a.rot)
+                srv.no_update(0.3)                   # the focus GC16 waits for the app's frame
+                a.fill(0, 0, a.w, a.h, 255)
+                a.fill(10, 20, 3, 2, 0)              # 3 x 2 black at surface (10, 20) = screen (10, 84)
+                a.damage()
+            else:                                    # same layout (left <-> right): surfaces and content stay
+                b.orient()
+                a.orient()
+                assert a.rot == rot and (a.w, a.h) == (lw, lh - BAR)
+            prev = rot
             u = srv.gc16()
             assert FULL in u, u                      # whole panel
             scr = srv.screen()
