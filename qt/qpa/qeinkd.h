@@ -11,7 +11,8 @@
 //   b6RefreshNext  refresh class for the next update only; the plugin resets it to "" after use
 // The plugin writes back (declare them in QML to bind to them):
 //   b6Visible (bool), b6Sleeping (bool), b6Profile (int), b6FocusName / b6FocusRole / b6FocusProfile /
-//   b6FocusFlags (status bar, overlay), b6Page + b6PageSerial (overlay), b6Launch + b6LaunchSerial (launcher).
+//   b6FocusFlags (status bar, overlay), b6Page + b6PageSerial (overlay), b6Launch + b6LaunchSerial (launcher),
+//   b6Rotation (int, EINKD_ROT_*: system rotation; the window size follows by CONFIGURE).
 // Rendering: RGB32 backing store (Qt's fast raster paths), converted to Y8 into the einkd surface on flush; the
 // flushed rectangles go to einkd as DAMAGE. Touch arrives as MT type B in surface coordinates, keys as evdev codes.
 #pragma once
@@ -41,6 +42,14 @@ public:
     QDpi logicalDpi() const override { return QDpi(300, 300); }
     QDpi logicalBaseDpi() const override { return QDpi(300, 300); }   // device pixel ratio 1: tokens are pixels
     QString name() const override { return QStringLiteral("einkd"); }
+    Qt::ScreenOrientation nativeOrientation() const override { return Qt::PortraitOrientation; }
+    Qt::ScreenOrientation orientation() const override;
+    // einkd's system rotation (ORIENT, EINKD_ROT_*): landscape swaps the size; Qt gets geometry + orientation
+    void setRotation(int rot);
+    int rotation() const { return m_rot; }
+
+private:
+    int m_rot = 0;
 };
 
 class QEinkdWindow : public QPlatformWindow

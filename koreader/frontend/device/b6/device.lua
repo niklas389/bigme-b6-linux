@@ -65,6 +65,8 @@ function B6:init()
         input = require("device/b6/input_einkd"),
         event_map = B6.event_map,
     }
+    -- the soft keys keep their meaning in every rotation (KOReader swaps page keys for side buttons)
+    self.input:disableRotationMap()
     logger.info("B6: einkd surface", self.screen.conn.surface,
         string.format("%dx%d+%d+%d", self.screen.conn.w, self.screen.conn.h, self.screen.conn.x, self.screen.conn.y))
     -- the clock follows a time zone set in the Settings app at once (device/b6/timezone.lua)

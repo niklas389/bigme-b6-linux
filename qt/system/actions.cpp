@@ -95,6 +95,8 @@ void Actions::openOverlay() { ctl(EINKD_CTL_OVERLAY, 1); }
 void Actions::setOverlayHeight(int h) { ctl(EINKD_CTL_OVERLAY_HEIGHT, h); }
 void Actions::launch(const QString &app) { ctl(EINKD_CTL_LAUNCH, 0, app.toUtf8()); }
 
+void Actions::rotate(int rotation) { ctl(EINKD_CTL_ROTATE, rotation & 3); }
+
 void Actions::fullRefresh()
 {
     closeOverlay();

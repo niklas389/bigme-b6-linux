@@ -178,7 +178,7 @@ Consequences found:
   only, and CONFIGURE is sent once. Rotation = einkd rotates composition and touch (90° steps), sends a new
   CONFIGURE to every surface (bar width changes to 1448), apps re-lay out (Qt: screen orientation change in the
   plugin); KOReader rotates internally and needs its own handling (it keeps a portrait surface or follows the
-  CONFIGURE). Own step **Q6** after Q5; the toggle stays hidden until then.
+  CONFIGURE). Own step **Q6** after Q5; the toggle stays hidden until then. Done 2026-12-13 (section 13, "Q6").
 - **USB off** stops the gadget (`b6-usb`: MTP, both serial ports, the USB network). That also removes SSH over
   USB and the serial fallback shell; WiFi SSH remains. Proposal: USB off lasts until the next unplug/replug or
   reboot, not permanently, so a lost WiFi never locks the device out.
@@ -267,6 +267,27 @@ runs in German. LVGL status bar and overlay were already retired (Q2/Q3); launch
 LVGL until their Qt versions. Not on the panel yet: the notice and the power-off (battery full); open: the
 "charging complete" notice from the table in section 2, and a wake from system sleep at low battery (the app
 cannot act while the system sleeps).
+
+**Q6 rotation 2026-12-13 (host tests pass; panel check pending).** Decisions (Niklas 2026-12-13): portrait and both
+landscapes (no upside-down in the UI; einkd supports it), one system-wide setting, KOReader follows it.
+- einkd (`CTL_ROTATE`, `einkctl rotate [0-3|portrait|left|upside-down|right]`, stored as `!rotation` in the policy
+  file): rotation = how the device is turned, KOReader's DEVICE_ROTATED_* values (1 = clockwise, soft keys left;
+  3 = counter-clockwise, keys right). Surfaces are composed in screen coordinates (1448 × 1072 in landscape) into a
+  second canvas; every request copies its rect rotated into the portrait screen of the pipeline, so dither, auto
+  clean, KMS and stock backends are unchanged. Touch: driver (portrait) → screen; the soft-key zone stays physical.
+  On a change every surface client gets a new surface (new file name) by CONFIGURE plus `ORIENT`; the focus GC16
+  waits for the app's redraw (as at app start). The overlay is at most screen height − bar (1008 in landscape);
+  einkd's fallback power menu is centred.
+- `EINKD_FL_ROTATES` (with FULLSCREEN): the client keeps its portrait surface and portrait touch and draws rotated
+  itself; einkd maps its pixels into the canvas. KOReader uses it: `ORIENT` → `SetRotationMode` (as its G-sensor
+  path), re-applied when a book opens (a book restores its own rotation); its rotation map for keys is disabled
+  (soft keys keep their meaning).
+- Qt plugin: screen geometry and orientation follow `ORIENT`, windows the new CONFIGURE; property `b6Rotation`.
+- Quick menu: Rotate toggle (second of four; on in landscape; taps cycle portrait → keys left → keys right →
+  portrait). Advanced refresh rows 70 px apart in landscape (page 970 px).
+- Tests: `test_einkd.py` (`test_rotation`: CONFIGURE/ORIENT, pixel mapping and update areas for 1/2/3, touch,
+  storage, FL_ROTATES), `test_koreader_b6.py` (ORIENT reaches KOReader, surface stays portrait),
+  `test_qt_system.py` (Rotate toggle, Qt surfaces resized, landscape touch on the overlay).
 
 **Launcher (L1) 2026-12-12.** `qt/launcher` = `b6-launcher`, a copy of Niklas's inkpad-office launcher
 (`device/launcher`, commit 98c2509; Niklas: copy, then adapt), replaces the LVGL launcher on Debian. Kept: home

@@ -701,6 +701,7 @@ struct client {
 	int dmg_i;
 	int prof_cur, prof_saved;  /* refresh profile: temporary (SET_PROFILE), stored for the name; -1 = none */
 	int drawn;                 /* sent its first damage */
+	unsigned gen;              /* surface file generation (a rotation makes a new one) */
 };
 
 struct slot { int id, x, y; };
@@ -720,6 +721,10 @@ static const char *const key_simple[] = { "none", "menu", "home", "back", "overl
 
 struct srv {
 	struct state p;
+	/* rotation (CTL_ROTATE): surfaces are composed in screen coordinates into scr (lw x lh); every request copies
+	 * its rect rotated into the portrait screen of the pipeline (p.screen). rot 0: scr is p.screen. */
+	int rot, lw, lh, rot_saved;
+	uint8_t *scr, *lbuf;
 	int await;                 /* focused app without a first frame: the focus GC16 waits for it (-1 = none) */
 	long long await_until;
 	struct client cl[MAXCL];
@@ -800,6 +805,98 @@ static int is_visible(struct srv *s, int i)
 	return s->cl[i].role == EINKD_ROLE_STATUSBAR ? bar_visible(s) : i == focused(s);
 }
 
+/* ---- rotation helpers: screen (lx, ly) <-> portrait (px, py) for rot = EINKD_ROT_* (how the device is turned) ---- */
+static void rot_pt(int rot, int lx, int ly, int *px, int *py)
+{
+	switch (rot) {
+	case EINKD_ROT_CW: *px = ly; *py = EINKD_H - 1 - lx; break;
+	case EINKD_ROT_UPSIDE_DOWN: *px = EINKD_W - 1 - lx; *py = EINKD_H - 1 - ly; break;
+	case EINKD_ROT_CCW: *px = EINKD_W - 1 - ly; *py = lx; break;
+	default: *px = lx; *py = ly;
+	}
+}
+
+static void unrot_pt(int rot, int px, int py, int *lx, int *ly)
+{
+	switch (rot) {
+	case EINKD_ROT_CW: *lx = EINKD_H - 1 - py; *ly = px; break;
+	case EINKD_ROT_UPSIDE_DOWN: *lx = EINKD_W - 1 - px; *ly = EINKD_H - 1 - py; break;
+	case EINKD_ROT_CCW: *lx = py; *ly = EINKD_W - 1 - px; break;
+	default: *lx = px; *ly = py;
+	}
+}
+
+/* screen rect -> portrait rect (inverse: portrait -> screen) */
+static struct rect rot_rect(int rot, struct rect r, int inverse)
+{
+	if (rect_empty(r) || !rot) return r;
+	int ax, ay, bx, by;
+	(inverse ? unrot_pt : rot_pt)(rot, r.x0, r.y0, &ax, &ay);
+	(inverse ? unrot_pt : rot_pt)(rot, r.x1, r.y1, &bx, &by);
+	return (struct rect){ ax < bx ? ax : bx, ay < by ? ay : by, ax > bx ? ax : bx, ay > by ? ay : by };
+}
+
+static struct rect lscreen(struct srv *s) { return (struct rect){ 0, 0, s->lw - 1, s->lh - 1 }; }
+
+/* Fullscreen client that rotates itself (FL_ROTATES): surface and touch stay portrait. */
+static int selfrot(struct srv *s, struct client *c) { return s->rot && (c->flags & EINKD_FL_ROTATES); }
+
+/* surface rect -> screen rect and back */
+static struct rect surf_to_screen(struct srv *s, struct client *c, struct rect r)
+{
+	if (rect_empty(r)) return EMPTY;
+	if (selfrot(s, c)) return rot_rect(s->rot, r, 1);
+	return (struct rect){ c->x + r.x0, c->y + r.y0, c->x + r.x1, c->y + r.y1 };
+}
+
+static struct rect screen_to_surf(struct srv *s, struct client *c, struct rect r)
+{
+	if (rect_empty(r)) return EMPTY;
+	if (selfrot(s, c)) return rot_rect(s->rot, r, 0);
+	return (struct rect){ r.x0 - c->x, r.y0 - c->y, r.x1 - c->x, r.y1 - c->y };
+}
+
+/* The screen rect of a client */
+static struct rect cl_rect(struct srv *s, struct client *c)
+{
+	return surf_to_screen(s, c, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
+}
+
+/* Row y of a rect, x = x0..x1, maps to dst[base + x * step]: the index of (0, y) and the step per x (from two
+ * points, so one loop serves every rotation). fwd: screen -> portrait (stride EINKD_W), else portrait -> screen. */
+static void rot_row(struct srv *s, int fwd, int y, long *base, long *step)
+{
+	int ax, ay, bx, by;
+	if (fwd) { rot_pt(s->rot, 0, y, &ax, &ay); rot_pt(s->rot, 1, y, &bx, &by); }
+	else { unrot_pt(s->rot, 0, y, &ax, &ay); unrot_pt(s->rot, 1, y, &bx, &by); }
+	long w = fwd ? EINKD_W : s->lw;
+	*base = (long)ay * w + ax;
+	*step = (long)by * w + bx - *base;
+}
+
+/* A screen rect into the portrait screen of the pipeline (rotated). */
+static void rot_copy(struct srv *s, struct rect r)
+{
+	for (int y = r.y0; y <= r.y1; y++) {
+		long base, step;
+		rot_row(s, 1, y, &base, &step);
+		const uint8_t *src = s->scr + (size_t)y * s->lw;
+		uint8_t *d = s->p.screen + base;
+		for (int x = r.x0; x <= r.x1; x++) d[(long)x * step] = src[x];
+	}
+}
+
+/* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates. */
+static void srv_request(struct srv *s, int mode, struct rect r, long long now)
+{
+	r = rect_clip(r, lscreen(s));
+	if (s->rot && !rect_empty(r)) {
+		rot_copy(s, r);
+		r = rot_rect(s->rot, r, 0);
+	}
+	panel_request(&s->p, mode, r, now);
+}
+
 /* Copy a surface rect (surface coordinates, clipped) into the screen; returns the screen rect. */
 static struct rect blit(struct srv *s, struct client *c, struct rect r)
 {
@@ -809,8 +906,10 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 	r = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
 	if (rect_empty(r) || !c->mem) return EMPTY;
 	size_t n = (size_t)(r.x1 - r.x0 + 1);
+	int sr = selfrot(s, c);
+	static uint8_t tmp[EINKD_H];   /* a self-rotating surface's row (portrait, <= EINKD_W), then scattered */
 	for (int y = r.y0; y <= r.y1; y++) {
-		uint8_t *d = s->p.screen + (size_t)(c->y + y) * EINKD_W + c->x + r.x0;
+		uint8_t *d = sr ? tmp : s->scr + (size_t)(c->y + y) * s->lw + c->x + r.x0;
 		const uint8_t *row = c->mem + (size_t)y * c->w, *src = row + r.x0;
 		if (a) {
 			/* text enhance: 4-neighbour unsharp mask, amount text_enhance/100 (edges clamped) */
@@ -824,8 +923,14 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 			}
 		} else if (!lut) memcpy(d, src, n);
 		else for (size_t i = 0; i < n; i++) d[i] = s->lut[src[i]];
+		if (sr) {
+			long base, step;
+			rot_row(s, 0, y, &base, &step);
+			uint8_t *o = s->scr + base;
+			for (int x = r.x0; x <= r.x1; x++) o[(long)x * step] = tmp[x - r.x0];
+		}
 	}
-	return (struct rect){ c->x + r.x0, c->y + r.y0, c->x + r.x1, c->y + r.y1 };
+	return surf_to_screen(s, c, r);
 }
 
 /* Recompose the whole screen (focus or layout change) and queue a clean full update. */
@@ -838,39 +943,42 @@ static struct rect blit(struct srv *s, struct client *c, struct rect r)
 #define FB_BTN_H 150
 static const int fb_btn_y[3] = { 520, 710, 900 };
 static const char *const fb_btn_text[3] = { "Power off", "Restart", "Cancel" };
-static const struct rect FB_BOX = { 0, FB_Y0, EINKD_W - 1, FB_Y1 };
+/* Laid out for portrait; in landscape the same layout, centred (offsets FB_DX, FB_DY) */
+#define FB_DX(s) (((s)->lw - EINKD_W) / 2)
+#define FB_DY(s) (((s)->lh - EINKD_H) / 2)
+static struct rect fb_box(struct srv *s) { return (struct rect){ 0, FB_Y0 + FB_DY(s), s->lw - 1, FB_Y1 + FB_DY(s) }; }
 
-static void fb_fill(uint8_t *scr, int x0, int y0, int x1, int y1, uint8_t v)
+static void fb_fill(struct srv *s, int x0, int y0, int x1, int y1, uint8_t v)
 {
-	for (int y = y0; y <= y1; y++) memset(scr + (size_t)y * EINKD_W + x0, v, (size_t)(x1 - x0 + 1));
+	for (int y = y0; y <= y1; y++) memset(s->scr + (size_t)y * s->lw + x0, v, (size_t)(x1 - x0 + 1));
 }
 
-static void fb_frame(uint8_t *scr, int x0, int y0, int x1, int y1, int t)
+static void fb_frame(struct srv *s, int x0, int y0, int x1, int y1, int t)
 {
-	fb_fill(scr, x0, y0, x1, y0 + t - 1, 0);
-	fb_fill(scr, x0, y1 - t + 1, x1, y1, 0);
-	fb_fill(scr, x0, y0, x0 + t - 1, y1, 0);
-	fb_fill(scr, x1 - t + 1, y0, x1, y1, 0);
+	fb_fill(s, x0, y0, x1, y0 + t - 1, 0);
+	fb_fill(s, x0, y1 - t + 1, x1, y1, 0);
+	fb_fill(s, x0, y0, x0 + t - 1, y1, 0);
+	fb_fill(s, x1 - t + 1, y0, x1, y1, 0);
 }
 
 static void fb_text(struct srv *s, const char *t, int cx, int y, int scale)
 {
 	if (!s->font) return;
-	struct canvas cv = { s->p.screen, EINKD_W, EINKD_H };
+	struct canvas cv = { s->scr, s->lw, s->lh };
 	int w = (int)strlen(t) * s->font->w * scale, x = cx - w / 2;
 	for (const char *c = t; *c; c++, x += s->font->w * scale) font_draw(&cv, s->font, x, y, scale, (uint8_t)*c, 0);
 }
 
 static void fb_draw(struct srv *s)
 {
-	uint8_t *scr = s->p.screen;
-	fb_fill(scr, 0, FB_Y0, EINKD_W - 1, FB_Y1, 0xff);
-	fb_fill(scr, 0, FB_Y0, EINKD_W - 1, FB_Y0 + 3, 0);
-	fb_fill(scr, 0, FB_Y1 - 3, EINKD_W - 1, FB_Y1, 0);
-	fb_text(s, "Power", EINKD_W / 2, FB_Y0 + 40, 4);
+	int dx = FB_DX(s), dy = FB_DY(s);
+	fb_fill(s, 0, FB_Y0 + dy, s->lw - 1, FB_Y1 + dy, 0xff);
+	fb_fill(s, 0, FB_Y0 + dy, s->lw - 1, FB_Y0 + dy + 3, 0);
+	fb_fill(s, 0, FB_Y1 + dy - 3, s->lw - 1, FB_Y1 + dy, 0);
+	fb_text(s, "Power", s->lw / 2, FB_Y0 + dy + 40, 4);
 	for (int b = 0; b < 3; b++) {
-		fb_frame(scr, FB_BTN_X0, fb_btn_y[b], FB_BTN_X1, fb_btn_y[b] + FB_BTN_H - 1, 5);
-		fb_text(s, fb_btn_text[b], EINKD_W / 2, fb_btn_y[b] + (FB_BTN_H - (s->font ? s->font->h : 0) * 4) / 2, 4);
+		fb_frame(s, FB_BTN_X0 + dx, fb_btn_y[b] + dy, FB_BTN_X1 + dx, fb_btn_y[b] + dy + FB_BTN_H - 1, 5);
+		fb_text(s, fb_btn_text[b], s->lw / 2, fb_btn_y[b] + dy + (FB_BTN_H - (s->font ? s->font->h : 0) * 4) / 2, 4);
 	}
 }
 
@@ -885,7 +993,7 @@ static void compose_all(struct srv *s, long long now)
 		return;
 	}
 	s->await = -1;
-	memset(s->p.screen, 0xff, (size_t)EINKD_W * EINKD_H);
+	memset(s->scr, 0xff, (size_t)s->lw * s->lh);
 	if (bar_visible(s)) {
 		struct client *b = &s->cl[s->bar];
 		blit(s, b, (struct rect){ 0, 0, b->w - 1, b->h - 1 });
@@ -900,21 +1008,23 @@ static void compose_all(struct srv *s, long long now)
 		blit(s, o, (struct rect){ 0, 0, o->w - 1, o->h - 1 });
 	}
 	if (s->fb_open) fb_draw(s);
-	panel_request(&s->p, EINKD_GC16, SCREEN, now);
+	srv_request(s, EINKD_GC16, lscreen(s), now);
 }
 
 /* Recompose one screen rect from the visible surfaces (overlay open/close). */
 static void compose_rect(struct srv *s, struct rect r, int mode, long long now)
 {
-	for (int y = r.y0; y <= r.y1; y++) memset(s->p.screen + (size_t)y * EINKD_W + r.x0, 0xff, (size_t)(r.x1 - r.x0 + 1));
+	r = rect_clip(r, lscreen(s));
+	if (rect_empty(r)) return;
+	for (int y = r.y0; y <= r.y1; y++) memset(s->scr + (size_t)y * s->lw + r.x0, 0xff, (size_t)(r.x1 - r.x0 + 1));
 	int order[3] = { bar_visible(s) ? s->bar : -1, focused(s), s->ovl_open ? s->ovl : -1 };
 	for (int k = 0; k < 3; k++) {
 		if (order[k] < 0) continue;
 		struct client *c = &s->cl[order[k]];
-		blit(s, c, (struct rect){ r.x0 - c->x, r.y0 - c->y, r.x1 - c->x, r.y1 - c->y });
+		blit(s, c, screen_to_surf(s, c, r));
 	}
 	if (s->fb_open) fb_draw(s);
-	panel_request(&s->p, mode, r, now);
+	srv_request(s, mode, r, now);
 }
 
 static struct rect ovl_rect(struct srv *s)
@@ -968,6 +1078,11 @@ static void prof_load(struct srv *s)
 		if (cust) *cust++ = 0;
 		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, pr);
 		if (!name[0]) continue;
+		if (!legacy && !strcmp(name, "!rotation")) {   /* system rotation (CTL_ROTATE) */
+			int r = atoi(pr);
+			if (r >= 0 && r <= 3) s->rot_saved = r;
+			continue;
+		}
 		if (!legacy && !strcmp(name, "*")) {      /* default for apps without their own */
 			if (p >= 0 && p < EINKD_NPRESETS) { s->def_profile = p; s->def_stored = 1; }
 			continue;
@@ -1002,6 +1117,7 @@ static void prof_write(struct srv *s)
 	if (!f) { fprintf(stderr, "einkd: %s: %s\n", tmp, strerror(errno)); return; }
 	fprintf(f, "# einkd: display policy per app (name<TAB>preset<TAB>custom values; docs/eink-center.md)\n");
 	if (s->def_stored) fprintf(f, "*\t%s\n", einkd_profile_names[s->def_profile]);   /* default for other apps */
+	if (s->rot) fprintf(f, "!rotation\t%d\n", s->rot);
 	for (int j = 0; j < s->nsaved; j++) {
 		const char *pr = s->saved[j].prof >= 0 ? einkd_profile_names[s->saved[j].prof] : "-";
 		if (s->saved[j].has_custom) {
@@ -1143,14 +1259,14 @@ static void profile_switch(struct srv *s, long long now, int keep)
 	if (s->p.pol.mode == old_mode && (s->lut_on != old_on || (s->lut_on && memcmp(old_lut, s->lut, sizeof old_lut)) ||
 					  s->sharpen != old_sh || s->p.pol.anti_flicker != old_af)) {
 		/* only the image settings changed: the screen again in the app's mode, the overlay stays */
-		compose_rect(s, SCREEN, s->p.pol.mode, now);
+		compose_rect(s, lscreen(s), s->p.pol.mode, now);
 		flush_pending(&s->p, now);
 		if (!s->p.hold) s->p.dirty = EMPTY;
 		s->p.since_clean = s->p.clean_due = 0;
 	} else if (s->p.pol.mode != old_mode) {
 		if (!keep) ovl_close(s, now, 0);
-		compose_rect(s, SCREEN, EINKD_GC16, now);              /* HD/REGAL: + the new mode */
-		if (!gray_content(&s->p)) panel_request(&s->p, s->p.pol.mode, SCREEN, now);
+		compose_rect(s, lscreen(s), EINKD_GC16, now);              /* HD/REGAL: + the new mode */
+		if (!gray_content(&s->p)) srv_request(s, s->p.pol.mode, lscreen(s), now);
 		flush_pending(&s->p, now);
 		if (!s->p.hold) s->p.dirty = EMPTY;
 		s->p.since_clean = s->p.clean_due = 0;   /* the switch's redraw is not an app update */
@@ -1182,19 +1298,21 @@ static void fb_show(struct srv *s, long long now)
 	ovl_close(s, now, 0);
 	s->fb_open = 1;
 	fb_draw(s);
-	panel_request(&s->p, EINKD_GC16, FB_BOX, now);
+	srv_request(s, EINKD_GC16, fb_box(s), now);
 }
 
 static void fb_close(struct srv *s, long long now)
 {
 	if (!s->fb_open) return;
 	s->fb_open = 0;
-	compose_rect(s, FB_BOX, EINKD_GC16, now);
+	compose_rect(s, fb_box(s), EINKD_GC16, now);
 }
 
 /* a tap released at screen (x, y) while the menu is open (touch-down position) */
 static void fb_tap(struct srv *s, int x, int y, long long now)
 {
+	x -= FB_DX(s);
+	y -= FB_DY(s);
 	if (y < FB_Y0 || y > FB_Y1) { fb_close(s, now); return; }       /* outside: close */
 	int b = -1;
 	for (int k = 0; k < 3; k++)
@@ -1458,19 +1576,25 @@ static void remove_client(struct srv *s, int i, long long now)
 	c->fd = -1;
 }
 
+/* Overlay surface height: einkd -o, at most the screen below the status bar (landscape: less) */
+static int ovl_max(struct srv *s) { return s->ovl_h < s->lh - s->bar_h ? s->ovl_h : s->lh - s->bar_h; }
+
 static int make_surface(struct srv *s, struct client *c)
 {
 	if (c->role == EINKD_ROLE_STATUSBAR) {
-		c->x = 0; c->y = 0; c->w = EINKD_W; c->h = s->bar_h;
+		c->x = 0; c->y = 0; c->w = s->lw; c->h = s->bar_h;
 	} else if (c->role == EINKD_ROLE_OVERLAY) {
-		c->x = 0; c->y = s->bar_h; c->w = EINKD_W; c->h = s->ovl_h;   /* y set when opened */
+		c->x = 0; c->y = s->bar_h; c->w = s->lw; c->h = ovl_max(s);   /* y set when opened */
+	} else if (c->flags & EINKD_FL_ROTATES) {
+		c->x = 0; c->y = 0; c->w = EINKD_W; c->h = EINKD_H;        /* portrait in every rotation */
 	} else if (c->flags & EINKD_FL_FULLSCREEN) {
-		c->x = 0; c->y = 0; c->w = EINKD_W; c->h = EINKD_H;
+		c->x = 0; c->y = 0; c->w = s->lw; c->h = s->lh;
 	} else {
-		c->x = 0; c->y = s->bar_h; c->w = EINKD_W; c->h = EINKD_H - s->bar_h;
+		c->x = 0; c->y = s->bar_h; c->w = s->lw; c->h = s->lh - s->bar_h;
 	}
 	c->len = (size_t)c->w * (size_t)c->h;
-	int n = snprintf(c->shm, sizeof c->shm, "%s/einkd-%d-%u", s->shm_dir, (int)getpid(), c->id);
+	int n = c->gen ? snprintf(c->shm, sizeof c->shm, "%s/einkd-%d-%u-%u", s->shm_dir, (int)getpid(), c->id, c->gen)
+		       : snprintf(c->shm, sizeof c->shm, "%s/einkd-%d-%u", s->shm_dir, (int)getpid(), c->id);
 	if (n < 0 || n >= (int)sizeof c->shm) { c->shm[0] = 0; errno = ENAMETOOLONG; return -1; }
 	int fd = open(c->shm, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	if (fd < 0) { c->shm[0] = 0; return -1; }
@@ -1485,6 +1609,24 @@ static int make_surface(struct srv *s, struct client *c)
 	c->mem = m;
 	memset(c->mem, 0xff, c->len);
 	return 0;
+}
+
+/* CONFIGURE (the surface) and ORIENT (the rotation) to a client */
+static void send_configure(struct srv *s, struct client *c)
+{
+	struct einkd_configure cf;
+	memset(&cf, 0, sizeof cf);
+	einkd_hdr_init(&cf.h, EINKD_CONFIGURE, sizeof cf);
+	cf.surface = c->id;
+	cf.x = (uint16_t)c->x; cf.y = (uint16_t)c->y; cf.w = (uint16_t)c->w; cf.h_ = (uint16_t)c->h;
+	cf.stride = (uint16_t)c->w;
+	memcpy(cf.shm, c->shm, sizeof cf.shm);
+	send_msg(c, &cf, sizeof cf);
+	struct einkd_orient o;
+	memset(&o, 0, sizeof o);
+	einkd_hdr_init(&o.h, EINKD_ORIENT, sizeof o);
+	o.rotation = (uint16_t)s->rot;
+	send_msg(c, &o, sizeof o);
 }
 
 static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long long now)
@@ -1509,19 +1651,13 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 	c->prof_saved = sp >= 0 ? s->saved[sp].prof : -1;
 	if (c->role == EINKD_ROLE_CONTROL) return;
 	if (c->role == EINKD_ROLE_STATUSBAR || c->role == EINKD_ROLE_OVERLAY) c->flags &= ~(uint32_t)EINKD_FL_FULLSCREEN;
+	if (!(c->flags & EINKD_FL_FULLSCREEN)) c->flags &= ~(uint32_t)EINKD_FL_ROTATES;   /* only full-screen apps */
 	if (make_surface(s, c) < 0) {
 		fprintf(stderr, "einkd: surface for %s: %s\n", c->name, strerror(errno));
 		remove_client(s, i, now);
 		return;
 	}
-	struct einkd_configure cf;
-	memset(&cf, 0, sizeof cf);
-	einkd_hdr_init(&cf.h, EINKD_CONFIGURE, sizeof cf);
-	cf.surface = c->id;
-	cf.x = (uint16_t)c->x; cf.y = (uint16_t)c->y; cf.w = (uint16_t)c->w; cf.h_ = (uint16_t)c->h;
-	cf.stride = (uint16_t)c->w;
-	memcpy(cf.shm, c->shm, sizeof cf.shm);
-	send_msg(c, &cf, sizeof cf);
+	send_configure(s, c);
 	fprintf(stderr, "einkd: client %u (%s) role %u %dx%d+%d+%d\n", c->id, c->name, c->role, c->w, c->h,
 		c->x, c->y);
 	if (c->role == EINKD_ROLE_STATUSBAR) {
@@ -1586,8 +1722,7 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 	if (s->ovl_open && s->ovl >= 0 && i != s->ovl) {
 		orr = ovl_rect(s);
 		struct rect cr = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
-		if (!rect_empty(cr) && rect_contains(orr, (struct rect){ c->x + cr.x0, c->y + cr.y0, c->x + cr.x1,
-									c->y + cr.y1 })) return;
+		if (!rect_empty(cr) && rect_contains(orr, surf_to_screen(s, c, cr))) return;
 	}
 	struct rect sr = blit(s, c, r);
 	if (rect_empty(sr)) return;
@@ -1595,7 +1730,7 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 		struct rect in = rect_clip(sr, orr);
 		if (!rect_empty(in)) {
 			struct client *o = &s->cl[s->ovl];
-			blit(s, o, (struct rect){ in.x0 - o->x, in.y0 - o->y, in.x1 - o->x, in.y1 - o->y });
+			blit(s, o, screen_to_surf(s, o, in));
 		}
 	}
 	if (s->p.verbose) {
@@ -1603,8 +1738,8 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 		fprintf(stderr, "einkd: %lld.%03lld damage %s %s -> %s (%d,%d)-(%d,%d)\n", us / 1000000, us / 1000 % 1000,
 			c->name, einkd_refresh_names[refresh], einkd_mode_names[mode], sr.x0, sr.y0, sr.x1, sr.y1);
 	}
-	if (mode != base) s->p.scrolled = rect_union(s->p.scrolled, sr);
-	panel_request(&s->p, mode, sr, now);
+	if (mode != base) s->p.scrolled = rect_union(s->p.scrolled, rot_rect(s->rot, sr, 0));   /* pipeline: portrait */
+	srv_request(s, mode, sr, now);
 }
 
 static void list_clients(struct srv *s, char *out, size_t n)
@@ -1682,6 +1817,47 @@ static void app_policy(struct srv *s, struct client *c, const char *text, int ke
 	ctl_reply(c, 0, einkd_profile_names[preset]);
 }
 
+/* Screen size and canvas for a rotation (no clients touched) */
+static void rot_set(struct srv *s, int rot)
+{
+	s->rot = rot & 3;
+	s->lw = s->rot & 1 ? EINKD_H : EINKD_W;
+	s->lh = s->rot & 1 ? EINKD_W : EINKD_H;
+	s->scr = s->rot ? s->lbuf : s->p.screen;
+}
+
+/* CTL_ROTATE: every surface client gets a new surface in the new size (a self-rotating app keeps its
+ * portrait one) and ORIENT; the screen is recomposed when the focused app has drawn (await, compose_all). */
+static void rotate_to(struct srv *s, int rot, long long now)
+{
+	if ((rot & 3) == s->rot) return;
+	ovl_close(s, now, 0);
+	s->fb_open = 0;
+	s->pw_wait = 0;
+	rot_set(s, rot);
+	memset(s->scr, 0xff, (size_t)s->lw * s->lh);
+	for (int i = 0; i < MAXCL; i++) {
+		struct client *c = &s->cl[i];
+		if (c->fd < 0 || !c->hello || c->role == EINKD_ROLE_CONTROL || !c->mem) continue;
+		if (!(c->flags & EINKD_FL_ROTATES)) {
+			munmap(c->mem, c->len);
+			if (c->shm[0]) unlink(c->shm);
+			c->mem = NULL;
+			c->gen++;
+			if (make_surface(s, c) < 0) {
+				fprintf(stderr, "einkd: surface for %s: %s\n", c->name, strerror(errno));
+				remove_client(s, i, now);
+				continue;
+			}
+		}
+		c->drawn = 0;                   /* the focus GC16 waits for the app's frame in the new layout */
+		send_configure(s, c);
+	}
+	fprintf(stderr, "einkd: rotation %d (%dx%d)\n", s->rot, s->lw, s->lh);
+	compose_all(s, now);
+	prof_write(s);
+}
+
 static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *ctext, long long now)
 {
 	struct client *c = &s->cl[i];
@@ -1724,7 +1900,8 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	case EINKD_CTL_OVERLAY_HEIGHT: {
 		if (s->ovl < 0) { ctl_reply(c, ENOENT, "no overlay"); return; }
 		struct client *o = &s->cl[s->ovl];
-		int h = q->arg < 64 ? 64 : q->arg > s->ovl_h ? s->ovl_h : q->arg, old = o->h;
+		int max = o->w ? (int)(o->len / (size_t)o->w) : 64;   /* the surface's own height */
+		int h = q->arg < 64 ? 64 : q->arg > max ? max : q->arg, old = o->h;
 		o->h = h;                       /* rows below h are neither shown nor touchable */
 		if (s->ovl_open && h < old)
 			compose_rect(s, (struct rect){ 0, o->y + h, o->w - 1, o->y + old - 1 }, EINKD_GC16, now);
@@ -1757,6 +1934,14 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		}
 		return;
 	}
+	case EINKD_CTL_ROTATE:
+		if (q->arg != EINKD_PROFILE_BACK) {
+			if (q->arg > 3) { ctl_reply(c, EINVAL, "rotation 0..3"); return; }
+			rotate_to(s, q->arg, now);
+		}
+		snprintf(text, sizeof text, "%d", s->rot);
+		ctl_reply(c, 0, text);
+		return;
 	case EINKD_CTL_IDLE:
 		if (q->arg != EINKD_PROFILE_BACK) {
 			if (q->arg > 1440) { ctl_reply(c, EINVAL, "0..1440 minutes"); return; }
@@ -1914,8 +2099,8 @@ static int touch_target(struct srv *s, int x, int y)
 	}
 	int f = focused(s);
 	if (f >= 0) {
-		struct client *c = &s->cl[f];
-		if (x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h) return f;
+		struct rect c = cl_rect(s, &s->cl[f]);
+		if (x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) return f;
 	}
 	return -1;
 }
@@ -1983,32 +2168,38 @@ static void process_frame(struct srv *s, long long now)
 		s->frame_n = 0;
 		return;
 	}
-	/* 2. touch: new owner when the first finger goes down; clean stream to the owner */
+	/* 2. touch: new owner when the first finger goes down; clean stream to the owner. The driver reports
+	 * portrait coordinates (cur, sent); l = screen coordinates (rotation). A self-rotating app gets portrait. */
+	struct slot l[SLOTS];
+	for (int k = 0; k < SLOTS; k++) {
+		l[k] = s->cur[k];
+		if (s->rot && l[k].id >= 0) unrot_pt(s->rot, s->cur[k].x, s->cur[k].y, &l[k].x, &l[k].y);
+	}
 	int first = -1;
 	for (int k = 0; k < SLOTS && first < 0; k++)
 		if (s->cur[k].id >= 0) first = k;
 	if (before == 0 && after > 0) {
-		s->owner = s->fb_open ? OWNER_FB : touch_target(s, s->cur[first].x, s->cur[first].y);
-		s->g_x = s->cur[first].x;
-		s->g_y = s->cur[first].y;
+		s->owner = s->fb_open ? OWNER_FB : touch_target(s, l[first].x, l[first].y);
+		s->g_x = l[first].x;
+		s->g_y = l[first].y;
 		s->g_dy = 0;
 		if (s->owner == OWNER_CLOSE) ovl_close(s, now, 1);
 	}
-	if (first >= 0 && s->cur[first].y - s->g_y > s->g_dy) s->g_dy = s->cur[first].y - s->g_y;
+	if (first >= 0 && l[first].y - s->g_y > s->g_dy) s->g_dy = l[first].y - s->g_y;
 	/* scroll mode (policy scroll): the finger on the app in front moved far enough */
 	if (first >= 0 && !s->p.scrolling && s->p.pol.scroll && s->owner >= 0 && s->owner == focused(s) &&
-	    (abs(s->cur[first].x - s->g_x) > SCROLL_PX || abs(s->cur[first].y - s->g_y) > SCROLL_PX))
+	    (abs(l[first].x - s->g_x) > SCROLL_PX || abs(l[first].y - s->g_y) > SCROLL_PX))
 		s->p.scrolling = 1;
 	struct outbuf o = { .to = s->owner >= 0 ? &s->cl[s->owner] : NULL };
-	int ox = o.to ? o.to->x : 0, oy = o.to ? o.to->y : 0, changed = 0;
+	int ox = o.to ? o.to->x : 0, oy = o.to ? o.to->y : 0, changed = 0, portrait = o.to && selfrot(s, o.to);
 	for (int k = 0; k < SLOTS; k++) {
 		struct slot *c = &s->cur[k], *p = &s->sent[k];
 		if (c->id == p->id && (c->id < 0 || (c->x == p->x && c->y == p->y))) continue;
 		out_ev(&o, &t, EV_ABS, ABS_MT_SLOT, k);
 		if (c->id != p->id) out_ev(&o, &t, EV_ABS, ABS_MT_TRACKING_ID, c->id);
 		if (c->id >= 0) {
-			out_ev(&o, &t, EV_ABS, ABS_MT_POSITION_X, c->x - ox);
-			out_ev(&o, &t, EV_ABS, ABS_MT_POSITION_Y, c->y - oy);
+			out_ev(&o, &t, EV_ABS, ABS_MT_POSITION_X, portrait ? c->x : l[k].x - ox);
+			out_ev(&o, &t, EV_ABS, ABS_MT_POSITION_Y, portrait ? c->y : l[k].y - oy);
 		}
 		*p = *c;
 		changed = 1;
@@ -2025,10 +2216,12 @@ static void process_frame(struct srv *s, long long now)
 			/* a tap at the top edge, not a swipe: give it to the app (late, as one tap) */
 			struct client *a = &s->cl[focused(s)];
 			struct outbuf r = { .to = a };
+			int ax = s->g_x - a->x, ay = s->g_y - a->y;
+			if (selfrot(s, a)) rot_pt(s->rot, s->g_x, s->g_y, &ax, &ay);
 			out_ev(&r, &t, EV_ABS, ABS_MT_SLOT, 0);
 			out_ev(&r, &t, EV_ABS, ABS_MT_TRACKING_ID, 1);
-			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_X, s->g_x - a->x);
-			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_Y, s->g_y - a->y);
+			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_X, ax);
+			out_ev(&r, &t, EV_ABS, ABS_MT_POSITION_Y, ay);
 			out_ev(&r, &t, EV_KEY, BTN_TOUCH, 1);
 			out_ev(&r, &t, EV_SYN, SYN_REPORT, 0);
 			out_ev(&r, &t, EV_ABS, ABS_MT_TRACKING_ID, -1);
@@ -2250,7 +2443,10 @@ int main(int argc, char **argv)
 	hw.screen = screen;
 
 	static struct srv s;
+	static uint8_t lbuf[EINKD_W * EINKD_H];   /* screen in landscape / upside down */
 	state_init(&s.p, screen, hw.map[0], hw.map[1]);
+	s.lbuf = lbuf;
+	rot_set(&s, 0);
 	s.p.send = hw_send;
 	s.p.ctx = &hw;
 	state_profile(&s.p, profile, NULL);
@@ -2281,6 +2477,10 @@ int main(int argc, char **argv)
 	s.keys_path = env_or("EINKD_KEYS", "/etc/b6-keys.conf");
 	keys_load(&s);
 	prof_load(&s);
+	if (s.rot_saved) {                 /* stored rotation; the screen is white until the first compose */
+		rot_set(&s, s.rot_saved);
+		memset(s.scr, 0xff, (size_t)s.lw * s.lh);
+	}
 	s.sleep_ctl = -1;
 	s.owner = -1;
 	s.await = -1;

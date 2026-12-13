@@ -101,9 +101,12 @@ local closing = false
 
 local input = require("device/b6/input_einkd")
 local deadline = os.time() + 60
+local rot = nil
 while os.time() < deadline do
     local ok, evs = input.waitForEvent(1, 0)
     if ok == nil then out("lost"); os.exit(1) end
+    -- ORIENT (system rotation): the first one (after CONFIGURE) silently, then every change
+    if input.rotation ~= rot then if rot ~= nil then out("rot", input.rotation) end; rot = input.rotation end
     if ok then
         for _, e in ipairs(evs) do
             out("ev", e.type, e.code, e.value)
@@ -252,6 +255,14 @@ def test_lua(t):
         assert " preset=custom " in pol and " contrast=20 " in pol, pol
         until("profile custom custom")                          # einkd PROFILE -> stored for the book
         wait_profile("custom")
+
+        # system rotation: KOReader keeps its portrait surface (FL_ROTATES) and learns the rotation (ORIENT)
+        subprocess.run([ctl, "rotate", "1"], env=srv.env, check=True, capture_output=True, timeout=10)
+        until("rot 1")
+        lst = subprocess.run([ctl, "list"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
+        assert "1072x1448" in next(l for l in lst.splitlines() if " koreader " in l), lst
+        subprocess.run([ctl, "rotate", "0"], env=srv.env, check=True, capture_output=True, timeout=10)
+        until("rot 0")
 
         t0 = time.time()
         r = subprocess.run([ctl, "sleep"], env=srv.env, capture_output=True, text=True, timeout=10)

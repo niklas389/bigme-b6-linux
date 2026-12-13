@@ -29,10 +29,11 @@ SRC = os.path.join(HERE, "..", "..", "einkd")
 W, H, PH, BAR = 1072, 1448, 1072, 64
 MAGIC = 0x324B4945
 HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
-CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE, LAUNCH = range(0x81, 0x8B)
+CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE, LAUNCH, PAGE, ORIENT = \
+    range(0x81, 0x8D)
 SET_PROFILE = 5
 APP, LAUNCHER, STATUSBAR, CONTROL, OVERLAY = 1, 2, 3, 4, 5
-FL_FULLSCREEN, FL_SLEEP, FL_PROFILE = 1, 2, 4
+FL_FULLSCREEN, FL_SLEEP, FL_PROFILE, FL_ROTATES = 1, 2, 4, 8
 P_DEFAULT, P_MAGAZINE, P_COMIC, P_VIDEO, P_BACK, PERSIST = 0, 1, 2, 3, 0xFFFF, 1
 RF_AUTO, RF_FULL, RF_PARTIAL, RF_UI, RF_FAST, RF_A2 = range(6)
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
@@ -171,15 +172,25 @@ class Client:
         if refused:
             assert self.recv()[0] == 0, "connection not closed"
         elif role != CONTROL:
-            t, body = self.recv()
-            assert t == CONFIGURE, t
-            self.id, self.x, self.y, self.w, self.h, self.stride, _, shm = struct.unpack("<I6H48s", body)
-            self.shm = shm.rstrip(b"\0").decode()
-            fd = os.open(self.shm, os.O_RDWR)
-            self.mem = mmap.mmap(fd, self.stride * self.h)
-            os.close(fd)
+            self.configure()
             if first and role in (APP, LAUNCHER):
                 self.damage(0, 0, 0, 0, RF_AUTO)
+
+    def configure(self, timeout=2.0, skip=False):
+        """CONFIGURE (map the surface) + ORIENT (self.rot); again after a rotation. skip: other messages
+        before it (status bar: VISIBLE, FOCUS) are dropped"""
+        t, body = self.recv(timeout)
+        while skip and t not in (CONFIGURE, 0):
+            t, body = self.recv(timeout)
+        assert t == CONFIGURE, t
+        self.id, self.x, self.y, self.w, self.h, self.stride, _, shm = struct.unpack("<I6H48s", body)
+        self.shm = shm.rstrip(b"\0").decode()
+        if self.mem is not None:
+            self.mem.close()
+        fd = os.open(self.shm, os.O_RDWR)
+        self.mem = mmap.mmap(fd, self.stride * self.h)
+        os.close(fd)
+        self.rot = struct.unpack("<H", self.expect(ORIENT, timeout)[:2])[0]
 
     def recv(self, timeout=2.0):
         self.s.settimeout(timeout)
@@ -1157,6 +1168,100 @@ def test_power_fallback(exe, ctl, tmp):
     assert "power menu: echo power" in err
 
 
+def test_rotation(exe, ctl, tmp):
+    """Q6 rotation (CTL_ROTATE, einkctl rotate): clients get a new CONFIGURE in the landscape size + ORIENT;
+    einkd composes in screen coordinates and sends the portrait panel (pixel mapping per rotation); touch in
+    screen coordinates; stored in the policy file. A full-screen FL_ROTATES client (KOReader) keeps its portrait
+    surface and portrait touch and draws rotated itself."""
+    d = os.path.join(tmp, "rotate")
+    os.makedirs(d)
+    srv = Server(exe, d)
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def portrait(rot, lx, ly):
+        return {0: (lx, ly), 1: (ly, H - 1 - lx), 2: (W - 1 - lx, H - 1 - ly), 3: (W - 1 - ly, lx)}[rot]
+
+    try:
+        b = Client(srv.sock, STATUSBAR, 0, "bar")
+        a = Client(srv.sock, APP, 0, "app")
+        assert (a.w, a.h, a.rot) == (W, H - BAR, 0)
+        srv.drain()
+        assert einkctl("rotate").stdout.strip() == "0"
+        assert einkctl("rotate", "5").returncode != 0
+        for rot in (1, 3, 2):
+            assert einkctl("rotate", str(rot)).stdout.strip() == str(rot)
+            lw, lh = (H, W) if rot & 1 else (W, H)
+            b.configure(skip=True)
+            assert (b.x, b.y, b.w, b.h, b.rot) == (0, 0, lw, BAR, rot), (b.w, b.h, b.rot)
+            a.configure(skip=True)
+            assert (a.x, a.y, a.w, a.h, a.rot) == (0, BAR, lw, lh - BAR, rot), (a.w, a.h, a.rot)
+            srv.no_update(0.3)                       # the focus GC16 waits for the app's frame
+            a.fill(0, 0, a.w, a.h, 255)
+            a.fill(10, 20, 3, 2, 0)                  # 3 x 2 black at surface (10, 20) = screen (10, 84)
+            a.damage()
+            u = srv.gc16()
+            assert FULL in u, u                      # whole panel
+            scr = srv.screen()
+            for dx in range(3):
+                for dy in range(2):
+                    px, py = portrait(rot, 10 + dx, BAR + 20 + dy)
+                    assert scr[py * W + px] == 0, (rot, dx, dy)
+            px, py = portrait(rot, 13, BAR + 20)
+            assert scr[py * W + px] == 255
+            # a partial damage: only its rect, in portrait panel coordinates
+            a.fill(100, 200, 50, 40, 0)
+            a.damage(100, 200, 50, 40, RF_UI)
+            u = srv.update()
+            x0, y0 = portrait(rot, 100, BAR + 200)
+            x1, y1 = portrait(rot, 149, BAR + 239)
+            assert "area=" + panel(min(x0, x1), min(y0, y1), abs(x1 - x0) + 1, abs(y1 - y0) + 1) in u, (rot, u)
+            srv.drain()
+            # touch: the driver's portrait point -> screen -> app surface
+            tx, ty = portrait(rot, 400, 500)
+            srv.tap(tx, ty)
+            ev = a.input()
+            assert (EV_ABS, PX, 400) in ev and (EV_ABS, PY, 500 - BAR) in ev, (rot, ev)
+        assert "!rotation\t2" in open(srv.state).read()
+        assert einkctl("rotate", "left").stdout.strip() == "1"
+        b.configure(skip=True)
+        a.configure(skip=True)
+        a.damage()
+        srv.drain()
+        # self-rotating full-screen app: portrait surface, portrait touch, ORIENT 1
+        k = Client(srv.sock, APP, FL_FULLSCREEN | FL_ROTATES, "reader", first=False)
+        assert (k.x, k.y, k.w, k.h, k.rot) == (0, 0, W, H, 1), (k.w, k.h, k.rot)
+        k.expect(VISIBLE)
+        k.fill(0, 0, W, H, 255)
+        k.fill(5, 7, 4, 3, 0)
+        k.damage()
+        srv.gc16()
+        scr = srv.screen()
+        assert scr[7 * W + 5] == 0 and scr[9 * W + 8] == 0 and scr[7 * W + 9] == 255
+        srv.drain()
+        srv.tap(500, 1000)
+        ev = k.input()
+        assert (EV_ABS, PX, 500) in ev and (EV_ABS, PY, 1000) in ev, ev
+        assert einkctl("rotate", "right").stdout.strip() == "3"
+        k.configure(skip=True)                                # the same portrait surface, ORIENT 3
+        assert (k.w, k.h, k.rot) == (W, H, 3)
+        k.close()
+    finally:
+        srv.stop()
+    srv = Server(exe, d)                             # stored rotation
+    try:
+        assert subprocess.run([ctl, "rotate"], env=srv.env, capture_output=True, text=True).stdout.strip() == "3"
+        a = Client(srv.sock, APP, 0, "app")
+        assert (a.w, a.h, a.rot) == (H, W - BAR, 3)
+        assert subprocess.run([ctl, "rotate", "0"], env=srv.env, capture_output=True, text=True).returncode == 0
+        a.configure(skip=True)
+        assert (a.w, a.h, a.rot) == (W, H - BAR, 0)
+        assert "!rotation" not in open(srv.state).read()
+    finally:
+        srv.stop()
+
+
 def test_kms_static():
     """KMS backend rules (einkd_kms.h; runs only on the device): blocking commits, the enabling commit is a
     whole-plane GC16 from a fully written buffer, sleep = CRTC off, waveform values from the enum by name,
@@ -1249,6 +1354,7 @@ def main():
         test_keyzone(exe, t)
         test_idle(exe, ctl, t)
         test_power_fallback(exe, ctl, t)
+        test_rotation(exe, ctl, t)
         test_first_frame(exe, t)
         test_term(exe, term, t)
 

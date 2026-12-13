@@ -2,10 +2,11 @@
 // focused app, power menu. einkd opens it on a tap on the status bar or a swipe down (quick menu) and on a 1.5 s
 // power-key hold (PAGE power); a touch outside or Back closes it. Shown height per page (CTL_OVERLAY_HEIGHT).
 // Fixed positions (surface coordinates; tools/tests/test_qt_system.py taps them):
-//   quick menu  toggles centred at x 196 / 536 / 876 (y 96); brightness y 310, warmth y 420 (icon x 48..148);
+//   quick menu  toggles centred at x 148 / 406 / 664 / 922 (y 96: WiFi, Rotate, USB, Full refresh; landscape
+//               224 / 557 / 891 / 1224); brightness y 310, warmth y 420 (icon x 48..148);
 //               light presets y 528 (4 pills over 48..1024); refresh modes y 690 (5 pills over 48..1024);
 //               bottom row y 822: Advanced refresh left, Settings right; 2 px edge at the bottom of each page
-//   advanced    back arrow x 0..112 y 0..112; row i centred at y 160 + 80 i, pills from x 310
+//   advanced    back arrow x 0..112 y 0..112; row i centred at y 160 + 80 i (landscape 150 + 70 i), pills from x 310
 //   power       toggles at x 196 / 536 / 876 (y 214): Power off, Restart, Fastboot; Cancel y 498
 //   notice      battery low (Q5): icon, title, text, OK pill centred at y 400 (x 386..686)
 import QtQuick
@@ -29,15 +30,18 @@ Window {
     property int b6FocusRole: 0
     property int b6Page: 0
     property int b6PageSerial: 0
+    property int b6Rotation: 0                 // system rotation (einkd ORIENT): the surface is 1448 wide in landscape
+    readonly property bool landscape: width > 1200
 
     property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice
-    readonly property var heights: [890, 1090, 570, 470]
+    readonly property var heights: [890, landscape ? 970 : 1090, 570, 470]   // landscape: at most 1008
     property int noticeLevel: -1               // battery % of a notice not shown yet (einkd asleep: retried)
     readonly property string appTitle: b6FocusRole ? Sys.appTitle(b6FocusName, b6FocusRole) : ""
     property string powerPending: ""
     property bool powerBusy: false
 
     onPageChanged: Act.setOverlayHeight(heights[page])
+    onLandscapeChanged: Act.setOverlayHeight(heights[page])
     Component.onCompleted: Act.setOverlayHeight(heights[0])
     onB6VisibleChanged: {
         if (b6Visible) {
@@ -77,15 +81,16 @@ Window {
         Row {
             y: 32
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 120
+            spacing: (ov.width - 4 * 220) / 5
             RoundToggle {
                 label: qsTr("WiFi"); icon: Act.wifiOn ? Icons.wifi : Icons.wifiOff
                 on: Act.wifiOn; busy: Act.wifiBusy
                 onClicked: Act.toggleWifi()
             }
-            RoundToggle {                      // rotation: step Q6 (einkd), hidden until then
-                visible: false
+            RoundToggle {                      // Q6: portrait -> landscape, soft keys left -> right -> portrait
                 label: qsTr("Rotate"); icon: Icons.rotate
+                on: ov.b6Rotation !== 0
+                onClicked: Act.rotate(ov.b6Rotation === 0 ? 1 : ov.b6Rotation === 1 ? 3 : 0)
             }
             RoundToggle {
                 label: qsTr("USB"); icon: Act.usbOn ? Icons.usb : Icons.usbOff
@@ -204,7 +209,7 @@ Window {
             Item {
                 required property var modelData
                 required property int index
-                y: 160 + 80 * index - Style.pill / 2
+                y: (ov.landscape ? 150 + 70 * index : 160 + 80 * index) - Style.pill / 2
                 width: ov.width
                 height: Style.pill
                 Text {

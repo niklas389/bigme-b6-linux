@@ -5,6 +5,8 @@ PREPARE_SLEEP and RESUMED become the fake keys IntoSS (10000) and OutOfSS (10001
 device/b6/device.lua (like the Kindle port, where the system owns the power key).
 PROFILE (the user chose a refresh mode in the overlay) becomes the event B6EinkProfile(name),
 handled by plugins/b6einkmode.koplugin (per book or app default).
+ORIENT (the system rotation, docs/system-app.md Q6) sets KOReader's rotation: KOReader follows the
+system (Niklas 2026-12-13); einkd's values are KOReader's DEVICE_ROTATED_* modes.
 
 @module device.b6.input_einkd
 ]]
@@ -22,7 +24,24 @@ local KEY_INTO_SS, KEY_OUT_OF_SS = 10000, 10001
 local input = {
     is_ffi = true,
     sleep_serial = nil, -- serial of the PREPARE_SLEEP to answer with SLEEP_READY
+    rotation = nil,     -- system rotation from einkd's last ORIENT
 }
+
+--- Apply the system rotation (once KOReader's UI runs; again when a book opens, which restores its own).
+function input.applyRotation()
+    local r = input.rotation
+    local UIManager, Device = package.loaded["ui/uimanager"], package.loaded["device"]
+    -- only once KOReader's UI and device exist (require("device") here would create a second device)
+    if r == nil or not UIManager or type(Device) ~= "table" or not Device.screen then return end
+    local Screen = Device.screen
+    if not Screen.getRotationMode or Screen:getRotationMode() == r then return end
+    -- as KOReader's G-sensor path: the reader and the file browser re-layout on SetRotationMode
+    UIManager:sendEvent(require("ui/event"):new("SetRotationMode", r))
+    if Screen:getRotationMode() ~= r then   -- no widget took it
+        Screen:setRotationMode(r)
+        UIManager:onRotation()
+    end
+end
 
 local function fake_key(code)
     local sec, usec = util.gettime()
@@ -62,6 +81,10 @@ function input.translate(t, msg)
             local Event = require("ui/event")
             UIManager:nextTick(function() UIManager:broadcastEvent(Event:new("B6EinkProfile", name)) end)
         end
+    elseif t == einkd.ORIENT then
+        input.rotation = msg.orient.rotation % 4
+        local UIManager = package.loaded["ui/uimanager"]
+        if UIManager then UIManager:nextTick(input.applyRotation) end
     elseif t == einkd.VISIBLE then
         -- KOReader came to the front (plugins/b6home: a book asked for by the launcher); only once
         -- KOReader's UI runs (VISIBLE also comes right after the connection is set up)

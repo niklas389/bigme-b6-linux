@@ -23,6 +23,13 @@
  *                                        it for its name, else only while it runs; 0xffff = back)
  *                                     <- PROFILE(profile)   (flag EINKD_FL_PROFILE: the user chose a
  *                                        profile for this app in the overlay; already applied)
+ *                                     <- ORIENT(rotation)   (after the first CONFIGURE and on every change)
+ *
+ * Rotation (system-wide, CTL_ROTATE): the screen is SCREEN_W x SCREEN_H in portrait (0, 2) and
+ * SCREEN_H x SCREEN_W in landscape (1, 3). On a change einkd sends every surface client a new
+ * CONFIGURE (new file, new size; the old file is gone) and ORIENT. A full-screen client with
+ * EINKD_FL_ROTATES keeps its portrait surface and portrait touch coordinates and draws rotated
+ * itself (KOReader: ORIENT = its DEVICE_ROTATED_* value).
  *
  * Overlay (role OVERLAY, one client): a surface einkd draws over the focused app while it is open
  * (VISIBLE/HIDDEN). einkd opens it on a tap on the status bar or a swipe down from the top edge
@@ -55,6 +62,7 @@ enum einkd_flags {
 	EINKD_FL_FULLSCREEN = 1,     /* app covers the whole screen, status bar hidden */
 	EINKD_FL_SLEEP = 2,          /* wants PREPARE_SLEEP before the device sleeps */
 	EINKD_FL_PROFILE = 4,        /* handles profile choices itself (gets PROFILE; e.g. KOReader per book) */
+	EINKD_FL_ROTATES = 8,        /* with FULLSCREEN: rotates itself, surface and touch stay portrait */
 };
 
 /* Refresh class of a DAMAGE: einkd maps it to a waveform via the active profile. */
@@ -72,7 +80,7 @@ enum einkd_msg_type {
 	EINKD_HELLO = 1, EINKD_DAMAGE = 2, EINKD_SLEEP_READY = 3, EINKD_CTL = 4, EINKD_SET_PROFILE = 5,
 	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
 	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87, EINKD_FOCUS = 0x88,
-	EINKD_PROFILE = 0x89, EINKD_LAUNCH = 0x8a, EINKD_PAGE = 0x8b,
+	EINKD_PROFILE = 0x89, EINKD_LAUNCH = 0x8a, EINKD_PAGE = 0x8b, EINKD_ORIENT = 0x8c,
 };
 
 enum einkd_ctl_op {
@@ -105,6 +113,8 @@ enum einkd_ctl_op {
 	                                = query; the reply text is the minutes */
 	EINKD_CTL_LAUNCH = 13,       /* text = app name: closes the overlay, LAUNCH to the launcher (start or
 	                                focus that app, as its tile); ENOENT without a launcher */
+	EINKD_CTL_ROTATE = 15,       /* arg = rotation (EINKD_ROT_*; stored in the policy file); arg
+	                                EINKD_PROFILE_BACK = query. Reply text: the rotation */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
@@ -164,6 +174,16 @@ struct einkd_page {                      /* PAGE (einkd -> overlay): show this p
 	uint16_t page, pad;
 };
 
+/* Rotation = how the device is turned from portrait, as KOReader's DEVICE_ROTATED_* values */
+enum { EINKD_ROT_UPRIGHT = 0,            /* portrait, soft keys at the bottom */
+       EINKD_ROT_CW = 1,                 /* turned clockwise: landscape, soft keys on the left */
+       EINKD_ROT_UPSIDE_DOWN = 2,
+       EINKD_ROT_CCW = 3 };              /* turned counter-clockwise: landscape, soft keys on the right */
+struct einkd_orient {                    /* ORIENT (einkd -> surface clients) */
+	struct einkd_hdr h;
+	uint16_t rotation, pad;
+};
+
 struct einkd_launch {                    /* LAUNCH (einkd -> launcher): start or focus this app (.app name) */
 	struct einkd_hdr h;
 	char app[48];
@@ -207,6 +227,7 @@ union einkd_msg {
 	struct einkd_profile profile;
 	struct einkd_launch launch;
 	struct einkd_page page;
+	struct einkd_orient orient;
 };
 
 _Static_assert(sizeof(struct einkd_hello) == 48, "hello");
@@ -218,5 +239,6 @@ _Static_assert(sizeof(struct einkd_sleep) == 16, "sleep");
 _Static_assert(sizeof(struct einkd_focus) == 52, "focus");
 _Static_assert(sizeof(struct einkd_profile) == 12, "profile");
 _Static_assert(sizeof(struct einkd_page) == 12, "page");
+_Static_assert(sizeof(struct einkd_orient) == 12, "orient");
 
 #endif

@@ -94,7 +94,12 @@ function B6EinkMode:apply()
     send(mode)
 end
 
-function B6EinkMode:onReaderReady() self:apply() end
+function B6EinkMode:onReaderReady()
+    self:apply()
+    -- a book restores its own rotation: the system rotation wins (KOReader follows the system, Q6)
+    local ok_in, input = pcall(require, "device/b6/input_einkd")
+    if ok_in then require("ui/uimanager"):nextTick(input.applyRotation) end
+end
 
 function B6EinkMode:onCloseDocument() send(nil) end
 

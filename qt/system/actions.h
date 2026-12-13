@@ -33,6 +33,7 @@ public:
     Q_INVOKABLE void toggleWifi();
     Q_INVOKABLE void toggleUsb();
     Q_INVOKABLE void fullRefresh();                      // closes the overlay, then a GC16 of the screen
+    Q_INVOKABLE void rotate(int rotation);               // system rotation (EINKD_ROT_*; einkd closes the overlay)
     Q_INVOKABLE void setPolicy(const QString &key, const QString &value, bool keepOpen);
     Q_INVOKABLE void closeOverlay();
     Q_INVOKABLE void openOverlay();                      // the page is set by the overlay itself (notices)

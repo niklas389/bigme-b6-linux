@@ -26,14 +26,38 @@
 
 static WId g_nextId = 1;
 static QPointingDevice *g_touch = nullptr;
+static QEinkdScreen *g_screen = nullptr;
 
 // ---------------------------------------------------------------- screen
 
-QRect QEinkdScreen::geometry() const { return QRect(0, 0, EINKD_SCREEN_W, EINKD_SCREEN_H); }
+QRect QEinkdScreen::geometry() const
+{
+    return m_rot & 1 ? QRect(0, 0, EINKD_SCREEN_H, EINKD_SCREEN_W) : QRect(0, 0, EINKD_SCREEN_W, EINKD_SCREEN_H);
+}
 
 QSizeF QEinkdScreen::physicalSize() const   // 300 dpi
 {
-    return QSizeF(EINKD_SCREEN_W * 25.4 / 300.0, EINKD_SCREEN_H * 25.4 / 300.0);
+    const QSize s = geometry().size();
+    return QSizeF(s.width() * 25.4 / 300.0, s.height() * 25.4 / 300.0);
+}
+
+Qt::ScreenOrientation QEinkdScreen::orientation() const
+{
+    switch (m_rot) {
+    case EINKD_ROT_CW: return Qt::LandscapeOrientation;
+    case EINKD_ROT_UPSIDE_DOWN: return Qt::InvertedPortraitOrientation;
+    case EINKD_ROT_CCW: return Qt::InvertedLandscapeOrientation;
+    default: return Qt::PortraitOrientation;
+    }
+}
+
+void QEinkdScreen::setRotation(int rot)
+{
+    rot &= 3;
+    if (rot == m_rot) return;
+    m_rot = rot;
+    QWindowSystemInterface::handleScreenGeometryChange(screen(), geometry(), geometry());
+    QWindowSystemInterface::handleScreenOrientationChange(screen(), orientation());
 }
 
 // ---------------------------------------------------------------- window
@@ -170,6 +194,11 @@ void QEinkdWindow::handle(const void *msg, int len)
         }
         break;
     }
+    case EINKD_ORIENT:
+        if (len < int(sizeof m->orient)) return;
+        if (g_screen) g_screen->setRotation(m->orient.rotation);
+        prop("b6Rotation", int(m->orient.rotation & 3));
+        break;
     case EINKD_VISIBLE: prop("b6Visible", true); break;
     case EINKD_HIDDEN: prop("b6Visible", false); break;
     case EINKD_INPUT:
@@ -263,7 +292,8 @@ void QEinkdWindow::input(const einkd_input &in)
                 const QPointF sp(m_rect.x() + t.x, m_rect.y() + t.y);       // screen coordinates
                 tp.area = QRectF(0, 0, 1, 1);
                 tp.area.moveCenter(sp);
-                tp.normalPosition = QPointF(sp.x() / EINKD_SCREEN_W, sp.y() / EINKD_SCREEN_H);
+                const QSizeF ss = g_screen ? QSizeF(g_screen->geometry().size()) : QSizeF(EINKD_SCREEN_W, EINKD_SCREEN_H);
+                tp.normalPosition = QPointF(sp.x() / ss.width(), sp.y() / ss.height());
                 tp.pressure = t.down ? 1 : 0;
                 pts.append(tp);
                 t.wasDown = t.down;
@@ -376,6 +406,7 @@ QEinkdIntegration::QEinkdIntegration() = default;
 
 QEinkdIntegration::~QEinkdIntegration()
 {
+    g_screen = nullptr;
     if (m_screen) QWindowSystemInterface::handleScreenRemoved(m_screen);
     delete m_fonts;
     delete m_services;
@@ -385,6 +416,7 @@ QEinkdIntegration::~QEinkdIntegration()
 void QEinkdIntegration::initialize()
 {
     m_screen = new QEinkdScreen;
+    g_screen = m_screen;
     QWindowSystemInterface::handleScreenAdded(m_screen, true);
     touchDevice();
 }

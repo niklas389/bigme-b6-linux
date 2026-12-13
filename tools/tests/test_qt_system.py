@@ -187,14 +187,35 @@ def overlay(srv, ctl, tmp, calls):
     changed = sum(1 for i in range(BAR * W, (BAR + 880) * W, 97) if scr[i] != before[i])
     assert changed > 100 and ovl_open(), "quick menu not drawn"
     shot("quick.pgm")
-    # German (LANG=de_DE): "Vollbild-Refresh" under the third toggle is wider than "Full refresh" (x 798..952)
-    assert sum(1 for y in range(BAR + 170, BAR + 206) for x in range(745, 792) if scr[y * W + x] < 128) > 20, \
+    # German (LANG=de_DE): "Vollbild-Refresh" under the fourth toggle is wider than "Full refresh" (x 844..1000)
+    assert sum(1 for y in range(BAR + 170, BAR + 206) for x in range(791, 838) if scr[y * W + x] < 128) > 20, \
         "no German translation"
-    # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 132..260, y 32..160) stays white
-    assert scr[(BAR + 36) * W + 136] == 255 and scr[(BAR + 156) * W + 256] == 255, "black corners"
-    tap(196, 96)
+    # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 84..212, y 32..160) stays white
+    assert scr[(BAR + 36) * W + 88] == 255 and scr[(BAR + 156) * W + 208] == 255, "black corners"
+    tap(148, 96)
     assert "systemctl start b6-wifi.service" in log(), log()
-    tap(536, 96)
+    # Rotate (Q6): portrait -> landscape (keys left); the overlay closes, the Qt surfaces get the new size
+    tap(406, 96)
+    assert einkctl("rotate").strip() == "1" and not ovl_open()
+    srv.drain(1.0)
+    lst = einkctl("list")
+    assert any(" statusbar " in l and "1448x%d+0+0" % BAR in l for l in lst.splitlines()), lst
+    einkctl("overlay", "open")
+    srv.drain(0.8)
+    assert ovl_open()
+    scr = srv.screen()                                          # landscape (lx, ly) = portrait (ly, H-1-lx)
+    with open(os.path.join(tmp, "landscape.pgm"), "wb") as f:   # the screen as seen in landscape
+        f.write(b"P5 %d %d 255\n" % (E.H, W) + bytes(scr[(E.H - 1 - lx) * W + ly] for ly in range(W)
+                                                      for lx in range(E.H)))
+    srv.tap(BAR + 96, E.H - 1 - 1224)                           # landscape Full refresh toggle (x 1224)
+    time.sleep(0.4)
+    assert not ovl_open(), "landscape touch did not reach the overlay"
+    einkctl("rotate", "0")
+    srv.drain(1.0)
+    assert any(" statusbar " in l and "%dx%d+0+0" % (W, BAR) in l for l in einkctl("list").splitlines())
+    einkctl("overlay", "open")
+    srv.drain(0.8)
+    tap(664, 96)
     assert os.path.exists(os.path.join(tmp, "state", "usb-off")), "USB off flag"
     assert "systemctl restart b6-usb.service" in log(), log()
     tap(98, 310)                                                # light icon: off -> on at the kept level
