@@ -105,6 +105,9 @@ ln -sfn truetype/dejavu "$STAGE/usr/share/fonts/dejavu"
 # KOReader port (Lua) next to the koreader package
 mkdir -p "$STAGE/usr/local/share/koreader-b6"
 cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$STAGE/usr/local/share/koreader-b6/"
+# boot splash for einkd (tools/b6_logo.py build ... -o work/logo: Bigme's wordmark, local only, never in git)
+SPLASH=${SPLASH:-$REPO/work/logo/boot-splash.pgm}
+if [ -f "$SPLASH" ]; then install -D -m 0644 "$SPLASH" "$STAGE/usr/share/b6/boot-splash.pgm"; fi
 OFF_SCREEN=${OFF_SCREEN:-$REPO/work/off-screen.png}
 if [ -f "$OFF_SCREEN" ]; then install -D -m 0644 "$OFF_SCREEN" "$STAGE/usr/local/share/b6/off-screen.png"; fi
 ${AS:-aarch64-linux-gnu-as} -o "$REPO/work/debian/rb.o" "$REPO/initramfs/reboot-bootloader.S"

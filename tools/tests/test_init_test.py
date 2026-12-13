@@ -53,6 +53,11 @@ def main():
     check("mainroot: moves /dev /proc /sys, then chroot + exec /sbin/init",
           '"/dev", "/proc", "/sys"' in mrb and mrb.index("MS_MOVE") < mrb.index("chroot(\".\")")
           < mrb.index('execl("/sbin/init"'))
+    wr = fn("void wait_ready(void)")
+    check("no fixed 10 s wait: polls UDC + root partition (linux or super), at most 100 x 100 ms",
+          'wait_ready();' in mn and "sleep(10);\n\t{" not in mn and '"/sys/class/udc"' in wr
+          and 'find_part("linux"' in wr and 'find_part("super"' in wr and "i < 100" in wr and "usleep(100000)" in wr
+          and mn.find('report("at init")') < mn.find("wait_ready();") < mn.find("gadget(udc"))
     check("mainroot after the pinger and the gadget bind",
           mn.find("wdt_pinger();") < mn.find("gadget(udc") < mn.find("mainroot();"))
     pdb = fn("int pick_debian(void)")

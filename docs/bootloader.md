@@ -129,6 +129,19 @@ preloader very likely does not verify LK (strong evidence; not tested). That mak
 
 Do not try any of these before the log from step 1 shows where the loop happens.
 
+## Boot logo (2026-12-13)
+
+`logo` = MediaTek logo container (`tools/b6_logo.py`: 512-byte header, 60 zlib images; image 0 = LK's boot logo,
+38 = kernel logo, identical, 1072 × 1448 × 32 bit; round trip byte-exact on the dump; certain). New picture: Bigme
+wordmark from the stock image (slogan and "Loading" dropped), empty progress bar, Debian Open Use Logo (black) at
+the bottom (`work/logo/`, local only). LK draws one still image: no animation there (strong evidence). The bar
+fills in einkd (`EINKD_SPLASH` = `/usr/share/b6/boot-splash.pgm`, the same picture: einkd's first full GC16 repeats
+it, DU steps until the launcher's first frame).
+Writing `logo` from Linux does nothing: `dd` (also `oflag=direct`) reports success, a direct read-back shows the
+old data, no kernel error (2026-12-13, mainline #151). LK most likely sets an eMMC power-on write protection on it
+at boot (strong evidence; `boot_a` in the same session was written fine). Live copy = `dumps/2026-12-06/full/
+logo.bin` (hashes equal). Next: `fastboot flash logo` from LK's fastboot mode.
+
 ## LK after a mainline reboot (2026-12-13)
 
 Mainline reboots through the watchdog without the stock RAM-console reboot reason: LK reports "RAM_CONSOLE detect

@@ -536,6 +536,32 @@ static void wdt_pinger(void)
 	}
 }
 
+/*
+ * Until 2026-12-13 a fixed sleep(10) here (M1: late drivers). Every driver has probed by ~0.8 s and the init starts
+ * at ~2.5 s: wait only until the USB controller and a root partition exist (100 ms polls, at most 10 s as before).
+ */
+static void wait_ready(void)
+{
+	char dev[64];
+	int i;
+
+	for (i = 0; i < 100; i++) {
+		DIR *d = opendir("/sys/class/udc");
+		struct dirent *e;
+		int udc = 0;
+
+		while (d && (e = readdir(d)))
+			if (e->d_name[0] != '.')
+				udc = 1;
+		if (d)
+			closedir(d);
+		if (udc && (find_part("linux", dev, sizeof(dev)) || find_part("super", dev, sizeof(dev))))
+			break;
+		usleep(100000);
+	}
+	say("ready after %d ms\n", i * 100);
+}
+
 int main(void)
 {
 	mkdir("/dev", 0755);
@@ -565,7 +591,7 @@ int main(void)
 	}
 	wdt_pinger();
 	report("at init");
-	sleep(10);
+	wait_ready();
 	{
 		char udc[64], st[64] = "";
 		int i, up = 0;

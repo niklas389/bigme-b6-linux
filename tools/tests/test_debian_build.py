@@ -145,6 +145,7 @@ def main():
     # mounted partition; numeric owners; only device-local files copied on the device (wpa 0600); no user data
     assert 'main) PART=linux; LABEL=b6root ;; rescue) PART=super; LABEL=b6rescue ;;' in inst
     assert '[ "${2:-}" = --erase ] ||' in inst
+    assert 'SPLASH=${SPLASH:-$REPO/work/logo/boot-splash.pgm}' in build and "/usr/share/b6/boot-splash.pgm" in build
     assert re.search(r"^PKGS=.*\be2fsprogs\b", build, re.S | re.M)     # mkfs.ext4 for install.sh on the device
     remote = inst[inst.index("D=/dev/disk/by-partlabel/"):]
     assert remote.index("is the running root") < remote.index("is mounted") < remote.index("mkfs.ext4")
