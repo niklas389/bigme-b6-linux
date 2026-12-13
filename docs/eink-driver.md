@@ -566,8 +566,19 @@ same results; `tools/tests/test_eink_stock_c.py`).
   Net drives at range 7 (table 2 clean): 0x3c0 +11, 0x1e −11, 0x15e −8, 0x280 +8, 0x21e −6, 0x1c0 +6. Grey
   transitions keep their plain index.
 
-Open: what a new update does to the remaining passes of a running clean job (collision list, `fresh_frame_soft_pipe
-_counter`); the 5-bit A2 core (`sw_calc_clean_a2_core_func`, mode 0x10 clean, not used by the presets on the B6).
+- **Passes vs new updates** (code read, strong evidence; not traced): after each pass the pixel thread calls
+  `eink_ring_buffer_release_node`, which decrements the job's pass count (node +0x1c) and leaves the job queued
+  until the count is below 2. `__get_current_image` walks the queue and calls `try_to_merge_image` on neighbours:
+  the newer job (higher sequence number) absorbs the older one when both have the same mode word and the same
+  anti-flicker byte (+0x7a), the mode is not 4/5/6, the areas pass `rect_merge_check` (or the older mode is 2/5)
+  and the newer area includes the older (`rect_include_judge`). The merged job keeps the newer job's full pass
+  count, its area becomes the union, collision bits are ORed; the older job is freed with its remaining passes.
+  Without a merge the older job runs its remaining passes first. Effect: while content keeps changing (scrolling,
+  video) each new picture starts at the next pass boundary and the clean tail only completes once the content
+  stops; there is no separate repaint.
+
+Open: the 5-bit A2 core (`sw_calc_clean_a2_core_func`, mode 0x10 clean, not used by the presets on the B6); a
+trace of the merge rule under rapid updates.
 
 
 ## Ghosting and stray images (2026-12-07)
