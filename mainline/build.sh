@@ -41,6 +41,7 @@ done
 cp "$REPO/mainline/drivers/b6-epd-pmic.c" "$KSRC/drivers/misc/"
 # E2: e-ink engine + the portable core (mainline/eink/) + the panel driver (patch 0015 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/mtk_eink.c" "$REPO/mainline/eink/eink_core.c" "$REPO/mainline/eink/eink_core.h" \
+	"$REPO/mainline/eink/eink_stock.c" "$REPO/mainline/eink/eink_stock.h" \
 	"$KSRC/drivers/gpu/drm/mediatek/"
 cp "$REPO/mainline/drivers/panel-b6-eink.c" "$KSRC/drivers/gpu/drm/panel/"
 cp "$REPO/mainline/drivers/b6-eink.h" "$KSRC/include/linux/"
@@ -110,7 +111,7 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}strip" "$R/bin/b6e2"
 # E3a: einkd (KMS backend), einkctl, einkterm, run from /run/b6bin in the chroot
 for p in einkd einkctl einkterm; do
-	"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -o "$R/bin/$p" "$REPO/einkd/$p.c"
+	"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -o "$R/bin/$p" "$REPO/einkd/$p.c" -lm
 	"${CROSS}strip" "$R/bin/$p"
 done
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
@@ -140,6 +141,10 @@ done
 # E0: waveform for the kernel engine (request_firmware "b6/waveform.bin"; panel data: image only, never committed)
 mkdir -p "$R/lib/firmware/b6"
 cp "$WAVEFORM" "$R/lib/firmware/b6/waveform.bin"
+# stock dither type 2 map (request_firmware "b6/dither2.bin", optional; Bigme data from the stock Image)
+if ! python3 "$REPO/tools/b6_dither2.py" extract "${STOCK_IMAGE:-$REPO/work/boot/Image}" -o "$R/lib/firmware/b6/dither2.bin" > /dev/null; then
+	echo "no dither type 2 map (stock Image missing): the plane refuses dither 2" >&2
+fi
 "${CROSS}gcc" -static -Os -Wall -Wextra -Werror -o "$R/init" "$REPO/mainline/init-test.c"
 "${CROSS}strip" "$R/init"
 python3 "$REPO/tools/mkcpio.py" "$R" -o "$REPO/work/mainline/initramfs.cpio.gz" \

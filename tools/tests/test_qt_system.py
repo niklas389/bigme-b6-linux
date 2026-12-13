@@ -205,7 +205,7 @@ def overlay(srv, ctl, tmp, calls):
     tap(200, 822)                                               # Advanced refresh
     srv.drain(0.5)
     shot("advanced.pgm")
-    tap(310 + 85 + 2 * 181, 168)                                # Waveform: HD
+    tap(310 + 85 + 2 * 181, 160)                                # Waveform: HD
     pol = einkctl("app-policy")
     assert "mode=hd" in pol and "preset=custom" in pol and ovl_open(), pol
     tap(56, 56)                                                 # back to the quick menu

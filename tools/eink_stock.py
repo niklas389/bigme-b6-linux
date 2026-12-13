@@ -230,16 +230,18 @@ def _dither4_pass(img, x0, x1, y0, y1, buf, w=LW):
 
 
 def dither4(img, area=None, w=LW, h=LH):
-    """Stock dither type 4 (Bigme HD): full-screen areas in 4 row bands with zeroed buffers (as type 3)."""
+    """Stock dither type 4 (Bigme HD) as do_effect_process runs it (always with its "full" flag): the dither area
+    is the whole layer, so it takes the 4-thread path, but the threads read their rows and columns from the job's
+    own rectangle (node + 0x30): bands [y0, y0+n/4), [.., y0+n/2), [.., y0+3n/4) of the area (n = its rows),
+    and the main thread [3h/4 of the LAYER, y1]: for a partial area that ends above 3h/4 of the layer the last
+    quarter stays undithered (capture g4p, byte-exact). Bands use zeroed buffers and no warm-up rows."""
     out = bytearray(img)
     x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
-    if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1):
-        hh = y1 - y0 + 1
-        b = [y0, y0 + hh // 4, y0 + hh // 2, y0 + hh * 3 // 4, y1 + 1]
-        for k in range(4):
-            _dither4_pass(out, x0, x1, b[k], b[k + 1], [0] * (3 * w + 2 * (x1 - x0) + 64), w)
-    else:
-        _dither4_pass(out, x0, x1, y0, y1 + 1, [0] * (3 * (x1 - x0 + 17) + x0 + x1 + 64), w)
+    n = abs(y1 - y0) + 1
+    bands = [(y0, y0 + (n >> 2)), (y0 + (n >> 2), y0 + (n >> 1)), (y0 + (n >> 1), y0 + (n * 3 >> 2)),
+             (h * 3 >> 2, y1 + 1)]
+    for b0, b1 in bands:
+        _dither4_pass(out, x0, x1, b0, b1, [0] * (3 * w + 48), w)
     return bytes(out)
 
 
@@ -314,49 +316,157 @@ def dither1(img, area=None, w=LW, h=LH):
     return out
 
 
-def _dither3af_pass(img, hist, x0, x1, start, end, buf, w=LW):
-    """dithering_Y8_to_Y1 type 3 with anti-flicker: v = b/2 + err + b/4 + (hist + b)/8 (s16), white if v > 0x95;
-    the output (0 / 0xf0) is written to the image and to the anti-flicker history (rows >= start only)."""
+def _err_pass(img, hist, x0, x1, start, end, buf, quant, warm, w=LW):
+    """dithering_Y8_to_Y1, the register-cached loops (type 3, type 3 / 8 with anti-flicker): rows start..end-1,
+    3 warm-up rows before start when warm (error only); error buffer flat, row r at (r % 3) * L (L = x1 - x0 + 17),
+    pixel x at x + 1, so the rows of a partial area overlap; the loop keeps the current and next pixel's error of
+    this row and two of the next row in registers (matters only where the rows overlap). hist (anti-flicker):
+    v = b/2 + err + b/4 + (hist + b)/8 and the output is also written to hist; else v = b + err."""
     L = (x1 - x0) + 17
-    r = max(start - 3, 0)
+    r = max(start - 3, 0) if warm else start
     while r < end:
         cur, nxt, nn = (r % 3) * L, ((r + 1) % 3) * L, ((r + 2) % 3) * L
         o = r * w
-        for x in range(x0, x1 + 1):
-            i = x + 1
+        c0, c1 = buf[cur + x0 + 1], buf[cur + x0 + 2]
+        n_1, n0 = buf[nxt + x0], buf[nxt + x0 + 1]
+        for k in range(x1 - x0 + 1):
+            x = x0 + k
             b = img[o + x]
-            v = _s16((b >> 1) + buf[cur + i] + (b >> 2) + ((hist[o + x] + b) >> 3))
-            q = 0xf0 if v > 0x95 else 0
+            m1, m2 = buf[cur + x0 + 3 + k], buf[nxt + x0 + 2 + k]
+            if hist is not None:
+                v = _s16((b >> 1) + c0 + (b >> 2) + ((hist[o + x] + b) >> 3))
+            else:
+                v = _s16(c0 + b)
+            q = quant(v)
             if r >= start:
                 img[o + x] = q
-                hist[o + x] = q
-            e = _s16(v - q) >> 3
-            buf[cur + i + 1] = _s16(buf[cur + i + 1] + e)
-            buf[cur + i + 2] = _s16(buf[cur + i + 2] + e)
-            buf[nxt + i - 1] = _s16(buf[nxt + i - 1] + e)
-            buf[nxt + i] = _s16(buf[nxt + i] + e)
-            buf[nxt + i + 1] = _s16(buf[nxt + i + 1] + e)
-            buf[nn + i] = e
+                if hist is not None:
+                    hist[o + x] = q
+            e = (v - q) >> 3
+            c0, c1 = _s16(c1 + e), _s16(m1 + e)
+            buf[cur + x0 + 2 + k] = c0
+            buf[cur + x0 + 3 + k] = c1
+            buf[nxt + x0 + k] = _s16(n_1 + e)
+            n_1, n0 = _s16(n0 + e), _s16(m2 + e)
+            buf[nxt + x0 + 1 + k] = n_1
+            buf[nxt + x0 + 2 + k] = n0
+            buf[nn + x0 + 1 + k] = _s16(e)
         r += 1
 
 
-def dither3(img, area=None, hist=None, w=LW, h=LH):
-    """Stock dither type 3. hist = the driver's anti-flicker history (bytearray w*h, zero at boot, updated in place)
-    selects the anti-flicker variant (eink_debug/anti_flicker = 1: Default and Video presets); None = plain type 3
-    (tools/eink_frames.py dither3). Full screen: 4 bands, each with its own zeroed error buffer, bottom-up."""
-    import eink_frames as EF
-    if hist is None:
-        return EF.dither3(img, area)
+def _mem_pass(img, x0, x1, start, end, buf, quant, w=LW):
+    """dithering_Y8_to_Y1 cases 4 / 7 / 8 without anti-flicker: rows start..end-1, no warm-up, every error read
+    from memory, pixel x at x0 + 1 + x (as _dither4_pass)."""
+    L = (x1 - x0) + 17
+    for r in range(start, end):
+        cur, nxt, nn = (r % 3) * L, ((r + 1) % 3) * L, ((r + 2) % 3) * L
+        o = r * w
+        for x in range(x0, x1 + 1):
+            i = x0 + 1 + x
+            v = _s16(buf[cur + i] + img[o + x])
+            q = quant(v)
+            img[o + x] = q
+            e = _s16((v - q) >> 3)
+            buf[cur + i + 2] = _s16(buf[cur + i + 2] + e)
+            buf[cur + i + 1] = _s16(buf[cur + i + 1] + e)
+            buf[nxt + i + 1] = _s16(buf[nxt + i + 1] + e)
+            buf[nxt + i - 1] = _s16(buf[nxt + i - 1] + e)
+            buf[nxt + i] = _s16(buf[nxt + i] + e)
+            buf[nn + i] = e
+
+
+def _q3(v):
+    return 0xf0 if v > 0x95 else 0
+
+
+def _q7(v):
+    return 0xf0 if v >= 0xff else 0 if v < 1 else (v >> 6) * 80   # 4 levels: table {0, 10, 20, 30} << 3
+
+
+def _q8(v):
+    return (0x70 if v < 0x9a else 0xf0) if v > 0x66 else 0  # 3 levels (DU3)
+
+
+def _bands4(y0, y1):
+    n = y1 - y0 + 1
+    return [(y0, y0 + n // 4), (y0 + n // 4, y0 + n // 2), (y0 + n // 2, y0 + n * 3 // 4), (y0 + n * 3 // 4, y1 + 1)]
+
+
+def _thread_dither(img, hist, area, quant, warm, w=LW, h=LH):
+    """dither_process for types 3 / 8: the whole layer in 4 threads (each band with a zeroed buffer; type 3's
+    warm-up reads the band above before that band is written: bands bottom-up), any other area in one call that
+    gets y1 as its EXCLUSIVE end: the area's last row stays undithered (captures g3p, af3 rows)."""
     out = bytearray(img)
     x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
     if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1):
-        n = y1 - y0 + 1
-        b = [y0, y0 + n // 4, y0 + n // 2, y0 + n * 3 // 4, y1 + 1]
-        for k in (3, 2, 1, 0):
-            _dither3af_pass(out, hist, x0, x1, b[k], b[k + 1], [0] * (3 * w + 48), w)
+        for b0, b1 in reversed(_bands4(y0, y1)):
+            _err_pass(out, hist, x0, x1, b0, b1, [0] * (3 * w + 48), quant, warm, w)
     else:
-        _dither3af_pass(out, hist, x0, x1, y0, y1 + 1, [0] * (3 * w + 48), w)
+        _err_pass(out, hist, x0, x1, y0, y1, [0] * (3 * w + 48), quant, warm, w)
     return out
+
+
+def dither3(img, area=None, hist=None, w=LW, h=LH):
+    """Stock dither type 3 (Atkinson-like, 2 levels). hist = the driver's anti-flicker history (bytearray w*h, zero
+    at boot, updated in place) selects the anti-flicker variant (eink_debug/anti_flicker = 1: Default and Video).
+    Verified byte-exact: whole layer with and without anti-flicker, partial area without (capture g3p).
+    Partial area WITH anti-flicker: not reproduced (capture af3 matches 80 %)."""
+    return _thread_dither(img, hist, area, _q3, True, w, h)
+
+
+def dither7(img, area=None, w=LW, h=LH):
+    """Stock dither type 7 (4 levels 0/0x50/0xa0/0xf0, Atkinson-like): one call for any area (no thread split),
+    y1 exclusive, so even a whole-layer update leaves the last row undithered (captures g7.*, byte-exact)."""
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    _mem_pass(out, x0, x1, y0, y1, [0] * (3 * w + 48), _q7, w)
+    return out
+
+
+def dither8(img, area=None, hist=None, w=LW, h=LH):
+    """Stock dither type 8 (3 levels 0/0x70/0xf0, DU3): as type 3 without warm-up rows; plain: memory loop with
+    pixel x at x0 + 1 + x; anti-flicker: the register loop. Verified on whole-layer captures (g8.*, af4)."""
+    if hist is not None:
+        return _thread_dither(img, hist, area, _q8, False, w, h)
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1):
+        for b0, b1 in _bands4(y0, y1):
+            _mem_pass(out, x0, x1, b0, b1, [0] * (3 * w + 48), _q8, w)
+    else:
+        _mem_pass(out, x0, x1, y0, y1, [0] * (3 * w + 48), _q8, w)
+    return out
+
+
+def dither2(img, area, dmap, w=LW, h=LH):
+    """Stock dither type 2: ordered dither on the 512 x 512 threshold map in the stock kernel's data (dmap, not in
+    git: tools/b6_dither2.py extracts it); v -> v + 8 (0x80..0xf7) / v - 8 (9..0x7e); 0x10..0xf0: 0xff if
+    map[y & 511][x & 511] <= v else 0; outside that range v & 0xf0. Rows y0..y1 inclusive (captures g2.*)."""
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            v = out[y * w + x]
+            u = v + 8 if 0x80 <= v < 0xf8 else v - 8 if 9 <= v <= 0x7e else v
+            out[y * w + x] = (0xff if dmap[(y & 511) * 512 + (x & 511)] <= u else 0) if 0x10 <= u <= 0xf0 else u & 0xf0
+    return out
+
+
+def dither(t, img, area=None, hist=None, dmap=None, w=LW, h=LH):
+    """dither_process(t) on a layer image: 0, 5, 6 (gray panel) no change; hist only for 3 and 8 (anti-flicker)."""
+    if t == 1:
+        return dither1(img, area, w, h)
+    if t == 2:
+        return dither2(img, area, dmap, w, h)
+    if t == 3:
+        return dither3(img, area, hist, w, h)
+    if t == 4:
+        return bytearray(dither4(img, area, w, h))
+    if t == 7:
+        return dither7(img, area, w, h)
+    if t == 8:
+        return dither8(img, area, hist, w, h)
+    return bytearray(img)
 
 
 def regal(new, last, w=LW, h=LH):
@@ -682,6 +792,50 @@ def cmd_snapcheck(a):
     return 1 if worst else 0
 
 
+# b6idxsnap captures of the dither types (work/device/2026-12-13_all2snap, all2.sh): (snap, type, input image,
+# history: None, or the snaps whose outputs make up the anti-flicker history in order)
+DITHER_CAPTURES = (("g1.1", 1, "A", None), ("g2.1", 2, "A", None), ("g2.2", 2, "B", None), ("g3.1", 3, "A", None),
+                   ("g4.1", 4, "A", None), ("g7.1", 7, "A", None), ("g7.2", 7, "B", None), ("g8.1", 8, "A", None),
+                   ("g8.2", 8, "B", None), ("g3p", 3, "A", None), ("g4p", 4, "B", None),
+                   ("af2", 3, "A", ("af1",)), ("af4", 8, "A", ("af2", "af3")))
+
+
+def dither_check(snapdir, imgdir, dmap, names=None):
+    """[(name, mismatching pixels inside the update area, pixels)]: model vs the dithered image the stock driver
+    indexed (b6idxsnap 'new', compared at 4 bits as the index uses it). An anti-flicker history = the outputs of
+    the listed earlier full or partial captures (each one wrote its own output into the history)."""
+    imgs = {k: open(os.path.join(imgdir, k + ".y8"), "rb").read() for k in "AB"}
+    out = []
+    for name, t, src, hist_from in DITHER_CAPTURES:
+        if names and name not in names:
+            continue
+        snap = read_snaps(open(os.path.join(snapdir, "snaps." + name), "rb").read())[0]
+        hist = None
+        if hist_from:
+            hist = bytearray(LW * LH)
+            for hn in hist_from:
+                hs = read_snaps(open(os.path.join(snapdir, "snaps." + hn), "rb").read())[0]
+                x0, y0, x1, y1 = hs["area"]
+                full = (x0, y0, x1, y1) == (0, 0, LW - 1, LH - 1)
+                for y in range(y0, y1 + 1 if full else y1):
+                    hist[y * LW + x0:y * LW + x1 + 1] = hs["new"][y * LW + x0:y * LW + x1 + 1]
+        area = tuple(snap["area"])
+        got = dither(t, imgs[src], area, hist, dmap)
+        x0, y0, x1, y1 = area
+        bad = sum(1 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)
+                  if got[y * LW + x] & 0xf0 != snap["new"][y * LW + x] & 0xf0)
+        out.append((name, bad, (x1 - x0 + 1) * (y1 - y0 + 1)))
+    return out
+
+
+def cmd_dithercheck(a):
+    dmap = open(a.map, "rb").read() if a.map else None
+    res = dither_check(a.snapdir, a.imgdir, dmap, a.names)
+    for name, bad, n in res:
+        print("%-5s %s %d of %d pixels differ" % (name, "ok  " if not bad else "FAIL", bad, n))
+    return 1 if any(b for _, b, _ in res) else 0
+
+
 def cmd_tables(a):
     key = open(a.key_file, "rb").read() if a.key_file else None
     p = A.load(open(a.wf, "rb").read(), key)
@@ -734,6 +888,12 @@ def main(argv=None):
                    help="passes whose differences are not counted (Video: the error rings left by passes before "
                         "the capture are unknown; they wash out within a few passes)")
     c.set_defaults(fn=cmd_snapcheck)
+    c = sub.add_parser("dithercheck", help="dither models vs b6idxsnap captures (all2.sh)")
+    c.add_argument("snapdir")
+    c.add_argument("imgdir", help="directory with the input images A.y8, B.y8")
+    c.add_argument("--map", help="type-2 threshold map (tools/b6_dither2.py)")
+    c.add_argument("names", nargs="*")
+    c.set_defaults(fn=cmd_dithercheck)
     a = ap.parse_args(argv)
     return a.fn(a)
 

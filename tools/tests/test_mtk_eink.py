@@ -150,19 +150,37 @@ def check_engine():
     # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
     tk = body(code, "eink_take")
     assert re.search(r"if \(!e->known\) \{[^}]*j->wf = WF_INIT;", tk) and re.search(r"#define INIT_RANGE\s+13\b", code)
-    assert "j->ti = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);" in tk
-    assert "j->temp < TEMP_MIN || j->temp > TEMP_MAX" in tk and "n > MAX_FRAMES" in tk
+    assert "j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);" in tk
+    assert "j->temp < TEMP_MIN || j->temp > TEMP_MAX" in tk and "n > MAX_FRAMES" in body(code, "eink_job_table")
     assert tk.index("if (!e->hw_ok)") < tk.index("b6_epd_temperature(") < tk.index("eink_index(")
+    assert tk.index("b6_epd_temperature(") < tk.index("eink_stock_pass_mt(")
     assert "mark_unknown(e, j->area)" in tk.split("refused:")[1]
+    # stock jobs: never the first update nor over unknown content (the waveform path forces INIT / GC16 there);
+    # a refused or failed pass ends the job; merge only with known content; drain finishes the passes, bounded
+    assert re.search(r"if \(stock_new && \(!e->known \|\| \(e->unk_valid && rect_overlap\(j->area, e->unk\)\)\)\) \{"
+                     r"\n\t+e->sj_active = false;", tk)
+    assert "if (e->pend && e->pend_stock && e->known && !e->unk_valid) {" in tk
+    assert "if (j->stock)\n\t\te->sj_active = false;" in tk.split("refused:")[1]
+    assert "e->sj_active = false;" in body(code, "eink_report") and "e->sj_active = false;" in body(code, "prep_requeue")
+    assert "i < DRAIN_MAX" in body(code, "eink_disable") and re.search(r"#define DRAIN_MAX\s+10\b", code)
+    assert "(ms->eink_stock & ~STOCK_MASK)" in body(code, "eink_plane_check")
+    assert "!e->sj_active" in body(code, "eink_may_pause")
     rp = body(code, "eink_report")
     assert re.search(r"if \(j->indexed\) \{.*?if \(ok\) \{\n\t+e->known = true;.*?\} else \{\n\t+mark_unknown\(e, j->area\);", rp, re.S)
     # E4 chain: only after a successful stream, next job ready within CHAIN_WAIT_MS, at most CHAIN_MAX, not while
     # draining or with unknown panel content; the PMIC re-arms the window (checks PG / on-time) or rails off
-    assert re.search(r"#define CHAIN_MAX\s+8\b", code) and re.search(r"#define CHAIN_WAIT_MS\s+12\b", code)
+    assert re.search(r"#define CHAIN_MAX\s+32\b", code) and re.search(r"#define CHAIN_WAIT_MS\s+12\b", code)
     assert "if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {" in up
     assert "chained = !eink_power_extend(e, nx->window);" in up
     assert "may_chain = e->known && !e->unk_valid && !READ_ONCE(e->draining);" in up
-    assert up.index("prep_open(e, !cur)") < up.index("eink_stream(") < up.index("prep_close(e, CHAIN_WAIT_MS, &nr)")
+    # between the passes of one stock job (Video: 8) the next pass gets ~2 frame periods (safety doc: 1-2 frames)
+    assert re.search(r"#define PASS_WAIT_MS\s+25\b", code)
+    assert up.index("prep_open(e, !cur)") < up.index("eink_stream(") < up.index(
+        "prep_close(e, j->stock && j->sj.pass < j->sj.passes ? PASS_WAIT_MS : CHAIN_WAIT_MS,")
+    # dither type 2 only with its map (firmware b6/dither2.bin, permutation-checked)
+    assert "== 2 && !((struct mtk_eink *)ctx)->dmap" in body(code, "eink_plane_check")
+    dl = body(code, "eink_dither2_load")
+    assert "fw->size == EINK_DITHER2_MAP" in dl and "cnt[v] == EINK_DITHER2_MAP / 256" in dl
     assert re.search(r"if \(!ok\) \{[^}]*prep_requeue\(e, nx\);", up)        # next was indexed on a failed target
     assert re.search(r"chain = 0;\n\t+r = eink_job_power_on\(e, j\);", up)   # not chained: a fresh power on
     ex = body(code, "eink_power_extend")

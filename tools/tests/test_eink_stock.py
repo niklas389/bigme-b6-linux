@@ -51,4 +51,14 @@ if os.path.exists(wf) and os.path.exists(key) and dumps:
           S.main(["tables", dumps[-1], "--wf", wf, "--key-file", key]) == 0)
 else:
     print("skip stock dump comparison (no waveform file / key / b6wftab dump)")
+
+snapdir = os.path.join(ROOT, "work", "device", "2026-12-13_all2snap")
+imgdir = os.path.join(ROOT, "work", "device", "2026-12-13_hdcap")
+dmap_path = os.path.join(ROOT, "work", "re", "dither2.bin")
+if os.path.isdir(snapdir) and os.path.isdir(imgdir) and os.path.exists(dmap_path):
+    for name, bad, n in S.dither_check(snapdir, imgdir, open(dmap_path, "rb").read()):
+        check("dither capture %s byte-exact (%d of %d differ)" % (name, bad, n), bad == 0)
+else:
+    print("skip dither captures (work/device/2026-12-13_all2snap, _hdcap, work/re/dither2.bin)")
+
 sys.exit(1 if fails else 0)

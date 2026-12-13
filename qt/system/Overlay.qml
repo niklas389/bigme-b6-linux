@@ -5,7 +5,7 @@
 //   quick menu  toggles centred at x 196 / 536 / 876 (y 96); brightness y 310, warmth y 420 (icon x 48..148);
 //               light presets y 528 (4 pills over 48..1024); refresh modes y 690 (5 pills over 48..1024);
 //               bottom row y 822: Advanced refresh left, Settings right; 2 px edge at the bottom of each page
-//   advanced    back arrow x 0..112 y 0..112; row i centred at y 168 + 92 i, pills from x 310
+//   advanced    back arrow x 0..112 y 0..112; row i centred at y 160 + 80 i, pills from x 310
 //   power       toggles at x 196 / 536 / 876 (y 214): Power off, Restart, Fastboot; Cancel y 498
 //   notice      battery low (Q5): icon, title, text, OK pill centred at y 400 (x 386..686)
 import QtQuick
@@ -31,7 +31,7 @@ Window {
     property int b6PageSerial: 0
 
     property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice
-    readonly property var heights: [890, 1060, 570, 470]
+    readonly property var heights: [890, 1090, 570, 470]
     property int noticeLevel: -1               // battery % of a notice not shown yet (einkd asleep: retried)
     readonly property string appTitle: b6FocusRole ? Sys.appTitle(b6FocusName, b6FocusRole) : ""
     property string powerPending: ""
@@ -192,17 +192,19 @@ Window {
                 [qsTr("Auto clean"), "auto_clean", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]],
                 [qsTr("Refresh every"), "clean_every", [[qsTr("Off"), "0"], ["3", "3"], ["6", "6"], ["12", "12"]]],
                 [qsTr("Scroll in A2"), "scroll", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]],
-                [qsTr("Contrast"), "contrast", [["-30", "-30"], ["0", "0"], ["+20", "20"], ["+40", "40"], ["+60", "60"]]],
-                [qsTr("Brightness"), "brightness", [["-40", "-40"], ["-20", "-20"], ["0", "0"], ["+20", "20"], ["+40", "40"]]],
+                [qsTr("Contrast"), "contrast", [[qsTr("Off"), "0"], ["30", "30"], ["60", "60"], ["90", "90"]]],
+                [qsTr("Brightness"), "brightness", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
+                [qsTr("Colour enhance"), "color_enhance", [[qsTr("Off"), "0"], ["70", "70"], ["80", "80"], ["90", "90"]]],
                 [qsTr("Dark level"), "dark", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
                 [qsTr("Bleach"), "bleach", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
                 [qsTr("Text enhance"), "text_enhance", [[qsTr("Off"), "0"], ["20", "20"], ["40", "40"], ["60", "60"]]],
-                [qsTr("Anti-flicker"), "anti_flicker", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]]
+                [qsTr("Anti-flicker"), "anti_flicker", [[qsTr("Off"), "0"], [qsTr("On"), "1"]]],
+                [qsTr("Dither"), "dither", [[qsTr("Auto"), "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["7", "7"], ["8", "8"]]]
             ]
             Item {
                 required property var modelData
                 required property int index
-                y: 168 + 92 * index - Style.pill / 2
+                y: 160 + 80 * index - Style.pill / 2
                 width: ov.width
                 height: Style.pill
                 Text {

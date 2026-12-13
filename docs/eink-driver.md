@@ -303,6 +303,23 @@ hwcomposer flags in the upper bits: 0x80000000 = DITHER_256_EFFECT (so "HD 256" 
 0x00800000 = auto dither, plus flags for handwriting, home, input method, logo, overlay, cursor.
 This corrects the earlier Allwinner-based guesses (0x88 is GU4, not CLEAR).
 
+### Image processing: contrast, brightness, colour enhance (SurfaceFlinger, 2026-12-13)
+
+Not in the kernel: Bigme's SurfaceFlinger (`SkiaImageProcesser`, called at the end of `drawLayersInternal`)
+draws a runtime shader over the whole composed frame when `vendor.xrz.enable_gpu_image_process` > 0 and one of
+`vendor.xrz.global_contrast` / `global_color_enhance` / `global_brightness_level` > 0 (code, certain; that every
+frame is GPU-composed on the B6 is strong evidence, not checked on screen). Shader (`colorMode` 0 on the B6):
+contrast c > 0: `g = mix(1.5 b, b, lum)` with `b = max(0.5, 1 − c/100)`, `rgb = 1 − (1 − rgb)^g`; brightness
+k > 0: `rgb = rgb^(1.001 − k/100)`; colour enhance ("saturation") > 0: HSL step (no-op on grey), then the
+64³ colour table `/system/etc/g_c001` (512×512 BMP, 8×8 tiles, nearest samples, linear between two blue
+tiles; `g_c002` only for colorMode 2). The driver converts to grey with (306 R + 601 G + 117 B + 512) >> 10.
+`DisplayPolicyController.applyDisplayPolicy`: contrast only with `isContrastSetting` = 1 (set for every app by
+the Eink Center and the initial policy); colour enhance forced 0 in refresh modes 178/179 (Default, Video).
+Effective: Magazine colour enhance 80, Comic contrast 90 + colour enhance 90, Default/Video nothing. Model
+`tools/bigme_image.py` (grey 128: Magazine → 111, Comic → 63); einkd applies the same table per app
+(`policy_lut`; table from `/usr/share/b6/g_c001`, Bigme data, not in git; negative contrast/brightness and
+dark/bleach are own extensions).
+
 ### Eink Center: two levels
 
 1. **Preset** (`DisplayPolicy` "colour mode", per app): Default / Comic / Magazine / Video / Custom.
@@ -581,10 +598,19 @@ same results; `tools/tests/test_eink_stock_c.py`).
   Atkinson-like A2 dither (exact); 3 with anti-flicker (`eink_debug/anti_flicker` = 1, Default and Video):
   `v = b/2 + err + b/4 + (hist + b)/8`, white if `v > 0x95`, the output also written to a global history image
   (zero at boot, kept across updates; exact for full-screen updates with a known history); 4 = Magazine (exact);
-  6 = only an error message on this panel type (no dither). Not ported (no preset reaches them): 2 = ordered
-  dither with a 512×512 blue-noise threshold map in kernel data, 7 (4/16 levels), 8 (3 levels, DU3 / 0x90).
-  Partial-area anti-flicker dithering is not modelled (79 % match; the last row of a partial area is not
-  dithered); Bigme's hwcomposer only commits full-screen updates, so it never occurs there.
+  6 = only an error message on this panel type (no dither). 2, 7, 8 (2026-12-13, captures g2/g7/g8 byte-exact,
+  `tools/eink_stock.py dithercheck`): 2 = shift (v+8 for 0x80..0xf7, v−8 for 9..0x7e), then for 0x10..0xf0
+  white if `map[(y&511)*512 + (x&511)] <= v`, else `v & 0xf0`; the map is 512×512 bytes in the stock kernel
+  (each value 1024 times; `tools/b6_dither2.py`, firmware `b6/dither2.bin`, never in git). 7 = error diffusion
+  to 4 levels (`(v>>6)*80`, 0xff → 0xf0), one call with an exclusive end row (last row raw). 8 = 3 levels
+  (≤ 0x66 → 0, < 0x9a → 0x70, else 0xf0), full screen 4 bands, partial one call; with anti-flicker the
+  register loop of type 3 without warm-up rows. Partial areas: type 3 one call, last row raw (g3p exact);
+  type 4 threads take their bands from the update rect but the main thread always starts at row 804 (g4p
+  exact; an area starting below 804 races in stock). Partial type 3 *with* anti-flicker is not resolved
+  (~80 % match); Bigme never produces it (anti-flicker presets commit full screen), einkd neither.
+  Bigme's UI never selects 2/7/8: the Eink Center offers only the five refresh modes, the hwcomposer sends
+  the mode's dither (3/4/0) and clears 4 outside GC16/GU16/HD. On Debian they are an own per-app setting
+  (einkd `dither=1..8`, overlay row "Dither").
 - **Video without anti-flicker** (`sw_xrapid_4bit`): byte-exact from the second pass of a capture (range 8).
 - **Passes vs new updates** (code read, strong evidence; not traced): after each pass the pixel thread calls
   `eink_ring_buffer_release_node`, which decrements the job's pass count (node +0x1c) and leaves the job queued

@@ -54,6 +54,7 @@
 #include <fcntl.h>
 #include <glob.h>
 #include <limits.h>
+#include <math.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <signal.h>
@@ -167,6 +168,16 @@ static int kms_wf(uint32_t code)
 	}
 }
 
+/* "eink stock" value of an update (0 = waveform path): the code and dither as for the stock driver, its clean_a2
+ * and anti_flicker switches. Fast (0xb2) and Extreme (0xb3) with auto clean become whole-layer updates, as Bigme's
+ * hwcomposer commits them: the driver cleans only whole-layer jobs. *p: layer area, widened. */
+static uint64_t kms_stock(int have, uint32_t code, uint32_t dither, int clean, int af, struct rect *p)
+{
+	if (!have || code == CODE_SELF_CLEAN || code > 0xff || dither > 8) return 0;
+	if (clean && (code == 0xb2 || code == 0xb3)) *p = (struct rect){ 0, 0, PANEL_W - 1, PANEL_H - 1 };
+	return code | (uint64_t)dither << 8 | (uint64_t)!!clean << 16 | (uint64_t)!!af << 17;
+}
+
 /* Screen rect into the KMS buffer, true greys. */
 static void kms_fill(uint8_t *dst, size_t pitch, const uint8_t *screen, struct rect c)
 {
@@ -242,6 +253,8 @@ struct policy {
 	int clean_every;   /* GC16 after this many content updates, 0 = off (step 2) */
 	int scroll;        /* extreme while a finger moves (step 2) */
 	int contrast, brightness, dark, bleach, text_enhance;   /* image settings (steps 4, 5) */
+	int color_enhance;                                      /* Bigme's colour enhance (g_c001 table) */
+	int dither;        /* 0 = the mode's stock dither, 1..8 = this driver dither type for the content mode (own) */
 	int anti_alias, anti_flicker;                           /* driver switches (step 5) */
 };
 
@@ -249,20 +262,23 @@ static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[]
 #define PK(k, lo, hi) { #k, offsetof(struct policy, k), lo, hi }
 	PK(mode, EINKD_FAST, EINKD_REGAL), PK(auto_clean, 0, 1), PK(clean_every, 0, 1000), PK(scroll, 0, 1),
 	PK(contrast, -100, 100), PK(brightness, -100, 100), PK(dark, 0, 100), PK(bleach, 0, 100),
-	PK(text_enhance, 0, 100), PK(anti_alias, 0, 1), PK(anti_flicker, 0, 1),
+	PK(text_enhance, 0, 100), PK(color_enhance, 0, 100), PK(dither, 0, 8), PK(anti_alias, 0, 1),
+	PK(anti_flicker, 0, 1),
 #undef PK
 };
 #define NPOLICY_KEYS (int)(sizeof POLICY_KEYS / sizeof POLICY_KEYS[0])
 
-/* Bigme's presets (docs/eink-driver.md "Eink Center"): contrast 90 for Comic and anti-flicker for
- * Default/Video as Bigme sets them; colour enhance is left out (gray apps). Custom starts as Default.
+/* Bigme's presets (docs/eink-driver.md "Eink Center"; sys.*_contrast / *_color_enhance on the stock
+ * device): Magazine colour enhance 80, Comic contrast 90 + colour enhance 90, anti-flicker for
+ * Default/Video. Default's 70 is set but has no effect: Bigme zeroes colour enhance in the Default and
+ * Video refresh modes (178/179 = einkd FAST/EXTREME, see policy_lut). Custom starts as Default.
  * Scroll mode on in all of them (Niklas 2026-12-07: A2 while scrolling, then the chosen mode). */
 static const struct policy PRESETS[EINKD_NPROFILES] = {
-	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
-	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1 },
-	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1 },   /* Bigme's contrast 90: scale unknown */
-	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
-	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1 },
+	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1, .color_enhance = 70 },
+	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1, .color_enhance = 80 },
+	[EINKD_PROF_COMIC]    = { .mode = EINKD_REGAL, .scroll = 1, .contrast = 90, .color_enhance = 90 },
+	[EINKD_PROF_VIDEO]    = { .mode = EINKD_EXTREME, .auto_clean = 1, .scroll = 1, .anti_flicker = 1, .color_enhance = 80 },
+	[EINKD_PROF_CUSTOM]   = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1, .color_enhance = 70 },
 };
 
 static int *policy_field(struct policy *p, int k) { return (int *)((char *)p + POLICY_KEYS[k].off); }
@@ -367,7 +383,10 @@ static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_
 	struct rect p = to_panel(c);
 	long long t0 = st->verbose ? mono_us() : 0;
 	uint32_t code = code_override ? code_override : MODES[mode].code;
-	if (st->send(st->ctx, t, code, code_override ? 0 : MODES[mode].dither, p) < 0)
+	/* dither: the mode's (Bigme's hwcomposer values) unless the app policy picks a type for its content mode */
+	uint32_t dither = code_override ? 0 : mode == st->pol.mode && st->pol.dither ? (uint32_t)st->pol.dither
+										 : MODES[mode].dither;
+	if (st->send(st->ctx, t, code, dither, p) < 0)
 		fprintf(stderr, "einkd: update failed: %s\n", strerror(errno));
 	if (st->verbose) {
 		long long t1 = mono_us();
@@ -421,24 +440,94 @@ static void panel_request_one(struct state *st, int mode, struct rect r, long lo
 /* Content mode with its own gray rendering (HD, REGAL): a GC16 there is followed by the same rect in
  * that mode (one update for all GC16 rects sent together, see flush_pending), so a full refresh clears ghosting and the result still looks like the chosen mode
  * (KOReader paints a book's first page and every 6th with "full"; verified on the panel 2026-12-07). */
+/* Bigme's image processing (stock SurfaceFlinger, SkiaImageProcesser::createProcessShader; docs/eink-driver.md
+ * "Image processing"): a shader over the composed frame with contrast, brightness (0..100 each) and colour
+ * enhance ("saturation" 0..100: HSL step, a no-op on grey, then the 64x64x64 colour table g_c001 in 8x8
+ * tiles of a 512x512 BMP, nearest samples, linear between two blue tiles). The result is rounded to 8 bit
+ * per channel and the stock driver converts to grey with (306 R + 601 G + 117 B + 512) >> 10. The table
+ * is Bigme's data: loaded at run time (EINKD_COLOR_TABLE, default below), never in git; without it colour
+ * enhance does nothing. */
+#define BIGME_TABLE "/usr/share/b6/g_c001"
+static uint8_t *bigme_tab;   /* 512 x 512 x RGB, top row first (as stbi_load gives it) */
+
+static int bigme_table_load(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return -1;
+	static uint8_t raw[54 + 512 * 512 * 4];
+	size_t n = fread(raw, 1, sizeof raw, f);
+	fclose(f);
+#define LE32(o) ((uint32_t)raw[o] | (uint32_t)raw[(o) + 1] << 8 | (uint32_t)raw[(o) + 2] << 16 | (uint32_t)raw[(o) + 3] << 24)
+	if (n < 54 || raw[0] != 'B' || raw[1] != 'M') return -1;
+	uint32_t off = LE32(10), w = LE32(18), h = LE32(22), bpp = raw[28] | raw[29] << 8, comp = LE32(30);
+#undef LE32
+	if (w != 512 || h != 512 || (bpp != 32 && bpp != 24) || comp != 0 || off + 512 * 512 * (bpp / 8) > n) return -1;
+	uint8_t *t = malloc(512 * 512 * 3);
+	if (!t) return -1;
+	for (int y = 0; y < 512; y++)
+		for (int x = 0; x < 512; x++) {
+			const uint8_t *q = raw + off + ((size_t)(511 - y) * 512 + x) * (bpp / 8);   /* BMP: bottom-up, BGR */
+			uint8_t *d = t + ((size_t)y * 512 + x) * 3;
+			d[0] = q[2]; d[1] = q[1]; d[2] = q[0];
+		}
+	free(bigme_tab);
+	bigme_tab = t;
+	return 0;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+/* One grey level through the shader (colorMode 0) and the driver's grey conversion. */
+static int bigme_grey(int c, int contrast, int brightness, int enhance)
+{
+	float v = (float)c / 255.0f, rgb[3];
+	if (contrast > 0) {
+		float lum = v * 0.2126f + v * 0.7152f + v * 0.0722f;
+		float base = fmaxf(0.5f, 1.0f - (float)contrast * 0.01f);
+		float g = base * 1.5f + (base - base * 1.5f) * lum;   /* mix(base * 1.5, base, lum) */
+		v = clamp01(1.0f - powf(1.0f - v, g));
+	}
+	if (brightness > 0) v = powf(v, 1.001f - (float)brightness / 100.0f);
+	rgb[0] = rgb[1] = rgb[2] = v;
+	if (enhance > 0 && bigme_tab) {
+		float blue = v * 63.0f, f = blue - floorf(blue);
+		float q1y = floorf(floorf(blue) / 8.0f), q1x = floorf(blue) - q1y * 8.0f;
+		float q2y = floorf(ceilf(blue) / 8.0f), q2x = ceilf(blue) - q2y * 8.0f;
+		int x1 = (int)floorf(q1x * 64.0f + 63.0f * v), y1 = (int)floorf(q1y * 64.0f + 63.0f * v);
+		int x2 = (int)floorf(q2x * 64.0f + 63.0f * v), y2 = (int)floorf(q2y * 64.0f + 63.0f * v);
+		const uint8_t *a = bigme_tab + ((size_t)y1 * 512 + x1) * 3, *b = bigme_tab + ((size_t)y2 * 512 + x2) * 3;
+		for (int k = 0; k < 3; k++) {
+			float ca = a[k] / 255.0f, cb = b[k] / 255.0f;
+			rgb[k] = clamp01(ca + (cb - ca) * f);
+		}
+	}
+	int o[3];
+	for (int k = 0; k < 3; k++) o[k] = (int)(clamp01(rgb[k]) * 255.0f + 0.5f);
+	return (306 * o[0] + 601 * o[1] + 117 * o[2] + 512) >> 10;
+}
+
 /* Image settings as a lookup table over the 256 gray levels (0 = black), applied to the focused app in
- * blit (step 4b; the driver's contrast/brightness only work on RGB layers: docs/eink-center.md):
- * dark 0..100 = black point 0..150 and bleach 0..100 = white point 255..105 (linear stretch between
- * them), contrast -100..100 = slope 0..2.67 around 128 (x1 at 0, x2 at +60), brightness -100..100 = v + k*v*(255-v)/255
- * with k = brightness/100 (black and white stay, mid gray +-64). Returns 0 for the identity. */
+ * blit (step 4b): dark 0..100 = black point 0..150 and bleach 0..100 = white point 255..105 (linear
+ * stretch between them; own approximation), then contrast and brightness: 1..100 = Bigme's shader
+ * (bigme_grey), -100..-1 = own extension (contrast: slope 0..1 around 128; brightness: v + k*v*(255-v)/255,
+ * k = brightness/100), then colour enhance as Bigme: only in HD/REGAL (Bigme zeroes it in refresh modes
+ * 178/179). Returns 0 for the identity. */
 static int policy_lut(const struct policy *p, uint8_t lut[256])
 {
 	int bp = p->dark * 150 / 100, wp = 255 - p->bleach * 150 / 100;
-	int slope = p->contrast >= 0 ? 100 + 5 * p->contrast / 3 : 100 + p->contrast;   /* percent */
+	int ce = p->mode == EINKD_HD || p->mode == EINKD_REGAL ? p->color_enhance : 0;
+	int bc = p->contrast > 0 ? p->contrast : 0, bb = p->brightness > 0 ? p->brightness : 0;
 	int ident = 1;
 	if (wp <= bp) wp = bp + 1;
+	if (!bigme_tab) ce = 0;
 	for (int v = 0; v < 256; v++) {
 		int x = (v - bp) * 255 / (wp - bp);
 		x = x < 0 ? 0 : x > 255 ? 255 : x;
-		x = 128 + (x - 128) * slope / 100;
+		if (p->contrast < 0) x = 128 + (x - 128) * (100 + p->contrast) / 100;
+		if (p->brightness < 0) x += p->brightness * x * (255 - x) / (100 * 255);
 		x = x < 0 ? 0 : x > 255 ? 255 : x;
-		x += p->brightness * x * (255 - x) / (100 * 255);
-		lut[v] = (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x);
+		if (bc || bb || ce) x = bigme_grey(x, bc, bb, ce);
+		lut[v] = (uint8_t)x;
 		if (lut[v] != v) ident = 0;
 	}
 	return !ident;
@@ -972,8 +1061,10 @@ static void dbg_switch(const char *path, int *cur, int on)
 	if (fd >= 0) close(fd);
 }
 
-static void af_write(struct srv *s, int on) { dbg_switch(s->af_path, &s->af_cur, on); }
-static void ca_write(struct srv *s, int on) { dbg_switch(s->ca_path, &s->ca_cur, on); }
+/* the same switches for the KMS backend's "eink stock" requests (no debugfs there) */
+static int kms_af, kms_ca;
+static void af_write(struct srv *s, int on) { kms_af = !!on; dbg_switch(s->af_path, &s->af_cur, on); }
+static void ca_write(struct srv *s, int on) { kms_ca = !!on; dbg_switch(s->ca_path, &s->ca_cur, on); }
 
 static int profile_apply(struct srv *s, long long now)
 {
@@ -2038,15 +2129,16 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		return 0;
 	}
 	if (hw->kms) {
-		struct rect c = to_screen(p);
 		int wf = kms_wf(code);
-		if (!hw->k.active)             /* enabling commit: whole plane, so the whole buffer, true greys */
-			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
+		uint64_t stock = kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p);
+		struct rect c = to_screen(p);
+		if (!hw->k.active || stock)    /* enabling commit: whole plane; stock: the driver dithers, true greys */
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, hw->k.active ? c : SCREEN);
 		else if ((wf == KWF_DU || wf == KWF_A2) && dither == 3)   /* as the stock driver (anti_flicker: not modelled) */
 			kms_dither3(hw->k.map, hw->k.pitch, hw->screen, p);
 		else
 			kms_fill(hw->k.map, hw->k.pitch, hw->screen, c);
-		return kms_commit(&hw->k, 1, wf, c.x0, c.y0, c.x1, c.y1);
+		return kms_commit(&hw->k, 1, wf, stock, c.x0, c.y0, c.x1, c.y1);
 	}
 	struct eink_update_config cfg = {
 		.mode = code, .x0 = (uint32_t)p.x0, .y0 = (uint32_t)p.y0, .x1 = (uint32_t)p.x1,
@@ -2148,11 +2240,13 @@ int main(int argc, char **argv)
 	state_profile(&s.p, profile, NULL);
 	s.p.verbose = verbose;
 	s.p.regal_ok = hw.kms || access(REGAL_KEY, R_OK) == 0;   /* mainline: GLR16 from the file, no key */
-	s.p.self_clean = hw.kms;
+	s.p.self_clean = hw.kms && !hw.k.P.stock;   /* the driver's stock pipeline cleans (clean passes) */
 	s.bar = -1;
 	s.bar_h = bar_h;
 	s.ovl = -1;
 	s.ovl_h = ovl_h >= 64 && ovl_h <= EINKD_H - bar_h ? ovl_h : 1100;
+	const char *ctp = env_or("EINKD_COLOR_TABLE", BIGME_TABLE);
+	if (bigme_table_load(ctp)) fprintf(stderr, "einkd: no colour table %s: colour enhance off\n", ctp);
 	s.def_profile = profile;
 	s.state_path = getenv("EINKD_STATE") && *getenv("EINKD_STATE") ? getenv("EINKD_STATE") : "/var/lib/einkd/policies";
 	/* EINKD_ANTI_FLICKER: other file (tests) or "" = never; default the driver's switch (not with -F) */
@@ -2212,7 +2306,7 @@ int main(int argc, char **argv)
 			s.asleep = s.p.hold = 1;
 			if (hw.kms && hw.k.active) {   /* CRTC off: the driver shows what is queued, then rails off */
 				long long t0 = now_ms();
-				if (kms_commit(&hw.k, 0, 0, 0, 0, 0, 0) < 0)
+				if (kms_commit(&hw.k, 0, 0, 0, 0, 0, 0, 0) < 0)
 					fprintf(stderr, "einkd: display off: %s\n", strerror(errno));
 				else if (s.p.verbose)
 					fprintf(stderr, "einkd: display off after %lld ms\n", now_ms() - t0);
@@ -2325,6 +2419,12 @@ static int panel_matches_screen(struct state *st)
 int main(int argc, char **argv)
 {
 	static uint8_t screen[EINKD_W * EINKD_H], b0[PANEL_W * PANEL_H], b1[PANEL_W * PANEL_H];
+	if (argc == 6 && !strcmp(argv[1], "bigme")) {   /* bigme TABLE|- CONTRAST BRIGHTNESS ENHANCE: vs Python */
+		if (strcmp(argv[2], "-") && bigme_table_load(argv[2])) return 2;
+		for (int c = 0; c < 256; c++)
+			printf("%d%c", bigme_grey(c, atoi(argv[3]), atoi(argv[4]), atoi(argv[5])), c == 255 ? '\n' : ' ');
+		return 0;
+	}
 	if (argc == 5 && !strcmp(argv[1], "dither3")) {   /* dither3 SCREEN.raw OUT.raw X0,Y0,X1,Y1 (layer): vs Python */
 		static uint8_t out[EINKD_W * EINKD_H];
 		struct rect p;
@@ -2352,6 +2452,15 @@ int main(int argc, char **argv)
 		struct rect c = i == 0 ? (struct rect){ 10, 20, 19, 39 } : i == 1 ? SCREEN : (struct rect){ 1071, 0, 1071, 1447 };
 		struct rect b = to_screen(to_panel(c));
 		assert(b.x0 == c.x0 && b.y0 == c.y0 && b.x1 == c.x1 && b.y1 == c.y1);
+	}
+	{       /* "eink stock" values: code | dither << 8 | clean << 16 | af << 17; Fast/Extreme + clean: whole layer */
+		struct rect p = { 10, 20, 30, 40 }, q = p;
+		assert(kms_stock(1, 0xb3, 3, 1, 1, &p) == (0xb3 | 3 << 8 | 1 << 16 | 1 << 17));
+		assert(p.x0 == 0 && p.y0 == 0 && p.x1 == PANEL_W - 1 && p.y1 == PANEL_H - 1);
+		p = q;
+		assert(kms_stock(1, 0xb2, 3, 0, 1, &p) == (0xb2 | 3 << 8 | 1 << 17) && p.x1 == 30);   /* no clean: partial */
+		assert(kms_stock(1, 0xb1, 4, 1, 0, &p) == (0xb1 | 4 << 8 | 1 << 16) && p.x1 == 30);   /* HD stays partial */
+		assert(kms_stock(0, 0xb1, 4, 1, 0, &p) == 0 && kms_stock(1, CODE_SELF_CLEAN, 0, 1, 0, &p) == 0);
 	}
 	assert(kms_wf(0xb2) == KWF_DU && kms_wf(0xb3) == KWF_A2 && kms_wf(0xb1) == KWF_GC16 &&
 	       kms_wf(0xb4) == KWF_GLR16 && kms_wf(0x04) == KWF_GC16 && kms_wf(CODE_SELF_CLEAN) == KWF_GL16);
@@ -2470,8 +2579,11 @@ int main(int argc, char **argv)
 		assert(policy_lut(&q, l) && l[150] == 0 && l[255] == 255 && l[200] > 100);
 		q.dark = 0; q.bleach = 100;                       /* white point 105 */
 		assert(policy_lut(&q, l) && l[105] == 255 && l[0] == 0);
-		q.bleach = 0; q.contrast = 60;                    /* slope 2 */
-		assert(policy_lut(&q, l) && l[128] == 128 && l[100] == 72 && l[160] == 192);
+		q.bleach = 0; q.contrast = 60;                    /* Bigme's shader (tools/bigme_image.py) */
+		assert(policy_lut(&q, l) && l[100] == 71 && l[128] == 90 && l[160] == 113 && l[255] == 255);
+		q.contrast = 0; q.color_enhance = 80;             /* no colour table loaded: off */
+		assert(!policy_lut(&q, l));
+		q.color_enhance = 0;
 		q.contrast = -100;                                /* flat */
 		policy_lut(&q, l);
 		assert(l[0] == 128 && l[255] == 128);

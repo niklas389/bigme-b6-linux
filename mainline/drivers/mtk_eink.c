@@ -15,6 +15,12 @@
  * frame not ready (underrun) aborts: idle frame, power off. The vblank IRQ is held on while the CRTC is enabled.
  * Disabling the CRTC waits for the running update (bounded by the watchdog) and powers off before the hardware
  * stops. Without CONFIG_B6_EPD_PMIC_POWER the power calls are a logging stub (rails stay off: test builds E2a).
+ * Stock (Bigme) modes (plane property "eink stock", 0 = "eink waveform"; docs/eink-driver.md "Stock mode pipeline"):
+ * mode | dither << 8 | auto clean << 16 | anti-flicker << 17, mode = Bigme 0xb0 GC16, 0xb1 HD, 0xb2 Default, 0xb3
+ * Video, 0xb4 Comic, or a driver mode. eink_stock (mainline/eink/eink_stock.c) turns a request into a job of 1, 4
+ * or 8 passes with the stock pre-processing (dither, regal) and per-pixel paths; every pass is one update here
+ * (prepared while the one before streams, rails kept on). A newer request that stock would merge (same mode and
+ * anti-flicker, area including the running job's) replaces the running job; any other waits for its last pass.
  * Scanout pause (docs/power-mainline.md, as stock): PAUSE_MS after the last update or commit, with no update running
  * or pending and the idle frame shown (rails off), the CRTC stops RDMA and DSI video mode; the next commit restarts
  * it, and the next power on waits for RESUME_VBL vblanks of the restarted scanout (rails only with running scanout).
@@ -55,6 +61,7 @@
 #include "mtk_crtc.h"
 #include "mtk_plane.h"
 #include "eink_core.h"
+#include "eink_stock.h"
 
 
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS) && IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
@@ -62,12 +69,16 @@
 #endif
 
 #define EINK_FW_NAME	"b6/waveform.bin"
+/* Stock dither type 2's 512x512 threshold map (from the stock kernel Image, tools/b6_dither2.py; Bigme
+ * data, never in git). Optional: without it the plane refuses dither 2. */
+#define EINK_DITHER2_NAME "b6/dither2.bin"
 #define SW		EINK_LH		/* screen (portrait) width = layer height */
 #define SH		EINK_LW		/* screen height = layer width */
 #define PIXELS		((size_t)EINK_LW * EINK_LH)
 #define RING		3		/* scanout ring; buffer RING = the all-zero idle frame */
 #define MAX_FRAMES	64
 #define GEN_THREADS	3
+#define BAND_THREADS	(EINK_BANDS - 1)	/* stock passes: the caller computes one band, these the others */
 #define FRAME_US	12130
 #define WDOG_MS		25		/* engine watchdog: no latch for two frame periods */
 #define WINDOW_MARGIN_MS 150
@@ -76,11 +87,15 @@
 #define TEMP_MIN	0
 #define TEMP_MAX	50
 #define TEMP_TOL	2		/* power-on reading may differ this much from the one the frames used */
-#define CHAIN_MAX	8		/* E4: updates in a row with the rails kept on, then rails off */
+#define CHAIN_MAX	32		/* E4: updates in a row with the rails kept on, then rails off (a Video job: 8 passes) */
 #define CHAIN_WAIT_MS	12		/* E4: rails stay on (idle frame) at most ~1 frame for a next update */
+#define PASS_WAIT_MS	25		/* the same for the next pass of a running stock job: at most ~2 frames */
 #define PAUSE_MS	1000		/* scanout pause this long after the last update or commit (Niklas 2026-12-10) */
 #define RESUME_VBL	2		/* vblanks of a restarted scanout before the rails may go on */
 #define RESUME_WAIT_MS	200
+#define STOCK_MASK	0x30fffULL	/* "eink stock": mode 0-7, dither 8-11, clean 16, anti-flicker 17 */
+#define STOCK_DITHER_MAX 8
+#define DRAIN_MAX	10
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_A2, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
@@ -97,9 +112,13 @@ struct eink_job {
 	u32 seq, commits, window, pstat;
 	int set, wf, slot, ti, temp, n, retemp, chain;
 	const u8 *tabs;
+	const u16 *idx;			/* per-pixel index the frames are generated from */
 	struct eink_rect area;
 	bool forced, indexed;
-	s64 gen_us, copy_in, copy_max, on_us;
+	u32 stock;			/* "eink stock" request of a stock pass, 0 = waveform path */
+	int built;			/* built table kind (eink_stock.h), -1 = file block `slot` */
+	struct eink_stock_job sj;	/* stock pass: the job as it was after this pass */
+	s64 gen_us, copy_in, copy_max, on_us, idx_us;
 	u64 fnv;
 	char why[64];
 };
@@ -114,6 +133,7 @@ struct mtk_eink {
 	struct drm_display_mode hw;
 	const struct firmware *fw;
 	struct eink_wf wf;
+	u8 *dmap;			/* dither type 2 map, NULL if not installed */
 	u8 *ctrl;
 
 	/* screen state, img_lock */
@@ -130,6 +150,17 @@ struct mtk_eink {
 	struct eink_rect unk;		/* area of an aborted/refused update: next update over it is GC16 */
 	u8 *row;			/* one screen row read from the frame buffer */
 	s64 copy_us_max;
+	u64 pend_stock;			/* "eink stock" of the newest pending commit */
+
+	/* stock pipeline, img_lock: state, the running job (passes left: sj_active), built tables (built_lock) */
+	struct eink_stock stock;
+	void *stock_mem;
+	struct eink_stock_job sj;
+	bool sj_active;
+	u32 sj_req;
+	struct mutex built_lock;
+	u8 *built[EINK_B_N][32];
+	int built_n[EINK_B_N][32];
 
 	/* frames: generated before power on, each initialised from the template once; E4: two sets */
 	u8 *frames[2][MAX_FRAMES];
@@ -142,10 +173,20 @@ struct mtk_eink {
 	wait_queue_head_t gen_wq;
 	struct completion gen_done;
 	const u8 *job_tabs;
+	const u16 *job_idx;
 	struct eink_rect job_area;
 	int job_n, job_set;
 	atomic_t job_next, job_left;
 	unsigned int job_seq;
+
+	/* band threads of a stock pass (eink_stock_pass_band, as stock's 5 worker threads + caller) */
+	struct task_struct *band[BAND_THREADS];
+	wait_queue_head_t band_wq;
+	struct completion band_done;
+	const struct eink_stock_job *band_job;
+	int band_n;
+	atomic_t band_next, band_left;
+	unsigned int band_seq;
 
 	/* worker */
 	struct task_struct *worker;
@@ -331,7 +372,7 @@ static bool eink_may_pause(void *ctx)
 	if (mutex_is_locked(&e->run_lock))	/* an update (or the drain) runs */
 		return false;
 	mutex_lock(&e->img_lock);
-	ok = e->enabled && !e->stopping && !e->pend;
+	ok = e->enabled && !e->stopping && !e->pend && !e->sj_active;
 	mutex_unlock(&e->img_lock);
 	mutex_lock(&e->rep_lock);
 	ok = ok && !e->busy;
@@ -402,6 +443,37 @@ static int eink_scan_ready(struct mtk_eink *e)
 
 /* ------------------------------------------------------------------ KMS callbacks */
 
+/* The type 2 map is a permutation: each value 0..255 exactly 1024 times (checked, else not used). */
+static void eink_dither2_load(struct mtk_eink *e)
+{
+	const struct firmware *fw;
+	u32 *cnt;
+	bool ok = false;
+
+	if (firmware_request_nowarn(&fw, EINK_DITHER2_NAME, e->drm->dev)) {
+		drm_info(e->drm, "eink: no %s, dither type 2 off\n", EINK_DITHER2_NAME);
+		return;
+	}
+	cnt = kcalloc(256, sizeof(*cnt), GFP_KERNEL);
+	if (cnt && fw->size == EINK_DITHER2_MAP) {
+		for (size_t i = 0; i < fw->size; i++)
+			cnt[fw->data[i]]++;
+		ok = true;
+		for (int v = 0; v < 256; v++)
+			ok &= cnt[v] == EINK_DITHER2_MAP / 256;
+	}
+	kfree(cnt);
+	if (ok)
+		e->dmap = vmalloc(EINK_DITHER2_MAP);
+	if (e->dmap) {
+		memcpy(e->dmap, fw->data, EINK_DITHER2_MAP);
+		e->stock.dmap = e->dmap;
+	} else {
+		drm_warn(e->drm, "eink: %s rejected (size %zu), dither type 2 off\n", EINK_DITHER2_NAME, fw->size);
+	}
+	release_firmware(fw);
+}
+
 static bool eink_mode_fixup(void *ctx, const struct drm_display_mode *mode, struct drm_display_mode *adj)
 {
 	struct mtk_eink *e = ctx;
@@ -428,6 +500,10 @@ static int eink_plane_check(void *ctx, struct mtk_plane_state *ms)
 		return -EINVAL;			/* the engine reads the buffer with the CPU */
 	if (ms->eink_waveform >= WF_N)
 		return -EINVAL;
+	if ((ms->eink_stock & ~STOCK_MASK) || ((ms->eink_stock >> 8) & 0xf) > STOCK_DITHER_MAX)
+		return -EINVAL;
+	if (((ms->eink_stock >> 8) & 0xf) == 2 && !((struct mtk_eink *)ctx)->dmap)
+		return -EINVAL;			/* type 2 needs its map */
 	return 0;
 }
 
@@ -468,15 +544,18 @@ static void eink_disable(void *ctx)
 	/*
 	 * Drain (E3): wait for a running update (its waits are bounded by the engine watchdog), then run the
 	 * pending one here as well, so the last image a client committed before switching the display off
-	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). At most
-	 * two updates, each bounded by its PMIC window. Then rails off for sure.
+	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). A stock job
+	 * finishes its passes (at most 8, plus the pending one: DRAIN_MAX updates), each bounded by its PMIC window.
+	 * Then rails off for sure.
 	 */
 	cancel_delayed_work_sync(&e->pause_work);	/* the CRTC refuses pauses from now on (eink_stopping) */
 	WRITE_ONCE(e->draining, true);		/* E4: a running chain ends after its current update */
 	mutex_lock(&e->run_lock);
-	eink_update(e);
+	for (int i = 0; i < DRAIN_MAX && (i == 0 || READ_ONCE(e->pend) || READ_ONCE(e->sj_active)); i++)
+		eink_update(e);
 	mutex_lock(&e->img_lock);
 	e->stopping = true;
+	e->sj_active = false;
 	mutex_unlock(&e->img_lock);
 	eink_power_off(e);
 	e->enabled = false;
@@ -545,12 +624,14 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 	struct eink_rect area = { 0 };
 	bool any = false, fullref;
 	ktime_t t0 = ktime_get();
+	u64 stock;
 	int wf;
 
 	if (!ns || !os || !ns->fb || !ns->visible)
 		return;
 	fullref = to_mtk_plane_state(ns)->eink_full;
 	wf = (int)to_mtk_plane_state(ns)->eink_waveform;
+	stock = to_mtk_plane_state(ns)->eink_stock;
 
 	mutex_lock(&e->img_lock);
 	if (fullref) {
@@ -574,6 +655,7 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 		e->pend_area = e->pend ? rect_union(e->pend_area, area) : area;
 		e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[wf] ? e->pend_wf : wf;
 		e->pend_full |= fullref;
+		e->pend_stock = stock;		/* stock requests: the newest wins (its image covers the older) */
 		e->pend_commits++;
 		e->pend = true;
 		e->copy_us_max = max_t(s64, e->copy_us_max, ktime_us_delta(ktime_get(), t0));
@@ -612,17 +694,71 @@ static int eink_gen_thread(void *arg)
 		seen = READ_ONCE(e->job_seq);
 		smp_rmb();
 		while ((f = atomic_inc_return(&e->job_next) - 1) < e->job_n)
-			eink_frame_rows(e->frames[e->job_set][f], e->job_tabs + (size_t)f * EINK_TAB, e->idx, &e->job_area,
-					0, EINK_LH);
+			eink_frame_rows(e->frames[e->job_set][f], e->job_tabs + (size_t)f * EINK_TAB, e->job_idx,
+					&e->job_area, 0, EINK_LH);
 		if (atomic_dec_and_test(&e->job_left))
 			complete(&e->gen_done);
 	}
 	return 0;
 }
 
+static u64 now_ms(void)
+{
+	return ktime_to_ms(ktime_get_boottime());
+}
+
+static void eink_bands_run(struct mtk_eink *e)
+{
+	int k;
+
+	while ((k = atomic_inc_return(&e->band_next) - 1) < e->band_n)
+		eink_stock_pass_band(&e->stock, e->band_job, k);
+}
+
+static int eink_band_thread(void *arg)
+{
+	struct mtk_eink *e = arg;
+	unsigned int seen = 0;
+
+	while (!kthread_should_stop()) {
+		wait_event_interruptible(e->band_wq, kthread_should_stop() || READ_ONCE(e->band_seq) != seen);
+		if (kthread_should_stop())
+			break;
+		seen = READ_ONCE(e->band_seq);
+		smp_rmb();
+		eink_bands_run(e);
+		if (atomic_dec_and_test(&e->band_left))
+			complete(&e->band_done);
+	}
+	return 0;
+}
+
+/* next pass of the running stock job (img_lock held): its bands in parallel, as the stock driver; the index */
+static const u16 *eink_stock_pass_mt(struct mtk_eink *e, struct eink_stock_job *sj)
+{
+	int n = eink_stock_pass_begin(&e->stock, sj, now_ms());
+
+	if (n > 1) {
+		e->band_job = sj;
+		e->band_n = n;
+		atomic_set(&e->band_next, 0);
+		atomic_set(&e->band_left, BAND_THREADS + 1);
+		reinit_completion(&e->band_done);
+		smp_wmb();
+		WRITE_ONCE(e->band_seq, e->band_seq + 1);
+		wake_up_all(&e->band_wq);
+		eink_bands_run(e);
+		if (!atomic_dec_and_test(&e->band_left))
+			wait_for_completion(&e->band_done);
+	} else {
+		eink_stock_pass_band(&e->stock, sj, 0);
+	}
+	return eink_stock_pass_end(&e->stock, sj);
+}
+
 /* all n frames of table tabs for area into frame set `set`; 0, -ENOMEM or -ETIMEDOUT. One caller at a time:
  * the worker before streaming, or (E4) the prep thread while the worker streams. */
-static int eink_generate(struct mtk_eink *e, int set, const u8 *tabs, int n, struct eink_rect area)
+static int eink_generate(struct mtk_eink *e, int set, const u8 *tabs, const u16 *idx, int n, struct eink_rect area)
 {
 	for (int f = 0; f < n; f++) {
 		if (e->frames[set][f])
@@ -634,6 +770,7 @@ static int eink_generate(struct mtk_eink *e, int set, const u8 *tabs, int n, str
 	}
 	e->job_set = set;
 	e->job_tabs = tabs;
+	e->job_idx = idx;
 	e->job_n = n;
 	e->job_area = area;
 	atomic_set(&e->job_next, 0);
@@ -773,51 +910,162 @@ static bool area_bw(struct mtk_eink *e, struct eink_rect a)
 	return true;
 }
 
-/*
- * Take the pending damage as job j into frame set `set`: mode, temperature range, table, per-pixel index (last =
- * the job's target from here on). 0 taken; -ENODATA nothing pending; else refused (nothing indexed; the area is
- * marked unknown when the panel content was known; j->why set).
- */
-static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
+/* built table `kind` for range ti from file slot `slot` (cached; built_lock): frames to play in *n */
+static int eink_built_table(struct mtk_eink *e, int kind, int slot, int ti, const u8 **tabs, int *n)
 {
-	bool full;
-	int r;
+	const u8 *src;
+	int sn, m, r = 0;
 
-	memset(j, 0, sizeof(*j));
-	j->set = set;
-	j->slot = -1;
-	mutex_lock(&e->img_lock);
-	if (!e->pend || !e->enabled || e->stopping) {
-		mutex_unlock(&e->img_lock);
-		return -ENODATA;
+	if (kind < 0 || kind >= EINK_B_N || ti < 0 || ti >= 32)
+		return -EINVAL;
+	mutex_lock(&e->built_lock);
+	if (!e->built[kind][ti]) {
+		r = eink_wf_table(&e->wf, slot, ti, &src, &sn);
+		if (r)
+			goto out;
+		m = eink_built_frames(kind, sn);
+		if (m < 2 || m > MAX_FRAMES + 1) {
+			r = -E2BIG;
+			goto out;
+		}
+		e->built[kind][ti] = vmalloc((size_t)m * EINK_TAB);
+		if (!e->built[kind][ti]) {
+			r = -ENOMEM;
+			goto out;
+		}
+		eink_build_table(kind, src, sn, e->built[kind][ti]);
+		/* the clean tables are written with m frames and play m - 1 (stock header, fps 15, auto clean v4) */
+		e->built_n[kind][ti] = kind == EINK_B_GLX16 ? m : m - 1;
 	}
+	*tabs = e->built[kind][ti];
+	*n = e->built_n[kind][ti];
+out:
+	mutex_unlock(&e->built_lock);
+	return r;
+}
+
+/* waveform frames of job j at its range j->ti: file block j->slot or built table j->built */
+static int eink_job_table(struct mtk_eink *e, struct eink_job *j)
+{
+	int r = j->built >= 0 ? eink_built_table(e, j->built, j->slot, j->ti, &j->tabs, &j->n) :
+				eink_wf_table(&e->wf, j->slot, j->ti, &j->tabs, &j->n);
+
+	if (r || j->n < 1 || j->n > MAX_FRAMES) {
+		snprintf(j->why, sizeof(j->why), "table slot %d/%d range %d: %d frames (%d)", j->slot, j->built, j->ti,
+			 j->n, r);
+		return r ? r : -E2BIG;
+	}
+	return 0;
+}
+
+static void stock_req(u64 v, struct eink_rect area, struct eink_stock_req *q)
+{
+	q->mode = v & 0xff;
+	q->dither = (v >> 8) & 0xf;
+	q->clean = (v >> 16) & 1;
+	q->af = (v >> 17) & 1;
+	q->area = area;
+}
+
+/* take the pending damage into j (img_lock held, something pending); clears pending */
+static void take_pending(struct mtk_eink *e, struct eink_job *j, bool *full)
+{
 	j->area = e->pend_area;
 	j->wf = e->pend_wf;
-	full = e->pend_full;
+	j->stock = (u32)e->pend_stock;
+	*full = e->pend_full;
 	j->commits = e->pend_commits;
 	j->copy_in = e->copy_us_max;
 	e->pend = e->pend_full = false;
 	e->pend_commits = 0;
 	e->copy_us_max = 0;
+}
+
+/*
+ * Take the next update as job j into frame set `set`: the next pass of the running stock job, a newer stock request
+ * that replaces it (stock merge rule), or the pending damage (waveform path or a new stock job); mode, temperature
+ * range, table, per-pixel index (last = the update's target from here on). 0 taken; -ENODATA nothing to do; else
+ * refused (nothing indexed; the area is marked unknown when the panel content was known; j->why set).
+ */
+static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
+{
+	bool full = false, stock_new = false;
+	int r;
+
+	memset(j, 0, sizeof(*j));
+	j->set = set;
+	j->slot = -1;
+	j->built = -1;
+	j->idx = e->idx;
+	mutex_lock(&e->img_lock);
+	if ((!e->pend && !e->sj_active) || !e->enabled || e->stopping) {
+		mutex_unlock(&e->img_lock);
+		return -ENODATA;
+	}
+	if (e->sj_active) {
+		/* try_to_merge_image: the newer request takes over when stock would merge it into the running job */
+		if (e->pend && e->pend_stock && e->known && !e->unk_valid) {
+			struct eink_rect a = e->pend_full ? (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 } :
+							    e->pend_area;
+			struct eink_stock_req q;
+			struct eink_stock_job nj;
+			u32 dc = e->stock.dc_cnt;
+
+			stock_req(e->pend_stock, a, &q);
+			eink_stock_plan(&e->stock, &q, e->seq + 1, now_ms(), &nj);
+			e->stock.dc_cnt = dc;		/* a trial: the plan below counts */
+			if (eink_stock_merge(&e->sj, &nj)) {
+				take_pending(e, j, &full);
+				stock_new = true;
+			}
+		}
+		if (!stock_new) {
+			j->stock = e->sj_req;
+			j->area = e->sj.frame;
+		}
+	} else {
+		take_pending(e, j, &full);
+		stock_new = j->stock != 0;
+	}
 	mutex_lock(&e->rep_lock);
 	e->busy++;
 	j->seq = ++e->seq;
 	mutex_unlock(&e->rep_lock);
 
-	if (!e->known) {				/* panel content unknown (LK logo): INIT, full */
-		j->wf = WF_INIT;
-		j->forced = true;
+	if (stock_new && (!e->known || (e->unk_valid && rect_overlap(j->area, e->unk)))) {
+		e->sj_active = false;		/* first INIT / unknown content: the waveform path below forces it */
+		j->stock = 0;
+		stock_new = false;
 	}
-	if (full || j->wf == WF_INIT)
-		j->area = (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
-	if (e->unk_valid && rect_overlap(j->area, e->unk) && j->wf != WF_INIT) {
-		j->area = rect_union(j->area, e->unk);
-		j->wf = WF_GC16;
-		j->forced = true;
+	if (!j->stock) {
+		if (!e->known) {			/* panel content unknown (LK logo): INIT, full */
+			j->wf = WF_INIT;
+			j->forced = true;
+		}
+		if (full || j->wf == WF_INIT)
+			j->area = (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
+		if (e->unk_valid && rect_overlap(j->area, e->unk) && j->wf != WF_INIT) {
+			j->area = rect_union(j->area, e->unk);
+			j->wf = WF_GC16;
+			j->forced = true;
+		}
+		if (j->wf == WF_AUTO)
+			j->wf = area_bw(e, j->area) ? WF_DU : WF_GC16;
+		j->slot = wf_slot[j->wf];
+	} else if (stock_new) {
+		struct eink_stock_req q;
+
+		if (full)
+			j->area = (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
+		stock_req(j->stock, j->area, &q);
+		eink_stock_plan(&e->stock, &q, j->seq, now_ms(), &e->sj);
+		eink_stock_prepare(&e->stock, &e->sj, e->cur);
+		e->sj_req = j->stock;
+		e->sj_active = true;
+		j->area = e->sj.frame;
 	}
-	if (j->wf == WF_AUTO)
-		j->wf = area_bw(e, j->area) ? WF_DU : WF_GC16;
-	j->slot = wf_slot[j->wf];
+	if (j->stock)
+		eink_stock_table(&e->sj, &j->slot, &j->built);
 
 	if (!e->hw_ok) {
 		snprintf(j->why, sizeof(j->why), "CRTC not in the hardware timing");
@@ -830,19 +1078,35 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		r = r ? r : -ERANGE;
 		goto refused;
 	}
-	j->ti = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);
-	r = eink_wf_table(&e->wf, j->slot, j->ti, &j->tabs, &j->n);
-	if (r || j->n < 1 || j->n > MAX_FRAMES) {
-		snprintf(j->why, sizeof(j->why), "table slot %d range %d: %d frames (%d)", j->slot, j->ti, j->n, r);
-		r = r ? r : -E2BIG;
+	j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);
+	r = eink_job_table(e, j);
+	if (r)
 		goto refused;
+	if (j->stock) {
+		ktime_t t0 = ktime_get();
+
+		if (e->sj.path == EINK_P_VIDEO || e->sj.path == EINK_P_DEFAULT) {
+			r = eink_stock_q(&e->stock, &e->wf, j->ti);
+			if (r) {
+				snprintf(j->why, sizeof(j->why), "clean drive table range %d (%d)", j->ti, r);
+				goto refused;
+			}
+		}
+		j->idx = eink_stock_pass_mt(e, &e->sj);
+		j->idx_us = ktime_us_delta(ktime_get(), t0);
+		j->sj = e->sj;
+		if (e->sj.pass >= e->sj.passes)
+			e->sj_active = false;
+	} else {
+		eink_index(e->idx, e->last, e->cur, &j->area);	/* last now = the update's target */
 	}
-	eink_index(e->idx, e->last, e->cur, &j->area);	/* last now = the update's target */
 	j->indexed = true;
 	mutex_unlock(&e->img_lock);
 	return 0;
 
 refused:					/* nothing was driven, the area was not shown */
+	if (j->stock)
+		e->sj_active = false;
 	if (e->known)
 		mark_unknown(e, j->area);
 	mutex_unlock(&e->img_lock);
@@ -853,7 +1117,7 @@ refused:					/* nothing was driven, the area was not shown */
 static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
 {
 	ktime_t t0 = ktime_get();
-	int r = eink_generate(e, j->set, j->tabs, j->n, j->area);
+	int r = eink_generate(e, j->set, j->tabs, j->idx, j->n, j->area);
 
 	j->gen_us = ktime_us_delta(ktime_get(), t0);
 	j->fnv = 0;
@@ -899,7 +1163,7 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 			eink_power_off(e);
 			return r;
 		}
-		ti_on = j->wf == WF_INIT ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
+		ti_on = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
 		if (ti_on == j->ti || abs(temp_on - j->temp) <= TEMP_TOL)
 			return 0;
 		eink_power_off(e);
@@ -910,11 +1174,9 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 		}
 		j->temp = temp_on;
 		j->ti = ti_on;
-		r = eink_wf_table(&e->wf, j->slot, j->ti, &j->tabs, &j->n);
-		if (r || j->n < 1 || j->n > MAX_FRAMES) {
-			snprintf(j->why, sizeof(j->why), "table slot %d range %d: %d frames (%d)", j->slot, j->ti, j->n, r);
-			return r ? r : -E2BIG;
-		}
+		r = eink_job_table(e, j);	/* a stock pass keeps its index (net drives of the old range) */
+		if (r)
+			return r;
 		r = eink_gen_job(e, j);
 		if (r)
 			return r;
@@ -946,6 +1208,10 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 	ok = streamed && !r;
 	if (j->indexed) {
 		mutex_lock(&e->img_lock);
+		if (j->stock && ok)
+			eink_stock_done(&e->stock, &j->sj, now_ms());
+		else if (j->stock)
+			e->sj_active = false;		/* the job's later passes assumed this one shown */
 		if (ok) {
 			e->known = true;
 			if (e->unk_valid && j->area.l <= e->unk.l && j->area.r >= e->unk.r && j->area.t <= e->unk.t &&
@@ -965,20 +1231,22 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 
 	mutex_lock(&e->rep_lock);
 	scnprintf(e->report, sizeof(e->report),
-		  "seq %u commits %u\nwaveform %s%s slot %d\narea %d %d %d %d\ntemp %d range %d retemp %d\n"
-		  "frames %d fnv %016llx\ngen_us %lld copy_in_us %lld copy_us_max %lld\n"
+		  "seq %u commits %u\nwaveform %s%s slot %d built %d\nstock 0x%x mode 0x%x dither %d pass %d/%d path %d%s%s\n"
+		  "area %d %d %d %d\ntemp %d range %d retemp %d\n"
+		  "frames %d fnv %016llx\nidx_us %lld gen_us %lld copy_in_us %lld copy_us_max %lld\n"
 		  "power window_ms %u ons %d offs %d status 0x%x chain %d on_us %lld\nlatched %d underruns %d state %s\n"
 		  "interval_us %lld %lld\nreason %s\nstatus %s\n",
-		  j->seq, j->commits, wf_names[j->wf].name, j->forced ? " (forced)" : "", j->slot,
-		  j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->n, j->fnv, j->gen_us,
+		  j->seq, j->commits, j->stock ? "stock" : wf_names[j->wf].name, j->forced ? " (forced)" : "", j->slot,
+		  j->built, j->stock, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes, j->sj.path,
+		  j->sj.requeued ? " requeued" : "", j->sj.fast ? " fast" : "", j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->n, j->fnv, j->idx_us, j->gen_us,
 		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->chain, j->on_us,
 		  latched, underruns, state_name[st], iv_min, iv_max, j->why[0] ? j->why : "-",
 		  ok && latched == j->n + 1 ? "ok" : "fail");
 	if (e->busy > 0)
 		e->busy--;
 	mutex_unlock(&e->rep_lock);
-	drm_info(e->drm, "b6eink: update %u: %s area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n", j->seq,
-		 wf_names[j->wf].name, j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
+	drm_info(e->drm, "b6eink: update %u: %s 0x%x pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n",
+		 j->seq, j->stock ? "stock" : wf_names[j->wf].name, j->sj.mode, j->sj.pass, j->sj.passes, j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
 		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why);
 }
 
@@ -1000,7 +1268,7 @@ static int eink_prep_thread(void *arg)
 
 		wait_event_interruptible(e->prep_wq, kthread_should_stop() ||
 					 (READ_ONCE(e->prep_open) && !READ_ONCE(e->prep_busy) &&
-					  !READ_ONCE(e->prep_ready) && READ_ONCE(e->pend)));
+					  !READ_ONCE(e->prep_ready) && (READ_ONCE(e->pend) || READ_ONCE(e->sj_active))));
 		if (kthread_should_stop())
 			break;
 		spin_lock_irq(&e->prep_lock);
@@ -1078,6 +1346,12 @@ static int prep_finish(struct mtk_eink *e, int *r)
 static void prep_requeue(struct mtk_eink *e, struct eink_job *j)
 {
 	mutex_lock(&e->img_lock);
+	if (j->stock) {				/* a stock pass: the job ends, its area is unknown (report) */
+		e->sj_active = false;
+		mutex_unlock(&e->img_lock);
+		snprintf(j->why, sizeof(j->why), "previous pass failed: stock job ended");
+		return;
+	}
 	e->pend_area = e->pend ? rect_union(e->pend_area, j->area) : j->area;
 	e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[j->wf] ? e->pend_wf : j->wf;
 	e->pend_commits += j->commits;
@@ -1120,7 +1394,8 @@ static void eink_update(struct mtk_eink *e)
 			prep_open(e, !cur);
 		r = eink_stream(e, j->set, j->n, &j->copy_max);
 		ok = !r;
-		next = may_chain ? prep_close(e, CHAIN_WAIT_MS, &nr) : 0;
+		next = may_chain ? prep_close(e, j->stock && j->sj.pass < j->sj.passes ? PASS_WAIT_MS : CHAIN_WAIT_MS,
+					      &nr) : 0;
 		nx = &e->job[!cur];
 		chained = false;
 		if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {
@@ -1165,7 +1440,8 @@ static int eink_worker(void *arg)
 
 	while (!kthread_should_stop()) {
 		wait_event_interruptible(e->work_wq, kthread_should_stop() ||
-					 (READ_ONCE(e->pend) && READ_ONCE(e->enabled) && !READ_ONCE(e->stopping)));
+					 ((READ_ONCE(e->pend) || READ_ONCE(e->sj_active)) && READ_ONCE(e->enabled) &&
+					  !READ_ONCE(e->stopping)));
 		if (kthread_should_stop())
 			break;
 		mutex_lock(&e->run_lock);
@@ -1318,6 +1594,9 @@ static void eink_free(struct mtk_eink *e)
 	for (int i = 0; i < GEN_THREADS; i++)
 		if (!IS_ERR_OR_NULL(e->gen[i]))
 			kthread_stop(e->gen[i]);
+	for (int i = 0; i < BAND_THREADS; i++)
+		if (!IS_ERR_OR_NULL(e->band[i]))
+			kthread_stop(e->band[i]);
 	for (int i = 0; i <= RING; i++)
 		if (e->buf[i])
 			dma_free_wc(e->dma_dev, EINK_FRAME_SIZE, e->buf[i], e->dma[i]);
@@ -1327,7 +1606,12 @@ static void eink_free(struct mtk_eink *e)
 	vfree(e->cur);
 	vfree(e->last);
 	vfree(e->idx);
+	vfree(e->stock_mem);
+	for (int k = 0; k < EINK_B_N; k++)
+		for (int t = 0; t < 32; t++)
+			vfree(e->built[k][t]);
 	vfree(e->ctrl);
+	vfree(e->dmap);
 	kfree(e->row);
 	release_firmware(e->fw);
 	kfree(e);
@@ -1352,6 +1636,7 @@ int mtk_eink_init(struct drm_device *drm)
 	mutex_init(&e->img_lock);
 	mutex_init(&e->run_lock);
 	mutex_init(&e->rep_lock);
+	mutex_init(&e->built_lock);
 	spin_lock_init(&e->irq_lock);
 	spin_lock_init(&e->prep_lock);
 	init_waitqueue_head(&e->prep_wq);
@@ -1362,6 +1647,8 @@ int mtk_eink_init(struct drm_device *drm)
 	INIT_DELAYED_WORK(&e->pause_work, eink_pause_work);
 	init_waitqueue_head(&e->gen_wq);
 	init_completion(&e->gen_done);
+	init_waitqueue_head(&e->band_wq);
+	init_completion(&e->band_done);
 	e->shown = -1;
 	strscpy(e->report, "no update\n", sizeof(e->report));
 
@@ -1385,11 +1672,14 @@ int mtk_eink_init(struct drm_device *drm)
 	e->last = vmalloc(PIXELS);
 	e->idx = vzalloc(PIXELS * sizeof(*e->idx));
 	e->row = kmalloc(SW * 4, GFP_KERNEL);
-	if (!e->ctrl || !e->cur || !e->last || !e->idx || !e->row)
+	e->stock_mem = vmalloc(eink_stock_bytes());
+	if (!e->ctrl || !e->cur || !e->last || !e->idx || !e->row || !e->stock_mem)
 		goto fail;
 	eink_template(&eink_b6_timing, e->ctrl);
 	memset(e->cur, 0xff, PIXELS);
 	memset(e->last, 0xf0, PIXELS);
+	eink_stock_init(&e->stock, e->stock_mem, e->last);
+	eink_dither2_load(e);
 	for (int i = 0; i <= RING; i++) {
 		e->buf[i] = dma_alloc_wc(e->dma_dev, EINK_FRAME_SIZE, &e->dma[i], GFP_KERNEL);
 		if (!e->buf[i])
@@ -1404,10 +1694,12 @@ int mtk_eink_init(struct drm_device *drm)
 
 	mtk_eink_prop_waveform = drm_property_create_enum(drm, 0, "eink waveform", wf_names, ARRAY_SIZE(wf_names));
 	mtk_eink_prop_full = drm_property_create_bool(drm, 0, "eink full refresh");
-	if (!mtk_eink_prop_waveform || !mtk_eink_prop_full)
+	mtk_eink_prop_stock = drm_property_create_range(drm, 0, "eink stock", 0, STOCK_MASK);
+	if (!mtk_eink_prop_waveform || !mtk_eink_prop_full || !mtk_eink_prop_stock)
 		goto fail;
 	drm_object_attach_property(&e->plane->base, mtk_eink_prop_waveform, WF_AUTO);
 	drm_object_attach_property(&e->plane->base, mtk_eink_prop_full, 0);
+	drm_object_attach_property(&e->plane->base, mtk_eink_prop_stock, 0);
 	drm_plane_enable_fb_damage_clips(e->plane);
 
 	for (int i = 0; i < GEN_THREADS; i++) {
@@ -1416,12 +1708,22 @@ int mtk_eink_init(struct drm_device *drm)
 			r = PTR_ERR(e->gen[i]);
 			goto fail;
 		}
+		sched_set_fifo_low(e->gen[i]);
+	}
+	for (int i = 0; i < BAND_THREADS; i++) {
+		e->band[i] = kthread_run(eink_band_thread, e, "b6eink-band%d", i);
+		if (IS_ERR(e->band[i])) {
+			r = PTR_ERR(e->band[i]);
+			goto fail;
+		}
+		sched_set_fifo_low(e->band[i]);	/* a pass must be ready when the one before it ends */
 	}
 	e->prep = kthread_run(eink_prep_thread, e, "b6eink-prep");
 	if (IS_ERR(e->prep)) {
 		r = PTR_ERR(e->prep);
 		goto fail;
 	}
+	sched_set_fifo_low(e->prep);
 	e->worker = kthread_run(eink_worker, e, "b6eink");
 	if (IS_ERR(e->worker)) {
 		r = PTR_ERR(e->worker);

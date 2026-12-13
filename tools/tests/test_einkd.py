@@ -43,7 +43,7 @@ KEY_PAGEUP, KEY_PAGEDOWN, KEY_MACRO1 = 104, 109, 0x290
 
 def cc(out, src, *extra):
     subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Werror", *extra, "-o", out,
-                    os.path.join(SRC, src)], check=True)
+                    os.path.join(SRC, src), "-lm"], check=True)
 
 
 def panel(x, y, w, h):
@@ -696,7 +696,7 @@ def test_policies(exe, ctl, tmp):
         a.expect(VISIBLE)
         r = einkctl("app-policy")
         assert r.returncode == 0 and r.stdout.startswith("app=reader preset=comic mode=regal auto_clean=0 "), r
-        assert " contrast=0 " in r.stdout and r.stdout.endswith("anti_flicker=0\n"), r.stdout
+        assert " contrast=90 " in r.stdout and " color_enhance=90 " in r.stdout and r.stdout.endswith("anti_flicker=0\n"), r.stdout
         srv.drain(1.0)
 
         # Custom values: stored per app, select Custom, applied at once (GC16 + redraw), kept on reconnect
@@ -769,6 +769,20 @@ def test_policies(exe, ctl, tmp):
         assert "mode=0xb1 " in srv.update()
         srv.no_update(0.5)
         assert einkctl("app-policy", "clean_every=0").returncode == 0
+        # own extension: a dither type for the content mode (Bigme's UI has none: hwcomposer values per mode)
+        srv.drain(0.5)
+        assert einkctl("app-policy", "dither=7").returncode == 0
+        srv.drain(0.5)
+        a.fill(0, 0, 50, 50, 0x40)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
+        u = srv.update()
+        assert "mode=0xb1 " in u and " dither=7 " in u, u
+        assert einkctl("app-policy", "dither=0").returncode == 0
+        srv.drain(0.5)
+        a.damage(0, 0, 50, 50, RF_PARTIAL)
+        u = srv.update()
+        assert "mode=0xb1 " in u and " dither=4 " in u, u
+        assert einkctl("app-policy", "dither=9").returncode != 0
         # step 4b: image settings as a table in einkd's blit, only for the focused app; a change
         # redraws the screen in the app's mode (hd), no GC16
         srv.drain(0.5)
@@ -1135,7 +1149,8 @@ def test_power_fallback(exe, ctl, tmp):
 def test_kms_static():
     """KMS backend rules (einkd_kms.h; runs only on the device): blocking commits, the enabling commit is a
     whole-plane GC16 from a fully written buffer, sleep = CRTC off, waveform values from the enum by name,
-    no PMIC / I2C / panel access, stock backend when there is no e-ink plane."""
+    "eink stock" requests when the kernel has the property, no PMIC / I2C / panel access, stock backend when
+    there is no e-ink plane."""
     k = open(os.path.join(SRC, "einkd_kms.h")).read()
     d = open(os.path.join(SRC, "einkd.c")).read()
     assert "NONBLOCK" not in k and "TEST_ONLY" not in k                 # every commit waits for the copy
@@ -1146,11 +1161,36 @@ def test_kms_static():
     for bad in ("i2c", "I2C", "0x68", "b6_epd", "/sys/", "debug"):
         assert bad not in k, bad
     send = d[d.index("static int hw_send"):d.index("static int hw_open")]
-    assert send.index("if (!hw->k.active)") < send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN)")
+    assert send.index("if (!hw->k.active || stock)") < send.index("hw->k.active ? c : SCREEN")
     assert "(wf == KWF_DU || wf == KWF_A2) && dither == 3" in send and "kms_dither3(hw->k.map" in send
+    # stock modes: the property when the kernel has it, 0 on the enabling commit, no einkd self clean then
+    assert '"eink stock", NULL, NULL, 0)' in k and "if (k->P.stock) KADD(k->P.stock, modeset ? 0 : stock);" in k
+    assert "s.p.self_clean = hw.kms && !hw.k.P.stock;" in d
+    assert "kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p)" in send
     sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]
     assert sleep.index("kms_commit(&hw.k, 0,") < sleep.index("sleep_finish(&s, 0)")
     assert ': fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker"' in d   # no stock debugfs
+
+
+def test_bigme_image(st, t):
+    """einkd's image processing equals tools/bigme_image.py (model of Bigme's SurfaceFlinger shader):
+    synthetic identity colour table always, Bigme's g_c001 when work/super has it (never in git)."""
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    import bigme_image as B
+    ident = os.path.join(t, "ident.bmp")
+    open(ident, "wb").write(B.identity_table())
+    tables = [(ident, B.load_table(ident))]
+    real = os.path.join(HERE, "..", "..", "work", "super", "system", "system", "etc", "g_c001")
+    if os.path.exists(real):
+        tables.append((real, B.load_table(real)))
+    for path, px in tables:
+        for c, b, e in ((0, 0, 0), (90, 0, 0), (60, 0, 0), (0, 40, 0), (0, 0, 80), (90, 0, 90), (0, 0, 70), (30, 20, 50)):
+            got = subprocess.run([st, "bigme", path, str(c), str(b), str(e)], check=True, capture_output=True,
+                                 text=True).stdout.split()
+            want = B.curve(c, b, e, px)
+            bad = [i for i in range(256) if int(got[i]) != want[i]]
+            assert not bad, (path, c, b, e, bad[:8], [(got[i], want[i]) for i in bad[:8]])
+    print("einkd bigme image: %d table(s) ok" % len(tables))
 
 
 def test_dither3(st, t):
@@ -1181,6 +1221,7 @@ def main():
         out = subprocess.run([st], check=True, capture_output=True, text=True).stdout
         assert "self-test OK" in out, out
         test_dither3(st, t)
+        test_bigme_image(st, t)
         exe, ctl, term = (os.path.join(t, n) for n in ("einkd", "einkctl", "einkterm"))
         cc(exe, "einkd.c")
         cc(ctl, "einkctl.c")

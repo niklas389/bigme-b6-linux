@@ -1106,7 +1106,7 @@ Niklas (2026-12-08): good in all modes, safe, as fast and accurate as each mode 
 |---|---|
 | Frame sets | two (`frames[2][64]`, lazily allocated, 1.41 MB per frame; device 3.9 GB) |
 | Preparation | prep thread `b6eink-prep`: while the worker streams update A, a commit arriving is taken (mode, temperature read with the rails on, range, index: `last` = its target) and generated into the other set by the 3 generation threads; one generation caller at a time (A's frames are complete before streaming) |
-| Chain | at the end of A's stream (idle frame latched and scanned once): B ready within CHAIN_WAIT_MS 12 ms, A ok, chain < CHAIN_MAX 8, not draining → `b6_epd_power_extend(window B)`; otherwise rails off as before and B gets a fresh power on (OFF_MIN_MS, H5 temperature rule) |
+| Chain | at the end of A's stream (idle frame latched and scanned once): B ready within CHAIN_WAIT_MS 12 ms (between the passes of one stock job: PASS_WAIT_MS 25 ms ≈ 2 frame periods, 2026-12-13; the pass index is computed in 6 bands by 5 kthreads + the caller as in stock), A ok, chain < CHAIN_MAX 32 (2026-12-13: a Video job alone has 8 passes; each link still re-arms the window through the PMIC checks), not draining → `b6_epd_power_extend(window B)`; otherwise rails off as before and B gets a fresh power on (OFF_MIN_MS, H5 temperature rule) |
 | Not chained | first INIT (panel unknown), any unknown area, CRTC disable (drain: B still shown after a fresh power on) |
 | PMIC extend | only while on and not tripped, PG read good over I2C, time since power on + window <= ON_MAX_MS 10 s; window timer restarted from now (hard limit per window 2 s unchanged); no register writes, no GPIO |
 | A fails | rails off; B requeued, its area unknown (next update over it GC16) |

@@ -7,6 +7,9 @@
  * The CRTC is enabled with the first update after start or resume: that commit is a modeset, which damages
  * the whole plane (drm_atomic_helper_check_plane_damage), so it is always sent as a full GC16. Sleep switches
  * the CRTC off; the driver first runs the running and the pending update (drain), then the rails go off.
+ * Stock modes: when the plane has "eink stock" (kernels from 2026-12-13), an update with a stock value (Bigme
+ * code | dither << 8 | auto clean << 16 | anti-flicker << 17) runs the stock pipeline in the driver (dither, clean
+ * passes); 0 = the "eink waveform" path. Every commit sets it, as the property keeps its value.
  * No PMIC or panel timing access: everything goes through the driver.
  */
 #ifndef EINKD_KMS_H
@@ -28,7 +31,7 @@ struct kms {
 	uint32_t crtc, conn, plane, mode_blob, fb, pitch;
 	uint8_t *map;
 	uint64_t wf[5];                /* enum values of "eink waveform": KWF_GC16, KWF_DU, KWF_GLR16, KWF_GL16, KWF_A2 */
-	struct { uint32_t active, mode_id, crtc_id, fb, pcrtc, sx, sy, sw, sh, cx, cy, cw, ch, damage, wf; } P;
+	struct { uint32_t active, mode_id, crtc_id, fb, pcrtc, sx, sy, sw, sh, cx, cy, cw, ch, damage, wf, stock; } P;
 	struct drm_mode_modeinfo mode;
 	int commits;
 };
@@ -104,6 +107,7 @@ static int kms_open(struct kms *k, const char *path, int w, int h)
 	if (!k->plane) goto no;        /* a DRM device without the e-ink plane */
 	static const char *const a2_name[1] = { "a2" };   /* kernels before 2026-12-13 have no a2: DU instead */
 	if (!kms_prop(k, k->plane, DRM_MODE_OBJECT_PLANE, "eink waveform", a2_name, &k->wf[4], 1)) k->wf[4] = k->wf[1];
+	k->P.stock = kms_prop(k, k->plane, DRM_MODE_OBJECT_PLANE, "eink stock", NULL, NULL, 0);   /* 0: older kernel */
 	for (uint32_t i = 0; i < res.count_connectors && !k->conn; i++) {
 		struct drm_mode_get_connector c = { .connector_id = conns[i] };
 		struct drm_mode_modeinfo modes[8];
@@ -152,8 +156,9 @@ no:
 /*
  * One blocking commit. on: 1 = enabled with the plane (modeset if the CRTC is off: full plane damage), 0 =
  * CRTC off (returns once the driver has drained and powered off). Rect in screen coordinates, inclusive.
+ * stock: "eink stock" value (0 = waveform wf; ignored without the property; the enabling commit is GC16).
  */
-static int kms_commit(struct kms *k, int on, int wf, int x0, int y0, int x1, int y1)
+static int kms_commit(struct kms *k, int on, int wf, uint64_t stock, int x0, int y0, int x1, int y1)
 {
 	uint32_t objs[3], cnt[3], props[24], no = 0, np = 0, dblob = 0;
 	uint64_t vals[24];
@@ -187,6 +192,7 @@ static int kms_commit(struct kms *k, int on, int wf, int x0, int y0, int x1, int
 		KADD(k->P.ch, k->mode.vdisplay);
 		KADD(k->P.damage, dblob);
 		KADD(k->P.wf, k->wf[modeset ? 0 : wf]);   /* the enabling commit: full GC16 (whole plane) */
+		if (k->P.stock) KADD(k->P.stock, modeset ? 0 : stock);
 	}
 	struct drm_mode_atomic a = {
 		.flags = modeset ? DRM_MODE_ATOMIC_ALLOW_MODESET : 0, .count_objs = no,

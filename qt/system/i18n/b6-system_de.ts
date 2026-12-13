@@ -120,6 +120,18 @@
         <translation>Aufhellen</translation>
     </message>
     <message>
+        <source>Colour enhance</source>
+        <translation>Farbverstärkung</translation>
+    </message>
+    <message>
+        <source>Dither</source>
+        <translation>Dithering</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
         <source>Text enhance</source>
         <translation>Textschärfe</translation>
     </message>

@@ -32,7 +32,7 @@ diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefil
  		  mtk_padding.o \
  		  mtk_plane.o
  
-+mediatek-drm-$(CONFIG_DRM_MEDIATEK_EINK) += mtk_eink.o eink_core.o
++mediatek-drm-$(CONFIG_DRM_MEDIATEK_EINK) += mtk_eink.o eink_core.o eink_stock.o
 +
  obj-$(CONFIG_DRM_MEDIATEK) += mediatek-drm.o
  
@@ -524,21 +524,22 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  #include "mtk_drm_drv.h"
  #include "mtk_plane.h"
  
-+struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full;
++struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full, *mtk_eink_prop_stock;
 +
  static const u64 modifiers[] = {
  	DRM_FORMAT_MOD_LINEAR,
  	DRM_FORMAT_MOD_INVALID,
-@@ -61,6 +63,8 @@
+@@ -61,6 +63,9 @@
  	WARN_ON(state->base.plane != plane);
  
  	state->pending = old_state->pending;
 +	state->eink_waveform = old_state->eink_waveform;
 +	state->eink_full = false;		/* one-shot */
++	state->eink_stock = old_state->eink_stock;
  
  	return &state->base;
  }
-@@ -72,6 +76,34 @@
+@@ -72,6 +77,38 @@
  	return modifier == DRM_FORMAT_MOD_LINEAR;
  }
  
@@ -551,6 +552,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
 +		s->eink_waveform = val;
 +	else if (property && property == mtk_eink_prop_full)
 +		s->eink_full = !!val;
++	else if (property && property == mtk_eink_prop_stock)
++		s->eink_stock = val;
 +	else
 +		return -EINVAL;
 +	return 0;
@@ -565,6 +568,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
 +		*val = s->eink_waveform;
 +	else if (property && property == mtk_eink_prop_full)
 +		*val = s->eink_full;
++	else if (property && property == mtk_eink_prop_stock)
++		*val = s->eink_stock;
 +	else
 +		return -EINVAL;
 +	return 0;
@@ -573,7 +578,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  static void mtk_plane_destroy_state(struct drm_plane *plane,
  				    struct drm_plane_state *state)
  {
-@@ -225,6 +257,8 @@
+@@ -225,6 +262,8 @@
  	.atomic_duplicate_state = mtk_plane_duplicate_state,
  	.atomic_destroy_state = mtk_plane_destroy_state,
  	.format_mod_supported = mtk_plane_format_mod_supported,
@@ -585,17 +590,19 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
 diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
 --- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.342058292 +0100
 +++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.329067337 +0100
-@@ -38,8 +38,14 @@
+@@ -38,8 +38,16 @@
  struct mtk_plane_state {
  	struct drm_plane_state		base;
  	struct mtk_plane_pending_state	pending;
 +	/* e-ink primary plane (CONFIG_DRM_MEDIATEK_EINK): waveform enum value, one-shot full refresh */
 +	u64				eink_waveform;
 +	bool				eink_full;
++	/* stock (Bigme) mode request, 0 = eink_waveform: mode | dither << 8 | clean << 16 | anti-flicker << 17 */
++	u64				eink_stock;
  };
  
 +/* e-ink plane properties, created by the e-ink engine (NULL without it) */
-+extern struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full;
++extern struct drm_property *mtk_eink_prop_waveform, *mtk_eink_prop_full, *mtk_eink_prop_stock;
 +
  static inline struct mtk_plane_state *
  to_mtk_plane_state(struct drm_plane_state *state)

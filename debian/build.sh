@@ -70,6 +70,13 @@ case $FONT in
 	*.gz) gzip -dc "$FONT" > "$STAGE/usr/share/einkd/font.psf" ;;
 	*) install -m 0644 "$FONT" "$STAGE/usr/share/einkd/font.psf" ;;
 esac
+# Bigme's colour-enhance table for einkd (Bigme data, never in git: from the stock system image in work/super)
+CTAB=$REPO/work/super/system/system/etc/g_c001
+if [ -f "$CTAB" ]; then
+	install -D -m 0644 "$CTAB" "$STAGE/usr/share/b6/g_c001"
+else
+	echo "no colour table (work/super/system missing): einkd runs without colour enhance" >&2
+fi
 # UI fonts: Tabler Icons (ui/fetch-fonts.sh), Noto Sans from KOReader (link), DejaVu from the package
 TABLER=${TABLER:-$REPO/work/src/fonts/x/usr/share/fonts/tabler}
 if [ -f "$TABLER/tabler-icons-200.ttf" ]; then
