@@ -57,7 +57,7 @@ FULL = "area=" + panel(0, 0, W, H)
 
 
 class Server:
-    def __init__(self, exe, tmp, *args, env=None, shm_dir=None, init=False):
+    def __init__(self, exe, tmp, *args, env=None, shm_dir=None):
         """shm_dir: where einkd creates surfaces (default tmp; /dev/shm for clients in a chroot,
         test_qt_qpa.py)"""
         self.sock = os.path.join(tmp, "display.sock")
@@ -83,7 +83,7 @@ class Server:
             with open(f, "w") as fh:
                 fh.write("0\n")
         self._buf = b""
-        self.p = subprocess.Popen([exe, "-F", *([] if init else ["-n"]), "-i", self.touch, *args], env=self.env,
+        self.p = subprocess.Popen([exe, "-F", "-n", "-i", self.touch, *args], env=self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for _ in range(100):
             if os.path.exists(self.sock):
@@ -883,70 +883,6 @@ def test_policies(exe, ctl, tmp):
         srv.stop()
 
 
-def test_splash(exe, tmp):
-    """Boot splash (EINKD_SPLASH, tools/b6_logo.py): the start GC16 shows it, the bar fills in DU steps inside its
-    frame (milestone: status bar connected = 35 %), nothing of the clients reaches the panel meanwhile, the
-    launcher's first frame ends it with a full GC16 of the composed screen."""
-    d = os.path.join(tmp, "splash")
-    os.makedirs(d)
-    bx, by, bw, bh, bb = 336, 800, 400, 24, 3
-    img = bytearray(b"\xff" * (W * H))
-    for y in range(100, 200):
-        img[y * W + 100:y * W + 200] = b"\0" * 100
-    pgm = os.path.join(d, "splash.pgm")
-    with open(pgm, "wb") as f:
-        f.write(b"P5\n# b6 boot splash\n# bar %d %d %d %d %d\n%d %d\n255\n" % (bx, by, bw, bh, bb, W, H) + img)
-    srv = Server(exe, d, env={"EINKD_SPLASH": pgm}, init=True)
-    x0, x1, y0, y1 = bx + bb + 3, bx + bw - bb - 4, by + bb + 3, by + bh - bb - 4
-    try:
-        u = srv.update()
-        assert "mode=0x4 " in u and u.endswith(FULL), u
-        scr = srv.screen()
-        assert scr[150 * W + 150] == 0 and scr[(y0 + 2) * W + x0 + 2] == 255, "splash not shown"
-        b = Client(srv.sock, STATUSBAR, 0, "bar")
-        b.fill(0, 0, b.w, b.h, 0)
-        b.damage()
-        steps = srv.drain(1.0)
-        assert steps, "no bar step after the status bar connected"
-        for line in steps:                                              # DU strips inside the bar
-            a = [int(v) for v in line.split("area=(")[1].replace(")~(", ",").rstrip(")").split(",")]
-            assert a[0] >= y0 and a[2] <= y1 and a[1] >= PH - 1 - x1 and a[3] <= PH - 1 - x0, line
-        scr = srv.screen()
-        fill = max(x for x in range(x0, x1 + 1) if scr[(y0 + 3) * W + x] == 0)
-        assert fill >= x0 + (x1 - x0 + 1) * 35 // 100 - 1, fill
-        assert scr[10 * W + 10] == 255, "status bar reached the panel during the splash"
-        assert scr[150 * W + 150] == 0 and scr[(y1 + 4) * W + x0] == 255, "splash changed"
-        ln = Client(srv.sock, LAUNCHER, 0, "launcher", first=False)
-        ln.fill(0, 0, ln.w, ln.h, 255)
-        ln.fill(5, 5, 4, 4, 0)
-        ln.damage()
-        u = srv.update()
-        while "mode=0x4 " not in u or not u.endswith(FULL):            # bar steps queued before the frame
-            u = srv.update()
-        scr = srv.screen()
-        assert scr[150 * W + 150] == 255 and scr[(BAR + 6) * W + 6] == 0 and scr[10 * W + 10] == 0, "not composed"
-        srv.drain(0.5)
-        b.fill(0, 0, 10, 10, 255)
-        b.damage(0, 0, 10, 10)
-        assert srv.update(), "updates after the splash"
-    finally:
-        err = srv.stop()
-    assert "boot splash done (launcher" in err, err
-    # a broken splash file: refused, white start as before
-    d2 = os.path.join(tmp, "splash2")
-    os.makedirs(d2)
-    bad = os.path.join(d2, "bad.pgm")
-    with open(bad, "wb") as f:
-        f.write(b"P5\n10 10\n255\n" + b"\0" * 100)
-    srv = Server(exe, d2, env={"EINKD_SPLASH": bad}, init=True)
-    try:
-        u = srv.update()
-        assert u.endswith(FULL) and srv.screen()[150 * W + 150] == 255
-    finally:
-        err = srv.stop()
-    assert "not a boot splash" in err, err
-
-
 def test_first_frame(exe, tmp):
     """A new app's focus GC16 waits for its first frame (KOReader's unfinished first frame was shown and
     stayed as a ghost, 2026-12-07): nothing while it has not drawn, then one GC16 with its content
@@ -1436,7 +1372,6 @@ def main():
         test_power_fallback(exe, ctl, t)
         test_rotation(exe, ctl, t)
         test_first_frame(exe, t)
-        test_splash(exe, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

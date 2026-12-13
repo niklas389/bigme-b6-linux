@@ -10,11 +10,11 @@ and digits and stay byte-identical (their zlib streams are copied).
   b6_logo.py list LOGO.bin
   b6_logo.py build LOGO.bin --debian openlogo.svg -o OUTDIR
 
-`build` takes the Bigme wordmark from the stock image 0 (rows WORDMARK, slogan and "Loading" dropped), adds an
-empty progress bar (BAR) and the Debian Open Use Logo (rendered with rsvg-convert, drawn black) at the bottom,
-and writes OUTDIR/logo.bin (partition image: new container, rest of the partition as in the input),
-OUTDIR/boot-splash.pgm (the same picture for einkd, bar geometry in a "# bar X Y W H" comment: einkd fills it
-while the system starts) and OUTDIR/preview.png. Inputs and outputs stay in work/ (Bigme's logo, never in git).
+`build` takes the Bigme wordmark from the stock image 0 (rows WORDMARK, slogan and "Loading" dropped), adds the
+Debian Open Use Logo (rendered with rsvg-convert, drawn black) at the bottom, and writes OUTDIR/logo.bin
+(partition image: new container, rest of the partition as in the input) and OUTDIR/preview.png. LK draws one
+still image; a progress bar filled by einkd was tried and dropped (2026-12-13: the launcher is up before the
+first panel update). Inputs and outputs stay in work/ (Bigme's logo, never in git).
 """
 import argparse
 import os
@@ -26,8 +26,6 @@ import zlib
 MAGIC = 0x58881688
 W, H = 1072, 1448
 WORDMARK = (530, 690)             # rows of the Bigme wordmark in the stock image (ink 539..672)
-BAR = (336, 800, 400, 24)         # x, y, w, h of the progress bar frame (3 px border)
-BAR_BORDER = 3
 DEBIAN_H = 200                    # height of the Debian logo, bottom edge at DEBIAN_BOTTOM
 DEBIAN_BOTTOM = 1330
 BOOT_IMAGES = (0, 38)             # LK logo, kernel logo
@@ -125,11 +123,6 @@ def compose(stock_raw, deb):
     src = stock_raw[0::4]
     y0, y1 = WORDMARK
     g[y0 * W:y1 * W] = src[y0 * W:y1 * W]
-    x, y, bw, bh = BAR
-    for yy in range(y, y + bh):
-        for xx in range(x, x + bw):
-            if yy < y + BAR_BORDER or yy >= y + bh - BAR_BORDER or xx < x + BAR_BORDER or xx >= x + bw - BAR_BORDER:
-                g[yy * W + xx] = 0
     dw, dh, alpha = deb
     ox, oy = (W - dw) // 2, DEBIAN_BOTTOM - dh
     for yy in range(dh):
@@ -146,11 +139,6 @@ def to_raw32(gray):
         out[i::4] = gray
     out[3::4] = b"\xff" * len(gray)
     return bytes(out)
-
-
-def splash_pgm(gray):
-    return b"P5\n# b6 boot splash (tools/b6_logo.py)\n# bar %d %d %d %d %d\n%d %d\n255\n" % (
-        BAR + (BAR_BORDER, W, H)) + gray
 
 
 def render_svg(svg, height):
@@ -194,10 +182,10 @@ def main():
         return 0
     img, gray = build(data, render_svg(args.debian, DEBIAN_H))
     os.makedirs(args.out, exist_ok=True)
-    for name, b in (("logo.bin", img), ("boot-splash.pgm", splash_pgm(gray)), ("preview.png", encode_png(W, H, gray))):
+    for name, b in (("logo.bin", img), ("preview.png", encode_png(W, H, gray))):
         with open(os.path.join(args.out, name), "wb") as f:
             f.write(b)
-    print("%s: logo.bin (%d bytes), boot-splash.pgm, preview.png" % (args.out, len(img)))
+    print("%s: logo.bin (%d bytes), preview.png" % (args.out, len(img)))
     return 0
 
 

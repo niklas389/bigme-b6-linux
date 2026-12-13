@@ -726,11 +726,6 @@ struct srv {
 	int rot, lw, lh, rot_saved;
 	uint8_t *scr, *lbuf;
 	int await;                 /* focused app without a first frame: the focus GC16 waits for it (-1 = none) */
-	/* boot splash (EINKD_SPLASH, tools/b6_logo.py: the boot logo with an empty bar): shown from the start (the
-	 * first, full GC16 repeats LK's picture), the bar filled in DU steps, until the launcher's first frame */
-	int splash, sp_x0, sp_x1, sp_y0, sp_y1, sp_fill, sp_min;
-	uint8_t *sp_img;           /* the splash itself (the canvas may be the panel buffer: clients compose into it) */
-	long long sp_t0, sp_next;
 	long long await_until;
 	struct client cl[MAXCL];
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
@@ -891,11 +886,9 @@ static void rot_copy(struct srv *s, struct rect r)
 	}
 }
 
-/* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates. Nothing while the boot
- * splash is up (the surfaces are composed into the canvas, shown when it ends). */
+/* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates. */
 static void srv_request(struct srv *s, int mode, struct rect r, long long now)
 {
-	if (s->splash) return;
 	r = rect_clip(r, lscreen(s));
 	if (s->rot && !rect_empty(r)) {
 		rot_copy(s, r);
@@ -987,77 +980,6 @@ static void fb_draw(struct srv *s)
 		fb_frame(s, FB_BTN_X0 + dx, fb_btn_y[b] + dy, FB_BTN_X1 + dx, fb_btn_y[b] + dy + FB_BTN_H - 1, 5);
 		fb_text(s, fb_btn_text[b], s->lw / 2, fb_btn_y[b] + dy + (FB_BTN_H - (s->font ? s->font->h : 0) * 4) / 2, 4);
 	}
-}
-
-#define SPLASH_STEP_MS   300      /* bar step at most this often */
-#define SPLASH_EXPECT_MS 4000     /* the bar reaches 90 % by time alone after this long (launcher ~1.7 s after einkd, #152) */
-#define SPLASH_MAX_MS    60000    /* no launcher frame by then: show what there is */
-
-/* P5 1072 x 1448 with "# bar X Y W H BORDER" (tools/b6_logo.py) into the portrait screen; 0 = shown */
-static int splash_load(struct srv *s, const char *path)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f) return -1;
-	char line[128];
-	int bx = -1, by = 0, bw = 0, bh = 0, bb = 0, w = 0, h = 0, max = 0, ok = 0;
-	if (fgets(line, sizeof line, f) && !strcmp(line, "P5\n")) {
-		while (fgets(line, sizeof line, f)) {
-			if (line[0] == '#') { sscanf(line, "# bar %d %d %d %d %d", &bx, &by, &bw, &bh, &bb); continue; }
-			if (!w) { if (sscanf(line, "%d %d", &w, &h) != 2) break; continue; }
-			ok = sscanf(line, "%d", &max) == 1 && max == 255;
-			break;
-		}
-	}
-	static uint8_t img[EINKD_W * EINKD_H];
-	ok = ok && w == EINKD_W && h == EINKD_H && bx >= 0 && bw > 2 * bb + 8 && bh > 2 * bb + 6 &&
-	     bx + bw <= EINKD_W && by + bh <= EINKD_H && fread(img, 1, sizeof img, f) == sizeof img;
-	fclose(f);
-	if (!ok) {
-		fprintf(stderr, "einkd: %s: not a boot splash (P5 %dx%d with a bar)\n", path, EINKD_W, EINKD_H);
-		return -1;
-	}
-	s->sp_img = img;
-	memcpy(s->p.screen, img, sizeof img);
-	s->splash = 1;
-	s->scr = s->lbuf;                        /* clients compose aside until the splash ends */
-	s->sp_x0 = bx + bb + 3; s->sp_x1 = bx + bw - bb - 4;     /* 3 px white inside the frame */
-	s->sp_y0 = by + bb + 3; s->sp_y1 = by + bh - bb - 4;
-	s->sp_fill = s->sp_x0 - 1;
-	return 0;
-}
-
-/* fill the bar up to max(time, milestone) in one DU step (portrait screen: the splash ignores the rotation) */
-static void splash_step(struct srv *s, long long now)
-{
-	long long t = now - s->sp_t0;
-	int pct = (int)(t >= SPLASH_EXPECT_MS ? 90 : 90 * t / SPLASH_EXPECT_MS);
-	if (pct < s->sp_min) pct = s->sp_min;
-	int x = s->sp_x0 + (s->sp_x1 - s->sp_x0 + 1) * pct / 100 - 1;
-	if (x > s->sp_fill + 4) {
-		struct rect r = { s->sp_fill + 1, s->sp_y0, x, s->sp_y1 };
-		for (int y = r.y0; y <= r.y1; y++) {
-			memset(s->sp_img + (size_t)y * EINKD_W + r.x0, 0, (size_t)(r.x1 - r.x0 + 1));
-			memcpy(s->p.screen + (size_t)y * EINKD_W + r.x0, s->sp_img + (size_t)y * EINKD_W + r.x0,
-			       (size_t)(r.x1 - r.x0 + 1));
-		}
-		flush_pending(&s->p, now);           /* nothing else is queued while the splash is up */
-		panel_request(&s->p, EINKD_FAST, r, now);
-		flush_pending(&s->p, now);           /* out now: clients compose into the canvas meanwhile */
-		s->sp_fill = x;
-	}
-	s->sp_next = now + SPLASH_STEP_MS;
-}
-
-static void compose_all(struct srv *s, long long now);
-
-/* the splash ends: the canvas (composed all along) goes to the panel as usual */
-static void splash_end(struct srv *s, long long now, const char *why)
-{
-	if (!s->splash) return;
-	s->splash = 0;
-	fprintf(stderr, "einkd: boot splash done (%s, %lld ms)\n", why, now - s->sp_t0);
-	s->scr = s->rot ? s->lbuf : s->p.screen;
-	compose_all(s, now);                     /* everything composed again from the surfaces */
 }
 
 static void compose_all(struct srv *s, long long now)
@@ -1352,12 +1274,9 @@ static void profile_switch(struct srv *s, long long now, int keep)
 	bar_focus(s);
 }
 
-static void splash_end(struct srv *s, long long now, const char *why);
-
 static void ovl_open(struct srv *s, long long now)
 {
 	if (s->ovl < 0 || s->ovl_open || s->asleep || s->sleep_phase != SLEEP_NONE) return;
-	splash_end(s, now, "overlay");
 	struct client *o = &s->cl[s->ovl];
 	o->y = bar_visible(s) ? s->bar_h : 0;
 	focus_info(s, TO_OVL);
@@ -1375,7 +1294,6 @@ static void fb_show(struct srv *s, long long now)
 {
 	s->pw_wait = 0;
 	if (s->fb_open || s->asleep || s->sleep_phase != SLEEP_NONE) return;
-	splash_end(s, now, "power menu");
 	fprintf(stderr, "einkd: power menu: %s, showing einkd's own\n", s->ovl < 0 ? "no overlay client" : "overlay did not answer");
 	ovl_close(s, now, 0);
 	s->fb_open = 1;
@@ -1731,11 +1649,6 @@ static void on_hello(struct srv *s, int i, const struct einkd_hello *h, long lon
 	}
 	c->role = h->role;
 	c->flags = h->flags;
-	if (s->splash) {                         /* bar milestones: status bar, overlay, launcher connected */
-		int m = c->role == EINKD_ROLE_STATUSBAR ? 35 : c->role == EINKD_ROLE_OVERLAY ? 50 :
-			c->role == EINKD_ROLE_LAUNCHER ? 70 : 0;
-		if (m > s->sp_min) { s->sp_min = m; s->sp_next = now; }
-	}
 	memcpy(c->name, h->name, sizeof c->name);
 	c->name[sizeof c->name - 1] = 0;
 	c->id = ++s->next_id;
@@ -1798,7 +1711,6 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 	if (c->role == EINKD_ROLE_CONTROL || !c->mem) return;
 	if (!c->drawn) {
 		c->drawn = 1;
-		if (s->splash && c->role == EINKD_ROLE_LAUNCHER) { splash_end(s, now, "launcher"); return; }
 		if (s->await == i) { compose_all(s, now); return; }   /* the waiting focus GC16, with this frame */
 	}
 	if (i == s->ovl) s->pw_wait = 0;        /* the overlay answers (power page drawn) */
@@ -1918,7 +1830,7 @@ static void rot_set(struct srv *s, int rot)
 	s->rot = rot & 3;
 	s->lw = s->rot & 1 ? EINKD_H : EINKD_W;
 	s->lh = s->rot & 1 ? EINKD_W : EINKD_H;
-	s->scr = s->rot || s->splash ? s->lbuf : s->p.screen;   /* the splash keeps the panel buffer */
+	s->scr = s->rot ? s->lbuf : s->p.screen;
 }
 
 /* CTL_ROTATE: on a size change (portrait <-> landscape) every surface client gets a new surface and CONFIGURE, and
@@ -2020,7 +1932,6 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		if (s->sleep_phase != SLEEP_NONE) { ctl_reply(c, EBUSY, "sleep already in progress"); return; }
 		if (s->asleep) { ctl_reply(c, 0, "already asleep"); return; }
 		ovl_close(s, now, 1);
-		splash_end(s, now, "sleep");
 		s->sleep_ctl = i;
 		s->sleep_serial++;
 		int f = focused(s);
@@ -2605,13 +2516,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "einkd: ready, %s, profile %s, regal %s, bar %d px, soft-key zone %s, socket %s\n",
 		fake ? "fake panel" : hw.kms ? "KMS backend" : "stock backend", einkd_profile_names[profile],
 		s.p.regal_ok ? "on" : "off (no " REGAL_KEY ")", bar_h, s.keyzone ? "on" : "off", path);
-	const char *sp = env_or("EINKD_SPLASH", "/usr/share/b6/boot-splash.pgm");
-	if (!no_init && *sp && access(sp, R_OK) == 0 && splash_load(&s, sp) == 0) {
-		s.sp_t0 = now_ms();
-		s.sp_next = s.sp_t0 + SPLASH_STEP_MS;
-		fprintf(stderr, "einkd: boot splash %s\n", sp);
-	}
-	if (!no_init) panel_clean(&s.p, now_ms());   /* full GC16: white, or the splash (= LK's picture) */
+	if (!no_init) panel_clean(&s.p, now_ms());
 	static struct font fb_font;   /* power menu fallback (Q4); without it the buttons have no labels */
 	const char *fp = env_or("EINKD_FONT", "/usr/share/einkd/font.psf");
 	if (font_load(&fb_font, fp) == 0) s.font = &fb_font;
@@ -2643,12 +2548,6 @@ int main(int argc, char **argv)
 		if (s.pw_wait) {
 			if (now >= s.pw_wait) { fb_show(&s, now); next = now; }
 			else if (s.pw_wait < next) next = s.pw_wait;
-		}
-		if (s.splash) {
-			if (now - s.sp_t0 >= SPLASH_MAX_MS) splash_end(&s, now, "timeout");
-			else if (now >= s.sp_next) splash_step(&s, now);
-			if (s.splash && s.sp_next < next) next = s.sp_next;
-			if (!s.splash) next = now;
 		}
 		if (s.await >= 0) {
 			if (now >= s.await_until) {

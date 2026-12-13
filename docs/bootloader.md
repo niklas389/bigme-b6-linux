@@ -133,10 +133,11 @@ Do not try any of these before the log from step 1 shows where the loop happens.
 
 `logo` = MediaTek logo container (`tools/b6_logo.py`: 512-byte header, 60 zlib images; image 0 = LK's boot logo,
 38 = kernel logo, identical, 1072 × 1448 × 32 bit; round trip byte-exact on the dump; certain). New picture: Bigme
-wordmark from the stock image (slogan and "Loading" dropped), empty progress bar, Debian Open Use Logo (black) at
-the bottom (`work/logo/`, local only). LK draws one still image: no animation there (strong evidence). The bar
-fills in einkd (`EINKD_SPLASH` = `/usr/share/b6/boot-splash.pgm`, the same picture: einkd's first full GC16 repeats
-it, DU steps until the launcher's first frame).
+wordmark from the stock image (slogan and "Loading" dropped) and the Debian Open Use Logo (black) at the bottom
+(`work/logo/`, local only). LK draws one still image: no animation there (strong evidence). A progress bar filled by
+einkd was tried and dropped the same day: the launcher's first frame (1.6 s after einkd) came before the first panel
+update (the KMS start), so the bar never showed, and redrawing the logo left ghosting under the home screen
+(Default's non-flashing update). einkd's start INIT to white clears the logo as before.
 Writing `logo` from Linux does nothing: `dd` (also `oflag=direct`) reports success, a direct read-back shows the
 old data, no kernel error. Cause (certain, LK log): right before the kernel LK sets eMMC power-on write protection,
 `[Part_WP]WP(sec1->logo)` (also `preloader`, `md1img_b->tee_b`, `seccfg`), until the next power-on. Written

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-test for tools/b6_logo.py: container parse/build round trip on a synthetic logo partition, only images
-0 and 38 replaced (others byte-identical), bar and Debian logo placed, PNG decoder vs encoder, splash PGM header;
+0 and 38 replaced (others byte-identical), no bar (dropped), Debian logo placed, PNG decoder vs encoder;
 with the real dump (dumps/2026-12-06/full/logo.bin) also the stock layout and an unchanged rest."""
 import os
 import struct
@@ -44,12 +44,8 @@ def main():
     assert zlib.decompress(nb[0]) == L.to_raw32(gray)
     W = L.W
     assert gray[600 * W + 500] == 0 and gray[710 * W + 500] == 255          # wordmark kept, slogan gone
-    x, y, bw, bh = L.BAR
-    assert gray[y * W + x] == 0 and gray[(y + bh - 1) * W + x + bw - 1] == 0 and gray[(y + bh // 2) * W + x + bw // 2] == 255
+    assert not hasattr(L, "BAR") and all(v == 255 for v in gray[700 * W:(L.DEBIAN_BOTTOM - 200) * W])   # only wordmark + Debian
     assert gray[(L.DEBIAN_BOTTOM - 1) * W + W // 2] == 0 and gray[L.DEBIAN_BOTTOM * W + W // 2] == 255
-    pgm = L.splash_pgm(gray)
-    assert pgm.startswith(b"P5\n") and b"# bar %d %d %d %d %d\n" % (x, y, bw, bh, L.BAR_BORDER) in pgm
-    assert pgm.endswith(gray) and b"\n%d %d\n255\n" % (W, L.H) in pgm
     for bad, msg in ((b"\0" * 600, "not a MediaTek"), (data[:4] + struct.pack("<I", 5) + data[8:], "inconsistent")):
         try:
             L.parse(bad)
