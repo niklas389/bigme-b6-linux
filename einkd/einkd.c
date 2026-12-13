@@ -684,6 +684,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
  * the sleep screen (0.63 s each with rails-on) end up to 1.3 s after the last commit; with 1.2 s the display went
  * off during the second and the driver's drain at CRTC disable left the sleep screen broken (2026-12-13). */
 #define SLEEP_SETTLE_MS 2000
+static long long sleep_settle_ms = SLEEP_SETTLE_MS;   /* EINKD_SLEEP_SETTLE_MS (tests) */
 #define AUTO_N 4               /* AUTO: a damage after this many earlier ones ... */
 #define AUTO_WINDOW_MS 1000    /* ... within this time is sent in EXTREME (A2) */
 #define EDGE_PX 40             /* overlay gesture: swipe down starting this close to the top edge ... */
@@ -1547,7 +1548,7 @@ static void sleep_settle(struct srv *s, long long now)
 	s->p.noclean = 1;
 	flush_pending(&s->p, now);
 	s->sleep_phase = SLEEP_SETTLE;
-	long long t = s->p.last_flush + SLEEP_SETTLE_MS;
+	long long t = s->p.last_flush + sleep_settle_ms;
 	s->sleep_deadline = t > now ? t : now;
 	if (s->p.verbose)
 		fprintf(stderr, "einkd: sleep settle at %lld, last flush %lld, off at %lld\n", now, s->p.last_flush,
@@ -2537,6 +2538,8 @@ int main(int argc, char **argv)
 	s.owner = -1;
 	s.await = -1;
 	s.sleep_held = EMPTY;
+	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
+		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;
 	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1, s.zone[k] = -1;
@@ -2571,8 +2574,8 @@ int main(int argc, char **argv)
 			fprintf(stderr, "einkd: no SLEEP_READY from the focused app, going on\n");
 			sleep_settle(&s, now);
 		}
-		if (s.sleep_phase == SLEEP_SETTLE && s.p.last_flush + SLEEP_SETTLE_MS > s.sleep_deadline)
-			s.sleep_deadline = s.p.last_flush + SLEEP_SETTLE_MS;   /* the app drew again */
+		if (s.sleep_phase == SLEEP_SETTLE && s.p.last_flush + sleep_settle_ms > s.sleep_deadline)
+			s.sleep_deadline = s.p.last_flush + sleep_settle_ms;   /* the app drew again */
 		if (s.sleep_phase == SLEEP_SETTLE && rect_empty(s.p.pend) && now >= s.sleep_deadline) {
 			s.asleep = s.p.hold = 1;
 			if (hw.kms && hw.k.active) {   /* CRTC off: the driver shows what is queued, then rails off */

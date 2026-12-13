@@ -75,6 +75,37 @@ fb:refreshPartial(100, 200, 50, 60)
 fb:refreshUI(5000, 5000, 10, 10) -- outside: nothing sent
 out("drawn")
 
+-- WiFi: state from b6-wifi's marker and wlan0's operstate; switched with systemctl in the background
+local B6 = require("device/b6/device")
+assert(B6:hasWifiToggle() and not B6:hasWifiManager(), "wifi toggle")
+local marker, wlog = os.getenv("B6_WIFI_MARKER"), os.getenv("B6_WIFI_LOG")
+local NM = { sysfsInterfaceOperational = function() return true end }
+B6:initNetworkManager(NM)
+assert(NM:getNetworkInterfaceName() == "wlan0")
+assert(not NM:isWifiOn() and not NM:isConnected(), "wifi off without the marker")
+local called = 0
+local function waitlog(want)
+    for _i = 1, 100 do
+        local f = io.open(wlog, "r")
+        local s = f and f:read("*a") or ""
+        if f then f:close() end
+        if s:find(want, 1, true) then return end
+        os.execute("sleep 0.1")
+    end
+    error("systemctl not called: " .. want)
+end
+NM:turnOnWifi(function() called = called + 1 end)
+waitlog("--no-ask-password start b6-wifi.service")
+put(marker, "")
+assert(called == 1 and NM:isWifiOn() and NM:isConnected(), "wifi on")
+NM.sysfsInterfaceOperational = function() return false end
+assert(NM:isWifiOn() and not NM:isConnected(), "on, not associated")
+NM:turnOffWifi(function() called = called + 1 end)
+waitlog("--no-ask-password stop b6-wifi.service")
+os.remove(marker)
+assert(called == 2 and not NM:isWifiOn(), "wifi off")
+out("wifi ok")
+
 -- refresh mode plugin with a fake reader; the overlay's PROFILE goes to it via a stub UIManager
 local store = {}
 G_reader_settings = { readSetting = function() end, saveSetting = function() end }
@@ -182,10 +213,15 @@ def test_lua(t):
     assert overlay(o, KO).returncode == 0
     script = os.path.join(t, "t.lua")
     open(script, "w").write(LUA)
-    srv = T.Server(exe, t)
+    srv = T.Server(exe, t, env={"EINKD_SLEEP_SETTLE_MS": "300"})   # short settle: an answer ends well before 2 s
     lua = None
     try:
-        env = dict(srv.env, LD_LIBRARY_PATH="/usr/lib:/lib", B6LIGHT_STATE=os.path.join(t, "light"))
+        fake = os.path.join(t, "systemctl")
+        open(fake, "w").write('#!/bin/sh\necho "$@" >> "%s"\n' % os.path.join(t, "wifi.log"))
+        os.chmod(fake, 0o755)
+        env = dict(srv.env, LD_LIBRARY_PATH="/usr/lib:/lib", B6LIGHT_STATE=os.path.join(t, "light"),
+                   B6_WIFI_MARKER=os.path.join(t, "wifi.on"), B6_WIFI_LOG=os.path.join(t, "wifi.log"),
+                   B6_SYSTEMCTL=fake)
         lua = subprocess.Popen(["qemu-aarch64-static", "-L", SYSROOT, "./luajit", script], cwd=o, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
@@ -214,6 +250,7 @@ def test_lua(t):
         first = line(120)
         assert first == "surface 1072 1448 0 0", (first, lua.stdout.read() if lua.poll() is not None else "")
         assert line() == "drawn"
+        assert line() == "wifi ok"
         ups = srv.drain(1.0)
         # the first frame goes out inside einkd's focus GC16 (it waits for the app's first frame), not
         # as an update of its own

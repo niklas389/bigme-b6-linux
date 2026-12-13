@@ -35,7 +35,8 @@ local B6 = Generic:extend{
     canPowerOff = no,
     canReboot = no,
     canRestart = yes,
-    hasWifiToggle = no,
+    -- WiFi on/off through the system service b6-wifi (polkit rule for group b6), networks in Settings
+    hasWifiToggle = yes,
     hasWifiManager = no,
     needsScreenRefreshAfterResume = no,
     home_dir = os.getenv("B6_BOOKS") or "/root/Books",
@@ -118,11 +119,38 @@ function B6:setEventHandlers(UIManager)
     end
 end
 
--- WiFi is managed by the system (service b6-wifi); KOReader only asks whether it is online.
+-- WiFi is the system service b6-wifi (CONNSYS, wpa_supplicant, DHCP; the system app's quick menu
+-- switches it too). On = the unit's marker file; connected = wlan0 associated (operstate "up").
+-- KOReader switches it with systemctl (polkit: group b6 may start/stop b6-wifi.service); the
+-- connectivity check after turnOnWifi waits for the association (up to 45 s). Networks and
+-- passwords stay in the Settings app (hasWifiManager = no). Before 2026-12-13 KOReader was told
+-- "always on, always connected" without a toggle, and plugins (SimpleUI) showed WiFi as off.
+B6.wifi_marker = os.getenv("B6_WIFI_MARKER") or "/run/openrc/started/b6-wifi"
+B6.wifi_systemctl = os.getenv("B6_SYSTEMCTL") or "systemctl"
+
+local function wifi_unit(verb)
+    -- in the background: CONNSYS start takes seconds, the UI keeps running
+    os.execute(B6.wifi_systemctl .. " --no-ask-password " .. verb .. " b6-wifi.service >/dev/null 2>&1 &")
+end
+
 function B6:initNetworkManager(NetworkMgr)
-    function NetworkMgr:isWifiOn() return true end
-    function NetworkMgr:isConnected() return true end
     function NetworkMgr:getNetworkInterfaceName() return "wlan0" end
+    function NetworkMgr:isWifiOn()
+        local f = io.open(B6.wifi_marker, "r")
+        if f then f:close() end
+        return f ~= nil
+    end
+    function NetworkMgr:isConnected()
+        return self:isWifiOn() and self:sysfsInterfaceOperational()
+    end
+    function NetworkMgr:turnOnWifi(complete_callback)
+        wifi_unit("start")
+        if complete_callback then complete_callback() end
+    end
+    function NetworkMgr:turnOffWifi(complete_callback)
+        wifi_unit("stop")
+        if complete_callback then complete_callback() end
+    end
 end
 
 return B6
