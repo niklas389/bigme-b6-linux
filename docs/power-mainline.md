@@ -337,10 +337,26 @@ only).
 USB connected to the laptop, no `b6-suspend`:
 - SPM: 50/50 entered and woke (RTC via EINT), CPUs 0–7 back every time, counter +1 per cycle (certain).
 - WiFi: never reconnected after the first sleep through the kernel path (`iw` "Not connected"; still down 10 min
-  after the run). `b6-suspend` (WIFI_SLEEP=off: service stop/start) is not affected (all tests today). Open.
+  after the run). `b6-suspend` (WIFI_SLEEP=off: service stop/start) is not affected (all tests today). **Fixed
+  2026-12-13**: WiFi did reconnect, but with a random MAC (new DHCP address); b6-consys keeps the MAC
+  (`docs/wifi-mainline.md` "WiFi power through rfkill").
 - USB: with a host connected through the sleep, the musb controller no longer answers after the first SPM wake
   (host: descriptor read -110, then address -62; a replug does not help; until reboot). Sleep unplugged + plug-in
-  works (cable detection). Open: musb suspend/resume across the SPM sleep (clock/PHY context, guess).
+  works (cable detection). **Fixed 2026-12-13**, two causes:
+  1. The SPM sleep clears the MediaTek glue's interrupt mask `USB_L1INTM` (0xa4; read back 0 at resume,
+     certain); the glue had no PM ops, so musb raised no interrupt after the wake. Patch 0029 adds glue
+     suspend/resume: pull-up (SOFTCONN) off before the sleep, after it PHY exit/init/power-on/mode, toggle enables,
+     DMA and L1 interrupt masks again (the core then restores its own context). T-PHY DTM1 (0x11cc086c) is 0x3f2f
+     before and after the sleep: the PHY force bits are not lost (`b6peek u2phy`).
+  2. After that, 1 in ~4 wakes still lost the whole gadget (`not attached`, host: enumeration starts, then
+     nothing). Trace (`work/device/2026-12-13_sleep/usbtrace2-fail.txt`): enumeration ran, then the UDC was unbound
+     by user space. umtprd's blocking endpoint read returns EINTR when the freezer stops it; umtprd took every read
+     error as fatal, stopped its ep0 loop and re-initialised FunctionFS, and closing ep0 unbinds the configfs gadget
+     (serial ports too). Whether ep0 saw the stop before the bus reset's DISABLE/ENABLE cleared it was a race.
+     `rootfs/umtp/endpoint-shutdown.patch`: EINTR retries, ESHUTDOWN/ECONNRESET end only the I/O thread.
+  Verified on the debug kernel: 10/10 SPM sleeps with the laptop connected, re-enumerated each time, MTP listing
+  afterwards (before the umtprd fix: 3 of 6 lost). The stock kernel probably never sleeps with a host connected
+  (wakeup source "USB suspend lock", string only, guess); ours does and re-enumerates.
 - 2 kernel lines per cycle matched error|fail|timeout|warn (text not kept: dmesg -c, no kernel syslog). Next run:
   keep the kernel log.
 

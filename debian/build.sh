@@ -109,7 +109,7 @@ OFF_SCREEN=${OFF_SCREEN:-$REPO/work/off-screen.png}
 if [ -f "$OFF_SCREEN" ]; then install -D -m 0644 "$OFF_SCREEN" "$STAGE/usr/local/share/b6/off-screen.png"; fi
 ${AS:-aarch64-linux-gnu-as} -o "$REPO/work/debian/rb.o" "$REPO/initramfs/reboot-bootloader.S"
 ${LD:-aarch64-linux-gnu-ld} -static -o "$STAGE/usr/local/bin/reboot-bootloader" "$REPO/work/debian/rb.o"
-# umtprd: the commit and SHA-512 of rootfs/umtp/APKBUILD, plus reopen-endpoints.patch, static
+# umtprd: the commit and SHA-512 of rootfs/umtp/APKBUILD, plus reopen-endpoints.patch and endpoint-shutdown.patch, static
 UC=$(sed -n 's/^_commit=//p' "$REPO/rootfs/umtp/APKBUILD")
 USUM=$(awk '/^sha512sums=/ { f = 1; next } f && /tar\.gz/ { print $1; exit }' "$REPO/rootfs/umtp/APKBUILD")
 U=$REPO/work/src/umtp
@@ -122,6 +122,7 @@ fi
 rm -rf "$U/uMTP-Responder-$UC"
 tar -xzf "$U/src.tar.gz" -C "$U"
 patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/reopen-endpoints.patch"
+patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/endpoint-shutdown.patch"
 make -s -C "$U/uMTP-Responder-$UC" CC="$CC" CFLAGS="-I./inc -Wall -Os" LDFLAGS="-static -lpthread -lrt" > /dev/null
 install -m 0755 "$U/uMTP-Responder-$UC/umtprd" "$STAGE/usr/local/bin/umtprd"
 "$STRIP" "$STAGE/usr/local/bin/umtprd"

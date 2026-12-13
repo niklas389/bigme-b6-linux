@@ -83,6 +83,8 @@ def main():
     assert open(os.path.join(OVL, "etc/b6-mainline")).read().strip()
     # umtprd from the APKBUILD's commit, hash-checked before unpacking, with our FunctionFS patch
     assert build.index("sha512sum -c") < build.index('tar -xzf "$U/src.tar.gz"') < build.index("patch -d \"$U/uMTP-Responder-$UC\" -p1")
+    for p in ("reopen-endpoints.patch", "endpoint-shutdown.patch"):     # same patches as the APKBUILD
+        assert '-p1 -s < "$REPO/rootfs/umtp/%s"' % p in build, p
     # watchdog: pinger found by its process name (pidof matches argv[0] = /init), property set over D-Bus
     wh = open(os.path.join(OVL, "usr/local/lib/b6/watchdog-handover")).read()
     assert "pgrep -x b6wdping" in wh and "pidof" not in "\n".join(l for l in wh.splitlines() if not l.startswith("#"))

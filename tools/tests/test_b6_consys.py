@@ -193,6 +193,13 @@ def main():
     assert ws.index("consys_get(c, CONSYS_USER_WIFI)") < ws.index("ret = wifi_on(c);")
     assert ws.index("ret = wifi_on(c);") < ws.index("consys_put(c, CONSYS_USER_WIFI);")
     wt = src[src.index("static void wifi_stop_locked("):src.index("static void wifi_work_fn(")]
+    # the WiFi MAC survives an off/on (sleep, rfkill): stored in the DT node before mt76 is removed, only on a change
+    km = src[src.index("static void wifi_keep_mac("):src.index("static void wifi_off(")]
+    assert "nd->dev.parent == &pdev->dev && is_valid_ether_addr(nd->dev_addr)" in km and "rtnl_lock();" in km
+    assert 'prop->name = "local-mac-address";' in km and "of_update_property(np, prop)" in km
+    assert "!memcmp(old, mac, ETH_ALEN)" in km and "%pM" not in km          # no MAC in the kernel log
+    wo = src[src.index("static void wifi_off("):src.index("static int wifi_on(")]
+    assert wo.index("wifi_keep_mac(c);") < wo.index("of_platform_depopulate(c->dev);")
     assert wt.index("wifi_off(c);") < wt.index("consys_put(c, CONSYS_USER_WIFI);")
     ww = src[src.index("static ssize_t wifi_write("):src.index("static ssize_t wifi_read(")]
     assert "wifi_start_locked(c)" in ww and "wifi_stop_locked(c)" in ww and "flush_work(&c->wifi_work);" in ww

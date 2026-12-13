@@ -1,0 +1,71 @@
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -523,6 +523,60 @@
+ 	usb_phy_generic_unregister(usb_phy);
+ }
+ 
++/*
++ * B6: the SPM deep sleep (system suspend) resets the USB block: the glue's own registers (L1 interrupt mask,
++ * DMA interrupt mask, toggle enables) and the PHY settings are lost, while the musb core restores only its
++ * register context. Without the L1 mask the controller raised no interrupt after the first wake (dead until a
++ * reboot, host: descriptor read -110). Suspend (after musb_suspend saved its context): soft disconnect, so the
++ * host sees an unplug instead of a device that stops answering; resume (before musb_resume restores the
++ * context, SOFTCONN included): PHY and glue registers as mtk_musb_init() set them.
++ */
++static int mtk_musb_suspend(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++	u8 power;
++
++	if (!musb)
++		return 0;
++	power = musb_readb(musb->mregs, MUSB_POWER);
++	musb_writeb(musb->mregs, MUSB_POWER, power & ~MUSB_POWER_SOFTCONN);
++	dev_dbg(dev, "suspend: power %02x devctl %02x role %d\n", power,
++		musb_readb(musb->mregs, MUSB_DEVCTL), glue->role);
++	return 0;
++}
++
++static int mtk_musb_resume(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++
++	if (!musb)
++		return 0;
++	dev_dbg(dev, "resume: power %02x devctl %02x l1intm %08x role %d\n",
++		musb_readb(musb->mregs, MUSB_POWER), musb_readb(musb->mregs, MUSB_DEVCTL),
++		musb_readl(musb->mregs, USB_L1INTM), glue->role);
++	if (glue->role != USB_ROLE_NONE)
++		phy_power_off(glue->phy);
++	phy_exit(glue->phy);
++	phy_init(glue->phy);
++	if (glue->role != USB_ROLE_NONE)
++		phy_power_on(glue->phy);
++	phy_set_mode(glue->phy, glue->phy_mode);
++
++	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
++	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);
++#if defined(CONFIG_USB_INVENTRA_DMA)
++	musb_writel(musb->mregs, MUSB_HSDMA_INTR,
++		    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
++#endif
++	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
++		    USBCOM_INT_STATUS | DMA_INT_STATUS);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mtk_musb_pm_ops, mtk_musb_suspend, mtk_musb_resume);
++
+ #ifdef CONFIG_OF
+ static const struct of_device_id mtk_musb_match[] = {
+ 	{.compatible = "mediatek,mtk-musb",},
+@@ -537,6 +591,7 @@
+ 	.driver = {
+ 		   .name = "musb-mtk",
+ 		   .of_match_table = of_match_ptr(mtk_musb_match),
++		   .pm = pm_sleep_ptr(&mtk_musb_pm_ops),
+ 	},
+ };
+ 

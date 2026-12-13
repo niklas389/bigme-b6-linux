@@ -78,6 +78,8 @@ def main():
             (("0x11200134",), 0, "11200134: 00012345"),       # musb EP3 RXCSR (block starts inside a page)
             (("0x1120002c",), 2, "refused"),                   # musb FIFO data register: reads pop data
             (("0x112001fc", "2"), 2, "refused"),               # behind the CSR window
+            (("0x11cc086c",), 0, "11cc086c: 00000000"),       # USB2 T-PHY port bank (u2phy, DTM1)
+            (("0x11cc08fc", "2"), 2, "refused"),               # crosses the u2phy end (0x100)
             (("0xbff30000", "1024"), 0, "bff30ffc: 00000000"),  # ATF log buffer, 4 KiB chunk
             (("0xbff6fffc",), 0, "bff6fffc: 00000000"),       # ATF log end
             (("0xbff70000",), 2, "refused"),                   # behind the ATF log

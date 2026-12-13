@@ -51,6 +51,7 @@
 #include <linux/iopoll.h>
 #include <linux/kfifo.h>
 #include <linux/mfd/syscon.h>
+#include <linux/etherdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/vmalloc.h>
@@ -62,6 +63,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/rtnetlink.h>
 #include <linux/reset.h>
 #include <linux/rfkill.h>
 #include <linux/timekeeping.h>
@@ -703,10 +705,61 @@ out:
 
 /* ---- power ---- */
 
+/*
+ * Keep wlan0's MAC across a WiFi off/on (system sleep, rfkill): the chip has no NVRAM, so mt76 takes the address
+ * from the DT node ("local-mac-address") or picks a random one. Before the device goes, the address user space
+ * gave the interface (b6-wifi: the fixed MAC) is stored in the node; the next mt76 probe starts with it. Without
+ * this a sleep brought wlan0 back with a random MAC and a new DHCP address (2026-12-13). Updated only on a
+ * change: of_update_property() keeps the old property (dead list).
+ */
+static void wifi_keep_mac(struct b6_consys *c)
+{
+	struct device_node *np = of_get_compatible_child(c->dev->of_node, "mediatek,mt6765-wmac");
+	struct platform_device *pdev;
+	struct net_device *nd;
+	struct property *prop;
+	u8 mac[ETH_ALEN];
+	bool found = false;
+	const void *old;
+	int len;
+
+	if (!np)
+		return;
+	pdev = of_find_device_by_node(np);
+	if (pdev) {
+		rtnl_lock();
+		for_each_netdev(&init_net, nd) {
+			if (nd->dev.parent == &pdev->dev && is_valid_ether_addr(nd->dev_addr)) {
+				ether_addr_copy(mac, nd->dev_addr);
+				found = true;
+				break;
+			}
+		}
+		rtnl_unlock();
+		put_device(&pdev->dev);
+	}
+	old = of_get_property(np, "local-mac-address", &len);
+	if (found && !(old && len == ETH_ALEN && !memcmp(old, mac, ETH_ALEN))) {
+		prop = kzalloc(sizeof(*prop) + ETH_ALEN, GFP_KERNEL);
+		if (prop) {
+			prop->name = "local-mac-address";
+			prop->length = ETH_ALEN;
+			prop->value = prop + 1;
+			memcpy(prop->value, mac, ETH_ALEN);
+			if (of_update_property(np, prop))
+				kfree(prop);
+			else
+				dev_info(c->dev, "WiFi MAC kept for the next start\n");
+		}
+	}
+	of_node_put(np);
+}
+
 static void wifi_off(struct b6_consys *c)
 {
 	if (!c->wifi_on)
 		return;
+	wifi_keep_mac(c);
 	of_platform_depopulate(c->dev);		/* mt76 remove: firmware stop, DMA off */
 	c->wifi_on = false;
 	dev_info(c->dev, "WiFi device removed\n");

@@ -1,0 +1,99 @@
+From: bigme-b6-linux
+Subject: FunctionFS: keep ep0 running when a data endpoint read fails transiently
+
+A system sleep interrupts the I/O thread's blocking endpoint read (EINTR, the freezer); a bus
+reset (the host enumerating the device again after the wake) shuts the endpoints down
+(ESHUTDOWN). The I/O thread set ctx->stop on any read error. When ep0 saw it before the
+DISABLE/ENABLE of the bus reset cleared it, umtprd re-initialised FunctionFS, and closing ep0
+unbinds the whole configfs gadget from the UDC (USB gone until it is bound again; 1 of 4 SPM
+sleeps with a host connected on the B6). EINTR now retries the read; ESHUTDOWN/ECONNRESET end
+only the I/O thread, and the DISABLE/ENABLE that follow restart it with reopened endpoints
+(reopen-endpoints.patch). ENABLE also reaps an I/O thread that ended without a DISABLE.
+
+--- a/inc/usb_gadget.h	2026-12-13 16:26:25.593632483 +0100
++++ b/inc/usb_gadget.h	2026-12-13 16:26:34.541957169 +0100
+@@ -179,6 +179,7 @@
+ 	int wait_connection;
+ 	pthread_t thread;
+ 	int thread_not_started;
++	volatile int io_exited;   // B6: io_thread has returned (set by the thread)
+ 
+ }usb_gadget;
+ 
+--- a/src/mtp.c	2026-12-13 16:26:25.584478398 +0100
++++ b/src/mtp.c	2026-12-13 16:26:34.541708923 +0100
+@@ -33,6 +33,7 @@
+ #include <limits.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <errno.h>
+ 
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -708,7 +709,9 @@
+ 	}
+ 	else
+ 	{
+-		PRINT_ERROR("incoming_packet : Read Error (%d)!",size);
++		int err = errno;	// B6: io_thread decides on it (endpoint shut down vs. a real error)
++		PRINT_ERROR("incoming_packet : Read Error (%d, %s)!",size,strerror(err));
++		errno = err;
+ 	}
+ 
+ 	return -1;
+--- a/src/umtprd.c	2026-12-13 16:26:25.579015603 +0100
++++ b/src/umtprd.c	2026-12-13 16:32:21.095857986 +0100
+@@ -33,6 +33,7 @@
+ #include <sys/prctl.h>
+ #include <sys/file.h>
+ #include <signal.h>
++#include <errno.h>
+ 
+ #ifdef SYSTEMD_NOTIFY
+ #include <systemd/sd-login.h>
+@@ -74,9 +75,20 @@
+ 		ret = mtp_incoming_packet(mtp_context);
+ 		if(ret < 0)
+ 		{
++			// B6: a read interrupted by a signal (the system sleep freezer, the cancel signal) is
++			// retried. An endpoint that was shut down (bus reset, e.g. after a system sleep) ends
++			// only this thread: FUNCTIONFS_DISABLE/ENABLE follow on ep0 and restart it with
++			// reopened endpoints. Stopping ep0 here made umtprd re-initialise FunctionFS, and
++			// closing ep0 unbinds the whole configfs gadget from the UDC (USB gone until b6-usb
++			// binds it again).
++			if(errno == EINTR)
++				continue;
++			if(errno == ESHUTDOWN || errno == ECONNRESET)
++				break;
+ 			ctx->stop = 1;
+ 		}
+ 	}
++	ctx->io_exited = 1;
+ 
+ 	return NULL;
+ }
+--- a/src/usb_gadget.c	2026-12-13 16:26:25.589078123 +0100
++++ b/src/usb_gadget.c	2026-12-13 16:26:34.541907736 +0100
+@@ -819,6 +819,14 @@
+ 			case FUNCTIONFS_ENABLE:
+ 				PRINT_DEBUG("EP0 FFS ENABLE");
+ 
++				// B6: an I/O thread that ended on its own (endpoint shut down) without a DISABLE
++				// in between: reap it, so it is started again below
++				if (!ctx->thread_not_started && ctx->io_exited)
++				{
++					pthread_join(ctx->thread, NULL);
++					ctx->thread_not_started = 1;
++				}
++
+ 				if (ctx->ep_handles[EP_DESCRIPTOR_IN] <= 0)
+ 				{
+ 					status = init_eps(ctx,1);
+@@ -829,6 +837,7 @@
+ 				if (!status)
+ 				{
+ 					ctx->stop = 0;
++					ctx->io_exited = 0;
+ 					if( ctx->thread_not_started )
+ 						ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
+ 				}

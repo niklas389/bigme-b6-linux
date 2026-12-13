@@ -329,6 +329,12 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   connection on the new `wlan0`; `b6-suspend` (WIFI_SLEEP=off) stops and starts `b6-wifi` around the sleep, so its
   path is unchanged. mt76 logs one `page_pool_release_retry() stalled` 60 s after the removal (harmless, guess).
 - Verified on #129: WiFi at boot through `b6-wifi` (rfkill), off/on cycles, CONNSYS off within ms of the removal.
+- Reconnect after a kernel-path sleep (2026-12-13, certain): WiFi itself reconnected (same wpa_supplicant), but the
+  new `wlan0` had a random MAC: mt76 takes its address from the DT node (`mac-address`/`local-mac-address`) and
+  otherwise picks a random one, so `b6-wifi`'s fixed MAC was lost and DHCP handed out a new address (looked like
+  "no reconnect": the old IP and SSH session were gone). Fix: before the device is removed, b6-consys stores
+  `wlan0`'s current MAC in the wmac DT node as `local-mac-address` (`wifi_keep_mac`, `of_update_property`); the next
+  start uses it. Verified: 3/3 SPM sleeps (release kernel) and 5/5 (debug kernel) kept MAC and IP, link up.
 
 ### Firmware analysis (2026-12-09, `WIFI_RAM_CODE_soc1_0_1_1.bin`, scratchpad only, nothing of it in git)
 

@@ -246,7 +246,9 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
    unplug/replug verified (MTP back without a manual step). Before #129 VBUS was forced valid and the UDC never
    saw an unplug. A cable absent at boot and plugged in later: not tested yet (expected to work, strong evidence).
    Open: after an s2idle resume with a computer connected the host lost the device until a replug (#128;
-   `b6-suspend` does not sleep on a computer port by default). Cold boot: unplug USB first (otherwise off-mode charging), power off from V1 over WiFi, then a
+   `b6-suspend` does not sleep on a computer port by default). SPM sleep with a computer connected works since
+   2026-12-13 (patch 0029: glue interrupt mask and PHY restored after the wake; umtprd `endpoint-shutdown.patch`;
+   `docs/power-mainline.md` "Endurance run"). Cold boot: unplug USB first (otherwise off-mode charging), power off from V1 over WiFi, then a
    **short** power press (1–2 s); the screen stays unchanged for ~6 s before the logo, holding longer triggers
    the long-press reset. Without USB the init logs to ramoops and returns to V1 after 120 s.
 5. In slot B: save `/sys/fs/pstore/console-ramoops-0` and the LK log of that boot (`expdb`,

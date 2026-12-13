@@ -1,5 +1,5 @@
---- a/drivers/power/supply/mt6370-charger.c	2026-12-12 11:15:37.659877277 +0100
-+++ b/drivers/power/supply/mt6370-charger.c	2026-12-12 11:15:37.674509555 +0100
+--- a/drivers/power/supply/mt6370-charger.c
++++ b/drivers/power/supply/mt6370-charger.c
 @@ -14,6 +14,7 @@
  #include <linux/interrupt.h>
  #include <linux/kernel.h>
@@ -19,7 +19,7 @@
  	unsigned int irq_nums[MT6370_IRQ_MAX];
  	int attach;
  	int psy_usb_type;
-@@ -305,6 +310,16 @@
+@@ -305,6 +310,18 @@
  		break;
  	}
  
@@ -31,12 +31,14 @@
 +	priv->role = (attach == MT6370_ATTACH_STAT_DETACH ||
 +		      priv->psy_usb_type == POWER_SUPPLY_USB_TYPE_DCP) ?
 +		     USB_ROLE_NONE : USB_ROLE_DEVICE;
++	dev_dbg(priv->dev, "bc12: attach %u usb_stat %u type %d role %d\n",
++		attach, usb_stat, priv->psy_usb_type, priv->role);
 +	mod_delayed_work(priv->wq, &priv->role_dwork, 0);
 +
  bc12_work_func_out:
  	mutex_unlock(&priv->attach_lock);
  
-@@ -424,6 +439,48 @@
+@@ -424,6 +441,48 @@
  		dev_err(priv->dev, "Failed to start attach/detach flow\n");
  }
  
@@ -85,7 +87,7 @@
  static int mt6370_chg_get_online(struct mt6370_priv *priv,
  				 union power_supply_propval *val)
  {
-@@ -924,6 +981,12 @@
+@@ -911,6 +970,12 @@
  	if (ret)
  		return dev_err_probe(dev, ret, "Failed to init mivr delayed work\n");
  
