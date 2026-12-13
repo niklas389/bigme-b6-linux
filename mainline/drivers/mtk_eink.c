@@ -105,6 +105,14 @@ static const struct drm_prop_enum_list wf_names[] = {
 static const int wf_slot[WF_N] = { -1, EINK_GC16, EINK_DU, EINK_INIT, EINK_GL16, EINK_GLR16, EINK_A2 };
 static const int wf_rank[WF_N] = { 0, 5, 2, 6, 3, 4, 1 };	/* merging pending requests: the stronger wins */
 
+/* stock request that flashes the whole area clean: INIT (0x01), GC16 (0x04, Bigme 0xb0) */
+static bool stock_flash(u64 v)
+{
+	u32 m = v & 0xff;
+
+	return v && (m == 0x01 || m == 0x04 || m == 0xb0);
+}
+
 enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
 
 /* one update from taking the pending damage to its report (E4: two, the next one prepared while one streams) */
@@ -652,10 +660,18 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 		}
 	}
 	if (any) {
+		/* stock requests: the newest wins (its image covers the older), except over a pending flash (INIT,
+		 * GC16, stock or waveform path): that one stays and shows the newest image in the joined area.
+		 * Leaving a book (HD) for KOReader's home screen sent GC16 + 3 EXTREME within 0.4 s; the GC16 was
+		 * replaced and the home screen drawn over the page without a flash (strong ghost, 2026-12-13). */
+		bool flash_pending = e->pend && (stock_flash(e->pend_stock) ||
+				(!e->pend_stock && (e->pend_wf == WF_GC16 || e->pend_wf == WF_INIT)));
+
 		e->pend_area = e->pend ? rect_union(e->pend_area, area) : area;
 		e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[wf] ? e->pend_wf : wf;
 		e->pend_full |= fullref;
-		e->pend_stock = stock;		/* stock requests: the newest wins (its image covers the older) */
+		if (!(flash_pending && !stock_flash(stock)))
+			e->pend_stock = stock;
 		e->pend_commits++;
 		e->pend = true;
 		e->copy_us_max = max_t(s64, e->copy_us_max, ktime_us_delta(ktime_get(), t0));

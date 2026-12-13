@@ -160,6 +160,15 @@ def check_engine():
     assert re.search(r"if \(stock_new && \(!e->known \|\| \(e->unk_valid && rect_overlap\(j->area, e->unk\)\)\)\) \{"
                      r"\n\t+e->sj_active = false;", tk)
     assert "if (e->pend && e->pend_stock && e->known && !e->unk_valid) {" in tk
+    # a pending flash (stock INIT/GC16 or waveform GC16/INIT) is not replaced by a later non-flash request
+    # (GC16 + 3 EXTREME within 0.4 s left a ghost, 2026-12-13); the flag is taken before pend_wf changes
+    cm = nocomment(body(code, "eink_commit"))
+    sf = body(code, "stock_flash")
+    assert "m == 0x01 || m == 0x04 || m == 0xb0" in sf and "return v &&" in sf
+    assert "(!e->pend_stock && (e->pend_wf == WF_GC16 || e->pend_wf == WF_INIT))" in cm
+    assert cm.index("bool flash_pending") < cm.index("e->pend_wf = e->pend &&")
+    assert "if (!(flash_pending && !stock_flash(stock)))\n\t\t\te->pend_stock = stock;" in cm
+    assert cm.count("e->pend_stock = stock;") == 1
     assert "if (j->stock)\n\t\te->sj_active = false;" in tk.split("refused:")[1]
     assert "e->sj_active = false;" in body(code, "eink_report") and "e->sj_active = false;" in body(code, "prep_requeue")
     assert "i < DRAIN_MAX" in body(code, "eink_disable") and re.search(r"#define DRAIN_MAX\s+10\b", code)
