@@ -299,6 +299,89 @@ def read_layer(path):
     return d
 
 
+
+# ---- pre-processing before the index (dither_process / xrz_eink_regal_process)
+
+def dither1(img, area=None, w=LW, h=LH):
+    """Dither type 1: threshold, grey < 0xa0 -> 0, else 0xff (0 and 0xff unchanged)."""
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            v = out[y * w + x]
+            if v not in (0, 0xff):
+                out[y * w + x] = 0 if v < 0xa0 else 0xff
+    return out
+
+
+def _dither3af_pass(img, hist, x0, x1, start, end, buf, w=LW):
+    """dithering_Y8_to_Y1 type 3 with anti-flicker: v = b/2 + err + b/4 + (hist + b)/8 (s16), white if v > 0x95;
+    the output (0 / 0xf0) is written to the image and to the anti-flicker history (rows >= start only)."""
+    L = (x1 - x0) + 17
+    r = max(start - 3, 0)
+    while r < end:
+        cur, nxt, nn = (r % 3) * L, ((r + 1) % 3) * L, ((r + 2) % 3) * L
+        o = r * w
+        for x in range(x0, x1 + 1):
+            i = x + 1
+            b = img[o + x]
+            v = _s16((b >> 1) + buf[cur + i] + (b >> 2) + ((hist[o + x] + b) >> 3))
+            q = 0xf0 if v > 0x95 else 0
+            if r >= start:
+                img[o + x] = q
+                hist[o + x] = q
+            e = _s16(v - q) >> 3
+            buf[cur + i + 1] = _s16(buf[cur + i + 1] + e)
+            buf[cur + i + 2] = _s16(buf[cur + i + 2] + e)
+            buf[nxt + i - 1] = _s16(buf[nxt + i - 1] + e)
+            buf[nxt + i] = _s16(buf[nxt + i] + e)
+            buf[nxt + i + 1] = _s16(buf[nxt + i + 1] + e)
+            buf[nn + i] = e
+        r += 1
+
+
+def dither3(img, area=None, hist=None, w=LW, h=LH):
+    """Stock dither type 3. hist = the driver's anti-flicker history (bytearray w*h, zero at boot, updated in place)
+    selects the anti-flicker variant (eink_debug/anti_flicker = 1: Default and Video presets); None = plain type 3
+    (tools/eink_frames.py dither3). Full screen: 4 bands, each with its own zeroed error buffer, bottom-up."""
+    import eink_frames as EF
+    if hist is None:
+        return EF.dither3(img, area)
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1):
+        n = y1 - y0 + 1
+        b = [y0, y0 + n // 4, y0 + n // 2, y0 + n * 3 // 4, y1 + 1]
+        for k in (3, 2, 1, 0):
+            _dither3af_pass(out, hist, x0, x1, b[k], b[k + 1], [0] * (3 * w + 48), w)
+    else:
+        _dither3af_pass(out, hist, x0, x1, y0, y1 + 1, [0] * (3 * w + 48), w)
+    return out
+
+
+def regal(new, last, w=LW, h=LH):
+    """xrz_eink_regal_process (Comic, mode 0x40) on the B6 (eink_process_neon): for pixels white (>= 0xe8) in both
+    the last and the new image, rows 1..h-2, columns 1..w-2: if more than 2 of the 4 directions have a dark
+    (< 0xe8) neighbour in the last or the new image -> 0xe8; else if no new-image neighbour is dark but a
+    last-image neighbour is -> 0xf8. Dark pixels in the new image never change, so the in-place order does not
+    matter. Returns the processed new image."""
+    T = 0xe8
+    out = bytearray(new)
+    for y in range(1, h - 1):
+        o = y * w
+        for x in range(1, w - 1):
+            p = o + x
+            if new[p] < T or last[p] < T:
+                continue
+            nd = [new[p - w] < T, new[p - 1] < T, new[p + 1] < T, new[p + w] < T]
+            ld = [last[p - w] < T, last[p - 1] < T, last[p + 1] < T, last[p + w] < T]
+            if sum(a or b for a, b in zip(nd, ld)) > 2:
+                out[p] = 0xe8
+            elif not any(nd) and any(ld):
+                out[p] = 0xf8
+    return out
+
+
 # ---- clean (multi-pass) paths: Video = mode 0x11 sw_xrapid_4bit_af, Default = mode 2 sw_calc_clean_du_slow_5bit.
 # Mirrors of mainline/eink/eink_stock.c (the C is checked against b6idxsnap snapshots; these against the C).
 
@@ -586,7 +669,7 @@ def cmd_snapcheck(a):
     if len(snaps) < 2:
         print("need at least 2 snapshots")
         return 1
-    q = snap_q(dump, snaps[0]["mode"], a.temp_index)
+    q = snap_q(dump, snaps[-1]["mode"], a.temp_index)
     rings = [[0] * (3 * (LW + 16)) for _ in range(6)]
     worst = 0
     for i in range(1, len(snaps)):

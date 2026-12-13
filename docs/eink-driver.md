@@ -452,7 +452,7 @@ black/white checker), logs and frames in `work/device/2026-12-13_a2cap/` (not in
 | Type 3 without anti-flicker: Atkinson in layer order, `v = pixel + err` (int16), white (written as **240**) if `v >= 150`, `e = (v - out) >> 3` to x+1, x+2 / x−1, x, x+1 (next row) / x (row after). Error buffer: flat int16, `3·1448 + 48` entries, row r at `(r % 3)·L`, `L = x1 − x0 + 17`, pixel x at `x + 1` (absolute x: rows overlap for partial areas). Every pass starts 3 rows early (error only) | certain |
 | Full-screen areas: four threads, row bands `[y0, y0+h/4)`, `[…, y0+h/2)`, `[…, y0+3h/4)`, `[…, y1]`, each with a zeroed buffer; the seam pass `err_dither_final` does not reach the frames. Other areas: one pass | certain (full screen); strong evidence (partial: code read, frames not matched, below) |
 | With anti-flicker on, type 3 takes a second branch: `v = s/2 + s/4 + (s + t)/8 + err` with a second image t (not identified) | certain (code), not modelled |
-| Dither history (`need_dither_again`): the driver keeps the last 10 dithered areas with their type; later updates covering one are dithered again. Seen: full-screen GC16 updates (dither 0) after a dithered full-screen update came out black/white | certain (frames), mechanism strong evidence |
+| GC16 after a dithered update: full-screen GC16 updates (dither 0) after a dithered full-screen update came out black/white. Mechanism (2026-12-13, certain): a mode-4 job inherits the last job's dither (`do_effect_process`, see "Stock mode pipeline"), not `need_dither_again` | certain |
 | Partial A2 (area (101,203)–(700,650), `clean_a2` 0, anti-flicker 0, after a dithered GC16): 29 frames, not the A2 table. Explained 2026-12-13: the dither history requeued it as 0x84 with dither 6 ("Stock mode pipeline") | certain |
 | `clean_a2` = 1: A2 maps to 0x11 (built auto-clean A2, 30 frames) | certain |
 
@@ -508,12 +508,16 @@ diagonal changed: (i,i) = 0 for even i, = (i, i−1) for odd i. Every other mode
 - Clean modes with a partial area drop to the 5-bit file table: 3 → 2, 0x11 → 0x10 (traced).
 - Default dither (`get_default_dither_type`): 2/3/0x10/0x11 with dither 0 → 3; 0x89 → 3; 0x90 → 8 with auto
   clean, else 3; `global_dither` overrides.
-- **Dither history → GC16 instead of A2/DU** (`need_dither_again` + `eink_pixel_process_thread`): the driver keeps
-  the last 10 updates (area, mode, dither). A fast job (2, 3, 0x10, 0x11, 0x89, 0x90) whose area lies inside an
-  entry with the same dither whose mode was GC16 (4 or 7) and whose own mode is 0x10/0x11 is **requeued as mode
-  0x84 with dither 6** (0x90: dither 8), clean flag cleared. This explains the 29-frame "partial A2" above (0x84
-  at range 8 = 29 frames). Effect in use: the first A2 update after a full GC16 refresh of the same area is drawn
-  as a dithered GC16.
+- **Dither history → GU16 instead of A2** (`need_dither_again` + `eink_pixel_process_thread`; code + capture): the
+  driver keeps the last 10 updates (area, mode, dither). A job of mode 0x10/0x11 whose area lies inside an entry
+  with the same dither whose mode was GC16 (4 or 7) is **requeued as mode 0x84** with the job's own dither (6
+  only when the job had dither 0; type 6 is a no-op on this panel type), clean flag cleared; 0x90 jobs get dither
+  8 instead. Capture (V1 2026-12-13): first Video update after a GC16 with dither 3 → one 0x84 pass, index =
+  plain 5-bit index of `dither3(new)`, byte-exact on every pixel. This explains the 29-frame "partial A2" above.
+- **GC16 inherits the last dither** (`do_effect_process`, code + capture): a mode-4 job takes the dither of the
+  last processed job (global `cc60`) instead of its own when that is non-zero. Bigme's delayed GC16 clean after a
+  Default/Video page is therefore dithered like the page (type 3). Captures sent as GC16 with dither d after one
+  dither-1 update all came out as type 1.
 - First update after boot: forced to mode 4 full screen (`__queue_image`).
 - DC counter (`sw_calc_index`): every clean-path pass counts; at 54000 the job is forced to GC16 (mode 4), at
   108000 to INIT (mode 1), then the counter restarts (`dc_threadhold=100,cnt1=54000,cnt2=108000`).
@@ -566,6 +570,22 @@ same results; `tools/tests/test_eink_stock_c.py`).
   Net drives at range 7 (table 2 clean): 0x3c0 +11, 0x1e −11, 0x15e −8, 0x280 +8, 0x21e −6, 0x1c0 +6. Grey
   transitions keep their plain index.
 
+- **Comic (0xb4 → 0x40, `xrz_eink_regal_process` = `eink_process_neon` on the B6)**, byte-exact on all
+  1,552,256 pixels: on the raw 8-bit new image, for pixels ≥ 0xe8 in both last and new (rows 1..H−2,
+  columns 1..W−2): more than 2 of the 4 directions with a dark (< 0xe8) neighbour in last or new → 0xe8; else no
+  dark new-image neighbour but a dark last-image neighbour → 0xf8. Then the image is masked to 4 bits
+  (`eink_regal_process`: `& 0xf0`), plain index on the GLR16 table, last := result. (`restore_regal_index` has
+  no caller.) Model `tools/eink_stock.py regal`.
+- **Dither types** (`dither_process` / `dithering_Y8_to_Y1`; GL16 captures, A ↔ B, full screen, all byte-exact
+  where marked): 0 none (index of `new & 0xf0`, exact); 1 threshold `< 0xa0 → 0, else 0xff` (exact); 3 = the
+  Atkinson-like A2 dither (exact); 3 with anti-flicker (`eink_debug/anti_flicker` = 1, Default and Video):
+  `v = b/2 + err + b/4 + (hist + b)/8`, white if `v > 0x95`, the output also written to a global history image
+  (zero at boot, kept across updates; exact for full-screen updates with a known history); 4 = Magazine (exact);
+  6 = only an error message on this panel type (no dither). Not ported (no preset reaches them): 2 = ordered
+  dither with a 512×512 blue-noise threshold map in kernel data, 7 (4/16 levels), 8 (3 levels, DU3 / 0x90).
+  Partial-area anti-flicker dithering is not modelled (79 % match; the last row of a partial area is not
+  dithered); Bigme's hwcomposer only commits full-screen updates, so it never occurs there.
+- **Video without anti-flicker** (`sw_xrapid_4bit`): byte-exact from the second pass of a capture (range 8).
 - **Passes vs new updates** (code read, strong evidence; not traced): after each pass the pixel thread calls
   `eink_ring_buffer_release_node`, which decrements the job's pass count (node +0x1c) and leaves the job queued
   until the count is below 2. `__get_current_image` walks the queue and calls `try_to_merge_image` on neighbours:
