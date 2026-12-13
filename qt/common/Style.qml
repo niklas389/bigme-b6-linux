@@ -6,7 +6,7 @@ import QtQuick
 QtObject {
     readonly property int margin: 48
     readonly property int line: 2
-    readonly property string font: "Noto Sans"
+    readonly property string font: "sans-serif"   // fontconfig: Amazon Ember if installed, else Noto Sans (debian/overlay/etc/fonts/conf.d/60-b6-ui.conf)
     // Material Symbols Rounded; each app loads the font file (QFontDatabase, /usr/share/fonts/material)
     readonly property string iconFont: "Material Symbols Rounded"
     readonly property color gray: "#555555"

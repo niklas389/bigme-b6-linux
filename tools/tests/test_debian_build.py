@@ -116,10 +116,20 @@ def main():
     assert "HandlePowerKey=ignore" in ld and "HandleLidSwitch=ignore" in ld
     assert "-s" in open(os.path.join(OVL, "etc/default/dropbear")).read()       # key login only
 
-    # secrets: nothing device-local in the overlay or the build; private host keys removed; root locked
+    # UI font: sans-serif prefers Amazon Ember (local copy from work/ only), then Noto Sans
+    fc = open(os.path.join(OVL, "etc/fonts/conf.d/60-b6-ui.conf")).read()
+    assert re.search(r"<family>sans-serif</family>\s*<prefer>\s*<family>Amazon Ember</family>\s*"
+                     r"<family>Noto Sans</family>", fc), fc
+    assert 'readonly property string font: "sans-serif"' in open(os.path.join(ROOT, "qt/common/Style.qml")).read()
+    assert 'EMBER=${EMBER:-$REPO/work/fonts/amazon-ember}' in build
+
+    # secrets: nothing device-local in the overlay or the build; private host keys removed; root locked;
+    # no non-redistributable fonts tracked
     for dp, _, fs in os.walk(OVL):
         for f in fs:
             assert not re.search(r"host_key|wpa_supplicant.*\.conf$|^mac$|cpufreq-volt|\.pem$|id_", f), f
+    tracked = subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True).stdout
+    assert not re.search(r"(?i)amazon.?ember|bookerly", tracked), "Amazon fonts must stay out of git"
     assert 'rm -f \\"\\$1\\"/etc/dropbear/dropbear_*_host_key*' in build
     assert 'passwd -l root' in build
     assert re.search(r"AUTH_KEYS=\$\{AUTH_KEYS:-\$REPO/work/ssh/authorized_keys\}", build)

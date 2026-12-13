@@ -86,6 +86,12 @@ if [ -f "$TABLER/tabler-icons-200.ttf" ]; then
 else
 	echo "no Tabler Icons in $TABLER (ui/fetch-fonts.sh): the UI shows no icons" >&2
 fi
+# Amazon Ember (UI font, preferred by etc/fonts/conf.d/60-b6-ui.conf): only from a local copy, never in git
+# (Dalton Maag EULA, no redistribution); without it the UI uses Noto Sans
+EMBER=${EMBER:-$REPO/work/fonts/amazon-ember}
+if [ -f "$EMBER/AmazonEmber_Rg.ttf" ]; then
+	for f in "$EMBER"/*.ttf; do install -D -m 0644 "$f" "$STAGE/usr/local/share/fonts/amazon-ember/${f##*/}"; done
+fi
 ln -sfn ../../lib/koreader/fonts/noto "$STAGE/usr/share/fonts/noto"
 ln -sfn truetype/dejavu "$STAGE/usr/share/fonts/dejavu"
 # KOReader port (Lua) next to the koreader package

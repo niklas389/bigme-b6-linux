@@ -22,3 +22,5 @@ kmod/**/.*.cmd
 kmod/**/.tmp_versions/
 kmod/**/modules.order
 kmod/**/Module.symvers
+# fonts that may not be redistributed (Amazon Ember: Dalton Maag EULA), local installs only
+Amazon_Typefaces*
