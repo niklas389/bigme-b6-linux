@@ -612,6 +612,17 @@ def test_profiles_overlay(exe, ctl, tmp):
         # opened with GC16 (the app's mode left the page visible in the overlay's black areas)
         assert any("mode=0x4 " in u and u.endswith("area=" + panel(0, 0, W, ov.h)) for u in ups), ups
         assert srv.screen()[10 * W + 10] == 0x40
+        # app damage under the open overlay stays hidden; damage across its edge shows only outside it
+        srv.drain(0.3)
+        k.fill(600, 100, 100, 50, 0x00)
+        k.damage(600, 100, 100, 50, refresh=RF_UI)
+        srv.no_update()
+        assert srv.screen()[120 * W + 650] == 0x40
+        k.fill(600, ov.h - 10, 100, 20, 0x11)
+        k.damage(600, ov.h - 10, 100, 20, refresh=RF_UI)
+        srv.update()
+        scr = srv.screen()
+        assert scr[(ov.h - 5) * W + 650] == 0x40 and scr[(ov.h + 5) * W + 650] == 0x11
         assert " overlay " in einkctl("list").stdout and "overlay 1072x%d+0+0 visible" % ov.h in einkctl("list").stdout
         # touch inside: to the overlay in its coordinates; outside: closes it, the app gets nothing
         srv.tap(200, 300)

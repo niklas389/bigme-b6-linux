@@ -1580,8 +1580,24 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 		mode = scroll_mode(&s->p, mode, refresh, now);
 	struct rect r = d->w == 0 && d->h_ == 0 ? (struct rect){ 0, 0, c->w - 1, c->h - 1 }
 		: (struct rect){ d->x, d->y, d->x + d->w - 1, d->y + d->h_ - 1 };
+	/* the open overlay lies above every other surface: damage under it stays in the surface (an app
+	 * clock ticking under the quick menu drew through it, panel 2026-12-13) */
+	struct rect orr = EMPTY;
+	if (s->ovl_open && s->ovl >= 0 && i != s->ovl) {
+		orr = ovl_rect(s);
+		struct rect cr = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
+		if (!rect_empty(cr) && rect_contains(orr, (struct rect){ c->x + cr.x0, c->y + cr.y0, c->x + cr.x1,
+									c->y + cr.y1 })) return;
+	}
 	struct rect sr = blit(s, c, r);
 	if (rect_empty(sr)) return;
+	if (!rect_empty(orr)) {
+		struct rect in = rect_clip(sr, orr);
+		if (!rect_empty(in)) {
+			struct client *o = &s->cl[s->ovl];
+			blit(s, o, (struct rect){ in.x0 - o->x, in.y0 - o->y, in.x1 - o->x, in.y1 - o->y });
+		}
+	}
 	if (s->p.verbose) {
 		long long us = mono_us();
 		fprintf(stderr, "einkd: %lld.%03lld damage %s %s -> %s (%d,%d)-(%d,%d)\n", us / 1000000, us / 1000 % 1000,
