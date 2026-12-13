@@ -1,0 +1,17 @@
+# Good boot (docs/debian.md "One root"): once the system and the UI are up, mark the booted kernel slot
+# successful (b6slot mark: LK stops counting it down) and clear the init's boot counter on the main root
+# (/b6boot.count; at 2 unsuccessful boots the init starts the rescue root on p42).
+[Unit]
+Description=Mark this boot good (kernel slot, root boot counter)
+After=multi-user.target einkd.service b6-system.service
+Requires=einkd.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 30
+ExecStart=/usr/local/bin/b6slot mark
+ExecStart=/bin/rm -f /b6boot.count
+ExecStart=/bin/sync
+
+[Install]
+WantedBy=multi-user.target

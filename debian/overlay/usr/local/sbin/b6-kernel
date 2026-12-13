@@ -1,0 +1,58 @@
+#!/bin/sh
+# b6-kernel: kernel A/B slots on the one-root system (docs/debian.md "One root").
+#   b6-kernel status            slots (active, tries, successful), booted slot, kernel version
+#   b6-kernel install IMAGE     write IMAGE (signed mainline boot image) to the slot not booted, read it back,
+#                               pre-arm para, check seccfg, make that slot active for a trial (3 tries). A failed
+#                               trial falls back to the booted slot; b6-boot-ok marks a good one successful.
+#                               3, not 1: after a mainline reboot LK finds no normal reboot reason in the RAM
+#                               console, writes a crash dump and reboots once, which costs a try (LK log 2026-12-13).
+#                               Does not reboot.
+#   b6-kernel both IMAGE        write IMAGE to both slots (the booted kernel runs from RAM), booted slot stays
+#                               active (first setup only)
+set -eu
+SLOT=${B6_SLOT:-/usr/local/bin/b6slot}
+DISK=${B6_DISK:-/dev/disk/by-partlabel}
+cur=$(sed -n 's/.*androidboot.slot_suffix=\(_[ab]\).*/\1/p' /proc/cmdline)
+[ -n "$cur" ] || { echo "b6-kernel: no slot suffix on the command line" >&2; exit 1; }
+other=_a; [ "$cur" = _a ] && other=_b
+
+write() {	# IMAGE SUFFIX
+	img=$1; dev=$DISK/boot$2
+	size=$(stat -c %s "$img")
+	[ "$size" -le "$(blockdev --getsize64 "$dev")" ] || { echo "b6-kernel: $img larger than boot$2" >&2; exit 1; }
+	head -c 8 "$img" | grep -q "ANDROID!" || { echo "b6-kernel: $img is no boot image" >&2; exit 1; }
+	want=$(sha256sum < "$img" | cut -d' ' -f1)
+	dd if="$img" of="$dev" bs=1M conv=fsync status=none
+	echo 3 > /proc/sys/vm/drop_caches
+	got=$(head -c "$size" "$dev" | sha256sum | cut -d' ' -f1)
+	[ "$got" = "$want" ] || { echo "b6-kernel: boot$2 read-back differs" >&2; exit 1; }
+	echo "boot$2: written, read-back ${got%"${got#????????????????}"}"
+}
+
+prearm() {	# para+0x1000 = 01 00 00 00 (LK clears the dm-verity state after a watchdog reset); seccfg read only
+	printf '\001\000\000\000' | dd of="$DISK/para" bs=1 seek=4096 conv=notrunc,fsync status=none
+	[ "$(dd if="$DISK/para" bs=1 skip=4096 count=4 status=none | od -An -tx1 | tr -d ' ')" = 01000000 ] ||
+		{ echo "b6-kernel: para pre-arm failed" >&2; exit 1; }
+	[ "$(dd if="$DISK/seccfg" bs=1 skip=16 count=1 status=none | od -An -tx1 | tr -d ' ')" = 00 ] ||
+		{ echo "b6-kernel: seccfg byte 16 not 00: stop" >&2; exit 1; }
+}
+
+case ${1:-status} in
+status)
+	echo "booted: slot ${cur#_}, $(uname -v)"
+	"$SLOT" status ;;
+install)
+	[ -f "${2:-}" ] || { echo "usage: b6-kernel install IMAGE" >&2; exit 1; }
+	prearm
+	write "$2" "$other"
+	"$SLOT" set-active -t 3 "$other"
+	echo "next boot: slot ${other#_} (trial; falls back to slot ${cur#_})" ;;
+both)
+	[ -f "${2:-}" ] || { echo "usage: b6-kernel both IMAGE" >&2; exit 1; }
+	prearm
+	write "$2" "$other"
+	write "$2" "$cur"
+	echo "both slots written; slot ${cur#_} stays active" ;;
+*)
+	echo "usage: b6-kernel status|install IMAGE|both IMAGE" >&2; exit 1 ;;
+esac

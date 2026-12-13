@@ -21,6 +21,9 @@
  * selects it for one boot (renamed to /b6root.used before the switch: the next boot is Alpine again);
  * otherwise /b6root ("debian") selects it for every boot. The chosen root needs /etc/b6-mainline and /sbin/init
  * too, else Alpine. Debian's root is /debian bound over /newroot (p42 itself stays mounted underneath).
+ 2026-12-13 (one root): the main root is partition "linux" (p50, grown over userdata); the init counts its boots
+ * in /b6boot.count there (Debian's b6-boot-ok removes it) and uses the rescue root on "super" (p42) after
+ * BOOT_TRIES unsuccessful boots, with /b6root.once = "rescue" on the main root, or when the main root is missing.
  * Static, libc only.
  */
 #include <dirent.h>
@@ -290,7 +293,7 @@ static int read_word(const char *path, char *out, size_t n)
 	return out[0] != 0;
 }
 
-/* D1: root selection on p42 (mounted at /newroot): 1 = Debian in /newroot/debian */
+/* D1 (legacy p42 layout): 1 = Debian in /newroot/debian selected by /b6root[.once] */
 static int pick_debian(void)
 {
 	char sel[16];
@@ -298,46 +301,110 @@ static int pick_debian(void)
 
 	if (once) {
 		if (rename("/newroot/b6root.once", "/newroot/b6root.used")) {
-			say("mainroot: cannot consume b6root.once (%m): Alpine\n");
+			say("mainroot: cannot consume b6root.once (%m)\n");
 			return 0;
 		}
 		sync();
 	} else if (!read_word("/newroot/b6root", sel, sizeof(sel))) {
 		return 0;
 	}
-	if (strcmp(sel, "debian")) {
-		say("mainroot: root \"%s\" unknown: Alpine\n", sel);
+	if (strcmp(sel, "debian") || access("/newroot/debian/etc/b6-mainline", F_OK) ||
+	    access("/newroot/debian/sbin/init", X_OK))
 		return 0;
-	}
-	if (access("/newroot/debian/etc/b6-mainline", F_OK) || access("/newroot/debian/sbin/init", X_OK)) {
-		say("mainroot: /debian is not a mainline root: Alpine\n");
-		return 0;
-	}
-	say("mainroot: Debian (%s)\n", once ? "once" : "b6root");
+	say("mainroot: Debian in /debian (%s)\n", once ? "once" : "b6root");
 	return 1;
 }
 
-/* E3b: switch to the mainline root on "super" (p42); returns only on failure (nothing changed then) */
-static void mainroot(void)
+static int is_root(const char *dir)
+{
+	char p[64];
+
+	snprintf(p, sizeof(p), "%s/etc/b6-mainline", dir);
+	if (access(p, F_OK))
+		return 0;
+	snprintf(p, sizeof(p), "%s/sbin/init", dir);
+	return !access(p, X_OK);
+}
+
+/*
+ * Main root (partition "linux") with a boot counter: /b6boot.count on it counts boots that did not reach the
+ * good state (Debian's b6-boot-ok removes it). At BOOT_TRIES started boots without success, or with
+ * /b6root.once = "rescue" (consumed), the rescue root on "super" (p42) is used instead. Returns 1 with the main
+ * root mounted at /newroot.
+ */
+#define BOOT_TRIES 2
+static int main_root(void)
+{
+	char dev[64], sel[16], cnt[16];
+	int n = 0, fd;
+
+	if (!find_part("linux", dev, sizeof(dev)))
+		return 0;
+	mkdir("/newroot", 0755);
+	if (mount(dev, "/newroot", "ext4", MS_NOATIME, NULL)) {
+		say("mainroot: mount %s failed (%m): rescue\n", dev);
+		return 0;
+	}
+	if (!is_root("/newroot")) {
+		say("mainroot: %s is not a mainline root: rescue\n", dev);
+		goto out;
+	}
+	if (read_word("/newroot/b6root.once", sel, sizeof(sel)) && !strcmp(sel, "rescue")) {
+		unlink("/newroot/b6root.once");
+		sync();
+		say("mainroot: rescue requested (b6root.once)\n");
+		goto out;
+	}
+	if (read_word("/newroot/b6boot.count", cnt, sizeof(cnt)))
+		n = atoi(cnt);
+	if (n >= BOOT_TRIES) {
+		say("mainroot: %d boots of %s without success: rescue\n", n, dev);
+		goto out;
+	}
+	fd = open("/newroot/b6boot.count", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd >= 0) {
+		dprintf(fd, "%d\n", n + 1);
+		fsync(fd);
+		close(fd);
+	}
+	say("mainroot: main root %s (boot %d of %d)\n", dev, n + 1, BOOT_TRIES);
+	return 1;
+out:
+	umount("/newroot");
+	return 0;
+}
+
+/* rescue root on "super" (p42); the legacy layout (Alpine with Debian in /debian) still works there */
+static int rescue_root(void)
 {
 	char dev[64];
+
+	if (!find_part("super", dev, sizeof(dev)))
+		return 0;
+	mkdir("/newroot", 0755);
+	if (mount(dev, "/newroot", "ext4", MS_NOATIME, NULL)) {
+		say("mainroot: mount %s failed (%m): test shell\n", dev);
+		return 0;
+	}
+	if (!is_root("/newroot")) {
+		say("mainroot: %s is not a mainline root: test shell\n", dev);
+		umount("/newroot");
+		return 0;
+	}
+	if (pick_debian() && mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL))
+		say("mainroot: bind /debian failed (%m)\n");
+	say("mainroot: rescue root %s\n", dev);
+	return 1;
+}
+
+/* switch to the main root (else the rescue root); returns only on failure (nothing changed then) */
+static void mainroot(void)
+{
 	static const char *const mv[] = { "/dev", "/proc", "/sys" };
 	unsigned i;
 
-	if (!find_part("super", dev, sizeof(dev)))
+	if (!main_root() && !rescue_root())
 		return;
-	mkdir("/newroot", 0755);
-	if (mount(dev, "/newroot", "ext4", 0, NULL)) {
-		say("mainroot: mount %s failed (%m): test shell\n", dev);
-		return;
-	}
-	if (access("/newroot/etc/b6-mainline", F_OK) || access("/newroot/sbin/init", X_OK)) {
-		say("mainroot: %s is not a mainline root: test shell\n", dev);
-		umount("/newroot");
-		return;
-	}
-	if (pick_debian() && mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL))
-		say("mainroot: bind /debian failed (%m): Alpine\n");
 	for (i = 0; i < sizeof(mv) / sizeof(mv[0]); i++) {
 		char dst[32];
 
@@ -350,14 +417,15 @@ static void mainroot(void)
 				mount(dst, mv[i], NULL, MS_MOVE, NULL);
 			}
 			umount("/newroot");
+			umount("/newroot");		/* a bind over p42 */
 			return;
 		}
 	}
-	say("mainroot: switching to %s\n", dev);
+	say("mainroot: switching\n");
 	if (kmsg >= 0)
 		close(kmsg);
 	if (chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"))
-		_exit(1);			/* half switched: no way back; panic -> reset -> V1 */
+		_exit(1);			/* half switched: no way back; panic -> reset */
 	execl("/sbin/init", "init", (char *)NULL);
 	_exit(1);
 }

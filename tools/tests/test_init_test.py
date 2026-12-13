@@ -34,28 +34,37 @@ def main():
     check("frames bound into the chroot", '"/alpine/run/b6frames"' in code)
     # E3b: handover to the mainline root on p42 only with its marker, after the gadget (2 ACM) is bound and the
     # watchdog pinger runs (it keeps running in the new root); /dev, /proc, /sys moved, then /sbin/init
-    mr = re.search(r"static void mainroot\(void\)\n\{(.*?)\n\}\n", code, re.S)
-    mrb = mr.group(1) if mr else ""
-    check("mainroot: partition super, marker /etc/b6-mainline and /sbin/init required",
-          '"super"' in mrb and '"/newroot/etc/b6-mainline"' in mrb and '"/newroot/sbin/init"' in mrb
-          and mrb.index('"/newroot/etc/b6-mainline"') < mrb.index("MS_MOVE"))
+    def fn(sig):
+        m = re.search(r"static %s\n\{(.*?)\n\}\n" % re.escape(sig), code, re.S)
+        return m.group(1) if m else ""
+    mrb, mnr, rsr, isr = fn("void mainroot(void)"), fn("int main_root(void)"), fn("int rescue_root(void)"), \
+        fn("int is_root(const char *dir)")
+    check("is_root: marker /etc/b6-mainline and executable /sbin/init",
+          '"%s/etc/b6-mainline"' in isr and '"%s/sbin/init"' in isr and "X_OK" in isr)
+    check("main root on partition linux, rescue on super; main first",
+          'find_part("linux"' in mnr and 'find_part("super"' in rsr and "!main_root() && !rescue_root()" in mrb)
+    check("main root: marker checked before the counter is written",
+          mnr.index('is_root("/newroot")') < mnr.index("b6boot.count") and 'is_root("/newroot")' in rsr)
+    check("main root: rescue once-file consumed (unlink + sync) before use",
+          mnr.index('unlink("/newroot/b6root.once")') < mnr.index("sync();") < mnr.index("rescue requested"))
+    check("main root: counter >= BOOT_TRIES -> rescue; else written n+1 and fsynced",
+          "#define BOOT_TRIES 2" in code and "n >= BOOT_TRIES" in mnr
+          and mnr.index("n >= BOOT_TRIES") < mnr.index("O_WRONLY | O_CREAT | O_TRUNC") < mnr.index("fsync(fd)"))
     check("mainroot: moves /dev /proc /sys, then chroot + exec /sbin/init",
-          '"/dev", "/proc", "/sys"' in mrb and mrb.index("chroot(\".\")") < mrb.index('execl("/sbin/init"'))
+          '"/dev", "/proc", "/sys"' in mrb and mrb.index("MS_MOVE") < mrb.index("chroot(\".\")")
+          < mrb.index('execl("/sbin/init"'))
     check("mainroot after the pinger and the gadget bind",
           mn.find("wdt_pinger();") < mn.find("gadget(udc") < mn.find("mainroot();"))
-    # D1: Debian selection: once-file consumed (renamed + sync) before the switch; marker + init required; bind
-    # before the /dev /proc /sys moves
-    pd = re.search(r"static int pick_debian\(void\)\n\{(.*?)\n\}\n", code, re.S)
-    pdb = pd.group(1) if pd else ""
-    check("pick_debian: once-file renamed and synced before use, b6root otherwise",
+    pdb = fn("int pick_debian(void)")
+    check("pick_debian (legacy p42): once-file renamed and synced before use, b6root otherwise",
           'rename("/newroot/b6root.once", "/newroot/b6root.used")' in pdb and pdb.index("rename(") < pdb.index("sync();")
           < pdb.index('read_word("/newroot/b6root"'))
     check("pick_debian: only \"debian\", with /debian/etc/b6-mainline and /debian/sbin/init",
           'strcmp(sel, "debian")' in pdb and '"/newroot/debian/etc/b6-mainline"' in pdb
           and '"/newroot/debian/sbin/init"' in pdb)
-    check("mainroot: Debian bound over /newroot after the marker check, before the moves",
-          mrb.index('"/newroot/etc/b6-mainline"') < mrb.index("pick_debian()") < mrb.index("MS_MOVE")
-          and 'mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL)' in mrb)
+    check("rescue: legacy Debian bound over /newroot after the marker check",
+          rsr.index('is_root("/newroot")') < rsr.index("pick_debian()")
+          and 'mount("/newroot/debian", "/newroot", NULL, MS_BIND, NULL)' in rsr)
     check("gadget: two ACM ports (shell, b6net)", '"/functions/acm.GS1"' in code and "acm.GS0" in code)
     root = os.path.join(os.path.dirname(SRC), "..")
     patch = open(os.path.join(root, "mainline", "patches", "0014-watchdog-mtk_wdt-start-at-boot.patch")).read()

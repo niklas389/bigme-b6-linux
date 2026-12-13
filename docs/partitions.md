@@ -64,6 +64,12 @@ Consequences:
 
 Reproduce: `tools/bootimg_extract.py boot_a.bin -o work/boot`.
 
+## One root (2026-12-13)
+
+`userdata` shrunk to a 64 MiB stub, `linux` (p50) grown backwards over the freed space: LBA 26984448–122005439
+(46397 MiB, main Debian root); p42 `super` = rescue root. Details, backups and GPT copies: `docs/debian.md`
+"One root" (`work/gpt/2026-12-13/`).
+
 ## userdata split (2026-12-06)
 
 GPT changed with `tools/gpt_split.py` (written from our Linux with `dd`: backup GPT first, then primary, each read

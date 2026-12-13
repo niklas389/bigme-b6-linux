@@ -8,6 +8,11 @@ as they are (disk GUID, partition GUIDs, attributes, entry order).
 
   gpt_split.py list primary.bin
   gpt_split.py split primary.bin backup.bin --part userdata --keep-mib 15360 --name linux --out DIR
+  gpt_split.py regrow primary.bin backup.bin --part userdata --keep-mib 64 --into linux --out DIR
+
+`regrow` shrinks --part to --keep-mib and moves the start of the partition directly behind it (--into) down to the
+next 1 MiB boundary, so --into grows backwards over the freed space (its end, GUIDs, type and entry stay; its
+data is not moved: the caller re-creates the file system). Only those two LBA fields change.
 
 `split` writes DIR/primary.new.bin (34 sectors, write at LBA 0) and DIR/backup.new.bin
 (33 sectors, write at LBA disk_sectors - 33). The new partition starts on a 1 MiB boundary and ends
@@ -152,6 +157,53 @@ def split(primary, backup, part, keep_mib, name, guid=None, align_mib=1):
                                          shrunk_last=new_last)
 
 
+def _write(primary, backup, h, e):
+    ecrc = zlib.crc32(e)
+    old_h = primary[SECTOR:2 * SECTOR]
+    new_primary = (primary[:SECTOR] + _header_bytes(old_h, 1, h["alt"], 2, ecrc) + e +
+                   primary[2 * SECTOR + len(e):34 * SECTOR])
+    new_backup = (e + backup[len(e):32 * SECTOR] +
+                  _header_bytes(backup[32 * SECTOR:], h["alt"], 1, h["alt"] - 32, ecrc))
+    return new_primary, new_backup
+
+
+def regrow(primary, backup, part, keep_mib, into, align_mib=1):
+    h, ents, parts = load(primary, backup)
+    check_layout(h, parts)
+    by = {p["name"]: p for p in parts}
+    if part not in by or into not in by:
+        raise GptError("no partition named %s" % (part if part not in by else into))
+    t, g = by[part], by[into]
+    s = sorted(parts, key=lambda p: p["first"])
+    nxt = [b for a, b in zip(s, s[1:]) if a["name"] == part]
+    if not nxt or nxt[0]["name"] != into or g["first"] != t["last"] + 1:
+        raise GptError("%s does not start directly behind %s" % (into, part))
+    align = align_mib * 2048
+    new_last = t["first"] + keep_mib * 2048 - 1
+    new_first = -(-(new_last + 1) // align) * align
+    new_last = new_first - 1                   # no gap: the shrunk partition ends at the boundary
+    if keep_mib < 1 or new_first >= g["first"]:
+        raise GptError("--keep-mib frees no space for %s" % into)
+    e = bytearray(ents)
+    struct.pack_into("<Q", e, t["index"] * 128 + 40, new_last)
+    struct.pack_into("<Q", e, g["index"] * 128 + 32, new_first)
+    new_primary, new_backup = _write(primary, backup, h, bytes(e))
+    nh, _, nparts = load(new_primary, new_backup)
+    check_layout(nh, nparts)
+    before = {p["index"]: p for p in parts}
+    for p in nparts:
+        q = dict(before[p["index"]])
+        if p["index"] == t["index"]:
+            q["last"] = new_last
+        if p["index"] == g["index"]:
+            q["first"] = new_first
+        if p != q:
+            raise GptError("unexpected change in entry %d" % p["index"])
+    if len(nparts) != len(parts):
+        raise GptError("entry count changed unexpectedly")
+    return new_primary, new_backup, dict(shrunk_last=new_last, first=new_first, last=g["last"])
+
+
 def fmt(parts):
     return "\n".join("%3d %-18s %10d %10d %10.1f MiB" % (p["index"] + 1, p["name"], p["first"], p["last"],
                                                          (p["last"] - p["first"] + 1) / 2048)
@@ -170,6 +222,13 @@ def main():
     a.add_argument("--keep-mib", type=int, required=True)
     a.add_argument("--name", required=True)
     a.add_argument("--out", required=True)
+    a = sub.add_parser("regrow")
+    a.add_argument("primary")
+    a.add_argument("backup")
+    a.add_argument("--part", required=True)
+    a.add_argument("--keep-mib", type=int, required=True)
+    a.add_argument("--into", required=True)
+    a.add_argument("--out", required=True)
     args = ap.parse_args()
     primary = open(args.primary, "rb").read()
     if args.cmd == "list":
@@ -177,6 +236,16 @@ def main():
         print(fmt(parts))
         return 0
     backup = open(args.backup, "rb").read()
+    if args.cmd == "regrow":
+        np_, nb, info = regrow(primary, backup, args.part, args.keep_mib, args.into)
+        os.makedirs(args.out, exist_ok=True)
+        for fn, data in (("primary.new.bin", np_), ("backup.new.bin", nb)):
+            with open(os.path.join(args.out, fn), "wb") as f:
+                f.write(data)
+        print("%s: %s now ends at LBA %d; %s = LBA %d..%d (%.1f MiB)" % (
+            args.out, args.part, info["shrunk_last"], args.into, info["first"], info["last"],
+            (info["last"] - info["first"] + 1) / 2048))
+        return 0
     np_, nb, info = split(primary, backup, args.part, args.keep_mib, args.name)
     os.makedirs(args.out, exist_ok=True)
     for fn, data in (("primary.new.bin", np_), ("backup.new.bin", nb)):

@@ -22,7 +22,7 @@ TIMEZONE=${TIMEZONE:-Europe/Berlin}
 case $OUT in "$REPO"/work/*) ;; *) echo "OUT must be under $REPO/work (bound into the tool root)" >&2; exit 1 ;; esac
 
 PKGS="systemd systemd-sysv udev dbus systemd-resolved systemd-timesyncd libpam-systemd dropbear iproute2 iw \
-wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux less ca-certificates tzdata locales \
+wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux e2fsprogs less ca-certificates tzdata locales \
 fonts-dejavu-core polkitd $("$REPO/qt/sdk.sh" arm64 --print-runtime)"
 B6_UID=1000
 
@@ -40,7 +40,7 @@ done
 for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf; do
 	install -D -m 0644 "$REPO/rootfs/overlay/etc/$f" "$STAGE/etc/$f"
 done
-for p in b6net b6light b6peek b6keys; do
+for p in b6net b6light b6peek b6keys b6slot; do
 	"$CC" -static -Os -Wall -Wextra -Werror -o "$STAGE/usr/local/bin/$p" "$REPO/initramfs/$p.c"
 	"$STRIP" "$STAGE/usr/local/bin/$p"
 done
@@ -150,7 +150,7 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
 UNITS="einkd.service einkterm.service b6-system.service b6-launcher.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
-b6-battlog.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
+b6-battlog.service b6-boot-ok.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \
@@ -169,7 +169,7 @@ chroot \"\$1\" dpkg -i \"/var/cache/b6/pkgs/\${d##*/}\"; done" \
 	--customize-hook="chroot \"\$1\" systemctl mask $MASK" \
 	--customize-hook="ln -sf /usr/share/zoneinfo/$TIMEZONE \"\$1/etc/localtime\"; echo $TIMEZONE > \"\$1/etc/timezone\"" \
 	--customize-hook="ln -sf ../run/systemd/resolve/stub-resolv.conf \"\$1/etc/resolv.conf\"" \
-	--customize-hook="mkdir -p \"\$1/mnt/p42\" \"\$1/var/lib/b6-wifi\" \"\$1/etc/wpa_supplicant\"" \
+	--customize-hook="mkdir -p \"\$1/mnt/main\" \"\$1/var/lib/b6-wifi\" \"\$1/etc/wpa_supplicant\"" \
 	--customize-hook="chroot \"\$1\" passwd -l root" \
 	--customize-hook="rm -f \"\$1\"/etc/dropbear/dropbear_*_host_key*" \
 	trixie "$(in_tr "$OUT")"

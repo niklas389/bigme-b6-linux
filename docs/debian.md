@@ -11,7 +11,39 @@
 | V1 | unchanged: stock kernel + Alpine root on p50 with the Android chroot (fallback) |
 | Apps | rewritten (Qt 6 via an einkd platform plugin, `docs/user-environment.md`); the current LVGL apps are not ported |
 
-## Layout on p42
+## One root (2026-12-13)
+
+Decisions (Niklas 2026-12-13): kernels A/B, one main root, no more distribution changes; a broken root may be
+reinstalled (data is synced elsewhere); fresh install, only the device-local files kept; p42 becomes a rescue root.
+
+| Partition | Now | Use |
+|---|---|---|
+| `boot_a`, `boot_b` | mainline kernel (same image after an install) | A/B kernels; both verified 2026-12-13 (`boot_b` through the older `lk_b`) |
+| p50 `linux` | ext4 `b6root`, 45.3 GiB (LBA 26984448–122005439) | main root (Debian) |
+| p47 `userdata` | 64 MiB stub, unused | kept so nothing LK might look for disappears (not verified that LK needs it) |
+| p42 `super` | ext4 `b6rescue`, 12 GiB | rescue root (same image, hostname `b6-rescue`, `/etc/b6-rescue`) |
+
+- GPT change with `tools/gpt_split.py regrow` (userdata shrunk to 64 MiB, `linux` starts right behind it; backup GPT
+  written first, then primary, each read back; old copies and the new ones in `work/gpt/2026-12-13/`). p42 cannot
+  join: `vbmeta_b`, `vbmeta_system_b`, `vbmeta_vendor_b` and `vcom` lie between it and p47 (certain).
+- Backups before the wipe: `work/backup/2026-12-13_p50_v1-alpine.tar.zst` (V1 root), `..._p42_b6main.tar.zst`
+  (Alpine mainline root + old /debian), `zstd -t` ok.
+- Init (`mainline/init-test.c`): main root = partition `linux`; boots counted in `/b6boot.count` there; at 2 boots
+  without `b6-boot-ok`, with `/b6root.once` = `rescue` (`b6-rescue once`, consumed), or when the main root is
+  missing, the rescue root on `super` (the legacy p42 layout still works there). `b6-rescue main` on the rescue
+  root clears the counter. Verified 2026-12-13: main via A and B, rescue on request, rescue after 2 failed boots,
+  back to main.
+- `b6-boot-ok.service`: 30 s after the UI is up, `b6slot mark` (LK stops counting the slot) and the counter removed.
+- `b6-kernel install IMAGE` (from the running Debian): writes the slot not booted, reads it back, pre-arms `para`,
+  checks `seccfg`, makes that slot active with **3** tries. After a mainline reboot LK finds no normal reboot
+  reason in the RAM console (`exp_type 1`, "abnormal boot"), writes a crash dump to `expdb` and reboots once; that
+  pass costs a try, so a 1-try trial from mainline never reached the kernel (LK log
+  `work/device/2026-12-13_slotb/`; strong evidence). Open: write the normal reboot reason as the stock kernel does.
+- `debian/install.sh main|rescue --erase`: formats the target from the running Debian (never the running or a
+  mounted partition) and copies only the device-local files (SSH host keys, WiFi networks, WiFi MAC, per-chip CPU
+  voltages, power/WiFi/pm settings).
+
+## Layout on p42 (D1–D3, until 2026-12-13)
 
 - Alpine stays at the top of p42 (as now).
 - Debian in `/debian/` on p42 (its own `/`).

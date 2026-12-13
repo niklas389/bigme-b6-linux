@@ -76,6 +76,34 @@ def main():
             d = subprocess.run(["sfdisk", "-d", img], capture_output=True, text=True, check=True).stdout
             assert 'name="linux"' in d and "0FC63DAF-8483-4772-8E79-3D69D8477DE4" in d, d
             assert v.returncode == 0 and "No errors detected" in v.stdout, v.stdout + v.stderr
+    # regrow (2026-12-13 merge): userdata to 64 MiB, linux grows backwards to the boundary behind it
+    rp, rb, ri = g.regrow(np_, nb, "userdata", 64, "linux")
+    _, _, rparts = g.load(rp, rb)
+    rby = {p["name"]: p for p in rparts}
+    assert rby["userdata"]["first"] == 67584 and rby["userdata"]["last"] == 67584 + 64 * 2048 - 1
+    assert rby["linux"]["first"] == 67584 + 64 * 2048 and rby["linux"]["last"] == by["linux"]["last"]
+    assert rby["linux"]["guid"] == by["linux"]["guid"] and rby["linux"]["index"] == by["linux"]["index"]
+    assert rby["otp"] == by["otp"] and rby["boot_a"] == by["boot_a"] and rp[:512] == np_[:512]
+    assert ri["first"] == rby["linux"]["first"]
+    for bad, msg in ((lambda: g.regrow(np_, nb, "userdata", 512, "linux"), "frees no space"),
+                     (lambda: g.regrow(np_, nb, "boot_a", 1, "linux"), "directly behind"),
+                     (lambda: g.regrow(np_, nb, "userdata", 64, "nope"), "no partition")):
+        try:
+            bad()
+        except g.GptError as e:
+            assert msg in str(e), (msg, e)
+        else:
+            raise AssertionError("no error for: " + msg)
+    if shutil.which("sfdisk"):
+        with tempfile.TemporaryDirectory() as t:
+            img = os.path.join(t, "disk.img")
+            with open(img, "wb") as f:
+                f.truncate(DISK * 512)
+                f.write(rp)
+                f.seek((DISK - 33) * 512)
+                f.write(rb)
+            v = subprocess.run(["sfdisk", "--verify", img], capture_output=True, text=True)
+            assert v.returncode == 0 and "No errors detected" in v.stdout, v.stdout + v.stderr
     print("gpt_split self-test OK")
 
 

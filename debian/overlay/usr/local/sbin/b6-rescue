@@ -1,0 +1,18 @@
+#!/bin/sh
+# b6-rescue: boot the rescue root on p42 once (docs/debian.md "One root").
+#   b6-rescue once     the next boot starts the rescue root (b6root.once on the main root; consumed by the init)
+#   b6-rescue main     from the rescue root: clear the main root's boot counter so the next boot tries it again
+set -eu
+case ${1:-} in
+once)
+	[ -e /etc/b6-rescue ] && { echo "b6-rescue: this is the rescue root" >&2; exit 1; }
+	echo rescue > /b6root.once; sync; echo "next boot: rescue root" ;;
+main)
+	[ -e /etc/b6-rescue ] || { echo "b6-rescue: run this on the rescue root" >&2; exit 1; }
+	mkdir -p /mnt/main
+	mountpoint -q /mnt/main || mount /dev/disk/by-partlabel/linux /mnt/main
+	rm -f /mnt/main/b6boot.count /mnt/main/b6root.once; sync; umount /mnt/main
+	echo "next boot: main root" ;;
+*)
+	echo "usage: b6-rescue once|main" >&2; exit 1 ;;
+esac

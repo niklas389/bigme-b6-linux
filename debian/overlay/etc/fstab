@@ -1,2 +1,3 @@
-# Debian root = /debian on p42 "super", bound over / by the mainline init (mainline/init-test.c); p42 itself:
-/dev/mmcblk0p42	/mnt/p42	ext4	rw,noatime	0 0
+# One root (2026-12-13): partition "linux" (p50, grown over userdata), mounted by the mainline init
+# (mainline/init-test.c); the rescue root's own copy names "super" (p42) instead (debian/install.sh rescue).
+PARTLABEL=linux	/	ext4	rw,noatime	0 1

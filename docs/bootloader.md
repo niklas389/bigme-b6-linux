@@ -129,6 +129,14 @@ preloader very likely does not verify LK (strong evidence; not tested). That mak
 
 Do not try any of these before the log from step 1 shows where the loop happens.
 
+## LK after a mainline reboot (2026-12-13)
+
+Mainline reboots through the watchdog without the stock RAM-console reboot reason: LK reports "RAM_CONSOLE detect
+abnormal boot exp_type:0x1", writes a crash dump (kedump) to `expdb` and reboots once more. For a slot that is not
+marked successful this extra pass costs one try (A: tries 3 → 2 over two LK runs for one boot; B with 1 try never
+reached the kernel). Trials from mainline therefore use 3 tries (`b6-kernel`). Both LK builds boot mainline:
+`lk_a` (2026-05-13) and `lk_b` (2026-01-14). Logs `work/device/2026-12-13_slotb/`. Strong evidence.
+
 ## LK patch: no VCOM EEPROM programming (2026-12-08)
 
 Both `lk_a` and `lk_b` carry a 2-byte patch (`tools/lk_vcom_patch.py`): LK 0x4802b534 `ldrb.w r2,[r9,#8]` →

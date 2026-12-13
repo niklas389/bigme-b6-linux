@@ -72,7 +72,7 @@ def main():
             elif cmd.startswith("/usr/local/lib/"):
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
-                assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm"), cmd
+                assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm", "/bin/sleep", "/bin/sync"), cmd
         if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service"):
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
@@ -98,7 +98,7 @@ def main():
     assert "ro\\.vendor\\.build\\.version\\.incremental" in fw and "dpkg-deb --root-owner-group" in fw
     assert 'case $OUT in "$REPO"/work/*)' in fw                      # stays in work/ (never committed)
     assert 'chroot \\"\\$1\\" dpkg -i' in build and build.index("dpkg -i") < build.index("systemctl enable")
-    assert "if [ ! -e $D/usr/share/doc/b6-connsys-firmware/copyright ]; then" in inst
+    assert "if [ ! -e $T/usr/share/doc/b6-connsys-firmware/copyright ]; then" in inst
     # D3: KOReader as user b6 with its overlay in /run/b6 (b6 cannot write /run), group-writable shared state
     ko = units()["koreader.service"]
     assert "User=b6" in ko and "B6_KO_OVERLAY=/run/b6/" in ko and "HOME=/home/b6" in ko
@@ -141,27 +141,33 @@ def main():
     assert re.search(r"AUTH_KEYS=\$\{AUTH_KEYS:-\$REPO/work/ssh/authorized_keys\}", build)
     assert "b6_claude\"" not in build and "wpa_supplicant.conf" not in build
 
-    # install: numeric owners; device-local copies inside the remote script (A=$P on the device), wpa 0600
-    assert "tar --numeric-owner -xpf - -C $P/debian.new" in inst
-    # where p42 is: the running Debian is recognised before the Alpine mainline root (both carry b6-mainline);
-    # only V1 unmounts
-    prep = inst[inst.index("PREP='"):inst.index("echo \"unpacking")]
-    assert prep.index("/etc/debian_version") < prep.index("elif [ -e /etc/b6-mainline ]; then P=; V1=no")
-    assert "if [ $V1 = yes ]; then umount $P; fi" in inst
-    remote = inst[inst.index("A=$P; O=$P/debian; D=$P/debian.new"):]
-    for f in ("dropbear_*_host_key*", "wpa_supplicant-wlan0.conf", "var/lib/b6-wifi/mac", "etc/b6-cpufreq-volt"):
+    # install (one root, 2026-12-13): main = "linux", rescue = "super"; --erase required; never the running or a
+    # mounted partition; numeric owners; only device-local files copied on the device (wpa 0600); no user data
+    assert 'main) PART=linux; LABEL=b6root ;; rescue) PART=super; LABEL=b6rescue ;;' in inst
+    assert '[ "${2:-}" = --erase ] ||' in inst
+    assert re.search(r"^PKGS=.*\be2fsprogs\b", build, re.S | re.M)     # mkfs.ext4 for install.sh on the device
+    remote = inst[inst.index("D=/dev/disk/by-partlabel/"):]
+    assert remote.index("is the running root") < remote.index("is mounted") < remote.index("mkfs.ext4")
+    assert "tar --numeric-owner -xpf - -C $T" in inst
+    for f in ("dropbear_*_host_key*", "wpa_supplicant-wlan0.conf", "var/lib/b6-wifi/mac", "etc/b6-cpufreq-volt",
+              "etc/b6-power.conf", "etc/b6-wifi.conf", "etc/b6-pm.conf"):
         assert f in remote, f
-    assert 'sed "/^dik_cipher=/d; /^dik=/d"' in remote          # wpa_supplicant 2.11 lines unknown to 2.10
     assert "umask 077" in remote and "chmod 0600 $W" in remote
-    # old Debian first; its user data copied (not moved), .ssh from the build
-    assert re.search(r'src\(\) \{ if \[ -n "\$O" \] && \[ -e "\$O/\$1" \]; then echo "\$O/\$1"; elif', remote)
-    assert 'U=$O; if [ -z "$U" ]; then U=$A; fi' in remote
-    assert "cp -a $U/home/b6/. $D/home/b6/" in remote and "cp -a $U/root/Books/. $D/home/b6/Books/" in remote
-    assert remote.index("cp -a $U/root/Books") < remote.index("chown -R 1000:1000 $D/home/b6") and "mv $O/" not in remote
-    assert remote.index("mv $D $P/debian") > remote.rindex("cp -")                     # swap after the copies
+    assert "home/b6" not in remote and "var/lib/b6 " not in remote          # fresh start: no user data
+    assert 'PARTLABEL=super' in remote and "echo b6-rescue > $T/etc/hostname" in remote and "/etc/b6-rescue" in remote
     code = "\n".join(l for l in inst.splitlines() if not l.lstrip().startswith("#"))
     assert "set-active" not in code and "reboot" not in code
-
+    assert open(os.path.join(OVL, "etc/fstab")).read().splitlines()[-1].split() == ["PARTLABEL=linux", "/", "ext4",
+                                                                                   "rw,noatime", "0", "1"]
+    # good boot: slot marked + init counter cleared after the UI; b6slot built; b6-kernel trial on the other slot
+    ok = units()["b6-boot-ok.service"]
+    assert "ExecStart=/usr/local/bin/b6slot mark" in ok and "ExecStart=/bin/rm -f /b6boot.count" in ok
+    assert "b6slot" in helpers and "b6-boot-ok.service" in enabled
+    bk = open(os.path.join(OVL, "usr/local/sbin/b6-kernel")).read()
+    ins = bk[bk.index("install)"):bk.index("both)")]
+    assert ins.index("prearm") < ins.index('write "$2" "$other"') < ins.index('set-active -t 3 "$other"')
+    assert "drop_caches" in bk and "read-back differs" in bk and "ANDROID!" in bk and "seccfg" in bk
+    assert not re.search(r"^[^#]*\breboot\b", bk, re.M)                      # never reboots itself
     # rc-service shim
     with tempfile.TemporaryDirectory() as t:
         sc = os.path.join(t, "systemctl")
