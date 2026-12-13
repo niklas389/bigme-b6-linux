@@ -338,7 +338,7 @@ Window {
         }
     }
 
-    Rectangle {   // floating dock: light grey, rounded, inset from the edges
+    Rectangle {   // floating dock: light grey (#cc: ~12 % dots under Default's 1-bit dither 3, lighter than #dc vanishes), rounded, inset from the edges
         id: dock
         anchors {
             left: parent.left; right: parent.right; bottom: parent.bottom
@@ -346,7 +346,7 @@ Window {
         }
         height: 176
         radius: 32
-        color: "#e3e3e3"
+        color: "#cccccc"
         Row {
             id: dockRow
             anchors.fill: parent
