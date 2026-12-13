@@ -92,6 +92,14 @@ EMBER=${EMBER:-$REPO/work/fonts/amazon-ember}
 if [ -f "$EMBER/AmazonEmber_Rg.ttf" ]; then
 	for f in "$EMBER"/*.ttf; do install -D -m 0644 "$f" "$STAGE/usr/local/share/fonts/amazon-ember/${f##*/}"; done
 fi
+# Bookerly (eInk cut) for KOReader (EXT_FONT_DIR in b6-koreader), same terms; with it, KOReader's
+# default book font in a fresh image is Bookerly (settings seed, installed for user b6 below)
+BOOKERLY=${BOOKERLY:-$REPO/work/fonts/bookerly}
+if [ -f "$BOOKERLY/Bookerly-Regular.ttf" ]; then
+	for f in "$BOOKERLY"/*.ttf; do install -D -m 0644 "$f" "$STAGE/usr/local/share/fonts/bookerly/${f##*/}"; done
+	mkdir -p "$STAGE/usr/local/share/b6"
+	printf 'return {\n    ["cre_font"] = "Bookerly",\n}\n' > "$STAGE/usr/local/share/b6/koreader-settings.seed"
+fi
 ln -sfn ../../lib/koreader/fonts/noto "$STAGE/usr/share/fonts/noto"
 ln -sfn truetype/dejavu "$STAGE/usr/share/fonts/dejavu"
 # KOReader port (Lua) next to the koreader package
@@ -150,6 +158,8 @@ python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --vari
 	--customize-hook="chown -R 0:0 \"\$1/root\" \"\$1/etc/systemd\" \"\$1/usr/local\" \"\$1/usr/share/b6\" \"\$1/etc/tmpfiles.d\" \"\$1/etc/udev\" \"\$1/etc/polkit-1/rules.d/50-b6.rules\" \"\$1/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so\"" \
 	--customize-hook="chroot \"\$1\" useradd -m -u $B6_UID -U -s /bin/bash -c 'B6 user (KOReader, apps)' b6" \
 	--customize-hook="chroot \"\$1\" install -d -o b6 -g b6 /home/b6/Books /home/b6/.config /home/b6/.config/koreader" \
+	--customize-hook="if [ -f \"\$1/usr/local/share/b6/koreader-settings.seed\" ]; then install -o $B6_UID -g $B6_UID -m 0644 \
+\"\$1/usr/local/share/b6/koreader-settings.seed\" \"\$1/home/b6/.config/koreader/settings.reader.lua\"; fi" \
 	--customize-hook="sed -i 's/^# *\\(en_US.UTF-8 UTF-8\\)/\\1/; s/^# *\\(de_DE.UTF-8 UTF-8\\)/\\1/' \"\$1/etc/locale.gen\" && \
 chroot \"\$1\" locale-gen && echo LANG=en_US.UTF-8 > \"\$1/etc/default/locale\"" \
 	--customize-hook="for d in \"\$1\"/var/cache/b6/pkgs/*.deb; do [ -e \"\$d\" ] || continue; \

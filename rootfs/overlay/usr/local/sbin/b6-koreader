@@ -15,6 +15,8 @@ PORT=${B6_KO_PORT:-/usr/local/share/koreader-b6}
 O=${B6_KO_OVERLAY:-/run/koreader-b6}
 export KO_DIR=$KO
 export B6_BOOKS=${B6_BOOKS:-/root/Books}
+# local fonts (Amazon Ember, Bookerly: local copies only, see debian/build.sh); the B6 device has no hasSystemFonts
+export EXT_FONT_DIR=${EXT_FONT_DIR:-/usr/local/share/fonts}
 
 [ -x "$KO/luajit" ] || { echo "b6-koreader: no KOReader in $KO (apk add koreader)" >&2; exit 1; }
 [ -f "$PORT/frontend/device/b6/device.lua" ] || { echo "b6-koreader: port missing in $PORT" >&2; exit 1; }

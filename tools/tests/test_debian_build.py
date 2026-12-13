@@ -122,6 +122,10 @@ def main():
                      r"<family>Noto Sans</family>", fc), fc
     assert 'readonly property string font: "sans-serif"' in open(os.path.join(ROOT, "qt/common/Style.qml")).read()
     assert 'EMBER=${EMBER:-$REPO/work/fonts/amazon-ember}' in build
+    assert 'BOOKERLY=${BOOKERLY:-$REPO/work/fonts/bookerly}' in build and '["cre_font"] = "Bookerly"' in build
+    assert build.index("koreader-settings.seed\\\" \\\"\\$1/home/b6/.config/koreader/settings.reader.lua") > build.index("useradd")
+    kol = open(os.path.join(ROOT, "rootfs/overlay/usr/local/sbin/b6-koreader")).read()
+    assert "export EXT_FONT_DIR=${EXT_FONT_DIR:-/usr/local/share/fonts}" in kol
 
     # secrets: nothing device-local in the overlay or the build; private host keys removed; root locked;
     # no non-redistributable fonts tracked
