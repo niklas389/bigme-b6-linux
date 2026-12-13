@@ -433,7 +433,7 @@ def test_server(exe, ctl, tmp):
         a.fill(W - 60, 10, 40, 40, 0)                         # after SLEEP_READY: a small redraw is held
         a.damage(W - 60, 10, 40, 40, RF_FAST)                 # (EXTREME there broke the sleep screen)
         th.join(10)
-        assert res["r"].returncode == 0 and 1.0 < res["t"] < 3.0, res
+        assert res["r"].returncode == 0 and 1.9 < res["t"] < 4.0, res
         a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held
         srv.no_update(0.4)
         assert "asleep" in einkctl("list").stdout

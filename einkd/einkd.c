@@ -680,7 +680,10 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 #define SLOTS 10
 #define FRAME_MAX 64
 #define SLEEP_APP_MS 2000      /* how long the focused app may take to draw its sleep screen */
-#define SLEEP_SETTLE_MS 1200   /* wait after the last update before the display may be switched off */
+/* wait after the last update before the display may be switched off. The driver queues: KOReader's two GC16s of
+ * the sleep screen (0.63 s each with rails-on) end up to 1.3 s after the last commit; with 1.2 s the display went
+ * off during the second and the driver's drain at CRTC disable left the sleep screen broken (2026-12-13). */
+#define SLEEP_SETTLE_MS 2000
 #define AUTO_N 4               /* AUTO: a damage after this many earlier ones ... */
 #define AUTO_WINDOW_MS 1000    /* ... within this time is sent in EXTREME (A2) */
 #define EDGE_PX 40             /* overlay gesture: swipe down starting this close to the top edge ... */
