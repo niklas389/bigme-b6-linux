@@ -1,0 +1,1 @@
+obj-m := b6idxsnap.o

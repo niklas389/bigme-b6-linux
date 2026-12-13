@@ -17,8 +17,18 @@ every frame of every temperature range equal):
 temperature range. Frame byte [old * 32 + new] (4 bit tables: [old * 16 + new], 256 bytes) is the drive:
 0 none, 1 towards black, 2 towards white.
 
+Per-pixel paths:
+  hd_index(last, new, prev_idx)  -> mode 0x21 (HD/Magazine), sw_calc_glx16_mode in 6 row bands
+  xrapid4(...)                   -> mode 0x11 (Video), sw_xrapid_4bit_af / sw_xrapid_4bit, one pass of one band
+  du_slow5(...)                  -> mode 2 with clean (Default), sw_calc_clean_du_slow_5bit, one pass of one band
+  (mirrors of mainline/eink/eink_stock.c; the C is the fast path, checked against kmod/b6idxsnap snapshots)
+
 Usage:
   eink_stock.py tables DUMP --wf FILE [--key-file K]   compare the built tables with a b6wftab dump
+  eink_stock.py verify FRAMES --dump DUMP --mode M [--clean C] --temp-index T --old OLD --new NEW --path hd
+        compare a b6trace capture with the model (OLD = last image before the update, layer Y8 or PGM)
+  eink_stock.py snapcheck SNAPS --dump DUMP --temp-index T [--settle N]
+        replay b6idxsnap snapshots (Video 0x11 or Default 2) pass by pass and count differing interior pixels
 """
 import argparse
 import os
@@ -144,6 +154,95 @@ def glx16(gc16):
     return out
 
 
+LW, LH = 1448, 1072          # layer (landscape) size the driver works in
+
+
+def bands(h=LH):
+    """Row bands of sw_calc_clean_mode_mp: caller + eink_clean_thread0..4, full width each."""
+    b = h // 6
+    return [(k * b, (k + 1) * b - 1) for k in range(5)] + [(5 * b, h - 1)]
+
+
+def hd_index(last, new, prev_idx=None, w=LW, h=LH):
+    """sw_calc_glx16_mode over the whole layer. last/new: Y8 layer images (last = the driver's last buffer).
+    Returns (idx, last2): idx per pixel (old5 << 5 | new5) for table 0x21; pixels the loop skips (x < 2,
+    x > w-3, row 0, row h-1) keep prev_idx (the index buffer's previous content; 0 if unknown). last2 = the
+    driver's last buffer afterwards, written in place (target << 3 where a neighbour changed, else new).
+    The six bands run in parallel threads: modelled as row i of every band in step i, so a band's first row
+    reads the band above unprocessed and its last row reads the band below processed (assumption, checked by
+    captures)."""
+    idx = list(prev_idx) if prev_idx is not None else [0] * (w * h)
+    cur = bytearray(last)
+    rows = []
+    for y0, y1 in bands(h):
+        ys = max(y0, 1)
+        ye = h - 2 if h <= y1 + 2 else y1
+        rows.append(list(range(ys, ye + 1)))
+    xs, xe = 2, w - 3
+    for step in range(max(len(r) for r in rows)):
+        for br in rows:
+            if step >= len(br):
+                continue
+            y = br[step]
+            r, up, dn = y * w, (y - 1) * w, (y + 1) * w
+            left_last, left_new = cur[r + xs - 1], new[r + xs - 1]
+            for x in range(xs, xe + 1):
+                o = r + x
+                l_old, n = cur[o], new[o]
+                c = (l_old ^ n) < 0x10 and (
+                    (new[up + x] >> 4 != cur[up + x] >> 4) or (left_new >> 4 != left_last >> 4) or
+                    (new[o + 1] >> 4 != cur[o + 1] >> 4) or (new[dn + x] >> 4 != cur[dn + x] >> 4))
+                if c:
+                    t = (n >> 4) << 1 | 1
+                    idx[o] = (l_old >> 4) << 6 | t
+                    cur[o] = (t << 3) & 0xff
+                else:
+                    idx[o] = (l_old >> 4) << 6 | (n >> 4) << 1
+                    cur[o] = n
+                left_last, left_new = l_old, n
+    return idx, bytes(cur)
+
+
+def _s16(v):
+    v &= 0xffff
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def _dither4_pass(img, x0, x1, y0, y1, buf, w=LW):
+    """dithering_Y8_to_Y1 case 4 for rows y0..y1-1: Atkinson to 16 levels (v & 0xf0, clamped), error buffer
+    row r at (r % 3) * L, pixel x at x0 + 1 + x (L = x1 - x0 + 17); no warm-up rows."""
+    L = (x1 - x0) + 17
+    for r in range(y0, y1):
+        cur, nxt, nn = (r % 3) * L, ((r + 1) % 3) * L, ((r + 2) % 3) * L
+        o = r * w
+        for x in range(x0, x1 + 1):
+            i = x0 + 1 + x
+            v = _s16(buf[cur + i] + img[o + x])
+            q = 0xf0 if v >= 0xff else 0 if v < 1 else v & 0xf0
+            img[o + x] = q
+            e = (v - q) >> 3
+            buf[cur + i + 2] = _s16(buf[cur + i + 2] + e)
+            buf[cur + i + 1] = _s16(buf[cur + i + 1] + e)
+            buf[nxt + i + 1] = _s16(buf[nxt + i + 1] + e)
+            buf[nxt + i - 1] = _s16(buf[nxt + i - 1] + e)
+            buf[nxt + i] = _s16(buf[nxt + i] + e)
+            buf[nn + i] = _s16(e)
+
+
+def dither4(img, area=None, w=LW, h=LH):
+    """Stock dither type 4 (Bigme HD): full-screen areas in 4 row bands with zeroed buffers (as type 3)."""
+    out = bytearray(img)
+    x0, y0, x1, y1 = area if area is not None else (0, 0, w - 1, h - 1)
+    if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1):
+        hh = y1 - y0 + 1
+        b = [y0, y0 + hh // 4, y0 + hh // 2, y0 + hh * 3 // 4, y1 + 1]
+        for k in range(4):
+            _dither4_pass(out, x0, x1, b[k], b[k + 1], [0] * (3 * w + 2 * (x1 - x0) + 64), w)
+    else:
+        _dither4_pass(out, x0, x1, y0, y1 + 1, [0] * (3 * (x1 - x0 + 17) + x0 + x1 + 64), w)
+    return bytes(out)
+
+
 def file_block(p, slot):
     """[(frames, [frame bytes])] of a file block, in temperature-range order."""
     w = A.parse(p)
@@ -190,6 +289,316 @@ def compare(built, ref, fsize):
     return eq, df, hdr + abs(len(built) - len(got))
 
 
+def read_layer(path):
+    import eink_frames as EF
+    if path.endswith(".pgm"):
+        return EF.read_pgm(path)
+    d = open(path, "rb").read()
+    if len(d) != LW * LH:
+        raise ValueError("%s: %d bytes, expected a %dx%d Y8 layer" % (path, len(d), LW, LH))
+    return d
+
+
+# ---- clean (multi-pass) paths: Video = mode 0x11 sw_xrapid_4bit_af, Default = mode 2 sw_calc_clean_du_slow_5bit.
+# Mirrors of mainline/eink/eink_stock.c (the C is checked against b6idxsnap snapshots; these against the C).
+
+DC_THRESHOLD = 100      # dc_threadhold of the stock driver
+XRAPID_CODES = (0xf0, 0x0f, 0x3f, 0xf3, 0x8f, 0xf4)            # struct eink_xrapid_q order
+DU5_CODES = (0x3c0, 0x1e, 0x15e, 0x280, 0x21e, 0x1c0)           # struct eink_du5_q order
+
+
+def net_q(frames, code):
+    """get_valid_Q_from_index: +1 per frame driving towards black (1), -1 towards white (2)."""
+    return sum({1: 1, 2: -1}.get(f[code], 0) for f in frames)
+
+
+def _s8(v):
+    v &= 0xff
+    return v - 0x100 if v & 0x80 else v
+
+
+def xrapid4(new, last, prev, code, st, ring, w, h, x0, y0, x1, y1, af, pause, thr, q):
+    """One band of sw_xrapid_4bit_af (af=1) / sw_xrapid_4bit (af=0); bytearrays updated in place.
+    q = dict code -> net drive for XRAPID_CODES. ring: list of 3 * (w + 16) ints, kept per band between calls."""
+    L = w + 16
+    x0 = 2 if x0 < 3 else x0
+    x1 = w - 3 if w <= x1 + 3 else x1
+    y0 = 1 if y0 == 0 else y0
+    ys = y0 - 3 if y0 > 3 else y0
+    y1 = h - 2 if h <= y1 + 2 else y1
+    for k in range(2 * L):
+        ring[k] = 0
+    clean = (0xf2, 0x2f)
+    for y in range(ys, y1 + 1):
+        cb, nb, mb = (y % 3) * L, ((y + 1) % 3) * L, ((y + 2) % 3) * L
+        c0, c1 = ring[cb + x0 + 1], ring[cb + x0 + 2]
+        for x in range(x0, x1 + 1):
+            i, p = x + 1, y * w + x
+            n = new[p]
+            v = _s16((n >> 1) + c0 + (n >> 2) + ((last[p] + n) >> 3)) if af else _s16(n + c0)
+            out = 0xf0 if v > 0x95 else 0
+            e = _s16(v - out) >> 3
+            c0, c1 = _s16(c1 + e), _s16(ring[cb + i + 2] + e)
+            for k in (nb + i - 1, nb + i, nb + i + 1):
+                ring[k] = _s16(ring[k] + e)
+            ring[mb + i] = e
+            if y < y0:
+                continue
+            s = 4 * p
+            c = last[p] | (0xf if out else 0)
+            S = prev[p]
+            nbr = (prev[p - 1], prev[p + 1], prev[p - w], prev[p + w])
+            last[p] = out
+            if pause:
+                st[s + 2] = 0
+            c43, acc, add = _s8(st[s + 2]), _s8(st[s]), None
+            if c == 0:
+                if thr < acc:
+                    o = 0
+                elif S == 0xf2:
+                    o, add = 0xf1, q[0xf3]
+                elif S == 0xf0:
+                    if st[s + 3] & 0xf == 0:
+                        o = 0xf2
+                    else:
+                        o = 0xf0
+                        st[s + 3] = (st[s + 3] & 0xf0) | ((st[s + 3] - 1) & 0xf)
+                    add = q[0xf3]
+                elif any(t in clean for t in nbr):
+                    o, add = 0xf4, q[0xf4]
+                else:
+                    o = 0
+            elif c == 0x0f:
+                b = st[s + 3]
+                st[s + 3] = (b & 0xf) | 0x10
+                b &= 0xf
+                if acc < -thr:
+                    o = 0xff
+                elif acc < thr:
+                    if S == 0xf0:
+                        o = 0x2f
+                        st[s + 3] = b
+                    else:
+                        o = 0x0f
+                    add = q[0x0f]
+                else:
+                    st[s + 3] = b | 0xc0
+                    o, add = 0x0f, (-20 if c43 < 11 else q[0x0f])
+            elif c == 0xf0:
+                b = st[s + 3] & 0xf0
+                st[s + 3] = b | 1
+                if thr < acc:
+                    o = 0
+                elif -thr < acc:
+                    if S == 0x0f:
+                        o = 0xf2
+                        st[s + 3] = b
+                    else:
+                        o = 0xf0
+                    add = q[0xf0]
+                else:
+                    st[s + 3] = b | 0xc
+                    o, add = 0xf0, (20 if c43 < 11 else q[0xf0])
+            else:
+                if acc < -thr:
+                    o = 0xff
+                elif S == 0x2f:
+                    o, add = 0x1f, q[0x3f]
+                elif S == 0x0f:
+                    if st[s + 3] < 0x10:
+                        o = 0x2f
+                    else:
+                        o = 0x0f
+                        st[s + 3] -= 0x10
+                    add = q[0x3f]
+                elif any(t in clean for t in nbr):
+                    o, add = 0x8f, q[0x8f]
+                else:
+                    o = 0xff
+            if add is not None:
+                st[s] = (acc + add) & 0xff
+            hi, lo = o >> 4, o & 0xf
+            d = _s8(st[s + 1])
+            if lo < hi:
+                if d < 0:
+                    st[s + 1], st[s + 2] = 1, (c43 + 1) & 0xff
+                else:
+                    st[s + 1] = (d + 1) & 0xff
+            elif hi < lo:
+                if d > 0:
+                    st[s + 1], st[s + 2] = 0xff, (c43 + 1) & 0xff
+                else:
+                    st[s + 1] = (d - 1) & 0xff
+            code[p] = o
+
+
+def du_slow5(new, last, prev, code, st, w, h, x0, y0, x1, y1, thr, q):
+    """One band of sw_calc_clean_du_slow_5bit (prev, code: lists of u16); q = dict code -> net drive (DU5_CODES)."""
+    x0 = 2 if x0 < 3 else x0
+    x1 = w - 3 if w <= x1 + 3 else x1
+    y0 = 1 if y0 == 0 else y0
+    y1 = h - 2 if h <= y1 + 2 else y1
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            p = y * w + x
+            n = new[p]
+            c = (n >> 3 & 0x1e) | (last[p] >> 4) << 6
+            S, s = prev[p], 4 * p
+            nbr = (prev[p - 1], prev[p + 1], prev[p - w], prev[p + w])
+            acc = _s8(st[s])
+            last[p] = n
+            if c == 0:
+                if acc <= thr:
+                    if S == 0x3c0:
+                        st[s], c = (acc + q[0x280]) & 0xff, 0x280
+                    elif any(t in (0x3c0, 0x1e) for t in nbr):
+                        st[s], c = (acc + q[0x1c0]) & 0xff, 0x1c0
+            elif c == 0x1e:
+                if acc < -thr:
+                    c = 0x3de
+                else:
+                    st[s] = 0 if acc >= thr else (acc + q[0x1e]) & 0xff
+            elif c == 0x3c0:
+                if acc > thr:
+                    c = 0
+                else:
+                    st[s] = ((0 if acc <= -thr else acc) + q[0x3c0]) & 0xff
+            elif c == 0x3de and acc >= -thr:
+                if S == 0x1e:
+                    st[s], c = (acc + q[0x15e]) & 0xff, 0x15e
+                elif any(t in (0x1e, 0x3c0) for t in nbr):
+                    st[s], c = (acc + q[0x21e]) & 0xff, 0x21e
+            code[p] = c
+
+
+def clean_bands(h=LH):
+    """Row bands of sw_calc_clean_mode_mp, in the order that models the parallel threads: each band's 3 warm-up
+    rows read the band above's "last" before that band rewrites it (they run at the start, the band above reaches
+    those rows at its end), so the bands run bottom-up."""
+    return list(reversed(bands(h)))
+
+
+SNAP_PARTS = ("idx", "last", "new", "s16", "s4")
+
+
+def read_snaps(data):
+    """kmod/b6idxsnap 'snaps' -> [dict(pass, mode, clean, af, cur, area, w, h, idx, last, new, s16, s4)]."""
+    out, p = [], 0
+    while p + 68 <= len(data):
+        h = struct.unpack_from("<4s16I", data, p)
+        if h[0] != b"B6IX":
+            raise ValueError("bad snapshot header at %d" % p)
+        p += 68
+        s = dict(zip(("pass", "mode", "clean", "af", "cur"), h[1:6]), area=h[6:10], w=h[10], h=h[11])
+        for name, size in zip(SNAP_PARTS, h[12:17]):
+            s[name] = data[p:p + size]
+            p += size
+        out.append(s)
+    return out
+
+
+def model_index(path, last, new, prev_idx=None):
+    if path == "hd":
+        return hd_index(last, new, prev_idx)
+    if path == "plain":
+        return [((l >> 3) << 5) | (n >> 3) for l, n in zip(last, new)], bytes(n & 0xf0 for n in new)
+    raise ValueError("unknown path %s" % path)
+
+
+def cmd_verify(a):
+    """Compare a b6trace capture with the model at the level of per-pixel drive sequences."""
+    import b6trace_check as C
+    import eink_frames as EF
+    d = read_dump(open(a.dump, "rb").read())
+    hdr, frames = block_tables(d[(a.mode, a.clean)])[a.temp_index]
+    tab = frames[:hdr]
+    cap = [f for f in C.read_frames(open(a.frames, "rb").read())][a.first:]
+    upd = [f["data"] for f in cap if f["kind"] == 0][:a.count or None]
+    print("capture: %d drive frames; table (%#x, clean %d, range %d): %d frames" % (len(upd), a.mode, a.clean,
+                                                                                  a.temp_index, hdr))
+    if len(upd) < hdr:
+        return 1
+    upd = upd[:hdr]
+    got, _, unknown = EF.reconstruct(upd, tab)
+    idx, _ = model_index(a.path, read_layer(a.old), read_layer(a.new))
+    seq2idx = {}
+    for i in range(1024):
+        seq2idx.setdefault(bytes(f[i] for f in tab), i)
+    cls = [seq2idx[bytes(f[i] for f in tab)] for i in range(1024)]
+    bad = [p for p in range(LW * LH) if cls[idx[p]] != got[p]]
+    print("%d pixels with a sequence not in the table; %d of %d pixels differ from the model" % (unknown, len(bad),
+                                                                                                LW * LH))
+    if bad:
+        ys = sorted({p // LW for p in bad})
+        xs = sorted({p % LW for p in bad})
+        print("  rows %s%s; columns %s%s" % (ys[:12], " ..." if len(ys) > 12 else "", xs[:12],
+                                             " ..." if len(xs) > 12 else ""))
+        for p in bad[:a.show]:
+            print("  (%d,%d) model %d->%d, capture %d->%d" % (p % LW, p // LW, cls[idx[p]] >> 5, cls[idx[p]] & 31,
+                                                            got[p] >> 5, got[p] & 31))
+    return 0 if not bad and not unknown else 1
+
+
+def snap_q(dump, mode, ti):
+    """Net drives the per-pixel path reads (get_valid_Q_from_index on the clean table of mode at range ti)."""
+    if mode == 0x11:
+        frames = block_tables(dump[(0x11, 1)], 256)[ti][1]
+        return {c: net_q(frames, c) for c in XRAPID_CODES}
+    if mode == 2:
+        frames = block_tables(dump[(2, 1)], 1024)[ti][1]
+        return {c: net_q(frames, c) for c in DU5_CODES}
+    raise ValueError("no clean per-pixel model for mode 0x%x" % mode)
+
+
+def snap_pass(prev_snap, snap, before_prev, q, rings, w=LW, h=LH, thr=DC_THRESHOLD, pause=0):
+    """Run one pass from the state after prev_snap; returns (code, last, st) as bytearrays / u16 list."""
+    new, last, st = snap["new"], bytearray(prev_snap["last"]), bytearray(prev_snap["s4"])
+    if snap["mode"] == 0x11:
+        prev = prev_snap["idx"][:w * h]
+        code = bytearray(before_prev["idx"][:w * h]) if before_prev else bytearray(w * h)
+        for k, (y0, y1) in zip(range(5, -1, -1), clean_bands(h)):
+            xrapid4(new, last, prev, code, st, rings[k], w, h, 0, y0, w - 1, y1, snap["af"], pause, thr, q)
+    else:
+        prev = list(struct.unpack("<%dH" % (w * h), prev_snap["idx"]))
+        code = list(struct.unpack("<%dH" % (w * h), before_prev["idx"])) if before_prev else [0] * (w * h)
+        for y0, y1 in bands(h):
+            du_slow5(new, last, prev, code, st, w, h, 0, y0, w - 1, y1, thr, q)
+    return code, last, st
+
+
+def snap_diff(snap, code, last, st, w=LW, h=LH):
+    """Interior pixels (rows 1..h-2, columns 2..w-3, the per-pixel loops' range) whose code, last or state differ."""
+    if snap["mode"] == 0x11:
+        ref = snap["idx"][:w * h]
+    else:
+        ref = struct.unpack("<%dH" % (w * h), snap["idx"])
+    bad = 0
+    for y in range(1, h - 1):
+        for x in range(2, w - 2):
+            p = y * w + x
+            bad += (code[p] != ref[p] or last[p] != snap["last"][p] or st[4 * p:4 * p + 4] != snap["s4"][4 * p:4 * p + 4])
+    return bad
+
+
+def cmd_snapcheck(a):
+    dump = read_dump(open(a.dump, "rb").read())
+    snaps = read_snaps(open(a.snaps, "rb").read())
+    if len(snaps) < 2:
+        print("need at least 2 snapshots")
+        return 1
+    q = snap_q(dump, snaps[0]["mode"], a.temp_index)
+    rings = [[0] * (3 * (LW + 16)) for _ in range(6)]
+    worst = 0
+    for i in range(1, len(snaps)):
+        code, last, st = snap_pass(snaps[i - 1], snaps[i], snaps[i - 2] if i >= 2 else None, q, rings)
+        bad = snap_diff(snaps[i], code, last, st)
+        print("pass %d (mode 0x%x af %d): %d interior pixels differ" % (snaps[i]["pass"], snaps[i]["mode"],
+                                                                      snaps[i]["af"], bad))
+        if i > a.settle:
+            worst = max(worst, bad)
+    return 1 if worst else 0
+
+
 def cmd_tables(a):
     key = open(a.key_file, "rb").read() if a.key_file else None
     p = A.load(open(a.wf, "rb").read(), key)
@@ -221,6 +630,27 @@ def main(argv=None):
     t.add_argument("--wf", required=True)
     t.add_argument("--key-file")
     t.set_defaults(fn=cmd_tables)
+    v = sub.add_parser("verify")
+    v.add_argument("frames")
+    v.add_argument("--dump", required=True)
+    v.add_argument("--mode", type=lambda x: int(x, 0), required=True)
+    v.add_argument("--clean", type=int, default=0)
+    v.add_argument("--temp-index", type=int, required=True)
+    v.add_argument("--old", required=True)
+    v.add_argument("--new", required=True)
+    v.add_argument("--path", default="plain", choices=("plain", "hd"))
+    v.add_argument("--first", type=int, default=0)
+    v.add_argument("--count", type=int, default=0)
+    v.add_argument("--show", type=int, default=10)
+    v.set_defaults(fn=cmd_verify)
+    c = sub.add_parser("snapcheck")
+    c.add_argument("snaps")
+    c.add_argument("--dump", required=True)
+    c.add_argument("--temp-index", type=int, required=True)
+    c.add_argument("--settle", type=int, default=0,
+                   help="passes whose differences are not counted (Video: the error rings left by passes before "
+                        "the capture are unknown; they wash out within a few passes)")
+    c.set_defaults(fn=cmd_snapcheck)
     a = ap.parse_args(argv)
     return a.fn(a)
 

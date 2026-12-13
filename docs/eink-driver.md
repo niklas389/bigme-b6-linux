@@ -518,23 +518,57 @@ diagonal changed: (i,i) = 0 for even i, = (i, i−1) for odd i. Every other mode
 - DC counter (`sw_calc_index`): every clean-path pass counts; at 54000 the job is forced to GC16 (mode 4), at
   108000 to INIT (mode 1), then the counter restarts (`dc_threadhold=100,cnt1=54000,cnt2=108000`).
 
-### Per-pixel clean paths (code read, models pending)
+### Per-pixel clean paths (verified against the stock driver 2026-12-13)
 
-- **HD (`sw_calc_glx16_mode`)**, per pixel on 4-bit grey of old and new image: unchanged grey with a changed
-  4-neighbour → odd 5-bit target `2n+1` (small re-drive through the GLX16 diagonal); otherwise even target `2n`;
-  "last" stored as target << 3. Columns x < 2 and x > W−3, rows 0 and H−1 are skipped (strong evidence; to be
-  checked in a capture).
-- **Video (`sw_xrapid_4bit_af`)**: inline anti-flicker dither (`v = b/2 + b/4 + (old + b)/8 + err`, white if
-  `v > 149`) to 0/15, then a per-pixel state machine on 4 bytes at driver buffer +0x3d8 (signed DC accumulator vs
-  `dc_threadhold`, direction counter, two nibble counters) choosing 4-bit transitions 0xf0, 0x0f, 0xff, 0x00 and the
-  cleaning steps 0xf1/0xf2/0x2f/0x1f/0xf4/0x8f; neighbours in a cleaning step pull a pixel into one. The pixel
-  thread repeats the job (passes) while pixels are mid-sequence.
-- **Default (`sw_calc_clean_du_slow_5bit`)** and the 5-bit A2 core (`sw_calc_clean_a2_core_func`, int16 DC
-  accumulator at +0x3d0, transitions 0x3c0/0x1e/0x3de/0 with intermediates 0x140/0x280/0x15e/0x29e) follow the
-  same pattern.
+Oracles: `kmod/b6idxsnap` (kretprobe on `sw_calc_index`: per pass the finished index buffer, "last", the new image
+and both clean-state buffers; `work/device/2026-12-13_vidsnap/`, `2026-12-13_hdcap/`), `kmod/b6trace` frame
+captures. Models: `tools/eink_stock.py` (Python, stdlib) and `mainline/eink/eink_stock.c` (the kernel's fast path,
+same results; `tools/tests/test_eink_stock_c.py`).
 
-So Bigme's "auto clean" is not a later repaint: it is the same update, run as several passes in which only pixels
-that need it get the cleaning transitions, chained directly in the driver.
+- **Pass count** (`__queue_image`, certain: code + captures): a job is run as N passes of the same image; N = 4 for
+  modes 2/3 with the clean flag (Default), 8 for 0x10/0x11 with clean (Video), 1 for 0x21 (HD), 10 for 0xb7 with
+  clean. Every pass recomputes the index from the previous pass's codes and outputs the whole table (0x11 at range
+  7: 4 frames), so a Video update is 8 × 4 frames, a Default update 4 × 11. The count is fixed: passes run even when
+  no pixel is mid-sequence (capture: passes 5–8 of a second Video update all 0x00/0xff).
+- **Index buffers**: two, toggled per pass (`cur` = byte +0x35c); a pass reads the other buffer as "prev" (the last
+  pass's codes). Default writes 5-bit u16 indices, Video one byte per pixel (old4 << 4 | new4, in the first W·H
+  bytes of the u16 buffer).
+- **HD (`sw_calc_glx16_mode`)**, byte-exact (interior 1545080/1545080 in 3 captures, as drive-sequence classes):
+  4-bit grey of old and new; unchanged grey with a changed 4-neighbour → odd 5-bit target `2n+1` (re-drive through
+  the GLX16 diagonal), else `2n`; "last" stored as target << 3, written in place while the bands run. Columns
+  x < 2, x > W−3 and rows 0, H−1 are not written: they replay the index of 2 updates earlier (ping-pong buffers,
+  `sync_last_index_buffer` / `backup_ping_pong_index_buffer`; border 7176/7176). Dither type 4 (Magazine) =
+  Atkinson on 4-bit levels (`tools/eink_stock.py dither4`), verified the same way.
+- **Video (`sw_xrapid_4bit_af`, af = anti-flicker byte of the job; `sw_xrapid_4bit` without the blend)**,
+  byte-exact (codes, "last", 4-byte state; every interior pixel from pass 5 of a capture on, all passes of a
+  capture whose rings were settled):
+  - Dither per pass, inline: `v = n/2 + err + n/4 + (last + n)/8` (af; plain: `n + err`), white (0xf0) if
+    `v > 0x95`, error `(v − out) >> 3` to right, right+2, the three below and two below (s16 arithmetic). Error
+    ring per row band: 3 rows of W+16 s16 in a buffer that lives across calls; each call clears only 2 rows, and
+    the current row's pending errors are kept in registers and never written back, so the uncleared row carries
+    state from the band's previous pass. Bands start 3 rows early (warm-up: dither only); the warm-up reads the
+    band above's "last" before that band rewrites it (the threads run in parallel: model = bands bottom-up).
+  - State machine on code = `last | out nibble` (0x00, 0x0f, 0xf0, 0xff), the previous pass's code at the pixel
+    (S) and its 4 neighbours, 4 bytes per pixel at +0x3d8: [0] signed DC accumulator (± `dc_threadhold` 100),
+    [1] direction run (+ towards white, − towards black), [2] direction flips (cleared when the job's 5 s pause
+    flag is set; < 11 flips → fixed ±20 instead of the table's net drive), [3] two nibble counters (pending
+    clean steps). Cleaning codes: 0xf2/0x2f (one more pulse after a transition), then 0xf1/0x1f; 0xf4/0x8f when
+    a 4-neighbour is in 0xf2/0x2f. The accumulator adds the table's net drive of the chosen code
+    (`get_valid_Q_from_index`: +1 per frame towards black, −1 towards white; range 7: 0xf0 +4, 0x0f −4, 0x3f −4,
+    0xf3 +4, 0x8f −2, 0xf4 +3); past ±100 the pixel holds (0x00 / 0xff).
+  - Effect: each of the 8 passes re-dithers the same picture with the previous output blended in, a temporal
+    dither that settles within the update; pixels that changed get one extra pulse, and their neighbours too.
+- **Default (`sw_calc_clean_du_slow_5bit`)**, byte-exact (every interior pixel of every pass, 2 captures): no
+  dither in the pass (the input is already dithered type 3); "last" := new; 5-bit code `old4 << 6 | new4 << 1`.
+  White→black 0x3c0 adds net(0x3c0) unless the accumulator is above +100 (then 0: hold); black→white 0x1e likewise
+  (reset to 0 at ≥ +100, 0x3de hold below −100). Unchanged black (0) with prev 0x3c0 → 0x280 (one more pulse),
+  with a 4-neighbour in 0x3c0/0x1e → 0x1c0; unchanged white (0x3de) with prev 0x1e → 0x15e, neighbour → 0x21e.
+  Net drives at range 7 (table 2 clean): 0x3c0 +11, 0x1e −11, 0x15e −8, 0x280 +8, 0x21e −6, 0x1c0 +6. Grey
+  transitions keep their plain index.
+
+Open: what a new update does to the remaining passes of a running clean job (collision list, `fresh_frame_soft_pipe
+_counter`); the 5-bit A2 core (`sw_calc_clean_a2_core_func`, mode 0x10 clean, not used by the presets on the B6).
+
 
 ## Ghosting and stray images (2026-12-07)
 
