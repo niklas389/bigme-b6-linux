@@ -138,9 +138,24 @@ the bottom (`work/logo/`, local only). LK draws one still image: no animation th
 fills in einkd (`EINKD_SPLASH` = `/usr/share/b6/boot-splash.pgm`, the same picture: einkd's first full GC16 repeats
 it, DU steps until the launcher's first frame).
 Writing `logo` from Linux does nothing: `dd` (also `oflag=direct`) reports success, a direct read-back shows the
-old data, no kernel error (2026-12-13, mainline #151). LK most likely sets an eMMC power-on write protection on it
-at boot (strong evidence; `boot_a` in the same session was written fine). Live copy = `dumps/2026-12-06/full/
-logo.bin` (hashes equal). Next: `fastboot flash logo` from LK's fastboot mode.
+old data, no kernel error. Cause (certain, LK log): right before the kernel LK sets eMMC power-on write protection,
+`[Part_WP]WP(sec1->logo)` (also `preloader`, `md1img_b->tee_b`, `seccfg`), until the next power-on. Written
+2026-12-13 through LK fastboot (`fastboot flash logo work/logo/logo.bin`, read back from Linux: equal). Original =
+`dumps/2026-12-06/full/logo.bin`.
+
+## Fastboot from mainline (2026-12-13)
+
+- `reboot bootloader` on mainline restarts into Linux. Added the stock reboot-mode node (TOPRGU `NONRST_REG2`
+  +0x24, bits 3:0, bootloader = 3; #153, bound as `10007000.toprgu:reboot-mode`): still Linux. After the boot the
+  register reads 0x40002000 (mode bits 0); whether the preloader cleared it or ignored it is open. Mainline
+  restarts through PSCI SYSTEM_RESET (priority 129 before mtk_wdt 128); the stock 4.19 kernel does the same
+  (`arm_pm_restart = psci_sys_reset`). Strong evidence that the write happens, cause open.
+- The right-most soft key at power-on does not enter fastboot (Niklas, 2026-12-13).
+- **Works:** the preloader's tool handshake (strings in `boot1`: `FASTBOOT`, reply `TOOBTSAF`; certain).
+  `tools/b6_fastboot.py` waits for the preloader port 0e8d:2000 (about 1 s per boot), sends `FASTBOOT`, LK starts
+  in fastboot (0e8d:201c). After a mainline reboot it must answer twice: LK's crash-dump pass reboots once more
+  and the first request is lost. Host: udev `TAG+="uaccess"` for tty and usb devices of vendor 0e8d (Niklas's
+  `/etc/udev/rules.d/70-bigme-b6.rules`).
 
 ## LK after a mainline reboot (2026-12-13)
 

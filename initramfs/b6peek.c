@@ -47,6 +47,7 @@ static const struct blk blks[] = {
 	{ "dvfsrc", 0x10012000, 0x1000, 0, 0 },	/* DVFSRC (always on; b6-pm P4) */
 	{ "atf_log", 0xbff30000, 0x40000, 0, 0 },	/* LK mblock-8-atf-log-reserved (DRAM, no-map: read() refuses it) */
 	{ "spm", SPM_BASE, 0x1000, 0, 0 },
+	{ "toprgu_nonrst", 0x10007020, 0x10, 0, 0 },	/* TOPRGU NONRST_REG/REG2 (storage, survive the WDT reset; reboot mode) */
 	{ "thermal", 0x1100b000, 0x1000, 0, 0 },	/* thermal controller (clocked while mtk-thermal is bound) */
 	{ "auxadc", 0x11001000, 0x1000, 0, 0 },	/* AP AUXADC (clocked while mtk-thermal is bound) */
 	{ "iocfg", 0x10002000, 0xe00, 0, 0 },	/* pin pad config lt/lm/lb/bl/rr/rb/rt (drive, pull; always on) */

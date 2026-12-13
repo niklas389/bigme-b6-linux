@@ -158,12 +158,31 @@
 	 * the polarity): pretimeout (dual mode, IRQ at timeout / 2) -> panic governor -> panic notifiers.
 	 */
 	watchdog: toprgu@10007000 {
-		compatible = "mediatek,mt6765-wdt", "mediatek,mt6589-wdt";
+		compatible = "mediatek,mt6765-wdt", "mediatek,mt6589-wdt", "syscon", "simple-mfd";
 		reg = <0 0x10007000 0 0x1000>;
 		interrupts = <GIC_SPI 139 IRQ_TYPE_LEVEL_LOW>;
 		mediatek,start-at-boot;
 		#reset-cells = <1>;
 		mediatek,rg_dfd_timeout = <0xa0>;
+
+		/*
+		 * Stock node (boot_a DT): the reboot command goes to WDT_NONRST_REG2 (+0x24, bits 3:0, survives the
+		 * watchdog reset); the preloader/LK read it: 3 = LK fastboot (`reboot bootloader`). Without it a mainline
+		 * `reboot bootloader` was a plain restart (2026-12-13).
+		 */
+		reboot-mode {
+			compatible = "syscon-reboot-mode";
+			offset = <0x24>;
+			mask = <0xf>;
+			mode-charger = <0x1>;
+			mode-recovery = <0x2>;
+			mode-bootloader = <0x3>;
+			mode-dm-verity-dev-corrupt = <0x4>;
+			mode-kpoc = <0x5>;
+			mode-ddr-reserve = <0x6>;
+			mode-meta = <0x7>;
+			mode-rpmbpk = <0x8>;
+		};
 	};
 
 	/* At the root under the stock name: LK looks up /apmixed (lk_a strings). */

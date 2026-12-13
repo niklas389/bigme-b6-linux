@@ -81,6 +81,11 @@ def main():
     node = node[:node.find("};")]
     check("DT watchdog: start-at-boot and stock SPI 139", "mediatek,start-at-boot;" in node
           and "GIC_SPI 139 " in node)
+    rm = dtsi[dtsi.find("watchdog: toprgu@10007000 {"):]
+    rm = rm[:rm.find("\n\t};")]
+    check("DT watchdog: stock reboot-mode (NONRST_REG2 +0x24, bootloader = 3) as syscon child",
+          '"syscon", "simple-mfd"' in rm and 'compatible = "syscon-reboot-mode";' in rm and "offset = <0x24>;" in rm
+          and "mask = <0xf>;" in rm and "mode-bootloader = <0x3>;" in rm and "mode-recovery = <0x2>;" in rm)
     cfg = open(os.path.join(root, "mainline", "b6.config")).read()
     check("nowayout, pretimeout panic governor, handle boot",
           all(re.search("^%s$" % re.escape(x), cfg, re.M) for x in (
