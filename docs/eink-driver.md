@@ -453,12 +453,88 @@ black/white checker), logs and frames in `work/device/2026-12-13_a2cap/` (not in
 | Full-screen areas: four threads, row bands `[y0, y0+h/4)`, `[…, y0+h/2)`, `[…, y0+3h/4)`, `[…, y1]`, each with a zeroed buffer; the seam pass `err_dither_final` does not reach the frames. Other areas: one pass | certain (full screen); strong evidence (partial: code read, frames not matched, below) |
 | With anti-flicker on, type 3 takes a second branch: `v = s/2 + s/4 + (s + t)/8 + err` with a second image t (not identified) | certain (code), not modelled |
 | Dither history (`need_dither_again`): the driver keeps the last 10 dithered areas with their type; later updates covering one are dithered again. Seen: full-screen GC16 updates (dither 0) after a dithered full-screen update came out black/white | certain (frames), mechanism strong evidence |
-| Partial A2 (area (101,203)–(700,650), `clean_a2` 0, anti-flicker 0, after a dithered GC16): 29 frames, not the A2 table; `auto_clean(0, 1, 1)` in the log | certain (observed), not understood |
+| Partial A2 (area (101,203)–(700,650), `clean_a2` 0, anti-flicker 0, after a dithered GC16): 29 frames, not the A2 table. Explained 2026-12-13: the dither history requeued it as 0x84 with dither 6 ("Stock mode pipeline") | certain |
 | `clean_a2` = 1: A2 maps to 0x11 (built auto-clean A2, 30 frames) | certain |
 
 Mainline: einkd applies the same type-3 dither (four bands for full-screen areas) to DU/A2 updates with dither 3
 on the KMS backend; the driver has waveform `a2` (file table). Not ported: anti-flicker blend, dither history,
 partial-A2 behaviour, auto-clean tables.
+
+## Stock mode pipeline (decompiled + traced 2026-12-13)
+
+Sources: Ghidra headless decompile of the stock `Image` with kallsyms labels (666 functions, `work/re/decomp/`,
+not in git); read-only V1 traces: `kmod/b6wftab` (the driver's own tables through `get_mode_virt_address` /
+`get_mode_data_size`, `work/device/2026-12-13_wftab/`), `kmod/b6pathtrace` (kprobe call order of 125 driver
+functions, `work/device/2026-12-13_pathtrace{,2}/`). Reference model: `tools/eink_stock.py`.
+
+### Path per Bigme preset (traced, certain)
+
+| Preset (layer mode, dither) | `clean_a2` | Kernel mode | Per-pixel path | Table |
+|---|---|---|---|---|
+| Default (0xb2, 3) | 1 | 2 | `sw_calc_clean_mode_mp` → `sw_calc_clean_du_slow_5bit`, **several passes** of the same job | 2 with clean flag (built) |
+| Default, partial area | 1 | 2 | plain index (`sw_calc_index_for_5bit_neon` / overlap path) | 2 (file DU) |
+| any 0xb2 | 0 | 2 | plain index | 2 (file DU) |
+| Video (0xb3, 3) | 1 | 0x11 | `sw_calc_clean_mode_mp` → `sw_xrapid_4bit_af` (anti-flicker 1) / `sw_xrapid_4bit` (0), several passes | 0x11 (built, 4 bit) |
+| Video, partial area | 1 | 0x10 | plain index | 0x10 (file A2) |
+| any 0xb3 | 0 | 0x10 | plain index | 0x10 (file A2) |
+| Magazine (0xb1, 4) | any | 0x21 | `sw_calc_clean_mode_mp` → `sw_calc_glx16_mode`, one pass | 0x21 (built GLX16) |
+| Comic (0xb4, 0) | any | 0x40 | `xrz_eink_regal_process`, then plain index | 0x40 (file GLR16) |
+| 0xb0 | any | 4 | plain index | 4 (file GC16) |
+| 0xb7 (Hyper) | any | — | rejected before `__queue_image` | — |
+
+`sw_calc_clean_mode_mp` splits the area into 6 row bands (5 worker threads + caller), each through
+`sw_calc_clean_mode_core_func`, which dispatches by mode: 2 → `du_slow_5bit` (or `core_func_v4_fast` when
+`is_fast_update`), 3 → `core_func_v4[_fast]_4bit`, 0x10 → `xrapid_mode_v4[_fast]`, 0x11 → `sw_xrapid[_fast]_4bit
+[_af][_clr]` (`_af` = anti-flicker byte of the job, `_clr` = format 6), 0x21 → `glx16_mode`, 0x89 →
+`clean_input_mode_b`, 0x90 → `du3_index_core_func` (certain, code + trace). The B6 driver runs with max fps 15
+(`+0x84`), so these are the branches taken (strong evidence: trace shows `du_slow_5bit`, `xrapid_4bit_af`).
+
+### Built tables (certain: all frames byte-exact vs the stock driver, `tools/eink_stock.py tables`)
+
+At waveform load the driver builds from the file's DU block: A2 auto clean (0x10 clean, 5 bit), DU auto clean
+(2 clean), the same two as 4-bit tables (0x11, 3), DU3 (0x90 clean); from GC16: GLX16 (0x21). Frame counts per
+temperature range n of DU: A2 variants `max(2n/7, 4)`, DU variants `max(7n/10, 7)`, the header one less (the last
+written frame is empty); DU3 `3n/5 + 1` (min 4). Drive per cell (old a, new b) and frame f: direction 1 if b < a
+else 2, active while `f < ((|a−b|)·m + 15) / 30` (4 bit: `+7 >> 4`), capped at m−1. GLX16 = GC16 with the
+diagonal changed: (i,i) = 0 for even i, = (i, i−1) for odd i. Every other mode reads the file block unchanged
+(0x84/6 share one block; 5/8/0x88/0x90 = DU; 0x89 = A2; 0xa0 = GC16).
+
+### Mode and dither rules (certain unless marked)
+
+- `remap_eink_mode`: 0xb0 → 4; 0xb1 → 0x21 (0x84 with `disable_glx16`); 0xb2 → 2; 0xb3 → 0x11 with 4-bit
+  support, else 0x10 (traced: 0x11 when `clean_a2` = 1, 0x10 when 0); 0xb4 → 0x40; 0xb6/0x89 → 0x10 with auto
+  clean, else 2. Timers: a job of mode 5/6/0x10/0x89 arms a 3 s "fast" window in which 0x21/0x40/0xb4/0x80 become
+  0x484 (GU16 slot of 0x84); 5/6 arm a 3 s window in which 0x11 → 0x10 and 3 → 2.
+- Clean modes with a partial area drop to the 5-bit file table: 3 → 2, 0x11 → 0x10 (traced).
+- Default dither (`get_default_dither_type`): 2/3/0x10/0x11 with dither 0 → 3; 0x89 → 3; 0x90 → 8 with auto
+  clean, else 3; `global_dither` overrides.
+- **Dither history → GC16 instead of A2/DU** (`need_dither_again` + `eink_pixel_process_thread`): the driver keeps
+  the last 10 updates (area, mode, dither). A fast job (2, 3, 0x10, 0x11, 0x89, 0x90) whose area lies inside an
+  entry with the same dither whose mode was GC16 (4 or 7) and whose own mode is 0x10/0x11 is **requeued as mode
+  0x84 with dither 6** (0x90: dither 8), clean flag cleared. This explains the 29-frame "partial A2" above (0x84
+  at range 8 = 29 frames). Effect in use: the first A2 update after a full GC16 refresh of the same area is drawn
+  as a dithered GC16.
+- First update after boot: forced to mode 4 full screen (`__queue_image`).
+- DC counter (`sw_calc_index`): every clean-path pass counts; at 54000 the job is forced to GC16 (mode 4), at
+  108000 to INIT (mode 1), then the counter restarts (`dc_threadhold=100,cnt1=54000,cnt2=108000`).
+
+### Per-pixel clean paths (code read, models pending)
+
+- **HD (`sw_calc_glx16_mode`)**, per pixel on 4-bit grey of old and new image: unchanged grey with a changed
+  4-neighbour → odd 5-bit target `2n+1` (small re-drive through the GLX16 diagonal); otherwise even target `2n`;
+  "last" stored as target << 3. Columns x < 2 and x > W−3, rows 0 and H−1 are skipped (strong evidence; to be
+  checked in a capture).
+- **Video (`sw_xrapid_4bit_af`)**: inline anti-flicker dither (`v = b/2 + b/4 + (old + b)/8 + err`, white if
+  `v > 149`) to 0/15, then a per-pixel state machine on 4 bytes at driver buffer +0x3d8 (signed DC accumulator vs
+  `dc_threadhold`, direction counter, two nibble counters) choosing 4-bit transitions 0xf0, 0x0f, 0xff, 0x00 and the
+  cleaning steps 0xf1/0xf2/0x2f/0x1f/0xf4/0x8f; neighbours in a cleaning step pull a pixel into one. The pixel
+  thread repeats the job (passes) while pixels are mid-sequence.
+- **Default (`sw_calc_clean_du_slow_5bit`)** and the 5-bit A2 core (`sw_calc_clean_a2_core_func`, int16 DC
+  accumulator at +0x3d0, transitions 0x3c0/0x1e/0x3de/0 with intermediates 0x140/0x280/0x15e/0x29e) follow the
+  same pattern.
+
+So Bigme's "auto clean" is not a later repaint: it is the same update, run as several passes in which only pixels
+that need it get the cleaning transitions, chained directly in the driver.
 
 ## Ghosting and stray images (2026-12-07)
 
