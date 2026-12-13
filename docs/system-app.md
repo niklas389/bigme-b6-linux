@@ -143,6 +143,7 @@ Qt Linguist translations (`.ts` → `.qm`), English source strings, German trans
 | Q4 | power menu + einkd fallback + off-screen path | power off/restart from both; fallback with `b6-system` stopped |
 | Q5 | notices (battery), German translation, LVGL bar/overlay retired on Debian | — |
 | Q6 | rotation (einkd composition + touch, CONFIGURE on change, plugin orientation), Rotate toggle | bar and a Qt app in landscape, touch correct |
+| Q7 | auto-rotate: accelerometer (SC7A20) on mainline, `b6-system` follows it, Auto-rotate toggle | turning the device rotates the UI; off keeps the orientation |
 
 Afterwards: launcher and Settings as Qt apps on the same plugin.
 
@@ -268,7 +269,8 @@ LVGL until their Qt versions. Not on the panel yet: the notice and the power-off
 "charging complete" notice from the table in section 2, and a wake from system sleep at low battery (the app
 cannot act while the system sleeps).
 
-**Q6 rotation 2026-12-13 (host tests pass; panel check pending).** Decisions (Niklas 2026-12-13): portrait and both
+**Q6 rotation 2026-12-13 (panel check by Niklas: works; a turn between the two landscapes kept blank surfaces at
+first: einkd now keeps surfaces when the size stays, only ORIENT).** Decisions (Niklas 2026-12-13): portrait and both
 landscapes (no upside-down in the UI; einkd supports it), one system-wide setting, KOReader follows it.
 - einkd (`CTL_ROTATE`, `einkctl rotate [0-3|portrait|left|upside-down|right]`, stored as `!rotation` in the policy
   file): rotation = how the device is turned, KOReader's DEVICE_ROTATED_* values (1 = clockwise, soft keys left;
@@ -288,6 +290,24 @@ landscapes (no upside-down in the UI; einkd supports it), one system-wide settin
 - Tests: `test_einkd.py` (`test_rotation`: CONFIGURE/ORIENT, pixel mapping and update areas for 1/2/3, touch,
   storage, FL_ROTATES), `test_koreader_b6.py` (ORIENT reaches KOReader, surface stays portrait),
   `test_qt_system.py` (Rotate toggle, Qt surfaces resized, landscape touch on the overlay).
+
+**Q7 auto-rotate 2026-12-13 (panel check by Niklas on #150: follows portrait and both landscapes, off keeps the orientation).** Decisions (Niklas 2026-12-13): phone model (toggle "Auto-rotate": on = follows
+the device, off = keeps the current orientation), ~1.5 s steady before a turn.
+- Sensor: Silan SC7A20 at 0x18 on i2c2 (stock `CONFIG_MTK_SC7A20`, overlay fragments 7/27; WHO_AM_I 0x11 read on
+  the device; certain). Mainline `st_accel` (`silan,sc7a20`, LIS3DH register map), IIO sysfs. Mount matrix measured
+  2026-12-13 (`work/device/2026-12-13_accel_axes.log`: upright sensor +y, soft keys left sensor +x, flat sensor −z):
+  device x and z flipped, = stock `direction = 4`. The driver's first rate is 1 Hz: every sysfs read powers the
+  sensor up and waits 2 samples (2 s per axis); the udev rule `60-b6-accel.rules` sets 100 Hz (3 axes in 86 ms).
+  The sensor is powered down between reads. Its interrupt (EINT 76) is not used.
+- `b6-system` (`qt/system/autorotate.*`): a worker thread reads the three axes every 0.5 s, only while auto-rotate is
+  on; gravity through the IIO `mount_matrix`; decision: more than ~27° from flat and within ~34° of an axis; up =
+  portrait, right edge down = rotation 1 (keys left), left edge down = 3; upside down and in-between keep the
+  current one. 3 matching reads → `CTL_ROTATE`. State file `/var/lib/b6/auto-rotate` (exists = on). Without a sensor
+  (V1, host) the quick menu keeps the manual Rotate toggle.
+- Cost: with auto-rotate on, two short wake-ups per second while the system is awake (none in system sleep, none
+  with it off); not measured yet.
+- Tests: `test_b6_accel.py` (DT, config, udev rule, rule against the measured values), `test_qt_system.py` (fake IIO
+  device: toggle, 3 reads, both landscapes, upside down kept, off keeps the orientation).
 
 **Launcher (L1) 2026-12-12.** `qt/launcher` = `b6-launcher`, a copy of Niklas's inkpad-office launcher
 (`device/launcher`, commit 98c2509; Niklas: copy, then adapt), replaces the LVGL launcher on Debian. Kept: home

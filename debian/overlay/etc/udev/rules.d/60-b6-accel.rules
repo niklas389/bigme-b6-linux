@@ -1,0 +1,4 @@
+# Accelerometer (SC7A20, st_accel): 100 Hz instead of the driver's first rate (1 Hz). Every sysfs read powers the
+# sensor up and waits 2 samples: 20 ms instead of 2 s (b6-system auto-rotate, docs/system-app.md Q7). The sensor
+# sleeps between reads either way.
+ACTION=="add", SUBSYSTEM=="iio", ATTR{name}=="sc7a20", ATTR{sampling_frequency}="100"

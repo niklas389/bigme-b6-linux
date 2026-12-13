@@ -484,6 +484,21 @@
 			max-brightness = <255>;
 		};
 	};
+
+	/*
+	 * Accelerometer: Silan SC7A20 (stock CONFIG_MTK_SC7A20, overlay fragments 7/27: i2c2 0x18; WHO_AM_I 0x11 read on
+	 * the device 2026-12-13), LIS3DH register map: mainline st_accel. LK leaves it running at 100 Hz; st_accel powers
+	 * it down between reads. The stock EINT (GPIO76) is not described: sysfs reads only (auto-rotate in b6-system
+	 * polls while it is on). Mount matrix measured on the device 2026-12-13 (portrait upright: +y, soft keys left:
+	 * sensor +x, flat screen up: sensor -z) = device x and z flipped; matches the stock overlay's direction 4.
+	 */
+	accelerometer@18 {
+		compatible = "silan,sc7a20";
+		reg = <0x18>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
+	};
 };
 
 /*

@@ -31,6 +31,7 @@ Window {
     property int b6Page: 0
     property int b6PageSerial: 0
     property int b6Rotation: 0                 // system rotation (einkd ORIENT): the surface is 1448 wide in landscape
+    onB6RotationChanged: AutoRot.setCurrent(b6Rotation)
     readonly property bool landscape: width > 1200
 
     property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice
@@ -87,7 +88,14 @@ Window {
                 on: Act.wifiOn; busy: Act.wifiBusy
                 onClicked: Act.toggleWifi()
             }
-            RoundToggle {                      // Q6: portrait -> landscape, soft keys left -> right -> portrait
+            RoundToggle {                      // Q7 with a sensor: auto-rotate on/off (off keeps the current orientation)
+                visible: AutoRot.available
+                label: qsTr("Auto-rotate"); icon: AutoRot.enabled ? Icons.rotate : Icons.rotateLock
+                on: AutoRot.enabled
+                onClicked: AutoRot.enabled = !AutoRot.enabled
+            }
+            RoundToggle {                      // Q6 without a sensor: portrait -> landscape, keys left -> right -> portrait
+                visible: !AutoRot.available
                 label: qsTr("Rotate"); icon: Icons.rotate
                 on: ov.b6Rotation !== 0
                 onClicked: Act.rotate(ov.b6Rotation === 0 ? 1 : ov.b6Rotation === 1 ? 3 : 0)

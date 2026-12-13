@@ -12,6 +12,10 @@
         <translation>Drehen</translation>
     </message>
     <message>
+        <source>Auto-rotate</source>
+        <translation>Auto-Drehen</translation>
+    </message>
+    <message>
         <source>USB</source>
         <translation>USB</translation>
     </message>

@@ -1,5 +1,6 @@
 # b6-system: resident system app (status bar, quick menu, power menu, notices). docs/system-app.md
-qt_add_executable(b6-system main.cpp systemstate.cpp systemstate.h actions.cpp actions.h)
+qt_add_executable(b6-system main.cpp systemstate.cpp systemstate.h actions.cpp actions.h
+    autorotate.cpp autorotate.h)
 target_include_directories(b6-system PRIVATE ${CMAKE_SOURCE_DIR}/../einkd)
 qt_add_qml_module(b6-system URI B6System VERSION 1.0
     QML_FILES StatusBar.qml Overlay.qml)

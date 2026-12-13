@@ -81,6 +81,15 @@ def write(root, path, text):
     os.replace(p + ".tmp", p)
 
 
+IIO = "/sys/bus/iio/devices/iio:device0"
+
+
+def accel(fs, x, y, z):
+    """raw sensor values (the mount matrix flips x and z: device x = -raw x)"""
+    for a, v in zip("xyz", (x, y, z)):
+        write(fs, IIO + "/in_accel_%s_raw" % a, str(v))
+
+
 def live(sdk):
     tmp = os.path.join(REPO, "work", "qt", "t2")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -90,6 +99,8 @@ def live(sdk):
     write(fs, "/sys/class/power_supply/battery/status", "Discharging")
     write(fs, "/sys/class/net/wlan0/operstate", "down")
     write(fs, "/sys/class/udc/musb-hdrc.3.auto/state", "not attached")
+    accel(fs, 0, 1000, 0)                                       # Q7: fake SC7A20, upright
+    write(fs, IIO + "/mount_matrix", "-1, 0, 0; 0, 1, 0; 0, 0, -1")   # x and z flipped (DT mount-matrix)
     write(tmp, "/apps/10-koreader.app", "name=KOReader\nclient=koreader")
     write(tmp, "/b6-time.conf", "CLOCK_FORMAT=24")
     calls = os.path.join(tmp, "calls")
@@ -109,6 +120,7 @@ def live(sdk):
     cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", sdk, "env", "QT_QPA_PLATFORM=einkd",
            "QT_PLUGIN_PATH=/work/qt/build-amd64/plugins", "EINKD_SOCK=%s/display.sock" % t, "LANG=de_DE.UTF-8",
            "B6_SYS=%s/sys" % t, "B6_APPS=%s/apps" % t, "B6_TIME_CONF=%s/b6-time.conf" % t, "B6_POLL_MS=300",
+           "B6_ROTATE_POLL_MS=100",
            "B6_ICON_FONT=%s/icons.ttf" % t,
            "B6_SYSTEMCTL=%s/bin/systemctl" % t, "B6_LIGHT=%s/bin/b6light" % t, "B6LIGHT_STATE=%s/light" % t,
            "B6_STATE_DIR=%s/state" % t, "/work/qt/build-amd64/system/b6-system"]
@@ -194,8 +206,21 @@ def overlay(srv, ctl, tmp, calls):
     assert scr[(BAR + 36) * W + 88] == 255 and scr[(BAR + 156) * W + 208] == 255, "black corners"
     tap(148, 96)
     assert "systemctl start b6-wifi.service" in log(), log()
-    # Rotate (Q6): portrait -> landscape (keys left); the overlay closes, the Qt surfaces get the new size
+    # Auto-rotate (Q7, sensor present): the toggle switches it on (state file); turning the device to the
+    # right edge down (device x < 0 = raw x > 0) rotates to keys-left landscape after 3 reads; the overlay closes,
+    # the Qt surfaces get the new size
+    fs = os.path.join(tmp, "sys")
     tap(406, 96)
+    assert os.path.exists(os.path.join(tmp, "state", "auto-rotate")), "auto-rotate state"
+    time.sleep(0.5)
+    assert einkctl("rotate").strip() == "0", "rotated while upright"
+    accel(fs, 1000, 100, 50)
+    time.sleep(0.15)
+    accel(fs, 0, 0, 1000)                                       # flat after one read: no decision
+    time.sleep(0.8)
+    assert einkctl("rotate").strip() == "0", "rotated after one read"
+    accel(fs, 1000, 100, 50)
+    time.sleep(1.0)
     assert einkctl("rotate").strip() == "1" and not ovl_open()
     srv.drain(1.0)
     lst = einkctl("list")
@@ -210,11 +235,24 @@ def overlay(srv, ctl, tmp, calls):
     srv.tap(BAR + 96, E.H - 1 - 1224)                           # landscape Full refresh toggle (x 1224)
     time.sleep(0.4)
     assert not ovl_open(), "landscape touch did not reach the overlay"
-    einkctl("rotate", "0")
+    accel(fs, -1000, 0, 0)                                      # the other landscape (keys right)
+    time.sleep(1.0)
+    assert einkctl("rotate").strip() == "3"
+    accel(fs, 0, -1000, 0)                                      # upside down: kept
+    time.sleep(0.8)
+    assert einkctl("rotate").strip() == "3", "upside down"
+    accel(fs, 0, 1000, 0)
+    time.sleep(1.0)
+    assert einkctl("rotate").strip() == "0"
     srv.drain(1.0)
     assert any(" statusbar " in l and "%dx%d+0+0" % (W, BAR) in l for l in einkctl("list").splitlines())
     einkctl("overlay", "open")
     srv.drain(0.8)
+    tap(406, 96)                                                # auto-rotate off: the orientation stays
+    assert not os.path.exists(os.path.join(tmp, "state", "auto-rotate"))
+    accel(fs, 1000, 0, 0)
+    time.sleep(0.8)
+    assert einkctl("rotate").strip() == "0", "rotated with auto-rotate off"
     tap(664, 96)
     assert os.path.exists(os.path.join(tmp, "state", "usb-off")), "USB off flag"
     assert "systemctl restart b6-usb.service" in log(), log()

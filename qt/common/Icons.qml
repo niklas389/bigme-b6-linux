@@ -9,6 +9,7 @@ QtObject {
     readonly property string wifiOff: "\ue648"
     readonly property string usbOff: "\ue4fa"
     readonly property string rotate: "\uf2d5"
+    readonly property string rotateLock: "\ue1c0"     // screen_lock_rotation
     readonly property string refresh: "\ue5d5"
     readonly property string brightness: "\ue518"
     readonly property string warmth: "\ue1c6"
