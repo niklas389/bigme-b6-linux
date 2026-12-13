@@ -141,10 +141,10 @@ end
 
 function B6EinkMode:customMenu()
     local items = {}
-    for _, s in ipairs(SETTINGS) do
+    for _i, s in ipairs(SETTINGS) do
         local key, title, choices = s[1], s[2], s[3]
         local sub = {}
-        for _, c in ipairs(choices) do
+        for _i, c in ipairs(choices) do
             sub[#sub + 1] = {
                 text = c[1],
                 radio = true,
@@ -155,7 +155,7 @@ function B6EinkMode:customMenu()
         items[#items + 1] = {
             text_func = function()
                 local v = B6EinkMode.policy()[key]
-                for _, c in ipairs(choices) do
+                for _i, c in ipairs(choices) do
                     if c[2] == v then return title .. ": " .. c[1] end
                 end
                 return title .. (v and (": " .. v) or "")
@@ -209,7 +209,7 @@ function B6EinkMode:addToMainMenu(menu_items)
                 end,
             },
         }
-        for _, name in ipairs(einkd.PROFILES) do
+        for _i, name in ipairs(einkd.PROFILES) do
             items[#items + 1] = {
                 text = LABELS[name],
                 radio = true,
@@ -240,12 +240,12 @@ function B6EinkMode:addToMainMenu(menu_items)
             end,
         },
     }
-    for _, name in ipairs(einkd.PROFILES) do
+    for _i, name in ipairs(einkd.PROFILES) do
         sub[#sub + 1] = book_item(name)
     end
     sub[#sub].separator = true
     local types = {}
-    for _, suffix in ipairs(TYPES) do
+    for _i, suffix in ipairs(TYPES) do
         types[#types + 1] = {
             text_func = function()
                 local t = by_type()[suffix]

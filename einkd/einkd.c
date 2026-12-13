@@ -726,6 +726,8 @@ struct srv {
 	int rot, lw, lh, rot_saved;
 	uint8_t *scr, *lbuf;
 	int await;                 /* focused app without a first frame: the focus GC16 waits for it (-1 = none) */
+	struct rect sleep_held;    /* screen area drawn after SLEEP_READY and not sent (srv_request), sent on resume */
+	int sleep_held_mode;
 	long long await_until;
 	struct client cl[MAXCL];
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
@@ -889,6 +891,15 @@ static void rot_copy(struct srv *s, struct rect r)
 /* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates. */
 static void srv_request(struct srv *s, int mode, struct rect r, long long now)
 {
+	/* the sleep screen is final once the app answered SLEEP_READY: later small updates (KOReader redraws a corner
+	 * indicator) are composed but held and sent on resume. On mainline an EXTREME there became the driver's 8-pass
+	 * Video job over the GC16 sleep screen and left it half drawn, partly negative (2026-12-13). GC16 goes out. */
+	if (s->sleep_phase == SLEEP_SETTLE && mode != EINKD_GC16) {
+		if (s->p.verbose) fprintf(stderr, "einkd: %s during sleep: held\n", einkd_mode_names[mode]);
+		s->sleep_held = rect_union(s->sleep_held, rect_clip(r, lscreen(s)));
+		s->sleep_held_mode = mode;
+		return;
+	}
 	r = rect_clip(r, lscreen(s));
 	if (s->rot && !rect_empty(r)) {
 		rot_copy(s, r);
@@ -1535,6 +1546,9 @@ static void sleep_settle(struct srv *s, long long now)
 	s->sleep_phase = SLEEP_SETTLE;
 	long long t = s->p.last_flush + SLEEP_SETTLE_MS;
 	s->sleep_deadline = t > now ? t : now;
+	if (s->p.verbose)
+		fprintf(stderr, "einkd: sleep settle at %lld, last flush %lld, off at %lld\n", now, s->p.last_flush,
+			s->sleep_deadline);
 }
 
 static void remove_client(struct srv *s, int i, long long now)
@@ -1970,6 +1984,11 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->last_input = now;
 		if (s->sleep_phase != SLEEP_NONE) sleep_finish(s, ECANCELED);
 		s->asleep = s->p.hold = s->p.noclean = 0;
+		if (!rect_empty(s->sleep_held)) {
+			struct rect h = s->sleep_held;
+			s->sleep_held = EMPTY;
+			srv_request(s, s->sleep_held_mode, h, now);
+		}
 		for (int k = 0; k < MAXCL; k++)
 			if (s->cl[k].fd >= 0 && s->cl[k].hello && (s->cl[k].flags & EINKD_FL_SLEEP))
 				send_simple(&s->cl[k], EINKD_RESUMED);
@@ -2410,8 +2429,23 @@ static int hw_open(struct hw *hw, int fake)
 
 /* ======================= main ======================= */
 
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop, shot;
 static void on_signal(int sig) { (void)sig; stop = 1; }
+static void on_shot(int sig) { (void)sig; shot = 1; }
+
+/* SIGUSR1: the panel image (portrait, what the driver got last) as EINKD_SHOT (default /run/einkd/screen.pgm) */
+static void write_shot(const uint8_t *scr)
+{
+	const char *path = getenv("EINKD_SHOT") ? getenv("EINKD_SHOT") : "/run/einkd/screen.pgm";
+	char tmp[256];
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	FILE *f = fopen(tmp, "wb");
+	if (!f) { fprintf(stderr, "einkd: shot %s: %s\n", tmp, strerror(errno)); return; }
+	fprintf(f, "P5\n%d %d\n255\n", EINKD_W, EINKD_H);
+	int ok = fwrite(scr, 1, (size_t)EINKD_W * EINKD_H, f) == (size_t)EINKD_W * EINKD_H;
+	ok = fclose(f) == 0 && ok && rename(tmp, path) == 0;
+	fprintf(stderr, "einkd: shot %s%s\n", path, ok ? "" : " failed");
+}
 
 static int listen_socket(const char *path)
 {
@@ -2499,6 +2533,7 @@ int main(int argc, char **argv)
 	s.sleep_ctl = -1;
 	s.owner = -1;
 	s.await = -1;
+	s.sleep_held = EMPTY;
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;
 	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1, s.zone[k] = -1;
@@ -2525,7 +2560,9 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	signal(SIGUSR1, on_shot);
 	while (!stop) {
+		if (shot) { shot = 0; write_shot(s.p.screen); }
 		long long now = now_ms(), next = tick(&s.p, now);
 		if (s.sleep_phase == SLEEP_WAIT_APP && now >= s.sleep_deadline) {
 			fprintf(stderr, "einkd: no SLEEP_READY from the focused app, going on\n");
@@ -2542,6 +2579,7 @@ int main(int argc, char **argv)
 				else if (s.p.verbose)
 					fprintf(stderr, "einkd: display off after %lld ms\n", now_ms() - t0);
 			}
+			if (s.p.verbose) fprintf(stderr, "einkd: display off at %lld, last flush %lld\n", now, s.p.last_flush);
 			sleep_finish(&s, 0);
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;

@@ -28,6 +28,7 @@ Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
   ssh root@b6 'tar -C / -cf - lib usr/lib --exclude=usr/lib/koreader' | tar -C work/ko-sysroot -xf -
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -297,6 +298,8 @@ assert(os.time{ year = 1970, month = 1, day = 1, hour = 0 } == 5 * 3600, "os.tim
 
 package.loaded["device"] = { model = "Bigme B6", home_dir = d }
 local P = dofile("plugins/b6offscreen.koplugin/main.lua")
+P.path = "plugins/b6offscreen.koplugin"     -- KOReader's PluginLoader sets this on every plugin (it replaced P.path())
+assert(P.isCustom() == false or P.isCustom() == true, "isCustom after the loader")
 local out = d .. "/state/off-screen.png"
 assert(P.convert(d .. "/src.png", out, 200, 300))
 local bb = require("ui/renderimage"):renderImageFile(out, false)
@@ -380,7 +383,24 @@ print("ok")
     assert r.stdout.strip() == "ok", r
 
 
+def test_lua_pitfalls():
+    """KOReader crashes from 2026-12-13: a loop variable `_` hides gettext's `_` in closures made in the loop
+    (b6einkmode "Defaults by file type"); PluginLoader sets plugin.path/name, so a module function of that name
+    is replaced by a string (b6offscreen "Shutdown screen")."""
+    for root, _d, files in os.walk(PORT):
+        for f in files:
+            if not f.endswith(".lua"):
+                continue
+            src = open(os.path.join(root, f)).read()
+            if 'require("gettext")' in src:
+                assert not re.search(r"\bfor\s+_\s*,", src), f + ": loop variable _ hides gettext"
+            if "koplugin" in root:
+                assert not re.search(r"^function\s+\w+[.:](path|name|fullname|disabled)\s*\(", src, re.M), \
+                    f + ": plugin function name taken by PluginLoader"
+
+
 def main():
+    test_lua_pitfalls()
     subprocess.run(["sh", "-n", LAUNCHER], check=True)
     subprocess.run(["bash", "-n", os.path.join(PORT, "build-apk.sh")], check=True)
     with tempfile.TemporaryDirectory() as t:

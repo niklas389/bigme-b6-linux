@@ -15,6 +15,7 @@ import mmap
 import os
 import select
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -429,6 +430,8 @@ def test_server(exe, ctl, tmp):
         a.damage(0, 0, W, 100, RF_FULL)
         a.sleep_ready(serial)
         assert srv.gc16().endswith("area=" + panel(0, BAR, W, 100))   # + comic's own redraw, then hold
+        a.fill(W - 60, 10, 40, 40, 0)                         # after SLEEP_READY: a small redraw is held
+        a.damage(W - 60, 10, 40, 40, RF_FAST)                 # (EXTREME there broke the sleep screen)
         th.join(10)
         assert res["r"].returncode == 0 and 1.0 < res["t"] < 3.0, res
         a.damage(0, 0, 8, 8, RF_FAST)                         # asleep: held
@@ -444,7 +447,14 @@ def test_server(exe, ctl, tmp):
         time.sleep(0.05)
         einkctl("resume")
         a.expect(RESUMED)
-        assert "mode=0xb2" in srv.update()
+        ups = srv.drain(0.4)                                  # the held redraw and the asleep damage, on resume
+        assert ups and all("mode=0xb2" in u for u in ups), ups
+
+        def area(u):
+            v = [int(n) for n in u.split("area=(")[1].replace(")~(", ",").rstrip(")").split(",")]
+            return v
+        h = area("area=" + panel(W - 60, BAR + 10, 40, 40))
+        assert any(r[0] <= h[0] and r[1] <= h[1] and r[2] >= h[2] and r[3] >= h[3] for r in map(area, ups)), ups
         srv.events((EV_ABS, TRACK, -1), (EV_SYN, 0, 0))
         a.quiet(0.3)
         srv.tap(500, 500)                                     # awake again: delivered
@@ -879,6 +889,30 @@ def test_policies(exe, ctl, tmp):
         a.expect(VISIBLE)
         r = subprocess.run([ctl, "app-policy"], env=srv.env, capture_output=True, text=True, timeout=10).stdout
         assert r.startswith("app=reader preset=custom mode=hd auto_clean=0 ") and " contrast=0 " in r, r
+    finally:
+        srv.stop()
+
+
+def test_shot(exe, tmp):
+    """SIGUSR1: the panel image as PGM (EINKD_SHOT), same bytes as the screen"""
+    d = os.path.join(tmp, "shot")
+    os.makedirs(d)
+    out = os.path.join(d, "s.pgm")
+    srv = Server(exe, d, env={"EINKD_SHOT": out})
+    try:
+        srv.drain()
+        a = Client(srv.sock, APP, 0, "app")
+        a.fill(0, 0, 40, 40, 0)
+        a.damage(0, 0, 40, 40)
+        srv.drain()
+        srv.p.send_signal(signal.SIGUSR1)
+        for _ in range(100):
+            if os.path.exists(out):
+                break
+            time.sleep(0.02)
+        data = open(out, "rb").read()
+        hdr = b"P5\n%d %d\n255\n" % (W, H)
+        assert data.startswith(hdr) and data[len(hdr):] == srv.screen(), "shot != screen"
     finally:
         srv.stop()
 
@@ -1372,6 +1406,7 @@ def main():
         test_power_fallback(exe, ctl, t)
         test_rotation(exe, ctl, t)
         test_first_frame(exe, t)
+        test_shot(exe, t)
         test_term(exe, term, t)
 
         if shutil.which("aarch64-linux-gnu-gcc"):

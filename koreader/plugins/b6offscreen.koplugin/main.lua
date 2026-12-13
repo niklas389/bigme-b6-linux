@@ -24,13 +24,14 @@ local B6OffScreen = WidgetContainer:extend{
     is_doc_only = false,
 }
 
-function B6OffScreen.path()
+-- not "path": KOReader's plugin loader sets plugin.path (the plugin directory) and replaced it (crash 2026-12-13)
+function B6OffScreen.imagePath()
     return os.getenv("B6_OFF_IMAGE") or "/var/lib/b6/off-screen.png"
 end
 
 function B6OffScreen.isCustom()
     local lfs = require("libs/libkoreader-lfs")
-    local size = lfs.attributes(B6OffScreen.path(), "size")
+    local size = lfs.attributes(B6OffScreen.imagePath(), "size")
     return size ~= nil and size > 0
 end
 
@@ -85,7 +86,7 @@ function B6OffScreen:choose()
         file_filter = function(f) return DocumentRegistry:isImageFile(f) end,
         path = G_reader_settings:readSetting("home_dir") or Device.home_dir,
         onConfirm = function(file)
-            local ok, err = B6OffScreen.convert(file, B6OffScreen.path(), Device.screen:getWidth(),
+            local ok, err = B6OffScreen.convert(file, B6OffScreen.imagePath(), Device.screen:getWidth(),
                 Device.screen:getHeight())
             logger.info("b6offscreen:", file, ok and "set" or err)
             UIManager:show(InfoMessage:new{
@@ -112,7 +113,7 @@ function B6OffScreen:addToMainMenu(menu_items)
                 checked_func = function() return not B6OffScreen.isCustom() end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    os.remove(B6OffScreen.path())
+                    os.remove(B6OffScreen.imagePath())
                     if touchmenu_instance then touchmenu_instance:updateItems() end
                 end,
             },
