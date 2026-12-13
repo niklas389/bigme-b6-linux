@@ -186,12 +186,25 @@ def with_einkd():
         assert re.search(r"^\d+ app koreader .* focused", lst, re.M), lst
         assert launched() == ["terminal"], "second start of a running app"
         ko.s.close()
+        # landscape (Q6): the launcher gets the 1448 x 1008 surface and re-lays out; the reading card's text stays
+        # above its progress bar (self-check warning, below)
+        einkctl("focus", lst.split()[0])
+        einkctl("rotate", "1")
+        srv.drain(2.0)
+        lst = einkctl("list")
+        assert re.search(r"^\d+ launcher launcher 1448x1008\+0\+64 focused visible", lst, re.M), lst
+        with open(os.path.join(T, "landscape.pgm"), "wb") as f:   # for a look: landscape = portrait turned
+            scr = srv.screen()
+            f.write(b"P5 %d %d 255\n" % (E.H, W) + bytes(scr[(E.H - 1 - lx) * W + ly] for ly in range(W)
+                                                          for lx in range(E.H)))
+        einkctl("rotate", "0")
+        srv.drain(1.0)
     finally:
         os.killpg(app.pid, signal.SIGKILL)
         out = app.communicate(timeout=10)[0]
         srv.stop()
-    assert "qeinkd:" not in out and "icon font missing" not in out, out
-    print("  einkd: role launcher, LAUNCH by name, running app focused ok")
+    assert "qeinkd:" not in out and "icon font missing" not in out and "overlaps" not in out, out
+    print("  einkd: role launcher, LAUNCH by name, running app focused, landscape ok")
 
 
 static()
