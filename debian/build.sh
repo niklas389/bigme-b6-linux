@@ -170,6 +170,7 @@ chroot \"\$1\" dpkg -i \"/var/cache/b6/pkgs/\${d##*/}\"; done" \
 	--customize-hook="ln -sf /usr/share/zoneinfo/$TIMEZONE \"\$1/etc/localtime\"; echo $TIMEZONE > \"\$1/etc/timezone\"" \
 	--customize-hook="ln -sf ../run/systemd/resolve/stub-resolv.conf \"\$1/etc/resolv.conf\"" \
 	--customize-hook="mkdir -p \"\$1/mnt/main\" \"\$1/var/lib/b6-wifi\" \"\$1/etc/wpa_supplicant\"" \
+	--customize-hook="chroot \"\$1\" update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream" \
 	--customize-hook="chroot \"\$1\" passwd -l root" \
 	--customize-hook="rm -f \"\$1\"/etc/dropbear/dropbear_*_host_key*" \
 	trixie "$(in_tr "$OUT")"

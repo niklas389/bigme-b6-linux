@@ -138,6 +138,10 @@ def main():
     assert not re.search(r"(?i)amazon.?ember|bookerly", tracked), "Amazon fonts must stay out of git"
     assert 'rm -f \\"\\$1\\"/etc/dropbear/dropbear_*_host_key*' in build
     assert 'passwd -l root' in build
+    # the kernel carries only the upstream regulatory.db keys: Debian's default alternative (own signature) is
+    # rejected and the country stays 00 (found 2026-12-18)
+    assert 'update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream' in build
+    assert 'wireless-regdb' in build
     assert re.search(r"AUTH_KEYS=\$\{AUTH_KEYS:-\$REPO/work/ssh/authorized_keys\}", build)
     assert "b6_claude\"" not in build and "wpa_supplicant.conf" not in build
 

@@ -295,6 +295,15 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   `zone.tab`, Europe/Berlin → DE; fallback 00). Applied at every `up`, on mainline **before** the WiFi start
   (see below). Verified on #97: `country DE: DFS-ETSI` at boot, connected, status bar normal. The UI (Qt later)
   only calls this command.
+- **Debian root: the country was not applied until 2026-12-18** (certain). Debian's `wireless-regdb` selects its
+  own signature (`regulatory.db.p7s-debian`, alternative priority 100); our kernel carries only the upstream keys
+  (`CFG80211_USE_KERNEL_REGDB_KEYS`), so `iw reg reload` failed with ENODATA and `iw reg set DE` returned 0
+  without effect: `b6-wifi` logged "country DE", the kernel stayed on 00 (the #97 check was on the Alpine root,
+  whose package is upstream-signed). Fix: `update-alternatives --set regulatory.db
+  /lib/firmware/regulatory.db-upstream` (same database, upstream signature; `debian/build.sh` hook, set by hand
+  on the device), and `b6-wifi` logs a database that does not load. Verified on #160 after a cold boot:
+  `country DE: DFS-ETSI`. Effect of 00: 5 GHz passive until a beacon is seen, channels 12/13 passive; no effect
+  on the TX power (no per-country power table in our driver, see below) and not the cause of the packet loss.
 - V1: 4.19 + stock gen4m, no `regulatory.db` either (`iw reg get`: 00). Not changed; `iw reg set` there needs a
   check (the stock module has its own local regulatory DB and state machine; strong evidence from strings).
 - Firmware: stock (single-SKU build, `rlmDomainSendDomainInfoCmd_V2`) sends CMD 0x0f `CMD_SET_DOMAIN_INFO_V2`
@@ -312,6 +321,37 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
   - Open: send it only at the end of `mt7615_start`; understand the empty scans (how the firmware uses the
     channel flags; compare with a stock capture of the 0x0f payload on V1 at WiFi on) before enabling it.
     Without it the firmware runs on its own default domain, as before (#94).
+
+### TX status of fixed-rate frames: packet loss on a weak link (2026-12-18, fixed in #160)
+
+Symptom: 5–100 % ping loss towards the reader on 5 GHz (channel 60, VHT80) whenever the signal average was about
+−70 dBm or weaker, SSH unusable; no loss at −64…−66 dBm. Receive direction clean; `station dump` showed several
+retries per frame (e.g. 313 retries, 15 failed for 42 frames) while `tx bitrate` stayed at VHT MCS 9.
+
+- Measurement (interleaved runs of 40 pings, `iw dev wlan0 set bitrates vht-mcs-5 1:0-N`, signal −69…−73 dBm):
+  default 189–313 retries and 6–15 failed frames per run; capped at MCS 4: 0–15 retries; capped at MCS 1: 0
+  retries, 0 % loss. So the link carries lower rates without loss; minstrel did not go down (certain).
+- Cause (certain; `rc_stats` of a debug build with `CONFIG_CFG80211_DEBUGFS` + `CONFIG_MAC80211_DEBUGFS`): every
+  gen4m data frame has a fixed TXD rate, and most TX status reports arrive without their skb, i.e. with a zeroed
+  `ieee80211_tx_info`. For fixed-rate frames `mt7615_fill_txs()` takes the rate flags from that info and adds
+  only the MCS index from the TXS: bandwidth and guard interval were lost. Minstrel booked the tries of
+  VHT80 SGI MCS 9 to the VHT20 LGI MCS 9 entry or dropped them (invalid for 1 stream); the entry of the rate in
+  use showed "1 attempt, 100 %" after 1254 retries, so it stayed the best rate forever.
+- Fix (patch 0020, `mt7615_fill_txs`, `mt6765_gen4` only): bandwidth from `MT_TXS1_BW`, guard interval from the
+  frame's own rate (probe frames with an skb) or the station's primary rate. Static check in
+  `tools/tests/test_mt76_mt6765.py`.
+- Result on #160 at −67…−71 dBm: 8 × 80 pings: 0 % in seven runs, 7.5 % in one (before: up to 100 %); `rc_stats`
+  (debug build #159) now counts the real attempts (VHT80 SGI MCS 9: 1067/1392, MCS 8: 2912/3028) and the rate
+  moves between MCS 7 and 9; 8 MiB over SSH from the reader in 0.9–2.0 s (one run 8.3 s at −71 dBm).
+- Remaining (strong evidence): a frame keeps one rate for all its tries (up to 15, no fallback inside a frame:
+  gen4m fixed TXD rate), so a frame sent at a rate that has just become too high is lost after 15 tries
+  (`tx failed` still counts a few per thousand on a weak link; TCP recovers). Idea, not done: fewer tries plus a
+  software retry at the next lower rate.
+- `txpower 0.00 dBm` in `iw` is the default EEPROM's table (no calibration data), not the real power: VHT80
+  MCS 8 reaches the AP with 96–99 % success at a −68 dBm downlink, which 0 dBm could not (strong evidence,
+  indirect; the AP's RSSI of the reader was not read).
+- Logs: `work/device/2026-12-18_wifi/`. The production config keeps mac80211 debugfs off; for `rc_stats` build
+  with `B6_EXTRA_CONFIG` (both options above).
 
 ### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
 

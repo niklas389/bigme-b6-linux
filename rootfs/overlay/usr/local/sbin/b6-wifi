@@ -108,8 +108,14 @@ set_country() {
 	c=$(country)
 	# cfg80211 looks for regulatory.db once, at its init (before the root is mounted on mainline) and stays on
 	# the world domain after that failure: load it now, once per boot (a reload re-applies the domain)
+	# A database the kernel does not accept (ENODATA: Debian's own signature; debian/build.sh selects the
+	# upstream-signed file) leaves the world domain in place while "iw reg set" still returns 0: say so.
 	if [ ! -e "$RUNDIR/b6-wifi.regdb" ]; then
-		$IW reg reload 2>/dev/null && : > "$RUNDIR/b6-wifi.regdb"
+		if $IW reg reload 2>/dev/null; then
+			: > "$RUNDIR/b6-wifi.regdb"
+		else
+			log "regulatory.db not loaded (missing, or its signature is not accepted by this kernel)"
+		fi
 	fi
 	if $IW reg set "$c" 2>/dev/null; then log "country $c"; else log "cannot set country $c"; fi
 }

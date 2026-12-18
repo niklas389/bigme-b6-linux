@@ -61,8 +61,9 @@ def main():
         open(tz, "w").write("Europe/Berlin\n")
         open(zt, "w").write("# comment\nAT\t+4813+01620\tEurope/Vienna\nDE\t+5230+01322\tEurope/Berlin\n")
         iw = os.path.join(t, "iw")
-        open(iw, "w").write('#!/bin/sh\necho "$*" >> %s\n[ "$1 $2" = "reg get" ] && printf "global\\ncountry DE: DFS-ETSI\\n"\n'
-                            'exit 0\n' % iwlog)
+        iw_ok = ('#!/bin/sh\necho "$*" >> %s\n[ "$1 $2" = "reg get" ] && printf "global\\ncountry DE: DFS-ETSI\\n"\n'
+                 'exit 0\n' % iwlog)
+        open(iw, "w").write(iw_ok)
         os.chmod(iw, 0o755)
         lt = os.path.join(t, "localtime")                # absent first: /etc/timezone decides (Alpine)
         env = {**os.environ, "B6_WIFI_CONF": conf, "B6_TZ": tz, "B6_ZONETAB": zt, "B6_IW": iw, "B6_RUN": t, "B6_LOCALTIME": lt,
@@ -84,6 +85,16 @@ def main():
         r = run("country", "auto")
         assert "country: DE (automatic)" in r.stdout and open(iwlog).read().splitlines()[-3:] == ["reg get", "reg set DE", "reg get"], r
         assert open(iwlog).read().count("reg reload") == 1
+        # a database the kernel rejects: logged, retried at the next call
+        os.remove(os.path.join(t, "b6-wifi.regdb"))
+        open(iw, "w").write('#!/bin/sh\necho "$*" >> %s\n[ "$1 $2" = "reg reload" ] && exit 195\n'
+                            '[ "$1 $2" = "reg get" ] && printf "global\\ncountry 00: DFS-UNSET\\n"\nexit 0\n' % iwlog)
+        r = run("country", "de")
+        assert "regulatory.db not loaded" in r.stdout and "kernel: 00" in r.stdout, r
+        assert not os.path.exists(os.path.join(t, "b6-wifi.regdb"))
+        open(iw, "w").write(iw_ok)
+        r = run("country", "auto")
+        assert "regulatory.db not loaded" not in r.stdout and open(iwlog).read().count("reg reload") == 3, r
         open(tz, "w").write("Pacific/Nowhere\n")
         assert "country: 00 (automatic)" in run("country").stdout
         os.symlink("../usr/share/zoneinfo/Europe/Vienna", lt)   # Debian: timedated sets only the link

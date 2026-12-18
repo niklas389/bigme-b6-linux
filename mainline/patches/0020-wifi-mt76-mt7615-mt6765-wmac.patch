@@ -234,8 +234,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  	skb_queue_head_init(&dev->phy.scan_event_list);
  	skb_queue_head_init(&dev->coredump.msg_list);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c
---- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 14:21:31.930414737 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-09 19:20:02.846503906 +0100
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-18 20:39:54.814127068 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-18 20:39:54.817833293 +0100
 @@ -500,7 +500,8 @@
  		status->phy_idx = phy_idx;
  	}
@@ -352,7 +352,40 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	if (!mt76_is_mmio(&dev->mt76)) {
  		mt7615_mac_queue_rate_update(phy, sta, probe_rate, rates);
  		return;
-@@ -1648,6 +1691,28 @@
+@@ -1335,6 +1378,32 @@
+ 	first_idx = max_t(int, 0, last_idx - (count - 1) / MT7615_RATE_RETRY);
+ 
+ 	if (fixed_rate) {
++		/*
++		 * MT6765 gen4m: every data frame has a fixed TXD rate, and most are reported without their skb (info
++		 * zeroed): the bandwidth and guard interval of the rate were lost, minstrel booked the tries of
++		 * VHT80 rates to VHT20 entries and never left a failing top rate (2026-12-18: MCS9 with 7 tries per
++		 * frame at -72 dBm, "1 attempt, 100 %" in rc_stats). Bandwidth from the TXS; guard interval from the
++		 * frame's own rate (probe) or the station's primary rate.
++		 */
++		if (dev->mt6765_gen4) {
++			u16 f = info->status.rates[0].flags;
++
++			if (!(f & (IEEE80211_TX_RC_MCS | IEEE80211_TX_RC_VHT_MCS)))
++				f = sta->rates[0].flags;
++			f &= IEEE80211_TX_RC_SHORT_GI;
++			switch (FIELD_GET(MT_TXS1_BW, le32_to_cpu(txs_data[1]))) {
++			case 1:
++				f |= IEEE80211_TX_RC_40_MHZ_WIDTH;
++				break;
++			case 2:
++				f |= IEEE80211_TX_RC_80_MHZ_WIDTH;
++				break;
++			case 3:
++				f |= IEEE80211_TX_RC_160_MHZ_WIDTH;
++				break;
++			}
++			info->status.rates[0].flags = f;
++		}
+ 		info->status.rates[0].count = count;
+ 		i = 0;
+ 		goto out;
+@@ -1648,6 +1717,28 @@
  		break;
  	case PKT_TYPE_NORMAL_MCU:
  	case PKT_TYPE_NORMAL:

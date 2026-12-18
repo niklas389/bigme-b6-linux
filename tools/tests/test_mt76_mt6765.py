@@ -301,6 +301,16 @@ def main():
     assert "g4_rate = msta->rates[0];" in mc and "g4_rate.count = clamp(n, 1, 15);" in mc
     assert "(!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) || dev->mt6765_gen4)) {" in mc
     assert "if (dev->mt6765_gen4 && ieee80211_is_data(fc))\n\t\t\ttx_count = max(tx_count, 15);" in mc
+    # ... and its TX status keeps the rate's bandwidth and guard interval: without them minstrel booked VHT80 tries to
+    # VHT20 entries and stayed on a failing top rate (2026-12-18, packet loss on a weak 5 GHz link)
+    fx = mc[mc.index("\t\tif (dev->mt6765_gen4) {\n\t\t\tu16 f = info->status.rates[0].flags;"):]
+    fx = fx[:fx.index("info->status.rates[0].flags = f;") + 40]
+    assert "FIELD_GET(MT_TXS1_BW, le32_to_cpu(txs_data[1]))" in fx
+    full = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
+    assert "+\t\t\tinfo->status.rates[0].flags = f;\n+\t\t}\n \t\tinfo->status.rates[0].count = count;" in full
+    assert "f = sta->rates[0].flags;" in fx and "f &= IEEE80211_TX_RC_SHORT_GI;" in fx
+    for n, w in ((1, "40"), (2, "80"), (3, "160")):
+        assert "case %d:\n\t\t\t\tf |= IEEE80211_TX_RC_%s_MHZ_WIDTH;" % (n, w) in fx, w
 
     # no LDPC on MT6765 (trials 24-28): caps cleared after every stream-cap update, TXD bit gated
     h = added(p, "mt7615.h")
