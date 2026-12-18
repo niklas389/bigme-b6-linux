@@ -199,9 +199,11 @@ reads it from the current root) → the image must not be shared.
   Test scripts: `work/device/2026-12-06_alpine1/suspend-test*.sh`, logs `suspend1.dmesg`, `suspend2.*`.
 - Sleep on a key press, split into mechanism and policy (so the policy can move to elogind later,
   once KOReader, a launcher and other apps need to take part in sleep):
-  - `b6-suspend` (mechanism): `pre` (`einkctl sleep`: the focused einkd app draws its sleep screen, einkd
-    waits for the panel and then holds updates; frontlight saved and off, `fb0/blank` 4), `post` (display on,
-    `einkctl resume`, frontlight restored), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
+  - `b6-suspend` (mechanism): `pre` (frontlight saved and off first, since 2026-12-18: the sleep screen's
+    flashes are not lit; then `einkctl sleep`: the focused einkd app draws its sleep screen, einkd
+    waits for the panel and then holds updates; `fb0/blank` 4), `post` (display on,
+    `einkctl resume`, frontlight restored: on mainline after the wake update, `WAKE_LIGHT`,
+    `docs/power-mainline.md` "Sleep and wake speed"), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
     wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
     USB is connected to a computer (`usb-host`: charger type SDP/CDP, not a DCP wall charger; since
     2026-12-07) and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.

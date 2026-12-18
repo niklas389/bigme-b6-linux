@@ -753,6 +753,22 @@ int eink_stock_q(struct eink_stock *s, const struct eink_wf *wf, int ti)
 	return 0;
 }
 
+/*
+ * An update drawn outside the engine (the driver's waveform path: the first update after an enable, INIT, GC16
+ * over unknown content): its target becomes the engine's new image in that area, as it became "last". The
+ * whole-layer paths (HD, Default, Video) read work for every pixel of the layer; left stale, the next partial job
+ * of such a path redrew the image of the last stock job outside its own area (the sleep screen came back at
+ * KOReader's next clock tick after a wake, 2026-12-18). Values as the waveform path leaves them in last.
+ */
+void eink_stock_external(struct eink_stock *s, const u8 *img, const struct eink_rect *area)
+{
+	struct eink_rect a = area ? eink_align(*area) : (struct eink_rect){ 0, 0, EINK_LW - 1, EINK_LH - 1 };
+
+	for (int y = a.t; y <= a.b; y++)
+		for (int x = a.l; x <= a.r; x++)
+			s->work[(long)y * EINK_LW + x] = img[(long)y * EINK_LW + x] & 0xf0;
+}
+
 void eink_stock_prepare(struct eink_stock *s, const struct eink_stock_job *j, const u8 *img)
 {
 	/* plain paths copy their aligned frame; the clean and HD paths their request area */

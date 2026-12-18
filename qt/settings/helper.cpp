@@ -1,7 +1,6 @@
 #include "helper.h"
 
 #include <QElapsedTimer>
-#include <memory>
 
 Helper::Helper(QObject *parent) : QObject(parent) {}
 
@@ -65,28 +64,31 @@ bool Helper::call(const QStringList &fields, QByteArray *text)
 }
 
 bool Helper::stream(const QStringList &fields, std::function<void(const QByteArray &)> out,
-                    std::function<void(bool, const QByteArray &)> done)
+                    std::function<void(bool, const QByteArray &)> done,
+                    std::function<void(const QByteArray &)> status)
 {
     if (m_stream) return false;
     m_stream = new QLocalSocket(this);
     m_out = std::move(out);
+    m_status = std::move(status);
     m_done = std::move(done);
     m_buf.clear();
-    // apt check = two commands (update, simulate): two final frames; others one
-    const int finals = fields.value(0) == QLatin1String("apt") && fields.value(1) == QLatin1String("check") ? 2 : 1;
-    auto left = std::make_shared<int>(finals);
     auto finish = [this](bool ok, const QByteArray &p) {
         auto d = std::move(m_done);
+        m_out = nullptr;
+        m_status = nullptr;
         m_stream->deleteLater();
         m_stream = nullptr;
         if (d) d(ok, p);
     };
-    connect(m_stream, &QLocalSocket::readyRead, this, [this, left, finish] {
+    connect(m_stream, &QLocalSocket::readyRead, this, [this, finish] {
         m_buf += m_stream->readAll();
         QByteArray st, payload;
         while (m_stream && takeFrame(m_buf, &st, &payload)) {
             if (st == "OUT") { if (m_out) m_out(payload); continue; }
-            if (st == "ERR" || --*left == 0) { finish(st == "OK", payload); return; }
+            if (st == "STA") { if (m_status) m_status(payload); continue; }
+            finish(st == "OK", payload);
+            return;
         }
     });
     connect(m_stream, &QLocalSocket::errorOccurred, this, [this, finish] {

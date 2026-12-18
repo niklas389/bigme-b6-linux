@@ -1191,6 +1191,7 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 			e->sj_active = false;
 	} else {
 		eink_index(e->idx, e->last, e->cur, &j->area);	/* last now = the update's target */
+		eink_stock_external(&e->stock, e->cur, &j->area);	/* ... and the stock engine's new image */
 	}
 	j->indexed = true;
 	mutex_unlock(&e->img_lock);

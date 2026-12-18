@@ -7,7 +7,11 @@
 //               connected (else removed after 25 s); afterwards ENABLE_NETWORK all
 //   forget      REMOVE_NETWORK + SAVE_CONFIG
 //   country     b6-wifi country [XX|auto] through the helper
-// Polled every 2 s while a WiFi page is shown (active). Env (tests): B6_SYS, B6_SYSTEMCTL.
+//   details     one network's facts for its page. Connected: STATUS + SIGNAL_POLL (signal, link speed, channel and
+//               width, Wi-Fi generation, key management and cipher, access point and own MAC), the interface's
+//               addresses, the default route's gateway (/proc/net/route), DNS servers (systemd-resolved's
+//               resolv.conf). In range only: signal, channel, security, number of access points (scan results).
+// Polled every 2 s while a WiFi page is shown (active). Env (tests): B6_SYS, B6_SYSTEMCTL, B6_WIFI_IF (wlan0).
 #pragma once
 #include <QObject>
 #include <QTimer>
@@ -52,6 +56,8 @@ public:
     // index into networks; password for a new secured network (8..63 characters). false + message if refused.
     Q_INVOKABLE bool connectTo(int index, const QString &password);
     Q_INVOKABLE void forget(int index);
+    Q_INVOKABLE QVariantList details(const QString &ssid);  // [[label, value], ...]; ssid as in networks
+    static QString channelText(int mhz, const QString &width = QString());   // "5 GHz · channel 60 · 5300 MHz"
     Q_INVOKABLE void clearMessage();
     Q_INVOKABLE void readCountry();
     Q_INVOKABLE void setCountry(const QString &code);       // "XX", "00" or "auto"

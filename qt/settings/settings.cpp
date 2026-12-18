@@ -8,10 +8,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QLocale>
 #include <QNetworkInterface>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTimeZone>
+#include <QUrl>
+
+#include <algorithm>
 
 #include <cstring>
 #include <memory>
@@ -38,7 +43,14 @@ static QString timeConf() { return env("B6_TIME_CONF", "/etc/b6-time.conf"); }
 static const QStringList PROFILES = { QStringLiteral("default"), QStringLiteral("magazine"), QStringLiteral("comic"),
                                       QStringLiteral("video") };
 
-Settings::Settings(Helper *helper, QObject *parent) : QObject(parent), m_helper(helper) {}
+Settings::Settings(Helper *helper, QObject *parent) : QObject(parent), m_helper(helper)
+{
+    m_updEmit.setSingleShot(true);
+    m_updEmit.setInterval(400);
+    connect(&m_updEmit, &QTimer::timeout, this, &Settings::updateChanged);
+    m_updPoll.setInterval(2000);
+    connect(&m_updPoll, &QTimer::timeout, this, &Settings::updateOpen);
+}
 
 // One einkd control request on its own connection (as b6-system's Actions::ctl).
 int Settings::ctl(int op, int arg, const QByteArray &text, QByteArray *reply)
@@ -377,52 +389,219 @@ QVariantList Settings::info() const
     return out;
 }
 
-static QString tail(const QString &text, int lines)
+// ---------------------------------------------------------------- system updates
+
+static QString sizeText(qint64 bytes)
 {
-    const QStringList l = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    return l.mid(qMax(0, l.size() - lines)).join(QLatin1Char('\n'));
+    if (bytes <= 0) return QString();
+    if (bytes < 1000 * 1000) return Settings::tr("%1 kB").arg(qMax<qint64>(1, (bytes + 500) / 1000));
+    return Settings::tr("%1 MB").arg(QLocale().toString(bytes / 1e6, 'f', 1));
+}
+
+QVariantList Settings::parseUpgrade(const QString &uris, const QString &dpkgStatus, qint64 *bytes)
+{
+    // installed versions: stanzas "Package: N", "Status: install ok installed", "Version: V"
+    QHash<QString, QString> have;
+    for (const QString &st : dpkgStatus.split(QStringLiteral("\n\n"), Qt::SkipEmptyParts)) {
+        QString name, ver;
+        bool installed = false;
+        for (const QString &l : st.split(QLatin1Char('\n'))) {
+            if (l.startsWith(QLatin1String("Package: "))) name = l.mid(9).trimmed();
+            else if (l.startsWith(QLatin1String("Version: "))) ver = l.mid(9).trimmed();
+            else if (l.startsWith(QLatin1String("Status: "))) installed = l.endsWith(QLatin1String(" installed"));
+        }
+        if (installed && !name.isEmpty()) have.insert(name, ver);
+    }
+    // 'http://deb.debian.org/.../libfoo1_1.1_arm64.deb' libfoo1_1%3a1.1_arm64.deb 123456 SHA256:...
+    QVariantList out;
+    qint64 all = 0;
+    static const QRegularExpression ur(QStringLiteral("^'[^']*' ([^_\\s]+)_([^_\\s]+)_\\S+ (\\d+)(?: |$)"),
+                                       QRegularExpression::MultilineOption);
+    for (auto it = ur.globalMatch(uris); it.hasNext();) {
+        const auto m = it.next();
+        const QString name = m.captured(1);
+        const qint64 n = m.captured(3).toLongLong();
+        all += n;
+        out.append(QVariantMap{ { QStringLiteral("name"), name }, { QStringLiteral("from"), have.value(name) },
+                                { QStringLiteral("to"), QUrl::fromPercentEncoding(m.captured(2).toLatin1()) },
+                                { QStringLiteral("bytes"), n }, { QStringLiteral("size"), sizeText(n) } });
+    }
+    std::sort(out.begin(), out.end(), [](const QVariant &x, const QVariant &y) {
+        return x.toMap().value(QStringLiteral("name")).toString() < y.toMap().value(QStringLiteral("name")).toString();
+    });
+    if (bytes) *bytes = all;
+    return out;
+}
+
+QString Settings::updateSize() const { return sizeText(m_updBytes); }
+
+QString Settings::updateLog() const
+{
+    QStringList l = m_updLog.mid(qMax(0, m_updLog.size() - 60));
+    if (!m_updLine.isEmpty()) l << m_updLine;
+    return l.join(QLatin1Char('\n'));
+}
+
+QString Settings::updateChecked() const
+{
+    const QFileInfo fi(sys(QStringLiteral("/var/lib/b6/apt-checked")));
+    if (!fi.exists()) return QString();
+    const QDateTime t = fi.lastModified();
+    // the clock format of Date and time (12/24)
+    const bool h12 = confGet(timeConf(), QStringLiteral("CLOCK_FORMAT"), QStringLiteral("24")) == QLatin1String("12");
+    const QString clock = QLocale().toString(t.time(), h12 ? QStringLiteral("h:mm AP") : QStringLiteral("HH:mm"));
+    if (t.date() == QDate::currentDate()) return tr("today, %1").arg(clock);
+    return QLocale().toString(t.date(), QLocale::ShortFormat) + QStringLiteral(", ") + clock;
+}
+
+bool Settings::restartAdvised() const { return QFile::exists(sys(QStringLiteral("/run/reboot-required"))); }
+
+void Settings::updSet(const QString &state)
+{
+    m_updState = state;
+    m_updEmit.stop();
+    emit updateChanged();
+}
+
+void Settings::updLater()
+{
+    if (!m_updEmit.isActive()) m_updEmit.start();
+}
+
+void Settings::updOutput(const QByteArray &text)
+{
+    const QString t = QString::fromUtf8(text);
+    if (m_updPhase == QLatin1String("list")) { m_updUris += t; return; }   // the download list: not for the log
+    m_updLine += t;
+    QStringList l = m_updLine.split(QLatin1Char('\n'));
+    m_updLine = l.takeLast();
+    for (const QString &x : l) {
+        const QString y = x.section(QLatin1Char('\r'), -1);            // a rewritten progress line: its last state
+        if (y.startsWith(QLatin1String("E: ")) || y.startsWith(QLatin1String("dpkg: error"))) m_updError = y;
+        if (!y.trimmed().isEmpty()) m_updLog << y;
+    }
+    if (m_updLog.size() > 400) m_updLog = m_updLog.mid(m_updLog.size() - 300);
+    updLater();
+}
+
+// "b6:phase:NAME" (helper), "dlstatus:N:PERCENT:TEXT" (downloads), "pmstatus:PACKAGE:PERCENT:TEXT" (dpkg),
+// "pmerror:PACKAGE:PERCENT:TEXT"
+void Settings::updStatus(const QByteArray &line)
+{
+    const QString l = QString::fromUtf8(line);
+    const QString kind = l.section(QLatin1Char(':'), 0, 0), what = l.section(QLatin1Char(':'), 1, 1);
+    const double pct = qBound(0.0, l.section(QLatin1Char(':'), 2, 2).toDouble(), 100.0);
+    const bool installing = m_updState == QLatin1String("installing");
+    double p = m_updProgress;
+    QString stage = m_updStage;
+    if (kind == QLatin1String("b6")) {
+        m_updPhase = l.section(QLatin1Char(':'), 2, 2);
+        if (m_updPhase == QLatin1String("update")) stage = tr("Loading the package lists …");
+        else if (m_updPhase == QLatin1String("list")) {
+            stage = tr("Looking for updates …");
+            p = 0.5;
+        } else if (m_updPhase == QLatin1String("upgrade")) stage = tr("Preparing …");
+    } else if (kind == QLatin1String("dlstatus")) {
+        m_updDl = int(pct);
+        if (installing) stage = tr("Downloading the packages …");
+    } else if (kind == QLatin1String("pmstatus")) {
+        m_updPm = int(pct);
+        stage = what.isEmpty() || what == QLatin1String("dpkg-exec") ? tr("Installing …")
+                                                                     : tr("Installing %1 …").arg(what);
+    } else if (kind == QLatin1String("pmerror")) {
+        m_updError = l.section(QLatin1Char(':'), 3);
+    }
+    if (installing) {
+        // downloads first (a third of the bar when there is something to download), then dpkg
+        const double dlPart = m_updBytes > 0 ? 0.3 : 0.0;
+        if (m_updPm >= 0) p = dlPart + (1 - dlPart) * m_updPm / 100.0;
+        else if (m_updDl >= 0) p = dlPart * m_updDl / 100.0;
+    } else if (kind == QLatin1String("dlstatus")) {
+        p = 0.5 * pct / 100.0;                                     // the lists: about half of a check's time
+    }
+    p = qMax(p, m_updProgress);                                    // the bar never goes back
+    // e-ink: only steps of 2 % and a new stage are worth an update
+    if (int(p * 50) != int(m_updProgress * 50) || stage != m_updStage) {
+        m_updProgress = p;
+        m_updStage = stage;
+        updLater();
+    }
+}
+
+// An upgrade the helper still runs for an app that is gone (this one was restarted): shown from its status file,
+// polled until it is finished; then a new check tells what is left.
+void Settings::updateOpen()
+{
+    if (m_helper->streaming()) return;
+    const QString line = readLine(sys(QStringLiteral("/run/b6-update.status")));
+    const bool was = m_updPoll.isActive();
+    if (line.isEmpty()) {
+        m_updPoll.stop();
+        if (was) { m_updState = QStringLiteral("unknown"); checkUpdates(); }
+        return;
+    }
+    m_updState = QStringLiteral("installing");
+    if (!was) { m_updProgress = 0; m_updDl = m_updPm = -1; m_updStage = tr("Installing …"); m_updPoll.start(); }
+    updStatus(line.toUtf8());
+    emit updateChanged();
 }
 
 void Settings::checkUpdates()
 {
-    if (m_updateBusy) return;
-    auto all = std::make_shared<QString>();
-    m_updateBusy = true;
+    if (updateBusy() || m_helper->streaming()) return;
+    m_updLog.clear();
+    m_updLine.clear();
+    m_updUris.clear();
+    m_updError.clear();
+    m_updPhase = QStringLiteral("update");
+    m_updProgress = 0;
+    m_updDl = m_updPm = -1;
+    m_updStage = tr("Loading the package lists …");
     m_updateCount = -1;
-    m_updateText = tr("Checking …");
-    emit updateChanged();
+    updSet(QStringLiteral("checking"));
     const bool started = m_helper->stream({ QStringLiteral("apt"), QStringLiteral("check") },
-        [this, all](const QByteArray &o) { *all += QString::fromUtf8(o); m_updateText = tail(*all, 12); emit updateChanged(); },
-        [this, all](bool ok, const QByteArray &) {
-            m_updateBusy = false;
-            const QRegularExpression re(QStringLiteral("^(\\d+) upgraded,"), QRegularExpression::MultilineOption);
-            const auto mt = re.match(*all);
-            m_updateCount = ok && mt.hasMatch() ? mt.captured(1).toInt() : -1;
-            QStringList pkgs;
-            for (const QString &l : all->split(QLatin1Char('\n')))
-                if (l.startsWith(QLatin1String("Inst "))) pkgs << l.section(QLatin1Char(' '), 1, 1);
-            if (!ok) m_updateText = tail(*all, 12) + QLatin1Char('\n') + tr("Check failed.");
-            else if (m_updateCount == 0) m_updateText = tr("The system is up to date.");
-            else m_updateText = pkgs.join(QStringLiteral(", "));
-            emit updateChanged();
-        });
-    if (!started) { m_updateBusy = false; emit updateChanged(); }
+        [this](const QByteArray &o) { updOutput(o); },
+        [this](bool ok, const QByteArray &code) {
+            if (ok && code.trimmed() == "0") {
+                QFile dpkg(sys(QStringLiteral("/var/lib/dpkg/status")));
+                const QString have = dpkg.open(QIODevice::ReadOnly) ? QString::fromUtf8(dpkg.readAll()) : QString();
+                m_updPackages = parseUpgrade(m_updUris, have, &m_updBytes);
+                m_updateCount = m_updPackages.size();
+                m_updProgress = 1;
+                updSet(m_updateCount ? QStringLiteral("available") : QStringLiteral("uptodate"));
+            } else {
+                if (!ok && m_updError.isEmpty()) m_updError = QString::fromUtf8(code);
+                updSet(QStringLiteral("check-failed"));
+            }
+        },
+        [this](const QByteArray &st) { updStatus(st); });
+    if (!started) updSet(QStringLiteral("unknown"));
 }
 
 void Settings::installUpdates()
 {
-    if (m_updateBusy) return;
-    auto all = std::make_shared<QString>();
-    m_updateBusy = true;
-    m_updateText = tr("Installing …");
-    emit updateChanged();
-    m_helper->stream({ QStringLiteral("apt"), QStringLiteral("upgrade") },
-        [this, all](const QByteArray &o) { *all += QString::fromUtf8(o); m_updateText = tail(*all, 12); emit updateChanged(); },
-        [this, all](bool ok, const QByteArray &code) {
-            m_updateBusy = false;
-            m_updateCount = -1;
-            m_updateText = tail(*all, 10) + QLatin1Char('\n') +
-                (ok && code.trimmed() == "0" ? tr("Updates installed.") : tr("Update failed."));
-            emit updateChanged();
-        });
+    if (updateBusy() || m_helper->streaming()) return;
+    m_updLog.clear();
+    m_updLine.clear();
+    m_updError.clear();
+    m_updPhase = QStringLiteral("upgrade");
+    m_updProgress = 0;
+    m_updDl = m_updPm = -1;
+    m_updStage = tr("Preparing …");
+    updSet(QStringLiteral("installing"));
+    const bool started = m_helper->stream({ QStringLiteral("apt"), QStringLiteral("upgrade") },
+        [this](const QByteArray &o) { updOutput(o); },
+        [this](bool ok, const QByteArray &code) {
+            if (ok && code.trimmed() == "0") {
+                m_updProgress = 1;
+                m_updBytes = 0;
+                updSet(QStringLiteral("done"));
+            } else {
+                if (!ok && m_updError.isEmpty()) m_updError = QString::fromUtf8(code);
+                m_updateCount = -1;
+                updSet(QStringLiteral("install-failed"));
+            }
+        },
+        [this](const QByteArray &st) { updStatus(st); });
+    if (!started) updSet(QStringLiteral("unknown"));
 }

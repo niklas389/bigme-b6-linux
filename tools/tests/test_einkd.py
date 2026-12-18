@@ -445,7 +445,7 @@ def test_server(exe, ctl, tmp):
         # a finger put down while asleep and lifted after resume reaches nobody
         srv.events((EV_ABS, SLOT, 0), (EV_ABS, TRACK, 11), (EV_ABS, PX, 300), (EV_ABS, PY, 300), (EV_SYN, 0, 0))
         time.sleep(0.05)
-        einkctl("resume")
+        assert einkctl("resume").stdout.strip() == "redraw"   # an app drew the sleep screen: an update follows
         a.expect(RESUMED)
         ups = srv.drain(0.4)                                  # the held redraw and the asleep damage, on resume
         assert ups and all("mode=0xb2" in u for u in ups), ups
@@ -466,7 +466,9 @@ def test_server(exe, ctl, tmp):
         a.expect(PREPARE_SLEEP)
         th.join(10)
         assert res["r"].returncode == 0 and 2.0 < time.time() - t0 < 5.0, res
-        einkctl("resume")
+        assert einkctl("resume").stdout.strip() == "redraw"
+        a.expect(RESUMED)
+        assert einkctl("resume").stdout.strip() == ""         # not asleep: no update announced
         a.expect(RESUMED)
 
         # disconnect: focus falls back to the launcher, surface file removed

@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QFile>
+#include <QNetworkInterface>
 #include <QProcess>
 #include <algorithm>
 
@@ -109,11 +110,13 @@ void Wifi::update()
 
 void Wifi::readNetworks(int currentId)
 {
-    struct Net { QString ssid; int dbm = 0, secure = -1, id = -1; bool current = false; };
+    struct Net { QString ssid; int dbm = 0, secure = -1, id = -1; bool current = false; int freq = 0, aps = 0; QByteArray flags; };
     QList<Net> nets;
     auto find = [&nets](const QString &ssid) -> Net & {
         for (Net &n : nets) if (n.ssid == ssid) return n;
-        nets.append(Net{ ssid });
+        Net n;
+        n.ssid = ssid;
+        nets.append(n);
         return nets.last();
     };
     QByteArray r;
@@ -134,8 +137,11 @@ void Wifi::readNetworks(int currentId)
             if (f.size() < 5 || f[4].isEmpty() || f[4].startsWith("\\x00")) continue;   // hidden: left out
             Net &n = find(QString::fromUtf8(f[4]));
             const int dbm = f[2].toInt();
+            n.aps++;
             if (n.dbm && dbm <= n.dbm) continue;
             n.dbm = dbm ? dbm : -99;
+            n.freq = f[1].toInt();
+            n.flags = f[3];
             const QByteArray &fl = f[3];
             const bool psk = fl.contains("PSK"), sae = fl.contains("SAE");
             n.secure = psk ? 1 : sae ? 2 : (fl.contains("EAP") || fl.contains("WEP") || fl.contains("WPA")) ? 3 : 0;
@@ -153,7 +159,129 @@ void Wifi::readNetworks(int currentId)
             { QStringLiteral("ssid"), n.ssid }, { QStringLiteral("name"), ssidText(n.ssid) },
             { QStringLiteral("dbm"), n.dbm }, { QStringLiteral("quality"), n.dbm ? wpa_quality(n.dbm) : -1 },
             { QStringLiteral("secure"), n.secure }, { QStringLiteral("id"), n.id },
-            { QStringLiteral("current"), n.current } });
+            { QStringLiteral("current"), n.current }, { QStringLiteral("freq"), n.freq },
+            { QStringLiteral("aps"), n.aps }, { QStringLiteral("flags"), QString::fromLatin1(n.flags) } });
+}
+
+// ---------------------------------------------------------------- details of one network
+
+QString Wifi::channelText(int f, const QString &width)
+{
+    int ch = 0;
+    QString band;
+    if (f == 2484) { ch = 14; band = QStringLiteral("2.4 GHz"); }
+    else if (f >= 2412 && f <= 2472) { ch = (f - 2407) / 5; band = QStringLiteral("2.4 GHz"); }
+    else if (f >= 5160 && f <= 5885) { ch = (f - 5000) / 5; band = QStringLiteral("5 GHz"); }
+    else if (f >= 5955 && f <= 7115) { ch = (f - 5950) / 5; band = QStringLiteral("6 GHz"); }
+    if (f <= 0) return QString();
+    QStringList parts;
+    if (ch) parts << band << tr("channel %1").arg(ch);
+    parts << tr("%1 MHz").arg(f);
+    if (!width.isEmpty()) parts << tr("%1 wide").arg(width);
+    return parts.join(QStringLiteral(" · "));
+}
+
+// scan flags ("[WPA2-PSK+SAE-CCMP][ESS]") → what the user knows it as
+static QString securityText(const QString &fl)
+{
+    const bool sae = fl.contains(QLatin1String("SAE")), psk = fl.contains(QLatin1String("PSK"));
+    if (sae && psk) return QStringLiteral("WPA2 / WPA3");
+    if (sae) return QStringLiteral("WPA3");
+    if (psk) return fl.contains(QLatin1String("WPA2")) || fl.contains(QLatin1String("RSN")) ? QStringLiteral("WPA2")
+                                                                                         : QStringLiteral("WPA");
+    if (fl.contains(QLatin1String("EAP"))) return Wifi::tr("WPA Enterprise (not supported)");
+    if (fl.contains(QLatin1String("WEP"))) return Wifi::tr("WEP (not supported)");
+    if (fl.contains(QLatin1String("OWE"))) return QStringLiteral("OWE");
+    return Wifi::tr("Open");
+}
+
+// The default route's gateway of iface from /proc/net/route (Gateway: hex, network byte order as stored)
+static QString gateway(const QString &iface)
+{
+    QFile f(env("B6_SYS", "") + QStringLiteral("/proc/net/route"));
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    for (const QByteArray &l : f.readAll().split('\n')) {
+        const QList<QByteArray> c = l.simplified().split(' ');
+        if (c.size() < 4 || QString::fromLatin1(c[0]) != iface || c[1] != "00000000") continue;
+        bool ok = false;
+        const quint32 g = c[2].toUInt(&ok, 16);
+        if (!ok || !g) continue;
+        return QStringLiteral("%1.%2.%3.%4").arg(g & 0xff).arg((g >> 8) & 0xff).arg((g >> 16) & 0xff).arg(g >> 24);
+    }
+    return QString();
+}
+
+// The DNS servers in use: systemd-resolved's list of uplink servers; else resolv.conf itself
+static QString dnsServers()
+{
+    for (const char *p : { "/run/systemd/resolve/resolv.conf", "/etc/resolv.conf" }) {
+        QFile f(env("B6_SYS", "") + QLatin1String(p));
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        QStringList out;
+        for (const QByteArray &l : f.readAll().split('\n')) {
+            const QList<QByteArray> c = l.simplified().split(' ');
+            if (c.size() >= 2 && c[0] == "nameserver" && !out.contains(QString::fromLatin1(c[1])))
+                out << QString::fromLatin1(c[1]);
+        }
+        if (!out.isEmpty()) return out.mid(0, 3).join(QStringLiteral(", "));
+    }
+    return QString();
+}
+
+QVariantList Wifi::details(const QString &ssid)
+{
+    QVariantList out;
+    auto add = [&out](const QString &k, const QString &v) { if (!v.isEmpty()) out.append(QVariant(QStringList{ k, v })); };
+    QVariantMap n;
+    for (const QVariant &v : m_networks)
+        if (v.toMap().value(QStringLiteral("ssid")).toString() == ssid) n = v.toMap();
+    if (n.isEmpty()) return out;
+    auto signal = [](int dbm) { return dbm < 0 ? tr("%1 dBm (%2 %)").arg(dbm).arg(wpa_quality(dbm)) : QString(); };
+    if (!n.value(QStringLiteral("current")).toBool()) {
+        add(tr("Signal"), signal(n.value(QStringLiteral("dbm")).toInt()));
+        add(tr("Channel"), channelText(n.value(QStringLiteral("freq")).toInt()));
+        if (n.value(QStringLiteral("secure")).toInt() >= 0) add(tr("Security"), securityText(n.value(QStringLiteral("flags")).toString()));
+        if (n.value(QStringLiteral("aps")).toInt() > 1) add(tr("Access points"), QString::number(n.value(QStringLiteral("aps")).toInt()));
+        return out;
+    }
+    QByteArray st, sp;
+    wpa(QStringLiteral("STATUS"), &st);
+    if (!wpa(QStringLiteral("SIGNAL_POLL"), &sp) || sp.startsWith("FAIL")) sp.clear();
+    const int rssi = field(sp, "RSSI").toInt();
+    add(tr("Signal"), signal(rssi < 0 ? rssi : n.value(QStringLiteral("dbm")).toInt()));
+    const int speed = field(sp, "LINKSPEED").toInt();
+    if (speed > 0) add(tr("Link speed"), tr("%1 Mbit/s").arg(speed));
+    int freq = field(st, "freq").toInt();
+    if (freq <= 0) freq = field(sp, "FREQUENCY").toInt();
+    add(tr("Channel"), channelText(freq, field(sp, "WIDTH")));
+    const QString gen = field(st, "wifi_generation");
+    if (!gen.isEmpty()) add(tr("Standard"), QStringLiteral("Wi-Fi %1").arg(gen));
+    QString km = field(st, "key_mgmt");
+    const QString cipher = field(st, "pairwise_cipher");
+    if (km == QLatin1String("NONE")) km = tr("Open");
+    else if (km == QLatin1String("SAE")) km = QStringLiteral("WPA3 (SAE)");
+    if (!km.isEmpty() && !cipher.isEmpty() && cipher != QLatin1String("NONE")) km += QStringLiteral(" · ") + cipher;
+    add(tr("Security"), km);
+    const QString ifn = env("B6_WIFI_IF", "wlan0");
+    QStringList v4, v6;
+    for (const QNetworkAddressEntry &e : QNetworkInterface::interfaceFromName(ifn).addressEntries()) {
+        if (e.ip().protocol() == QAbstractSocket::IPv4Protocol)
+            v4 << QStringLiteral("%1/%2").arg(e.ip().toString()).arg(e.prefixLength());
+        else if (e.ip().protocol() == QAbstractSocket::IPv6Protocol) {
+            QHostAddress a = e.ip();
+            a.setScopeId(QString());
+            if (e.ip().isLinkLocal()) v6.append(a.toString()); else v6.prepend(a.toString());
+        }
+    }
+    if (v4.isEmpty() && !field(st, "ip_address").isEmpty()) v4 << field(st, "ip_address");
+    add(tr("IP address"), v4.join(QStringLiteral(", ")));
+    add(tr("Gateway"), gateway(ifn));
+    add(tr("DNS"), dnsServers());
+    add(tr("IPv6 address"), v6.value(0));
+    add(tr("Access point"), field(st, "bssid").toUpper());
+    add(tr("This device"), field(st, "address").toUpper());
+    add(tr("Country"), m_country);
+    return out;
 }
 
 void Wifi::setOn(bool on)

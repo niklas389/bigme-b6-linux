@@ -24,5 +24,12 @@ Column {
         icon: Icons.language; label: qsTr("Language"); value: S.language() === "de" ? "Deutsch" : "English"
         onClicked: win.push("Language", qsTr("Language"))
     }
-    NavRow { objectName: "top-info"; icon: Icons.info; label: qsTr("Info and updates"); onClicked: win.push("Info", qsTr("Info and updates")) }
+    NavRow {
+        objectName: "top-update"
+        icon: Icons.systemUpdate; label: qsTr("System updates")
+        value: S.updateState === "available" ? qsTr("%n available", "", S.updateCount)
+               : S.updateState === "uptodate" ? qsTr("Up to date") : S.updateBusy ? qsTr("Working …") : ""
+        onClicked: win.push("Update", qsTr("System updates"))
+    }
+    NavRow { objectName: "top-info"; icon: Icons.info; label: qsTr("Info"); onClicked: win.push("Info", qsTr("Info")) }
 }

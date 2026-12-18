@@ -432,6 +432,16 @@ after it; one `b6light -t set C W` instead of two fades; `b6light` does not rewr
 finishes the queue before the display goes off, `docs/eink-engine.md`). Sleep side: `pre` (sleep screen) runs
 before the "suspending" journal line and `wake_setup`.
 
+Frontlight order (2026-12-18, Niklas: the sleep screen's flashes were lit, bright in the dark): `b6-suspend pre`
+saves the light setting and switches the light off first (fade ≤ 0.2 s), then runs `einkctl sleep`; measured with
+KOReader in front: light off 0.35 s after the start, first sleep GC16 complete 0.97 s later. `post`: with
+`WAKE_LIGHT=after` (default, `/etc/b6-power.conf`) the light comes back when the wake update is on the panel:
+einkd answers `einkctl resume` with "redraw" when an app drew the sleep screen (it repaints, an update follows;
+with the launcher in front nothing is drawn and the light is back at once), then `b6-suspend` polls the driver's
+`b6eink/state` until a newer update is finished (at most 1.5 s). Measured: update complete 0.92 s after `post`
+started, light on 0.37 s later (state poll + fade), `post` 1.28 s in all. `WAKE_LIGHT=with`: the light at once,
+as before. A light that was off before the sleep is not touched.
+
 Shutdown: einkd did not exit on SIGTERM when the signal arrived outside `poll` (it recomposes as its clients
 go): every reboot and power-off waited systemd's 90 s. Fixed with `ppoll` and a signal mask; einkd stops in
 0.2 s, a reboot reaches the shell in 16 s (with the RAM-console fix, `docs/bootloader.md`).

@@ -329,6 +329,72 @@ def bands_parallel(lib):
         check("bands 0x%x: 4 passes, bands in random order = stock order (index, last)" % mode, ok)
 
 
+def external(lib):
+    """An update drawn outside the engine (the driver's waveform path, e.g. the first update after an enable) and
+    then a partial HD job: HD reads the engine's work image for the whole layer. Without eink_stock_external the
+    work image still held the last stock job (the sleep screen) and the HD pass drew it again outside its area."""
+    W, H = E.LW, E.LH
+    full = (0, 0, W - 1, H - 1)
+    sleep_img = bytearray(b"\xf0" * (W * H))               # the "sleep screen": a dark block
+    for y in range(200, 700):
+        sleep_img[y * W + 300:y * W + 900] = b"\x20" * 600
+    page = bytearray(b"\xf0" * (W * H))                    # the "page" after the wake: other content
+    for y in range(500, 560):
+        page[y * W + 100:y * W + 1300] = b"\x00" * 1200
+    tick = bytearray(page)                                 # the page with a small change (clock tick)
+    area = (600, 40, 799, 119)
+    for y in range(area[1], area[3] + 1):
+        tick[y * W + area[0]:y * W + area[2] + 1] = b"\x50" * 200
+    lib.eink_stock_pass_end.restype = ctypes.POINTER(ctypes.c_uint16)
+    lib.eink_stock_pass_begin.restype = ctypes.c_int
+
+    def run(sync):
+        mem = (ctypes.c_uint8 * lib.eink_stock_bytes())()
+        last = (ctypes.c_uint8 * (W * H))(*([0xf0] * (W * H)))
+        st = (ctypes.c_uint8 * 4096)()
+        lib.eink_stock_init(st, mem, last)
+
+        def job(mode, img, a, seq, own=0):
+            j = Job()
+            lib.eink_stock_plan(st, ctypes.byref(Req(mode, 0, 0, 0, own, rect(a))), seq, ctypes.c_uint64(seq * 10000),
+                                ctypes.byref(j))
+            lib.eink_stock_prepare(st, ctypes.byref(j), buf(img))
+            for k in range(lib.eink_stock_pass_begin(st, ctypes.byref(j), ctypes.c_uint64(seq * 10000))):
+                lib.eink_stock_pass_band(st, ctypes.byref(j), k)
+            lib.eink_stock_pass_end(st, ctypes.byref(j))
+            lib.eink_stock_done(st, ctypes.byref(j), ctypes.c_uint64(seq * 10000))
+            return j
+
+        job(0x04, sleep_img, full, 1, own=1)               # sleep screen: GC16 through the engine
+        ok = bytes(last) == bytes(sleep_img)
+        idx = (ctypes.c_uint16 * (W * H))()
+        lib.eink_index(idx, last, buf(page), None)         # the wake: waveform path, whole layer
+        if sync:
+            lib.eink_stock_external(st, buf(page), None)
+        j = job(0xb1, tick, area, 2)                       # Magazine, partial: HD path, whole-layer frame
+        ok = ok and j.path == 1 and (j.frame.l, j.frame.t, j.frame.r, j.frame.b) == full
+        got = bytes(last)
+        # HD leaves the 2-pixel side borders and the first/last row alone; bit 3 marks its edge pixels
+        bad = sum(1 for y in range(1, H - 1) for x in range(2, W - 2, 3)
+                  if got[y * W + x] >> 4 != tick[y * W + x] >> 4)
+        return ok, bad
+
+    ok, bad = run(True)
+    check("external: partial HD job after a waveform-path update shows the new image everywhere", ok and bad == 0)
+    ok, bad = run(False)
+    check("external: without the sync the old stock image comes back (the test sees the bug)", ok and bad > 1000)
+    # a partial external update changes only its (aligned) area of the work image
+    mem = (ctypes.c_uint8 * lib.eink_stock_bytes())()
+    st = (ctypes.c_uint8 * 4096)()
+    lib.eink_stock_init(st, mem, None)
+    before = bytes(mem)
+    r = Rect(*area)
+    lib.eink_stock_external(st, buf(tick), ctypes.byref(r))
+    diff = [i for i, (x, y) in enumerate(zip(before, bytes(mem))) if x != y]
+    check("external: a partial update writes %d pixels, all inside one image" % len(diff),
+          0 < len(diff) <= 200 * 80 and diff[-1] - diff[0] < W * 80)
+
+
 def waveform(lib, path):
     """Net drives of the built clean tables from the real file = the values the stock driver used in the captures
     (get_valid_Q_from_index on its own tables: range 7 at 23 C, range 8 at 26 C)."""
@@ -424,6 +490,7 @@ def main():
         parts(lib)
         plan(lib)
         bands_parallel(lib)
+        external(lib)
         dsnap = os.environ.get("B6_DITHERSNAP")
         if dsnap:
             dmap = open(os.environ.get("B6_DITHER2", os.path.join(ROOT, "work", "re", "dither2.bin")), "rb").read()

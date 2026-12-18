@@ -1,19 +1,31 @@
-// One network: state, password (new secured network), Connect, Forget.
+// One network: state, password (new secured network), Connect, Forget, details (Wifi.details: signal, channel,
+// security; connected: link speed, addresses, gateway, DNS, MACs).
 import QtQuick
 import B6Ui
 
 Item {
     id: p
-    Component.onCompleted: Wifi.active = true
+    Component.onCompleted: { Wifi.active = true; Wifi.readCountry(); refresh() }
     Component.onDestruction: { Wifi.active = false; pw.text = "" }
+    readonly property string ssid: win.top.arg ? win.top.arg.ssid : ""    // arg is null while the page is popped
     readonly property int index: {
-        for (let i = 0; i < Wifi.networks.length; i++) if (Wifi.networks[i].ssid === win.top.arg.ssid) return i
+        for (let i = 0; i < Wifi.networks.length; i++) if (Wifi.networks[i].ssid === ssid) return i
         return -1
     }
     readonly property var n: index >= 0 ? Wifi.networks[index] : null
     readonly property bool saved: n !== null && n.id >= 0
     readonly property bool needPw: n !== null && !saved && (n.secure === 1 || n.secure === 2)
-    Connections { target: Wifi; function onConnected() { pw.text = ""; win.pop() } }
+    Connections {
+        target: Wifi
+        function onConnected() { pw.text = ""; win.pop() }
+        function onChanged() { p.refresh() }
+    }
+    // the facts change with every poll (2 s): rows are only touched when their text differs (e-ink)
+    property var facts: []
+    function refresh() {
+        const f = ssid ? Wifi.details(ssid) : []
+        if (JSON.stringify(f) !== JSON.stringify(facts)) facts = f
+    }
 
     Column {
         width: parent.width
@@ -21,7 +33,7 @@ Item {
         Item { width: 1; height: 8 }
         Note {
             text: p.n === null ? qsTr("Not in range")
-                  : [p.saved ? qsTr("Saved") : "", p.n.secure === 0 ? qsTr("open") : p.n.secure === 3 ? qsTr("unsupported security") : qsTr("secured"),
+                  : [p.n.current ? qsTr("Connected") : p.saved ? qsTr("Saved") : "", p.n.secure === 0 ? qsTr("open") : p.n.secure === 3 ? qsTr("unsupported security") : qsTr("secured"),
                      p.n.quality >= 0 ? qsTr("signal %1 %").arg(p.n.quality) : qsTr("not in range")].filter(s => s).join(" · ")
         }
         Note { visible: p.needPw; text: qsTr("Password") }
@@ -63,7 +75,23 @@ Item {
             }
             Btn { objectName: "forget"; visible: p.saved; text: qsTr("Forget"); onClicked: { Wifi.forget(p.index); win.pop() } }
         }
-        Note { text: Wifi.message }
+        Note { visible: text !== ""; text: Wifi.message }
+        Column {
+            width: parent.width
+            visible: p.facts.length > 0 && !(p.needPw && pw.activeFocus)
+            Rectangle { width: parent.width; height: Style.line; color: "black" }
+            Item { width: 1; height: 12 }
+            Repeater {
+                model: p.facts.length
+                InfoRow {
+                    required property int index
+                    objectName: "fact-" + index
+                    height: 64
+                    label: index < p.facts.length ? p.facts[index][0] : ""
+                    value: index < p.facts.length ? p.facts[index][1] : ""
+                }
+            }
+        }
     }
     function connect() {
         if (Wifi.connectTo(index, pw.text)) pw.focus = false

@@ -821,6 +821,7 @@ struct srv {
 	long long last_input, idle_unit;   /* idle_unit: ms per minute (60000; EINKD_IDLE_UNIT_MS in tests) */
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
+	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
 	uint32_t sleep_serial;
 	long long sleep_deadline;
 	/* input */
@@ -2020,7 +2021,8 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->sleep_ctl = i;
 		s->sleep_serial++;
 		int f = focused(s);
-		if (f >= 0 && (s->cl[f].flags & EINKD_FL_SLEEP)) {
+		s->sleep_app = f >= 0 && (s->cl[f].flags & EINKD_FL_SLEEP);
+		if (s->sleep_app) {
 			struct einkd_sleep m;
 			memset(&m, 0, sizeof m);
 			einkd_hdr_init(&m.h, EINKD_PREPARE_SLEEP, sizeof m);
@@ -2063,7 +2065,10 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		for (int k = 0; k < MAXCL; k++)
 			if (s->cl[k].fd >= 0 && s->cl[k].hello && (s->cl[k].flags & EINKD_FL_SLEEP))
 				send_simple(&s->cl[k], EINKD_RESUMED);
-		ctl_reply(c, 0, NULL);
+		/* "redraw": an app drew this sleep's screen and repaints now, so an update follows (b6-suspend
+		 * waits for it before the frontlight comes back; without one it would wait for nothing) */
+		ctl_reply(c, 0, s->sleep_app ? "redraw" : NULL);
+		s->sleep_app = 0;
 		return;
 	case EINKD_CTL_LAUNCH:
 		if (!ctext || !*ctext) { ctl_reply(c, EINVAL, "no app name"); return; }

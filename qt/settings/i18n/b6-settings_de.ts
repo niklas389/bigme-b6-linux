@@ -182,32 +182,6 @@
     </message>
 </context>
 <context>
-    <name>InfoPage</name>
-    <message>
-        <source>System updates</source>
-        <translation>Systemaktualisierungen</translation>
-    </message>
-    <message>
-        <source>Working …</source>
-        <translation>Läuft …</translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
-        <translation>Nach Updates suchen</translation>
-    </message>
-    <message numerus="yes">
-        <source>Install %n update(s)</source>
-        <translation>
-            <numerusform>%n Update installieren</numerusform>
-            <numerusform>%n Updates installieren</numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>Debian packages only; our own programs are not packaged yet.</source>
-        <translation>Nur Debian-Pakete; unsere eigenen Programme sind noch keine Pakete.</translation>
-    </message>
-</context>
-<context>
     <name>KeyChoicePage</name>
     <message>
         <source>System</source>
@@ -253,6 +227,10 @@
 </context>
 <context>
     <name>NetworkPage</name>
+    <message>
+        <source>Connected</source>
+        <translation>Verbunden</translation>
+    </message>
     <message>
         <source>Not in range</source>
         <translation>Nicht in Reichweite</translation>
@@ -447,28 +425,40 @@
         <translation>Laufzeit</translation>
     </message>
     <message>
-        <source>Checking …</source>
-        <translation>Suche …</translation>
+        <source>%1 kB</source>
+        <translation>%1 kB</translation>
     </message>
     <message>
-        <source>Check failed.</source>
-        <translation>Suche fehlgeschlagen.</translation>
+        <source>%1 MB</source>
+        <translation>%1 MB</translation>
     </message>
     <message>
-        <source>The system is up to date.</source>
-        <translation>Das System ist aktuell.</translation>
+        <source>today, %1</source>
+        <translation>heute, %1</translation>
+    </message>
+    <message>
+        <source>Loading the package lists …</source>
+        <translation>Paketlisten werden geladen …</translation>
+    </message>
+    <message>
+        <source>Looking for updates …</source>
+        <translation>Suche nach Updates …</translation>
+    </message>
+    <message>
+        <source>Preparing …</source>
+        <translation>Vorbereitung …</translation>
+    </message>
+    <message>
+        <source>Downloading the packages …</source>
+        <translation>Pakete werden heruntergeladen …</translation>
     </message>
     <message>
         <source>Installing …</source>
         <translation>Installiere …</translation>
     </message>
     <message>
-        <source>Updates installed.</source>
-        <translation>Updates installiert.</translation>
-    </message>
-    <message>
-        <source>Update failed.</source>
-        <translation>Update fehlgeschlagen.</translation>
+        <source>Installing %1 …</source>
+        <translation>Installiere %1 …</translation>
     </message>
 </context>
 <context>
@@ -557,8 +547,106 @@
         <translation>Sprache</translation>
     </message>
     <message>
-        <source>Info and updates</source>
-        <translation>Info und Updates</translation>
+        <source>System updates</source>
+        <translation>Systemaktualisierungen</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n available</source>
+        <translation>
+            <numerusform>%n verfügbar</numerusform>
+            <numerusform>%n verfügbar</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Up to date</source>
+        <translation>Aktuell</translation>
+    </message>
+    <message>
+        <source>Working …</source>
+        <translation>Läuft …</translation>
+    </message>
+    <message>
+        <source>Info</source>
+        <translation>Info</translation>
+    </message>
+</context>
+<context>
+    <name>UpdatePage</name>
+    <message>
+        <source>Checking for updates …</source>
+        <translation>Suche nach Updates …</translation>
+    </message>
+    <message>
+        <source>The system is up to date</source>
+        <translation>Das System ist aktuell</translation>
+    </message>
+    <message>
+        <source>1 update available</source>
+        <translation>1 Update verfügbar</translation>
+    </message>
+    <message>
+        <source>%1 updates available</source>
+        <translation>%1 Updates verfügbar</translation>
+    </message>
+    <message>
+        <source>Installing updates …</source>
+        <translation>Updates werden installiert …</translation>
+    </message>
+    <message>
+        <source>Updates installed</source>
+        <translation>Updates installiert</translation>
+    </message>
+    <message>
+        <source>The check failed</source>
+        <translation>Suche fehlgeschlagen</translation>
+    </message>
+    <message>
+        <source>The update failed</source>
+        <translation>Update fehlgeschlagen</translation>
+    </message>
+    <message>
+        <source>Not checked yet</source>
+        <translation>Noch nicht geprüft</translation>
+    </message>
+    <message>
+        <source>Keep the reader switched on.</source>
+        <translation>Den Reader eingeschaltet lassen.</translation>
+    </message>
+    <message>
+        <source>Restart the reader to finish.</source>
+        <translation>Zum Abschluss den Reader neu starten.</translation>
+    </message>
+    <message>
+        <source>Download: %1</source>
+        <translation>Download: %1</translation>
+    </message>
+    <message>
+        <source>Last check: %1</source>
+        <translation>Letzte Suche: %1</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>Nach Updates suchen</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <translation>Installieren</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>Pakete</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <source>new: %1</source>
+        <translation>neu: %1</translation>
+    </message>
+    <message>
+        <source>Debian packages only; our own programs are not packaged yet.</source>
+        <translation>Nur Debian-Pakete; unsere eigenen Programme sind noch keine Pakete.</translation>
     </message>
 </context>
 <context>
@@ -630,6 +718,90 @@
     <message>
         <source>Forgot %1</source>
         <translation>%1 entfernt</translation>
+    </message>
+    <message>
+        <source>channel %1</source>
+        <translation>Kanal %1</translation>
+    </message>
+    <message>
+        <source>%1 MHz</source>
+        <translation>%1 MHz</translation>
+    </message>
+    <message>
+        <source>%1 wide</source>
+        <translation>%1 breit</translation>
+    </message>
+    <message>
+        <source>WPA Enterprise (not supported)</source>
+        <translation>WPA Enterprise (nicht unterstützt)</translation>
+    </message>
+    <message>
+        <source>WEP (not supported)</source>
+        <translation>WEP (nicht unterstützt)</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Offen</translation>
+    </message>
+    <message>
+        <source>%1 dBm (%2 %)</source>
+        <translation>%1 dBm (%2 %)</translation>
+    </message>
+    <message>
+        <source>Signal</source>
+        <translation>Signal</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Kanal</translation>
+    </message>
+    <message>
+        <source>Security</source>
+        <translation>Sicherheit</translation>
+    </message>
+    <message>
+        <source>Access points</source>
+        <translation>Zugangspunkte</translation>
+    </message>
+    <message>
+        <source>Link speed</source>
+        <translation>Verbindungsrate</translation>
+    </message>
+    <message>
+        <source>%1 Mbit/s</source>
+        <translation>%1 Mbit/s</translation>
+    </message>
+    <message>
+        <source>Standard</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>IP address</source>
+        <translation>IP-Adresse</translation>
+    </message>
+    <message>
+        <source>Gateway</source>
+        <translation>Gateway</translation>
+    </message>
+    <message>
+        <source>DNS</source>
+        <translation>DNS</translation>
+    </message>
+    <message>
+        <source>IPv6 address</source>
+        <translation>IPv6-Adresse</translation>
+    </message>
+    <message>
+        <source>Access point</source>
+        <translation>Zugangspunkt</translation>
+    </message>
+    <message>
+        <source>This device</source>
+        <translation>Dieses Gerät</translation>
+    </message>
+    <message>
+        <source>Country</source>
+        <translation>Land</translation>
     </message>
 </context>
 <context>

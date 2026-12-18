@@ -261,6 +261,26 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   reloaded at every suspend, and the file exists only in the initramfs: "Direct firmware load … failed -2" at
   every sleep).
 
+## Sleep screen back after a wake (2026-12-18, #165)
+
+- Symptom (Niklas): after a wake KOReader's screen was shown, then parts of the sleep screen came back.
+- Device logs (`work/device/2026-12-18_sleepghost/`): after each wake exactly one update, the enabling commit
+  (`gc16 0x0`, waveform path, whole plane); the next one is KOReader's clock tick a minute later
+  (`stock 0x21`, HD). einkd's screen was right at every point (SIGUSR1 dumps after four off/on cycles differ from
+  the page only in the clock and the quote): the driver drew something einkd never sent.
+- Cause (certain for the mechanism: replayed on the host; that it is the whole symptom: panel check pending): the
+  whole-layer paths of the stock engine (HD, Default, Video) compare `last` with the engine's `work` image for
+  every pixel of the layer, and `eink_stock_prepare` copies only the request area into `work`. Stock keeps
+  `work` complete because every update is a stock job. Our waveform path (first update after an enable, INIT,
+  GC16 over unknown content) updated `last` but not `work`: `work` still held the last stock job, here the sleep
+  screen, and the next partial HD job drew it again everywhere outside its own area. Before the sleep-screen
+  change of #163 the picture was the same in principle; KOReader's own full repaint after the wake hid it
+  whenever it arrived as a separate stock update.
+- Fix: `eink_stock_external` (the update's target, as the waveform path leaves it in `last`, into `work` for its
+  area), called next to `eink_index` in the driver. Test: `test_eink_stock_c.py` "external" (sleep GC16 through
+  the engine, wake through the waveform path, partial HD job: new image everywhere; without the call more than
+  1000 sampled pixels show the old image), static check in `test_mtk_eink.py`.
+
 ## Open questions
 
 1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table

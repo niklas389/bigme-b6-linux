@@ -179,6 +179,10 @@ def check_engine():
     assert tp.index("if (e->pend_stock & STOCK_FLASH) {") < tp.index("e->pend_stock &= ~STOCK_FLASH;") < tp.index("return;")
     assert ("(ms->eink_stock & STOCK_FLASH) && (!(ms->eink_stock & 0xff) || stock_flash(ms->eink_stock & ~STOCK_FLASH))"
             in body(code, "eink_plane_check"))
+    # a waveform-path update also becomes the stock engine's new image (HD/Default/Video read it for the whole
+    # layer: stale, the sleep screen came back at the next partial HD update after a wake)
+    assert re.search(r"eink_index\(e->idx, e->last, e->cur, &j->area\);\s*"
+                     r"eink_stock_external\(&e->stock, e->cur, &j->area\);", code)
     # a GC16 with its own dither (bit 21; the stock rule gives a GC16 the last job's dither)
     assert "q->own_dither = !!(v & STOCK_DITHER);" in body(code, "stock_req")
     sc = open(os.path.join(ROOT, "mainline/eink/eink_stock.c")).read()

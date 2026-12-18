@@ -183,5 +183,7 @@ int eink_stock_table(const struct eink_stock_job *j, int *slot, int *built);
 int eink_stock_merge(const struct eink_stock_job *older, const struct eink_stock_job *newer);
 /* after a pass was shown: history (backup_update_meta), last dither, fast window */
 void eink_stock_done(struct eink_stock *s, const struct eink_stock_job *j, u64 now_ms);
+/* an update of area drawn without the engine (img = its target): keeps the engine's new image complete */
+void eink_stock_external(struct eink_stock *s, const u8 *img, const struct eink_rect *area);
 
 #endif

@@ -10,8 +10,10 @@ App (SDK amd64, offscreen; the real helper behind a socket, fake wpa_supplicant,
   localectl, host einkd for keys/display mode/auto sleep): every page loads without QML warnings; WiFi lists and
   connects a new WPA2/WPA3 network (exact wpa requests, no passphrase in the app's output); auto sleep and a wake
   switch land in b6-power.conf and einkd; a soft key choice lands in einkd's keys file; time zone, network time and
-  language go to timedatectl/localectl/systemctl as polkit-checked calls; the update check shows the count; German
-  strings under de_DE."""
+  language go to timedatectl/localectl/systemctl as polkit-checked calls; the Network page shows the details of the
+  connected network and of one in range; System updates: check (package list with versions and sizes, no apt
+  output), install with progress from apt's status lines, Details, a failed check, an upgrade still running for
+  a closed app; the helper finishes an upgrade when its client goes away; German strings under de_DE."""
 import importlib.util
 import os
 import re
@@ -89,13 +91,18 @@ class FakeWpa:
 
     def answer(self, cmd):
         if cmd == "STATUS":
-            return "wpa_state=COMPLETED\nid=0\nssid=HomeNet\nip_address=192.168.1.5\n"
+            return ("bssid=02:00:00:00:00:01\nfreq=5300\nwpa_state=COMPLETED\nid=0\nssid=HomeNet\n"
+                    "pairwise_cipher=CCMP\nkey_mgmt=WPA2-PSK\nwifi_generation=5\nip_address=192.168.1.5\n"
+                    "address=02:00:00:00:00:aa\n")
+        if cmd == "SIGNAL_POLL":
+            return "RSSI=-65\nLINKSPEED=433\nNOISE=9999\nFREQUENCY=5300\nWIDTH=80 MHz\n"
         if cmd == "LIST_NETWORKS":
             return "network id / ssid / bssid / flags\n0\tHomeNet\tany\t[CURRENT]\n"
         if cmd == "SCAN_RESULTS":
             return ("bssid / frequency / signal level / flags / ssid\n"
                     "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHomeNet\n"
                     "02:00:00:00:00:02\t5180\t-70\t[WPA2-PSK+SAE-CCMP][ESS]\tCafe\n"
+                    "02:00:00:00:00:05\t2462\t-75\t[WPA2-PSK+SAE-CCMP][ESS]\tCafe\n"
                     "02:00:00:00:00:03\t2437\t-80\t[ESS]\tOpen\n"
                     "02:00:00:00:00:04\t2437\t-60\t[WPA2-PSK-CCMP][ESS]\t\\x00\\x00\n")
         if cmd == "ADD_NETWORK":
@@ -145,7 +152,10 @@ def frames(data):
 def helper_env():
     return dict(os.environ, B6_POWER_CONF=os.path.join(T, "etc", "b6-power.conf"),
                 B6_TIME_CONF=os.path.join(T, "etc", "b6-time.conf"), B6_WPA_CTRL=os.path.join(T, "wpa"),
-                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_APT=os.path.join(T, "hostbin", "apt-get"))
+                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
+                B6_APT_STAMP=os.path.join(T, "sys", "var", "lib", "b6", "apt-checked"),
+                B6_UPDATE_STATUS=os.path.join(T, "sys", "run", "b6-update.status"),
+                B6_APT_EMPTY=os.path.join(T, "apt-empty"))
 
 
 def helper_req(exe, *lines):
@@ -161,11 +171,39 @@ def setup():
     write(os.path.join(T, "etc", "b6-power.conf"), "# power\nAUTO_SLEEP=10\nUSB_WAKE=yes\n")
     write(os.path.join(T, "hostbin", "b6-wifi"),
           '#!/bin/sh\necho "args: $*" >> %s/wifi.log\necho "country: DE (automatic)"\n' % T, 0o755)
-    write(os.path.join(T, "hostbin", "apt-get"),
-          '#!/bin/sh\necho "apt $*" >> %s/apt.log\ncase "$*" in *" -s "*|*"-s upgrade"*) '
-          'echo "Inst libfoo1 [1.0] (1.1 Debian:13.3)"; echo "Inst bar [2] (3 Debian:13.3)"; '
-          'echo "2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.";; *) echo "Hit:1 trixie";; esac\n' % T,
-          0o755)
+    # fake apt-get: update and upgrade write status lines to fd 3 (APT::Status-Fd=3); --print-uris lists two
+    # upgrades and a new package (one with an epoch); $T/apt.fail makes update fail; the upgrade takes
+    # $T/apt.slow seconds per step and logs when it has finished ("apt done": also after the client has gone)
+    write(os.path.join(T, "hostbin", "apt-get"), """#!/bin/sh
+T=%s
+echo "apt $*" >> $T/apt.log
+case " $* " in
+*" update "*)
+	[ -e $T/apt.fail ] && { echo "E: Failed to fetch http://deb.example/dists/trixie/InRelease  no network"; exit 100; }
+	echo "dlstatus:1:50.0000:Retrieving file 1 of 2" >&3
+	echo "Hit:1 http://deb.example trixie InRelease"
+	echo "dlstatus:2:100.0000:Retrieving file 2 of 2" >&3 ;;
+*" --print-uris "*)
+	echo "'http://deb.example/pool/libfoo1_1.1_arm64.deb' libfoo1_1.1_arm64.deb 2500000 SHA256:00"
+	echo "'http://deb.example/pool/libnew2_0.5_arm64.deb' libnew2_0.5_arm64.deb 1000 SHA256:00"
+	echo "'http://deb.example/pool/bar_1%%3a3%%7erc1_all.deb' bar_1%%3a3~rc1_all.deb 40000 " ;;
+*" upgrade "*)
+	d=$(cat $T/apt.slow 2>/dev/null || echo 0)
+	[ -e /proc/self/fd/0 ] && [ "$(readlink /proc/self/fd/0)" = /dev/null ] || echo "apt: stdin is not /dev/null" >> $T/apt.log
+	echo "Get:1 http://deb.example libfoo1 1.1 [2500 kB]"
+	echo "dlstatus:1:60.0000:Retrieving file 1 of 3" >&3
+	sleep $d
+	echo "pmstatus:libfoo1:20.0000:Unpacking libfoo1 (arm64)" >&3
+	echo "Unpacking libfoo1 (1.1) over (1.0) ..."
+	sleep $d
+	echo "pmstatus:bar:80.0000:Configuring bar (all)" >&3
+	echo "Setting up bar (3) ..."
+	sleep $d
+	[ -e $T/apt.fail ] && { echo "E: Sub-process /usr/bin/dpkg returned an error code (1)"; exit 100; }
+	echo "apt done env $DEBIAN_FRONTEND" >> $T/apt.log ;;
+esac
+exit 0
+""" % T, 0o755)
     # in the SDK root (/work/qt/t4): fake system tools, sys tree, apps
     calls = TT + "/calls"
     write(os.path.join(T, "bin", "systemctl"), '#!/bin/sh\necho "systemctl $*" >> %s\n' % calls, 0o755)
@@ -182,6 +220,18 @@ def setup():
     write(os.path.join(sysd, "etc/debian_version"), "13.3\n")
     write(os.path.join(sysd, "etc/b6-release"), "2026-12-12 test debian\n")
     write(os.path.join(sysd, "etc/default/locale"), "LANG=en_US.UTF-8\n")
+    write(os.path.join(sysd, "proc/net/route"),
+          "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+          "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+          "wlan0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n"
+          "usbnet0\t00000000\t022A10AC\t0003\t0\t0\t500\t00000000\t0\t0\t0\n")
+    write(os.path.join(sysd, "run/systemd/resolve/resolv.conf"), "# resolved\nnameserver 192.168.1.1\nnameserver 9.9.9.9\n")
+    os.makedirs(os.path.join(sysd, "var/lib/b6"), exist_ok=True)
+    write(os.path.join(sysd, "var/lib/dpkg/status"),
+          "Package: libfoo1\nStatus: install ok installed\nVersion: 1.0\n\n"
+          "Package: bar\nStatus: install ok installed\nArchitecture: all\nVersion: 1:2\n\n"
+          "Package: libnew2\nStatus: deinstall ok config-files\nVersion: 0.1\n\n"
+          "Package: other\nStatus: install ok installed\nVersion: 9\n")
     now = int(time.time())
     log = "".join("%d %d Discharging %s\n" % (now - 86000 + i * 600, 90 - i // 4, "asleep" if i % 10 == 9 else "awake")
                   for i in range(140))
@@ -217,9 +267,62 @@ def helper_unit(exe):
         f = helper_req(exe, "country\tFR", "country", "country\tde", "country\tauto", "country\tXX;id")
         assert [s for s, _ in f] == ["OUT", "OK", "OUT", "OK", "ERR", "OUT", "OK", "ERR"], f
         assert rd(T, "wifi.log").split("\n")[:3] == ["args: country FR", "args: country", "args: country auto"]
+        # apt check: two commands, one final frame; phases and apt's status lines as STA; the stamp is touched
         f = helper_req(exe, "apt\tcheck", "apt\tinstall\tfoo")
-        assert f[-1] == ("ERR", "not allowed") and ("OK", "0") in f and any("2 upgraded" in p for s, p in f if s == "OUT"), f
-        assert rd(T, "apt.log").split("\n")[:2] == ["apt -q update", "apt -q -s upgrade"]
+        assert f[-1] == ("ERR", "not allowed") and [x for x in f if x[0] == "OK"] == [("OK", "0")], f
+        sta = [p for s, p in f if s == "STA"]
+        assert sta == ["b6:phase:update", "dlstatus:1:50.0000:Retrieving file 1 of 2",
+                       "dlstatus:2:100.0000:Retrieving file 2 of 2", "b6:phase:list"], sta
+        out = "".join(p for s, p in f if s == "OUT")
+        assert "libnew2_0.5_arm64.deb 1000" in out, out
+        log = rd(T, "apt.log").split("\n")
+        empty = os.path.join(T, "apt-empty")
+        assert log[:2] == ["apt -q -o APT::Status-Fd=3 -o APT::Update::Error-Mode=any update",
+                           "apt -qq --print-uris --with-new-pkgs -o Dir::Cache::archives=%s upgrade" % empty], log
+        assert os.path.isdir(empty) and not os.listdir(empty)
+        stamp = os.path.join(T, "sys", "var", "lib", "b6", "apt-checked")
+        assert os.path.exists(stamp)
+        # a failing update: its exit code, no further command, the stamp untouched
+        os.unlink(stamp)
+        open(os.path.join(T, "apt.fail"), "w").close()
+        f = helper_req(exe, "apt\tcheck")
+        assert f[-1] == ("OK", "100") and not os.path.exists(stamp) and \
+            not any("phase:list" in p for s, p in f if s == "STA"), f
+        os.unlink(os.path.join(T, "apt.fail"))
+        # apt upgrade: never interactive (frontend, kept conffiles, stdin /dev/null), status lines, status file
+        # removed at the end
+        os.unlink(os.path.join(T, "apt.log"))
+        f = helper_req(exe, "apt\tupgrade")
+        log = rd(T, "apt.log").split("\n")
+        assert log[0] == ("apt -q -y --with-new-pkgs -o APT::Status-Fd=3 -o DPkg::Lock::Timeout=60 "
+                          "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade"), log
+        assert log[1] == "apt done env noninteractive", log
+        assert f[-1] == ("OK", "0") and [p for s, p in f if s == "STA"] == [
+            "b6:phase:upgrade", "dlstatus:1:60.0000:Retrieving file 1 of 3",
+            "pmstatus:libfoo1:20.0000:Unpacking libfoo1 (arm64)", "pmstatus:bar:80.0000:Configuring bar (all)"], f
+        status = os.path.join(T, "sys", "run", "b6-update.status")
+        assert not os.path.exists(status)
+        # the client goes away in the middle of an upgrade: it is finished all the same (a dpkg run is never cut
+        # off), and its status file is there meanwhile
+        os.unlink(os.path.join(T, "apt.log"))
+        write(os.path.join(T, "apt.slow"), "0.4\n")
+        a, b = socket.socketpair()
+        hp = subprocess.Popen([exe], stdin=b.fileno(), stdout=b.fileno(),
+                              env=dict(helper_env(), B6_HELPER_ANY_PEER="1"))
+        b.close()
+        a.sendall(b"apt\tupgrade\n")
+        got = b""
+        while b"dlstatus" not in got:
+            d = a.recv(4096)
+            assert d, got
+            got += d
+        a.close()
+        time.sleep(0.5)
+        assert rd(status).startswith("pmstatus:libfoo1:20"), rd(status)
+        assert hp.wait(10) == 0
+        assert rd(T, "apt.log").split("\n")[1] == "apt done env noninteractive", rd(T, "apt.log")
+        assert not os.path.exists(status)
+        os.unlink(os.path.join(T, "apt.slow"))
     finally:
         wpa.close()
     print("  helper: conf allowlist, wpa allowlist (no psk read, passphrase rules), country, apt ok")
@@ -297,7 +400,7 @@ def app(exe):
     try:
         out = run_app("Top", ["shot:%s/top.png" % TT, "texts:%s/top.txt" % TT], sock=sock)
         t = texts("top")
-        assert t[0] == "Settings" and "HomeNet" in t and "Info and updates" in t and "English" in t, t
+        assert t[0] == "Settings" and "HomeNet" in t and "System updates" in t and "Info" in t and "English" in t, t
 
         # WiFi: list, then a new WPA2/WPA3 network with a passphrase
         run_app("Top", ["obj:top-wifi", "wait1500", "shot:%s/wifi.png" % TT, "texts:%s/wifi.txt" % TT,
@@ -313,6 +416,28 @@ def app(exe):
                        "SELECT_NETWORK 1"], got
         assert "cret" not in out and "Connecting …" in texts("net"), texts("net")
         print("  WiFi: list (current first, hidden left out), new WPA2/WPA3 network: exact requests ok")
+
+        # Network page: details of the connected network and of one in range
+        run_app("Top", ["obj:top-wifi", "wait1500", "obj:net-HomeNet", "wait800", "texts:%s/net-cur.txt" % TT,
+                        "shot:%s/net-cur.png" % TT, "back", "obj:net-Cafe", "wait800", "texts:%s/net-cafe.txt" % TT,
+                        "shot:%s/net-cafe.png" % TT], sock=sock)
+        t = texts("net-cur")
+
+        def fact(t, label):
+            return t[t.index(label) + 1]
+        assert t[2].startswith("Connected · secured"), t
+        assert fact(t, "Signal") == "-65 dBm (70 %)" and fact(t, "Link speed") == "433 Mbit/s", t
+        assert fact(t, "Channel") == "5 GHz · channel 60 · 5300 MHz · 80 MHz wide", t
+        assert fact(t, "Standard") == "Wi-Fi 5" and fact(t, "Security") == "WPA2-PSK · CCMP", t
+        assert fact(t, "IP address") == "192.168.1.5" and fact(t, "Gateway") == "192.168.1.1", t
+        assert fact(t, "DNS") == "192.168.1.1, 9.9.9.9" and fact(t, "Access point") == "02:00:00:00:00:01", t
+        assert fact(t, "This device") == "02:00:00:00:00:AA" and fact(t, "Country") == "DE", t
+        t = texts("net-cafe")
+        assert fact(t, "Signal") == "-70 dBm (60 %)" and fact(t, "Channel") == "5 GHz · channel 36 · 5180 MHz", t
+        assert fact(t, "Security") == "WPA2 / WPA3" and fact(t, "Access points") == "2", t
+        assert "Gateway" not in t and "Password" in t, t
+        assert "SIGNAL_POLL" in wpa.got
+        print("  Network page: details of the connected network (link, addresses, gateway, DNS) and of one in range ok")
 
         # Sleep and power: auto sleep 5 min, USB wake off
         run_app("Power", ["texts:%s/power.txt" % TT, "shot:%s/power.png" % TT, "obj:pill-5", "obj:switch-USB_WAKE",
@@ -350,11 +475,58 @@ def app(exe):
                      "systemctl restart --no-block b6-settings.service"], c
         print("  time zone, network time, language: timedatectl/localectl/systemctl calls ok")
 
-        # Info and updates
-        run_app("Info", ["obj:check", "wait1500", "texts:%s/info.txt" % TT, "shot:%s/info.png" % TT], sock=sock)
+        # Info
+        run_app("Info", ["texts:%s/info.txt" % TT, "shot:%s/info.png" % TT], sock=sock)
         t = texts("info")
-        assert "7.3.8-b6" in t and "13.3" in t and "Install 2 update(s)" in t and "libfoo1, bar" in t, t
-        print("  info and update check ok")
+        assert "7.3.8-b6" in t and "13.3" in t and "Check for updates" not in t, t
+        # System updates: not checked; check → 3 packages with versions and sizes, no apt output on the page;
+        # install (slow fake) → progress bar and stage, then "Updates installed"; Details shows apt's output
+        write(os.path.join(T, "apt.slow"), "1.2\n")
+        if os.path.exists(os.path.join(T, "apt.log")):
+            os.unlink(os.path.join(T, "apt.log"))
+        run_app("Top", ["obj:top-update", "texts:%s/upd0.txt" % TT, "obj:check", "wait1500", "texts:%s/upd1.txt" % TT,
+                        "shot:%s/upd1.png" % TT, "obj:install", "wait1500", "texts:%s/upd2.txt" % TT,
+                        "shot:%s/upd2.png" % TT, "wait3200", "texts:%s/upd3.txt" % TT, "shot:%s/upd3.png" % TT,
+                        "obj:details", "texts:%s/upd4.txt" % TT, "shot:%s/upd4.png" % TT, "back",
+                        "texts:%s/upd5.txt" % TT], sock=sock)
+        t = texts("upd0")
+        assert "Not checked yet" in t and "Check for updates" in t and "Install" not in t and "Details" not in t, t
+        t = texts("upd1")
+        assert "3 updates available" in t and "Install" in t, t
+        # the clock format of Date and time: 12 h here (set by the helper test above)
+        assert rd(T, "etc", "b6-time.conf") == "CLOCK_FORMAT=12\n"
+        assert any(re.fullmatch(r"Download: 2\.5 MB · Last check: today, \d?\d:\d\d [AP]M", x) for x in t), t
+        assert t[t.index("libfoo1") + 1:t.index("libfoo1") + 3] == ["1.0 → 1.1", "2.5 MB"], t
+        assert t[t.index("bar") + 1:t.index("bar") + 3] == ["1:2 → 1:3~rc1", "40 kB"], t
+        assert t.index("bar") < t.index("libfoo1") < t.index("libnew2"), t                    # by name
+        assert t[t.index("libnew2") + 1:t.index("libnew2") + 3] == ["new: 0.5", "1 kB"], t
+        assert not any("Hit:" in x or "deb.example" in x for x in t), t                      # no terminal output
+        t = texts("upd2")
+        assert "Installing updates …" in t and "Keep the reader switched on." in t, t
+        assert "Installing libfoo1 …" in t and "44 %" in t and "Install" not in t, t
+        t = texts("upd3")
+        assert "Updates installed" in t and "libfoo1" in t and not any("Setting up" in x for x in t), t
+        t = texts("upd4")
+        assert any("Setting up bar (3) ..." in x for x in t) and "Packages" in t and "libfoo1" not in t, t
+        assert "System updates" in texts("upd5")
+        log = rd(T, "apt.log").split("\n")
+        assert log[2].endswith("--force-confold upgrade") and log[3] == "apt done env noninteractive", log
+        # a failed check: the error line and apt's output are shown
+        open(os.path.join(T, "apt.fail"), "w").close()
+        run_app("Update", ["obj:check", "wait1500", "texts:%s/upd6.txt" % TT, "shot:%s/upd6.png" % TT], sock=sock)
+        os.unlink(os.path.join(T, "apt.fail"))
+        t = texts("upd6")
+        assert "The check failed" in t and any(x.startswith("E: Failed to fetch") for x in t), t
+        assert "Packages" in t, t
+        # an upgrade still running for an app that is gone (the helper's status file): shown when the page opens
+        write(os.path.join(T, "sys", "run", "b6-update.status"), "pmstatus:libfoo1:50.0000:Unpacking libfoo1 (arm64)\n")
+        run_app("Update", ["texts:%s/upd7.txt" % TT], sock=sock)
+        os.unlink(os.path.join(T, "sys", "run", "b6-update.status"))
+        t = texts("upd7")
+        assert "Installing updates …" in t and "Installing libfoo1 …" in t and "50 %" in t, t
+        os.unlink(os.path.join(T, "apt.slow"))
+        print("  Info; System updates: check (packages, versions, sizes), install with progress, details, failure, "
+              "running upgrade ok")
 
         # German
         run_app("Top", ["texts:%s/top-de.txt" % TT, "shot:%s/top-de.png" % TT], lang="de_DE.UTF-8", sock=sock)

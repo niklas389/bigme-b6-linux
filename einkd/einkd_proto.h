@@ -89,7 +89,8 @@ enum einkd_ctl_op {
 	                                the default profile's name */
 	EINKD_CTL_CLEAN = 2,         /* full GC16 update of the screen */
 	EINKD_CTL_SLEEP = 3,         /* PREPARE_SLEEP to the focused app, wait, flush; reply when done */
-	EINKD_CTL_RESUME = 4,        /* allow updates again, RESUMED to clients */
+	EINKD_CTL_RESUME = 4,        /* allow updates again, RESUMED to clients; reply text "redraw" when an app drew
+	                              * the sleep screen (it repaints now: an update follows), else none */
 	EINKD_CTL_LIST = 5,          /* reply text: one line per client */
 	EINKD_CTL_HOME = 6,          /* as the Home key: launcher to the front */
 	EINKD_CTL_FOCUS = 7,         /* arg = surface id of an app: bring it to the front */

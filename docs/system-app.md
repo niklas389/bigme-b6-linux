@@ -341,13 +341,37 @@ and Settings.
   awake/asleep, last charge, 24 h graph from `b6-battlog`, sleep after Off/2…60 min, USB stay awake, USB wake,
   cover wake), Soft keys (5 keys; actions System / Apps / KOReader), Date and time (zone by region and city, network
   time on/off, Sync now, set by hand with −/+, 12/24 h), Language (English/Deutsch: localed, then b6-system,
-  launcher and Settings restart), Info and updates (battery, storage, interfaces, kernel, Debian, build, uptime;
-  `apt-get update` + simulated upgrade → "Install N updates" → `apt-get upgrade`).
+  launcher and Settings restart), System updates (own page since 2026-12-18, below), Info (battery, storage,
+  interfaces, kernel, Debian, build, uptime).
+- Network details (2026-12-18, Niklas: more network info): the page of a network lists, for the connected one,
+  signal (dBm and %), link speed, band / channel / frequency / width, Wi-Fi generation, key management and
+  cipher, IPv4 address with prefix, gateway, DNS servers, IPv6 address, the access point's and the device's MAC,
+  country; for a network in range signal, channel, security and the number of access points. Sources: wpa
+  `STATUS` and `SIGNAL_POLL` (new on the helper's allowlist), the interface's addresses, `/proc/net/route`,
+  systemd-resolved's `/run/systemd/resolve/resolv.conf`. Rows are only touched when their text changes (the page
+  polls every 2 s).
+- System updates (2026-12-18, Niklas: own page, overview, progress bar, no terminal output by default): state
+  line with icon ("3 updates available", download size, time of the last check), Check for updates, Install, a
+  paged list of the packages (name, old → new version, size), a progress bar with the current step while a check
+  or an install runs, and "Details" for apt's output (shown by itself after a failure, with apt's error line as
+  the subtitle). The helper runs `apt-get update` (any failed download counts: no network is "The check failed",
+  not a stale "up to date") and `apt-get --print-uris upgrade` with an empty archive directory (one line per
+  package: file name with the new version, size); the app reads the installed versions from
+  `/var/lib/dpkg/status`. A simulated upgrade for the same list takes 8.6 s on the B6, the URI list 5.8 s; a check
+  is about 10 s. Install = `apt-get upgrade -y --with-new-pkgs` (new dependencies come, nothing is removed),
+  never interactive: noninteractive frontend, `--force-confdef --force-confold`, stdin `/dev/null`, 60 s lock
+  wait. Progress: apt's `APT::Status-Fd` lines (`dlstatus`, `pmstatus` with a percentage) reach the app as `STA`
+  frames; downloads fill the first 30 % of the bar, dpkg the rest; the page is updated at most every 0.4 s and
+  only for steps of 2 % or a new step text (e-ink). The helper finishes an upgrade when the app goes away (it
+  ignores SIGPIPE and drains apt; systemd would otherwise kill the dpkg run with the helper) and keeps the last
+  status line in `/run/b6-update.status`; a reopened page shows that upgrade and checks again when it is done.
+  `/run/reboot-required` adds "Restart the reader to finish". Not covered: a package that needs an answer no
+  default exists for (apt then fails; the output is under Details), our own programs (not packaged).
 - Root side, by purpose: `b6-settings-helper` (C, `qt/settings/helper`, socket `/run/b6-settings.sock` root:b6 0660,
   systemd `Accept=yes`: one process per connection, peer checked again with SO_PEERCRED) does only `conf` (AUTO_SLEEP,
   USB_STAY_AWAKE, USB_WAKE, COVER_WAKE in `/etc/b6-power.conf`, CLOCK_FORMAT in `/etc/b6-time.conf`, fixed values),
   `wpa` (allowlisted wpa_supplicant requests; `GET_NETWORK … psk` refused; passphrase 8–63 printable ASCII, SSID as
-  hex), `country` (`b6-wifi country`), `apt check|upgrade`. Time zone, clock, network time and language go to
+  hex), `country` (`b6-wifi country`), `apt check|upgrade` (frames OUT = output, STA = status line). Time zone, clock, network time and language go to
   systemd's timedated/localed, allowed for group b6 by polkit (`50-b6.rules`), as are restarts of b6-system,
   b6-launcher, b6-settings and systemd-timesyncd. einkd requests (keys, default mode, auto sleep) need no rights.
 - Found on the device: localed writes `/etc/default/locale` and `/etc/locale.conf`; timedated sets only the
@@ -358,5 +382,6 @@ and Settings.
 - 69 MB RSS on the device. Test `tools/tests/test_qt_settings.py`: helper allowlists (conf, wpa, country, apt) and,
   offscreen with the real helper behind a socket, fake wpa_supplicant/systemctl/timedatectl/localectl and a host
   einkd: every page, a WPA2/WPA3 connect with the exact wpa requests, power settings, soft keys, display mode, time
-  zone, network time, language, update check, German. Harness: `SETTINGS_PAGE`, `SETTINGS_SCRIPT` (taps by
+  zone, network time, language, network details, System updates (check, install with progress, Details, failed
+  check, an upgrade running for a closed app, helper finishing an upgrade without its client), German. Harness: `SETTINGS_PAGE`, `SETTINGS_SCRIPT` (taps by
   objectName, text dumps, screenshots).

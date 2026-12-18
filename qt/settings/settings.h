@@ -1,5 +1,7 @@
 // Settings app backend (QML: S). docs/system-app.md "Settings". Runs as user b6; root only through
 //   b6-settings-helper   /etc/b6-power.conf and /etc/b6-time.conf keys, wpa_supplicant, WiFi country, apt
+//                        (System updates: check = package lists + what an upgrade would download and install,
+//                        install = apt-get upgrade, never interactive; progress from apt's status lines)
 //   polkit               timedated (time zone, clock, network time), localed (language), systemctl restart of the
 //                        UI services after a language change and of systemd-timesyncd ("Sync now")
 //   einkd (socket 0666)  soft keys (CTL_KEYS), default display mode (CTL_PROFILE), auto sleep (CTL_IDLE)
@@ -20,9 +22,19 @@ class Settings : public QObject
     Q_OBJECT
     Q_PROPERTY(QVariantMap power READ power NOTIFY powerChanged)
     Q_PROPERTY(QVariantMap time READ time NOTIFY timeChanged)
-    Q_PROPERTY(QString updateText READ updateText NOTIFY updateChanged)
+    // System updates. updateState: unknown (not checked), checking, uptodate, available, installing, done,
+    // check-failed, install-failed
+    Q_PROPERTY(QString updateState READ updateState NOTIFY updateChanged)
     Q_PROPERTY(int updateCount READ updateCount NOTIFY updateChanged)      // -1 = not checked
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
+    Q_PROPERTY(QVariantList updatePackages READ updatePackages NOTIFY updateChanged)   // [{name, from, to, size}]
+    Q_PROPERTY(QString updateSize READ updateSize NOTIFY updateChanged)    // download size ("12.3 MB"), "" = none
+    Q_PROPERTY(double updateProgress READ updateProgress NOTIFY updateChanged)   // 0..1
+    Q_PROPERTY(QString updateStage READ updateStage NOTIFY updateChanged)  // what runs now
+    Q_PROPERTY(QString updateError READ updateError NOTIFY updateChanged)  // apt's error line after a failure
+    Q_PROPERTY(QString updateLog READ updateLog NOTIFY updateChanged)      // apt's output (last lines)
+    Q_PROPERTY(QString updateChecked READ updateChecked NOTIFY updateChanged)   // time of the last check, "" = never
+    Q_PROPERTY(bool restartAdvised READ restartAdvised NOTIFY updateChanged)    // /run/reboot-required
 
 public:
     explicit Settings(Helper *helper, QObject *parent = nullptr);
@@ -58,11 +70,23 @@ public:
 
     // ---- info, updates ----
     Q_INVOKABLE QVariantList info() const;               // [[label, value], ...]
-    QString updateText() const { return m_updateText; }
+    QString updateState() const { return m_updState; }
     int updateCount() const { return m_updateCount; }
-    bool updateBusy() const { return m_updateBusy; }
+    bool updateBusy() const { return m_updState == QLatin1String("checking") || m_updState == QLatin1String("installing"); }
+    QVariantList updatePackages() const { return m_updPackages; }
+    QString updateSize() const;
+    double updateProgress() const { return m_updProgress; }
+    QString updateStage() const { return m_updStage; }
+    QString updateError() const { return m_updError; }
+    QString updateLog() const;
+    QString updateChecked() const;
+    bool restartAdvised() const;
+    Q_INVOKABLE void updateOpen();                       // the page opens: an upgrade still running? (helper's status file)
     Q_INVOKABLE void checkUpdates();
     Q_INVOKABLE void installUpdates();
+    // apt-get --print-uris upgrade ("'URI' NAME_VERSION_ARCH.deb SIZE HASH" per package) and the dpkg status
+    // file (installed versions) → [{name, from, to, bytes, size}]; from "" = a new package
+    static QVariantList parseUpgrade(const QString &uris, const QString &dpkgStatus, qint64 *bytes);
 
 signals:
     void powerChanged();
@@ -75,10 +99,20 @@ private:
     QString confGet(const QString &path, const QString &key, const QString &def) const;
     bool confSet(const QString &key, const QString &value);
     void run(const QString &prog, const QStringList &args, std::function<void(int, const QString &)> done = {});
+    void updSet(const QString &state);
+    void updLater();                                     // updateChanged, at most every 400 ms (e-ink)
+    void updStatus(const QByteArray &line);              // one status line of the helper
+    void updOutput(const QByteArray &text);
 
     Helper *m_helper;
     QVariantMap m_power, m_time;
-    QString m_updateText;
     int m_updateCount = -1;
-    bool m_updateBusy = false;
+    QString m_updState = QStringLiteral("unknown"), m_updStage, m_updError, m_updPhase;
+    QVariantList m_updPackages;
+    QStringList m_updLog;                                // complete lines
+    QString m_updLine, m_updUris;                        // the unfinished line; output of the list phase
+    qint64 m_updBytes = 0;
+    double m_updProgress = 0;
+    int m_updDl = -1, m_updPm = -1;
+    QTimer m_updEmit, m_updPoll;
 };

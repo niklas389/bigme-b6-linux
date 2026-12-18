@@ -226,7 +226,7 @@ int main(int argc, char **argv)
 	if (argc == 2) {
 		if (!strcmp(cmd, "clean")) return ctl(EINKD_CTL_CLEAN, 0, 0, 2000);
 		if (!strcmp(cmd, "sleep")) return ctl(EINKD_CTL_SLEEP, 0, 0, 6000);
-		if (!strcmp(cmd, "resume")) return ctl(EINKD_CTL_RESUME, 0, 0, 2000);
+		if (!strcmp(cmd, "resume")) return ctl(EINKD_CTL_RESUME, 0, 1, 2000);   /* prints "redraw" or nothing */
 		if (!strcmp(cmd, "list")) return ctl(EINKD_CTL_LIST, 0, 1, 2000);
 		if (!strcmp(cmd, "home")) return ctl(EINKD_CTL_HOME, 0, 0, 2000);
 	}

@@ -50,11 +50,14 @@ class Fake:
             # remembers "off" like the real b6light (/run/b6light), so a second "pre" would save 0 0
             st = os.path.join(t, "light.state")
             f.write('#!/bin/sh\necho "$*" >> %s\n[ "$1" = -t ] && shift\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
-                    ' off) echo "cold 0 warm 0" > %s ;;\nesac\nexit 0\n' % (self.calls, st, st))
+                    ' off) echo "cold 0 warm 0" > %s ;;\n set) echo "cold $2 warm $3" > %s ;;\nesac\nexit 0\n'
+                    % (self.calls, st, st, st))
         os.chmod(self.light, 0o755)
         self.einkctl = os.path.join(t, "einkctl")
         with open(self.einkctl, "w") as f:
-            f.write('#!/bin/sh\necho "einkctl $*" >> %s\nexit 0\n' % self.calls)
+            # "resume" answers as einkd does after an app's sleep screen ($t/einkctl.redraw exists)
+            f.write('#!/bin/sh\necho "einkctl $*" >> %s\n[ "$1" = resume ] && [ -e %s ] && echo redraw\nexit 0\n'
+                    % (self.calls, os.path.join(t, "einkctl.redraw")))
         os.chmod(self.einkctl, 0o755)
         # rc-service stub: "b6-wifi status" is 0 while $t/wifi.on exists; stop/start logged; start
         # takes 1 s (checks that the background start does not keep the suspend lock)
@@ -179,7 +182,8 @@ def main():
         log = f.text(f.log)
         assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
-        assert f.text(f.calls).split("\n")[:5] == ["einkctl sleep", "status", "-t off", "einkctl resume",
+        # the light goes out before the sleep screen is drawn (its flashes are not lit)
+        assert f.text(f.calls).split("\n")[:5] == ["status", "-t off", "einkctl sleep", "einkctl resume",
                                                   "-t set 40 10"], f.text(f.calls)
         assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
@@ -195,7 +199,7 @@ def main():
         th.join(5)
         assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems)
         calls = f.text(f.calls).split("\n")
-        assert calls[:4] == ["einkctl sleep", "status", "-t off", "rc b6-wifi stop"], calls
+        assert calls[:4] == ["status", "-t off", "einkctl sleep", "rc b6-wifi stop"], calls
         assert calls.count("rc b6-wifi stop") == 1 and "WiFi off for the sleep" in f.text(f.log)
         assert subprocess.run(["flock", "-n", os.path.join(f.run, "b6-suspend.lock"), "true"]).returncode == 0
         for _ in range(30):
@@ -343,6 +347,52 @@ def main():
         assert f.text(f.calls).split("\n")[-2:-1] == ["-t set 40 10"], f.text(f.calls)
         assert f.suspend("bogus").returncode == 2
 
+    # 5a. screen on, mainline e-ink driver: the light comes back when the first update after the resume is on
+    #     the panel (b6eink/state: a new seq, not busy, nothing pending); bounded when no update comes;
+    #     WAKE_LIGHT=with: at once
+    with tempfile.TemporaryDirectory() as t:
+        import time
+        f = Fake(t)
+        state = "kernel/debug/b6eink/state"
+        os.makedirs(os.path.dirname(os.path.join(f.sys, state)))
+        f.w(state, "seq 7 busy 0 pending 0 known 1 enabled 0\n")
+        # no sleep screen from an app (launcher in front): no update follows, the light is back at once
+        assert f.suspend("pre").returncode == 0
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        assert time.time() - t0 < 1.0
+        assert f.text(f.calls).split("\n")[-3:-1] == ["einkctl resume", "-t set 40 10"], f.text(f.calls)
+        open(os.path.join(t, "einkctl.redraw"), "w").close()
+        assert f.suspend("pre").returncode == 0
+        threading.Timer(0.3, f.w, (state, "seq 8 busy 1 pending 0 known 1 enabled 1\n")).start()
+        threading.Timer(0.7, f.w, (state, "seq 8 busy 0 pending 0 known 1 enabled 1\n")).start()
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        dt = time.time() - t0
+        assert 0.65 < dt < 1.4, dt
+        assert f.text(f.calls).split("\n")[-3:-1] == ["einkctl resume", "-t set 40 10"], f.text(f.calls)
+        # no update at all: the light still comes back, after at most ~1.5 s
+        assert f.suspend("pre").returncode == 0
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        dt = time.time() - t0
+        assert 1.4 < dt < 3.5, dt
+        assert f.text(f.calls).split("\n")[-2:-1] == ["-t set 40 10"], f.text(f.calls)
+        # WAKE_LIGHT=with: no wait
+        open(f.conf, "a").write("WAKE_LIGHT=with\n")
+        assert f.suspend("pre").returncode == 0
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        assert time.time() - t0 < 1.0
+        assert f.text(f.calls).split("\n")[-2:-1] == ["-t set 40 10"], f.text(f.calls)
+        # light was off before the screen went off: nothing to restore, no wait
+        open(f.conf, "a").write("WAKE_LIGHT=after\n")
+        open(os.path.join(t, "light.state"), "w").write("cold 0 warm 0\n")
+        assert f.suspend("pre").returncode == 0
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        assert time.time() - t0 < 1.0 and f.text(f.calls).split("\n")[-2] == "einkctl resume", f.text(f.calls)
+
     # 5b. watch: screen off on USB, then unplugged -> suspend; wake by key restores screen and light
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t, usb=True)
@@ -467,7 +517,7 @@ def main():
         assert "awake after 3 suspend(s)" in log and "179 mtk-pmic-keys" in log, log
         assert r.stderr == "", r.stderr      # no fb0 writes on mainline
         assert "suspending, battery 80% 4000mV cc -123456uAh" in log, log   # coulomb counter in the log
-        assert f.text(f.calls).split("\n")[:2] == ["einkctl sleep", "status"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[:3] == ["status", "-t off", "einkctl sleep"], f.text(f.calls)
 
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
     with tempfile.TemporaryDirectory() as t:
