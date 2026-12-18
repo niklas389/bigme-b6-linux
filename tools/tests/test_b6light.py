@@ -46,6 +46,10 @@ def main():
         assert rd(st + ".last") == "12 34\n"                                   # kept for the next boot
         subprocess.run([exe, "-n", "off"], capture_output=True, env=env)
         assert rd(st + ".last") == "0 0\n" and rd(st + ".on") == "12 34\n"   # off: "on" level kept
+        # an unchanged level is not written again (b6-suspend's restore after a sleep waited for the eMMC)
+        ino = os.stat(st + ".on").st_ino
+        subprocess.run([exe, "-n", "-t", "set", "12", "34"], capture_output=True, env=env)
+        assert os.stat(st + ".on").st_ino == ino and rd(st + ".on") == "12 34\n"
         subprocess.run([exe, "-n", "set", "70", "10"], capture_output=True, env=env)
         subprocess.run([exe, "-n", "-t", "off"], capture_output=True, env=env)  # sleep: not kept
         assert rd(st) == "0 0\n" and rd(st + ".last") == "70 10\n"

@@ -399,6 +399,48 @@ two more periods (16:44 → 19:44). `b6-suspend` no longer sleeps again when the
 Seen during the tests, open: WiFi on 5 GHz channel 60 at −72…−75 dBm lost 70–90 % of pings (143 TX retries for 61
 packets at a fixed VHT MCS 9 rate): rate selection on a weak link.
 
+### Sleep and wake speed (2026-12-18, #160 → #163, `work/device/2026-12-18_sleepspeed/`)
+
+Measured with a timer wake and the launcher in front (`pm_print_times`, function_graph with a 4 ms threshold in
+a tracing build; times from "Enabling non-boot CPUs" on the kernel clock). All findings certain (trace).
+
+| Step of the wake | #160 | #163 |
+|---|---|---|
+| Kernel resume until tasks run | 0.55 s | 0.29 s |
+| … of that `edt_ft5x06_ts_resume` (300 ms reset settle time) | 314 ms | 8 ms |
+| Script work before `einkctl resume` (battery, interrupt counts, logger, battery log) | ~0.15 s | ~0.03 s |
+| ICN6211 enable (stock 100 ms wait, 24 writes, 24 read-backs at 100 kHz) | 0.18 s | 0.17 s |
+| ICN6211 ready → rails on (copy, index, 29 frames generated, power on) | 0.55 s | 0.24 s |
+| … of that the FNV hash of the generated frames | 0.29 s | 0 |
+| GC16 scan (29 frames) | 0.37 s | 0.37 s |
+| **Wake interrupt → screen complete (first GC16)** | **1.75 s + script** | **1.16 s** |
+| → the apps' own redraws done (4-pass Default job) | 2.25 s | 1.87 s |
+
+Real flow on the production kernel #164 (`b6-suspend now`, KOReader in front, timer wake counted as wanted,
+USB connected): wake interrupt → screen complete **0.99 s** (kernel resume 0.07 s without the tracer, script
+0.17 s, bridge enable 0.19 s, generation and power on 0.2 s, GC16 0.37 s). Sleep: start → sleep screen complete
+1.05 s, of which KOReader needs 0.67 s to draw it; KOReader's "extra redraws" add three more GC16s (display off
+2.2 s after the start; without that setting about 1.7 s); WiFi off and the bookkeeping follow with the
+screen already dark, suspend entry 1.1 s after display off. No `b6/dither2.bin` load error at the suspend.
+
+Changes: patch 0031 (touch: the reset is released in the resume callback, register restore and irq enable
+300 ms later from a work item; a suspend inside that time cancels it); the frame hash is off unless debugfs
+`b6eink/hash` = 1 (it also cost 80 ms of every 8-frame DU update: every update in normal use is faster by 10 ms
+per frame); `b6-suspend`: `post` runs directly after the wake decision, the journal line and the battery log
+after it; one `b6light -t set C W` instead of two fades; `b6light` does not rewrite an unchanged level file
+(the write waited 160–190 ms for the eMMC's runtime resume); einkd's sleep settle 2 s → 0.6 s (the kernel
+finishes the queue before the display goes off, `docs/eink-engine.md`). Sleep side: `pre` (sleep screen) runs
+before the "suspending" journal line and `wake_setup`.
+
+Shutdown: einkd did not exit on SIGTERM when the signal arrived outside `poll` (it recomposes as its clients
+go): every reboot and power-off waited systemd's 90 s. Fixed with `ppoll` and a signal mask; einkd stops in
+0.2 s, a reboot reaches the shell in 16 s (with the RAM-console fix, `docs/bootloader.md`).
+
+Left as it is: the ICN6211's 100 ms wait (stock timing), its I2C bus at 100 kHz (shared with the TPS65185),
+rails on only with all frames generated. Possible next step (not done): generate the first update while the
+bridge enable waits (about 0.15 s); the commit copy (32–39 ms per full screen, uncached reads of the dumb
+buffer). WiFi is back about 2.5 s after the wake, associated after 5 s (unchanged).
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware

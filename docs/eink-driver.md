@@ -611,6 +611,15 @@ same results; `tools/tests/test_eink_stock_c.py`).
   Bigme's UI never selects 2/7/8: the Eink Center offers only the five refresh modes, the hwcomposer sends
   the mode's dither (3/4/0) and clears 4 outside GC16/GU16/HD. On Debian they are an own per-app setting
   (einkd `dither=1..8`, overlay row "Dither").
+  **Refinements over stock on mainline (2026-12-18, "eink stock" bits 20/21, `mainline/drivers/mtk_eink.c`):**
+  bit 21 = a GC16 keeps the dither sent with it (`own_dither` in `eink_stock_plan`; the stock rule gives a GC16
+  the last job's dither, so a full refresh after Fast/Default updates is drawn 1 bit, Atkinson: the "black/white
+  GC16" finding above). einkd uses it for the sleep screen: one GC16 with dither 4 (16 greys, error diffusion),
+  whatever mode the app is in (`EINKD_SLEEP_MODE=gc16|hd|regal|app` in `/etc/default/einkd`; hd/regal = flash and
+  a pass in that mode; app = as the app sends it). Checked on the device: `b6eink/last` "stock 0x200404 mode 0x4
+  dither 4". Bit 20 = flash-then-mode as one request (GC16 flash of the area, then the request's mode, chained):
+  einkd's full refresh in a grey content mode (HD, REGAL) was two commits, and the mode pass was lost when the
+  flash was still waiting (a pending flash is never replaced by a non-flash request).
 - **Video without anti-flicker** (`sw_xrapid_4bit`): byte-exact from the second pass of a capture (range 8).
 - **Passes vs new updates** (code read, strong evidence; not traced): after each pass the pixel thread calls
   `eink_ring_buffer_release_node`, which decrements the job's pass count (node +0x1c) and leaves the job queued

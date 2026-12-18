@@ -1136,3 +1136,12 @@ Not exercised: a chain cap of 8, an extend refusal, requeue after a failed updat
   vendor driver, but as output)?
 - Which MT6765 display blocks (OVL needed or RDMA-only as stock decoupled mode) and their register layout
   versus mt6768/mt8183 in mainline.
+
+## Rails with the output off (found and fixed 2026-12-18)
+
+Until kernel #163 the engine finished pending updates in the CRTC disable, after the DRM helper had already
+switched off the panel bridge, the ICN6211 and the DSI: the TPS65185 rails were on for up to one update per
+pending job (0.4–1.3 s at a sleep with a queued sleep screen) while the panel got no defined data. No damage
+seen; the visible effect was a half-drawn or partly negative image. Now the queue is finished before the output
+goes off and the disable path only powers off (`docs/eink-engine.md` "Display off"; static check in
+`tools/tests/test_mtk_eink.py`: no `eink_update` / `eink_stream` in `eink_disable`).

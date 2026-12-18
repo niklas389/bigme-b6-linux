@@ -146,7 +146,7 @@ old data, no kernel error. Cause (certain, LK log): right before the kernel LK s
 
 ## Fastboot from mainline (2026-12-13)
 
-- `reboot bootloader` on mainline restarts into Linux. Added the stock reboot-mode node (TOPRGU `NONRST_REG2`
+- (Until #163, see "Fixed 2026-12-18" below.) `reboot bootloader` on mainline restarts into Linux. Added the stock reboot-mode node (TOPRGU `NONRST_REG2`
   +0x24, bits 3:0, bootloader = 3; #153, bound as `10007000.toprgu:reboot-mode`): still Linux. After the boot the
   register reads 0x40002000 (mode bits 0); whether the preloader cleared it or ignored it is open. Mainline
   restarts through PSCI SYSTEM_RESET (priority 129 before mtk_wdt 128); the stock 4.19 kernel does the same
@@ -157,6 +157,25 @@ old data, no kernel error. Cause (certain, LK log): right before the kernel LK s
   in fastboot (0e8d:201c). After a mainline reboot it must answer twice: LK's crash-dump pass reboots once more
   and the first request is lost. Host: udev `TAG+="uaccess"` for tty and usb devices of vendor 0e8d (Niklas's
   `/etc/udev/rules.d/70-bigme-b6.rules`).
+
+### Fixed 2026-12-18 (kernel #163): `reboot bootloader` reaches fastboot
+
+- Cause (certain: before/after on the device): LK keeps a RAM console ("mboot params", signature `DBGC`) in
+  SRAM, `/chosen/ram_console` (start 0x10ea00, size 0x540, type 1 = SRAM, inside `/chosen/non_secure_sram`). Before
+  it starts a kernel LK sets the kernel part's `exp_type` (log: "rc_wdt_status = 2, rc_exp_type = 1"); the stock
+  kernel's `mboot_params_init()` clears the kernel part (`memset_io(buffer + off_linux, 0, size - off_linux)`).
+  Mainline never did: at every restart LK found "abnormal boot exp_type", ran its crash-dump pass and reset once
+  more. That second reset is also what lost the reboot mode in `NONRST_REG2` and the first tool-handshake
+  request.
+- `mainline/drivers/b6-bootreason.c` (patch 0030, `CONFIG_B6_BOOTREASON`): at boot, only on `bigme,b6`, checks
+  the two `/chosen` properties and the stock header layout (off_pl/off_lk/sizes at +4…+24, `sz_buffer` +40,
+  `off_linux` +44; a foreign header is left alone, the signature is never written), then clears the kernel part
+  as stock does. Log: "b6-bootreason: RAM console 0x10ea00+0x540: kernel part at 0x140 cleared (wdt_status 0x2,
+  fiq_step 0x0, exp_type 0xaeedead1)".
+- Measured: `systemctl reboot --reboot-argument=bootloader` → 0e8d:201c (LK fastboot) after 10 s;
+  `fastboot reboot` → Linux shell after 14 s. A plain reboot reaches the shell 16 s after the command (was about
+  120 s: the crash-dump pass plus einkd missing its SIGTERM, `docs/user-environment.md`). `tools/b6_fastboot.py`
+  stays as the way in when Linux does not run. Test `tools/tests/test_b6_bootreason.py`.
 
 ## LK after a mainline reboot (2026-12-13)
 

@@ -38,8 +38,8 @@ diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefil
  
  obj-$(CONFIG_DRM_MEDIATEK_HDMI_COMMON) += mtk_hdmi_common.o
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
---- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-10 02:50:43.341533346 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-10 03:02:14.903793095 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-18 21:29:51.777007752 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-18 21:29:51.777281846 +0100
 @@ -16,12 +16,14 @@
  
  #include <drm/drm_atomic.h>
@@ -132,7 +132,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	if (mtk_crtc->pending_planes) {
  		for (i = 0; i < mtk_crtc->layer_nr; i++) {
  			struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -643,12 +680,126 @@
+@@ -643,12 +680,151 @@
  	mutex_unlock(&mtk_crtc->hw_lock);
  }
  
@@ -220,6 +220,31 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
 +	return READ_ONCE(to_mtk_crtc(crtc)->eink_paused);
 +}
 +
++/*
++ * e-ink, first step of a commit's tail: a commit that switches the CRTC off disables the bridge chain (panel,
++ * ICN6211, DSI) before the CRTC's own disable. The engine finishes its pending updates here, while the panel still
++ * gets data, with the scanout running.
++ */
++void mtk_crtc_eink_drain(struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *old_state, *new_state;
++	struct drm_crtc *crtc;
++	int i;
++
++	for_each_oldnew_crtc_in_state(state, crtc, old_state, new_state, i) {
++		struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++
++		if (!mtk_crtc->eink || !mtk_crtc->eink_ops || !mtk_crtc->eink_ops->drain || !mtk_crtc->enabled)
++			continue;
++		if (!old_state->active || !drm_atomic_crtc_needs_modeset(new_state))
++			continue;
++		mutex_lock(&mtk_crtc->eink_scan_lock);
++		mtk_crtc_eink_resume_locked(mtk_crtc);
++		mutex_unlock(&mtk_crtc->eink_scan_lock);
++		mtk_crtc->eink_ops->drain(mtk_crtc->eink_ctx);
++	}
++}
++
 +bool mtk_crtc_is_eink(struct drm_crtc *crtc)
 +{
 +	return to_mtk_crtc(crtc)->eink;
@@ -259,7 +284,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	struct drm_device *dev = mtk_crtc->base.dev;
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
-@@ -721,9 +872,14 @@
+@@ -721,9 +897,14 @@
  int mtk_crtc_plane_check(struct drm_crtc *crtc, struct drm_plane *plane,
  			 struct mtk_plane_state *state)
  {
@@ -274,7 +299,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	comp = mtk_ddp_comp_for_plane(crtc, plane, &local_layer);
  	if (comp)
  		return mtk_ddp_comp_layer_check(comp, local_layer, state);
-@@ -799,6 +955,15 @@
+@@ -799,6 +980,15 @@
  	}
  
  	drm_crtc_vblank_on(crtc);
@@ -290,7 +315,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	mtk_crtc->enabled = true;
  }
  
-@@ -814,6 +979,16 @@
+@@ -814,6 +1004,16 @@
  	if (!mtk_crtc->enabled)
  		return;
  
@@ -307,7 +332,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Set all pending plane state to disabled */
  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
  		struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -879,7 +1054,18 @@
+@@ -879,7 +1079,18 @@
  			mtk_ddp_gamma_set(mtk_crtc->ddp_comp[i], crtc->state);
  			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
  		}
@@ -326,7 +351,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  }
  
  static const struct drm_crtc_funcs mtk_crtc_funcs = {
-@@ -961,6 +1147,8 @@
+@@ -961,6 +1172,8 @@
  
  }
  
@@ -335,7 +360,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  static int mtk_crtc_init_comp_planes(struct drm_device *drm_dev,
  				     struct mtk_crtc *mtk_crtc,
  				     int comp_idx, int pipe)
-@@ -969,6 +1157,17 @@
+@@ -969,6 +1182,17 @@
  	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[comp_idx];
  	int i, ret;
  
@@ -353,7 +378,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	for (i = 0; i < num_planes; i++) {
  		ret = mtk_plane_init(drm_dev,
  				&mtk_crtc->planes[mtk_crtc->layer_nr],
-@@ -1097,6 +1296,7 @@
+@@ -1097,6 +1321,7 @@
  		return -ENOMEM;
  
  	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
@@ -361,7 +386,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  		ret = mtk_crtc_init_comp_planes(drm_dev, mtk_crtc, i, crtc_i);
  		if (ret)
  			return ret;
-@@ -1117,6 +1317,7 @@
+@@ -1117,6 +1342,7 @@
  		drm_mode_crtc_set_gamma_size(&mtk_crtc->base, gamma_lut_size);
  	drm_crtc_enable_color_mgmt(&mtk_crtc->base, 0, has_ctm, gamma_lut_size);
  	mutex_init(&mtk_crtc->hw_lock);
@@ -370,9 +395,9 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_crtc.h
---- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-10 02:50:43.341755253 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-10 03:02:14.903842478 +0100
-@@ -26,4 +26,44 @@
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-18 21:29:51.779252841 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-18 21:29:51.779364360 +0100
+@@ -26,4 +26,46 @@
  			   struct drm_atomic_commit *plane_state);
  struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
  
@@ -397,6 +422,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 +	bool (*mode_fixup)(void *ctx, const struct drm_display_mode *mode, struct drm_display_mode *adj);
 +	int (*plane_check)(void *ctx, struct mtk_plane_state *st);
 +	void (*enable)(void *ctx);
++	void (*drain)(void *ctx);	/* before the output of a disabling commit goes off: finish what is pending */
 +	void (*disable)(void *ctx);
 +	void (*commit)(void *ctx, struct drm_atomic_commit *state);
 +	bool (*may_pause)(void *ctx);
@@ -407,6 +433,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 +int mtk_crtc_eink_attach(struct drm_crtc *crtc, const struct mtk_crtc_eink_ops *ops, void *ctx);
 +int mtk_crtc_eink_pause(struct drm_crtc *crtc, int depth);
 +bool mtk_crtc_eink_paused(struct drm_crtc *crtc);
++void mtk_crtc_eink_drain(struct drm_atomic_commit *state);
 +
 +#if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK)
 +int mtk_eink_init(struct drm_device *drm);
@@ -429,9 +456,26 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/m
  
  int mtk_gamma_clk_enable(struct device *dev);
 diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
---- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-10 02:50:43.341853407 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-10 02:50:43.319902233 +0100
-@@ -588,6 +588,10 @@
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-18 21:29:51.780991810 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-18 21:29:51.781153574 +0100
+@@ -37,8 +37,15 @@
+ #define DRIVER_MAJOR 1
+ #define DRIVER_MINOR 0
+ 
++/* e-ink: pending updates are finished before the output is switched off (mtk_crtc_eink_drain) */
++static void mtk_drm_atomic_commit_tail(struct drm_atomic_commit *state)
++{
++	mtk_crtc_eink_drain(state);
++	drm_atomic_helper_commit_tail_rpm(state);
++}
++
+ static const struct drm_mode_config_helper_funcs mtk_drm_mode_config_helpers = {
+-	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
++	.atomic_commit_tail = mtk_drm_atomic_commit_tail,
+ };
+ 
+ static struct drm_framebuffer *
+@@ -588,6 +595,10 @@
  	drm_kms_helper_poll_init(drm);
  	drm_mode_config_reset(drm);
  
@@ -442,7 +486,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mt
  	return 0;
  
  err_component_unbind:
-@@ -599,6 +603,7 @@
+@@ -599,6 +610,7 @@
  
  static void mtk_drm_kms_deinit(struct drm_device *drm)
  {

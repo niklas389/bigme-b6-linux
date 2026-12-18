@@ -25,7 +25,8 @@
  * or pending and the idle frame shown (rails off), the CRTC stops RDMA and DSI video mode; the next commit restarts
  * it, and the next power on waits for RESUME_VBL vblanks of the restarted scanout (rails only with running scanout).
  *
- * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames), pause
+ * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames; off by
+ * default: 10 ms per frame, 290 ms of every GC16, trace 2026-12-18; b6e2 switches it on), pause
  * ("depth N": scanout pause depth 1-3; "deep_rails 0/1": rails after a pause deeper than 1, locked by default),
  * fault (CONFIG_DRM_MEDIATEK_EINK_FAULTS only: "skip_copy K", "stall_ms N", "none").
  */
@@ -93,9 +94,13 @@
 #define PAUSE_MS	1000		/* scanout pause this long after the last update or commit (Niklas 2026-12-10) */
 #define RESUME_VBL	2		/* vblanks of a restarted scanout before the rails may go on */
 #define RESUME_WAIT_MS	200
-#define STOCK_MASK	0x30fffULL	/* "eink stock": mode 0-7, dither 8-11, clean 16, anti-flicker 17 */
+#define STOCK_FLASH	BIT_ULL(20)	/* "eink stock": GC16 flash of the area first, then the request itself */
+#define STOCK_DITHER	BIT_ULL(21)	/* "eink stock": a GC16 takes the request's dither (stock: the last job's) */
+#define STOCK_MASK	(0x30fffULL | STOCK_FLASH | STOCK_DITHER)	/* mode 0-7, dither 8-11, clean 16, af 17 */
+#define STOCK_GC16	0x04ULL		/* the flash stage of a STOCK_FLASH request */
 #define STOCK_DITHER_MAX 8
 #define DRAIN_MAX	10
+#define COPY_BAND	32		/* screen rows per pass of eink_copy */
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_A2, WF_N };
 static const struct drm_prop_enum_list wf_names[] = {
@@ -105,12 +110,19 @@ static const struct drm_prop_enum_list wf_names[] = {
 static const int wf_slot[WF_N] = { -1, EINK_GC16, EINK_DU, EINK_INIT, EINK_GL16, EINK_GLR16, EINK_A2 };
 static const int wf_rank[WF_N] = { 0, 5, 2, 6, 3, 4, 1 };	/* merging pending requests: the stronger wins */
 
-/* stock request that flashes the whole area clean: INIT (0x01), GC16 (0x04, Bigme 0xb0) */
+/* stock request that flashes the whole area clean: INIT (0x01), GC16 (0x04, Bigme 0xb0), or any mode with
+ * STOCK_FLASH (flash, then the mode) */
 static bool stock_flash(u64 v)
 {
 	u32 m = v & 0xff;
 
-	return v && (m == 0x01 || m == 0x04 || m == 0xb0);
+	return v && (m == 0x01 || m == 0x04 || m == 0xb0 || (v & STOCK_FLASH));
+}
+
+/* what a pending request runs first */
+static u64 stock_stage(u64 v)
+{
+	return v & STOCK_FLASH ? STOCK_GC16 : v;
 }
 
 enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
@@ -156,7 +168,7 @@ struct mtk_eink {
 	u32 pend_commits;
 	bool unk_valid;
 	struct eink_rect unk;		/* area of an aborted/refused update: next update over it is GC16 */
-	u8 *row;			/* one screen row read from the frame buffer */
+	u8 *row;			/* COPY_BAND screen rows read from the frame buffer */
 	s64 copy_us_max;
 	u64 pend_stock;			/* "eink stock" of the newest pending commit */
 
@@ -451,33 +463,40 @@ static int eink_scan_ready(struct mtk_eink *e)
 
 /* ------------------------------------------------------------------ KMS callbacks */
 
-/* The type 2 map is a permutation: each value 0..255 exactly 1024 times (checked, else not used). */
+/* The type 2 map is a permutation: each value 0..255 exactly 1024 times (checked, else not used).
+ * Loaded straight into our buffer (request_firmware_into_buf: no firmware cache entry). A cached name is loaded
+ * again by the PM core at every suspend, and the file exists only in the initramfs: "(NULL device *): Direct
+ * firmware load for b6/dither2.bin failed" in each sleep (2026-12-13 … 12-18). */
 static void eink_dither2_load(struct mtk_eink *e)
 {
 	const struct firmware *fw;
 	u32 *cnt;
+	u8 *map;
 	bool ok = false;
 
-	if (firmware_request_nowarn(&fw, EINK_DITHER2_NAME, e->drm->dev)) {
+	map = vmalloc(EINK_DITHER2_MAP);
+	if (!map)
+		return;
+	if (request_firmware_into_buf(&fw, EINK_DITHER2_NAME, e->drm->dev, map, EINK_DITHER2_MAP)) {
 		drm_info(e->drm, "eink: no %s, dither type 2 off\n", EINK_DITHER2_NAME);
+		vfree(map);
 		return;
 	}
 	cnt = kcalloc(256, sizeof(*cnt), GFP_KERNEL);
 	if (cnt && fw->size == EINK_DITHER2_MAP) {
-		for (size_t i = 0; i < fw->size; i++)
-			cnt[fw->data[i]]++;
+		for (size_t i = 0; i < EINK_DITHER2_MAP; i++)
+			cnt[map[i]]++;
 		ok = true;
 		for (int v = 0; v < 256; v++)
 			ok &= cnt[v] == EINK_DITHER2_MAP / 256;
 	}
 	kfree(cnt);
-	if (ok)
-		e->dmap = vmalloc(EINK_DITHER2_MAP);
-	if (e->dmap) {
-		memcpy(e->dmap, fw->data, EINK_DITHER2_MAP);
+	if (ok) {
+		e->dmap = map;
 		e->stock.dmap = e->dmap;
 	} else {
 		drm_warn(e->drm, "eink: %s rejected (size %zu), dither type 2 off\n", EINK_DITHER2_NAME, fw->size);
+		vfree(map);
 	}
 	release_firmware(fw);
 }
@@ -512,6 +531,8 @@ static int eink_plane_check(void *ctx, struct mtk_plane_state *ms)
 		return -EINVAL;
 	if (((ms->eink_stock >> 8) & 0xf) == 2 && !((struct mtk_eink *)ctx)->dmap)
 		return -EINVAL;			/* type 2 needs its map */
+	if ((ms->eink_stock & STOCK_FLASH) && (!(ms->eink_stock & 0xff) || stock_flash(ms->eink_stock & ~STOCK_FLASH)))
+		return -EINVAL;			/* flash-then-mode needs a mode that is not a flash itself */
 	return 0;
 }
 
@@ -543,26 +564,59 @@ static void eink_enable(void *ctx)
 }
 
 static void eink_update(struct mtk_eink *e);
+static void mark_unknown(struct mtk_eink *e, struct eink_rect a);
+
+/*
+ * Before the output goes down. A commit that disables the CRTC switches the panel, the ICN6211 and DSI off
+ * first (bridge chain) and calls the CRTC's disable last; finishing the pending update there (as E3 did) drove
+ * the rails with no data reaching the panel: the last image before a sleep stopped half way, "negative"
+ * (stretched sleep screen 2026-12-13; avoided by einkd waiting 2 s). So mtk_drm's commit tail calls this first,
+ * with the scanout running: the running update, the pending one and the passes of a stock job finish as in
+ * normal operation (chained), at most DRAIN_MAX chains, each bounded by its PMIC window. No commit can arrive
+ * meanwhile (DRM orders commits on this CRTC).
+ */
+static void eink_drain(void *ctx)
+{
+	struct mtk_eink *e = ctx;
+	ktime_t t0 = ktime_get();
+	int n = 0;
+
+	if (!READ_ONCE(e->enabled))
+		return;
+	for (; n < DRAIN_MAX; n++) {
+		mutex_lock(&e->run_lock);
+		if (!READ_ONCE(e->pend) && !READ_ONCE(e->sj_active)) {
+			mutex_unlock(&e->run_lock);
+			break;
+		}
+		eink_update(e);
+		mutex_unlock(&e->run_lock);
+	}
+	if (n)
+		drm_info(e->drm, "b6eink: %d update chain(s) finished in %lld ms before the output goes off\n", n,
+			 ktime_ms_delta(ktime_get(), t0));
+}
 
 static void eink_disable(void *ctx)
 {
 	struct mtk_eink *e = ctx;
 	ktime_t t0 = ktime_get();
+	bool left;
 
 	/*
-	 * Drain (E3): wait for a running update (its waits are bounded by the engine watchdog), then run the
-	 * pending one here as well, so the last image a client committed before switching the display off
-	 * (sleep screen) is shown; no commit can arrive meanwhile (DRM orders commits on this CRTC). A stock job
-	 * finishes its passes (at most 8, plus the pending one: DRAIN_MAX updates), each bounded by its PMIC window.
-	 * Then rails off for sure.
+	 * The output is off already (see eink_drain): nothing is driven from here on. Wait for a running update
+	 * (only without the drain; its waits are bounded by the engine watchdog), rails off for sure. What is
+	 * still pending stays pending and is shown after the next enable; an unfinished stock job is given up, its
+	 * area is redrawn with GC16 then.
 	 */
 	cancel_delayed_work_sync(&e->pause_work);	/* the CRTC refuses pauses from now on (eink_stopping) */
 	WRITE_ONCE(e->draining, true);		/* E4: a running chain ends after its current update */
 	mutex_lock(&e->run_lock);
-	for (int i = 0; i < DRAIN_MAX && (i == 0 || READ_ONCE(e->pend) || READ_ONCE(e->sj_active)); i++)
-		eink_update(e);
 	mutex_lock(&e->img_lock);
 	e->stopping = true;
+	left = e->pend || e->sj_active;
+	if (e->sj_active && e->known)
+		mark_unknown(e, e->sj.frame);
 	e->sj_active = false;
 	mutex_unlock(&e->img_lock);
 	eink_power_off(e);
@@ -571,7 +625,8 @@ static void eink_disable(void *ctx)
 	if (e->vbl_ref)
 		drm_crtc_vblank_put(e->crtc);
 	e->vbl_ref = false;
-	drm_info(e->drm, "b6eink: CRTC disabled after %lld ms, power off\n", ktime_ms_delta(ktime_get(), t0));
+	drm_info(e->drm, "b6eink: CRTC disabled after %lld ms, power off%s\n", ktime_ms_delta(ktime_get(), t0),
+		 left ? ", an update left for the next enable" : "");
 }
 
 static struct eink_rect rect_union(struct eink_rect a, struct eink_rect b)
@@ -602,22 +657,30 @@ static void eink_copy(struct mtk_eink *e, struct drm_framebuffer *fb, const stru
 	struct drm_gem_dma_object *obj = drm_fb_dma_get_gem_obj(fb, 0);
 	const u8 *src = (const u8 *)obj->vaddr + fb->offsets[0];
 	int cpp = fb->format->cpp[0], w = c->x2 - c->x1;
+	size_t rb = (size_t)w * cpp;
 
-	for (int cy = c->y1; cy < c->y2; cy++) {
-		/* one sequential read of the (write-combined) buffer row, then convert and rotate from cache */
-		memcpy(e->row, src + (size_t)cy * fb->pitches[0] + (size_t)c->x1 * cpp, (size_t)w * cpp);
+	/*
+	 * In bands of COPY_BAND rows: sequential reads of the (write-combined) buffer rows, then convert and
+	 * rotate from cache. A band of screen rows becomes runs of COPY_BAND bytes in the rotated image (pixel
+	 * by pixel every write went to another row of it). A full screen still takes 32-39 ms (was 45; trace
+	 * 2026-12-18): the reads of the uncached buffer are the larger part.
+	 */
+	for (int by = c->y1; by < c->y2; by += COPY_BAND) {
+		int bh = min(COPY_BAND, c->y2 - by);
+
+		for (int k = 0; k < bh; k++)
+			memcpy(e->row + k * rb, src + (size_t)(by + k) * fb->pitches[0] + (size_t)c->x1 * cpp, rb);
 		for (int i = 0; i < w; i++) {
-			int cx = c->x1 + i;
-			u8 v;
+			u8 *d = e->cur + (size_t)(EINK_LH - 1 - (c->x1 + i)) * EINK_LW + by;
+			const u8 *p = e->row + (size_t)i * cpp;
 
 			if (cpp == 1) {
-				v = e->row[i];
+				for (int k = 0; k < bh; k++, p += rb)
+					d[k] = *p;
 			} else {	/* XRGB8888 little endian: B G R X; Y = (76 R + 150 G + 29 B) / 256 */
-				const u8 *p = e->row + i * 4;
-
-				v = (u8)((76 * p[2] + 150 * p[1] + 29 * p[0]) >> 8);
+				for (int k = 0; k < bh; k++, p += rb)
+					d[k] = (u8)((76 * p[2] + 150 * p[1] + 29 * p[0]) >> 8);
 			}
-			e->cur[(size_t)(EINK_LH - 1 - cx) * EINK_LW + cy] = v;
 		}
 	}
 }
@@ -670,7 +733,10 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 		e->pend_area = e->pend ? rect_union(e->pend_area, area) : area;
 		e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[wf] ? e->pend_wf : wf;
 		e->pend_full |= fullref;
-		if (!(flash_pending && !stock_flash(stock)))
+		/* ... and a pending flash-then-mode request keeps its mode over a later plain flash (an overlay
+		 * closing over a Magazine page): only a newer flash-then-mode request replaces it */
+		if (!(flash_pending && (!stock_flash(stock) ||
+					((e->pend_stock & STOCK_FLASH) && !(stock & STOCK_FLASH)))))
 			e->pend_stock = stock;
 		e->pend_commits++;
 		e->pend = true;
@@ -689,6 +755,7 @@ static const struct mtk_crtc_eink_ops eink_ops = {
 	.mode_fixup = eink_mode_fixup,
 	.plane_check = eink_plane_check,
 	.enable = eink_enable,
+	.drain = eink_drain,
 	.disable = eink_disable,
 	.commit = eink_commit,
 	.may_pause = eink_may_pause,
@@ -978,6 +1045,7 @@ static void stock_req(u64 v, struct eink_rect area, struct eink_stock_req *q)
 {
 	q->mode = v & 0xff;
 	q->dither = (v >> 8) & 0xf;
+	q->own_dither = !!(v & STOCK_DITHER);
 	q->clean = (v >> 16) & 1;
 	q->af = (v >> 17) & 1;
 	q->area = area;
@@ -988,13 +1056,21 @@ static void take_pending(struct mtk_eink *e, struct eink_job *j, bool *full)
 {
 	j->area = e->pend_area;
 	j->wf = e->pend_wf;
-	j->stock = (u32)e->pend_stock;
+	j->stock = (u32)stock_stage(e->pend_stock);
 	*full = e->pend_full;
 	j->commits = e->pend_commits;
 	j->copy_in = e->copy_us_max;
-	e->pend = e->pend_full = false;
 	e->pend_commits = 0;
 	e->copy_us_max = 0;
+	if (e->pend_stock & STOCK_FLASH) {
+		/* flash-then-mode (einkd: full refresh in a grey content mode, sleep screen): the flash is this job,
+		 * the mode stays pending for the same area and runs right behind it, chained. One request, so the
+		 * mode pass cannot be lost behind a flash that is still waiting (it was, as two commits: a later
+		 * non-flash request never replaces a pending flash, 2026-12-13). */
+		e->pend_stock &= ~STOCK_FLASH;
+		return;
+	}
+	e->pend = e->pend_full = false;
 }
 
 /*
@@ -1027,7 +1103,7 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 			struct eink_stock_job nj;
 			u32 dc = e->stock.dc_cnt;
 
-			stock_req(e->pend_stock, a, &q);
+			stock_req(stock_stage(e->pend_stock), a, &q);
 			eink_stock_plan(&e->stock, &q, e->seq + 1, now_ms(), &nj);
 			e->stock.dc_cnt = dc;		/* a trial: the plan below counts */
 			if (eink_stock_merge(&e->sj, &nj)) {
@@ -1261,8 +1337,9 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 	if (e->busy > 0)
 		e->busy--;
 	mutex_unlock(&e->rep_lock);
-	drm_info(e->drm, "b6eink: update %u: %s 0x%x pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n",
-		 j->seq, j->stock ? "stock" : wf_names[j->wf].name, j->sj.mode, j->sj.pass, j->sj.passes, j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
+	drm_info(e->drm, "b6eink: update %u: %s 0x%x dither %d pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n",
+		 j->seq, j->stock ? "stock" : wf_names[j->wf].name, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes,
+		 j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
 		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why);
 }
 
@@ -1628,7 +1705,7 @@ static void eink_free(struct mtk_eink *e)
 			vfree(e->built[k][t]);
 	vfree(e->ctrl);
 	vfree(e->dmap);
-	kfree(e->row);
+	kvfree(e->row);
 	release_firmware(e->fw);
 	kfree(e);
 }
@@ -1648,7 +1725,6 @@ int mtk_eink_init(struct drm_device *drm)
 	e->crtc = crtc;
 	e->plane = crtc->primary;
 	e->dma_dev = mtk_crtc_dma_dev_get(crtc);
-	e->hash = true;
 	mutex_init(&e->img_lock);
 	mutex_init(&e->run_lock);
 	mutex_init(&e->rep_lock);
@@ -1687,7 +1763,7 @@ int mtk_eink_init(struct drm_device *drm)
 	e->cur = vmalloc(PIXELS);
 	e->last = vmalloc(PIXELS);
 	e->idx = vzalloc(PIXELS * sizeof(*e->idx));
-	e->row = kmalloc(SW * 4, GFP_KERNEL);
+	e->row = kvmalloc(COPY_BAND * SW * 4, GFP_KERNEL);
 	e->stock_mem = vmalloc(eink_stock_bytes());
 	if (!e->ctrl || !e->cur || !e->last || !e->idx || !e->row || !e->stock_mem)
 		goto fail;

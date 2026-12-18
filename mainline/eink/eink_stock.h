@@ -108,6 +108,8 @@ struct eink_stock_req {
 	int dither;		/* as hwcomposer sends it (0 = driver default) */
 	int clean;		/* eink_debug/clean_a2 ("auto clean") */
 	int af;			/* eink_debug/anti_flicker */
+	int own_dither;		/* not stock: a GC16 keeps this request's dither (stock: it takes the last job's,
+				 * so a GC16 after Fast/Default updates is drawn 1 bit, Atkinson) */
 	struct eink_rect area;
 };
 

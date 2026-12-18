@@ -144,6 +144,14 @@ static void state(int *cold, int *warm)
 static void put(const char *path, int cold, int warm)
 {
 	char dir[256], tmp[300];
+	int oc, ow;
+	FILE *of = fopen(path, "r");                     /* unchanged: no write (b6-suspend restoring the light
+	                                                  * after a sleep waited 160 ms for the eMMC to resume) */
+	if (of) {
+		int same = fscanf(of, "%d %d", &oc, &ow) == 2 && oc == cold && ow == warm;
+		fclose(of);
+		if (same) return;
+	}
 	snprintf(dir, sizeof dir, "%s", path);
 	char *sl = strrchr(dir, '/');
 	if (sl && sl != dir) { *sl = 0; mkdir(dir, 0755); }

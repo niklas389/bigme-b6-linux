@@ -241,6 +241,26 @@ The MT6765 GPU is a PowerVR GE8320 (Rogue, Series 8XE; `docs/hardware.md`).
 Sources: Mesa PowerVR docs (docs.mesa3d.org/drivers/powervr.html), Imagination open-source driver page,
 dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
 
+## Display off: the queue is finished first (2026-12-18, #163)
+
+- Finding (strong evidence: code order; the symptom was the half-drawn / partly negative sleep screen of
+  2026-12-13): `drm_atomic_helper_commit_tail_rpm` disables the bridge chain (panel, ICN6211, DSI) before the
+  CRTC's `atomic_disable`. The engine ran its pending updates in that disable: rails on while no data reached the
+  panel. Safety-relevant (`docs/m4-display-safety.md`): source drivers powered with an undefined data stream.
+- Fix: `mtk_drm_atomic_commit_tail` calls `mtk_crtc_eink_drain` before the helper: for a CRTC that goes off, the
+  scanout is resumed and the engine's `drain` op runs the pending updates and the remaining passes of a stock job
+  (at most `DRAIN_MAX` chains) with the output still on. `eink_disable` drives nothing: it stops, gives up an
+  unfinished stock job (area marked unknown: GC16 at the next enable) and switches the rails off; a pending
+  update stays for the next enable. Seen on the device: the disable commit waits for KOReader's four sleep-screen
+  GC16s, "CRTC disabled after 0 ms" follows 0.5 ms after the last one.
+- einkd's sleep settle time is 0.6 s again (2 s was the workaround); an identical repeat of the sleep screen is
+  not sent again (KOReader's "extra redraws" alternate between two images, so they are still drawn: with this
+  fix the setting is no longer needed).
+- Other changes of #163: frame hash off by default (10 ms per frame), the commit copy in row bands, the update
+  log line names the dither, `b6/dither2.bin` loaded with `request_firmware_into_buf` (a cached firmware name is
+  reloaded at every suspend, and the file exists only in the initramfs: "Direct firmware load … failed -2" at
+  every sleep).
+
 ## Open questions
 
 1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table

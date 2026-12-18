@@ -689,7 +689,7 @@ void eink_stock_plan(struct eink_stock *s, const struct eink_stock_req *r, u32 s
 	/* default dither (get_default_dither_type), then GC16 inherits the last job's (do_effect_process) */
 	if (d == 0 && (m == EINK_M_DU || m == 3 || m == EINK_M_A2 || m == EINK_M_A2C4 || m == 0x89))
 		d = 3;
-	if (m == EINK_M_GC16 && s->last_dither)
+	if (m == EINK_M_GC16 && s->last_dither && !r->own_dither)
 		d = s->last_dither;
 	/* need_dither_again: A2 inside a GC16 history entry with the same dither -> GU16 */
 	if (m == EINK_M_A2 || m == EINK_M_A2C4) {

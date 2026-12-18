@@ -167,11 +167,46 @@ def check_engine():
     assert "m == 0x01 || m == 0x04 || m == 0xb0" in sf and "return v &&" in sf
     assert "(!e->pend_stock && (e->pend_wf == WF_GC16 || e->pend_wf == WF_INIT))" in cm
     assert cm.index("bool flash_pending") < cm.index("e->pend_wf = e->pend &&")
-    assert "if (!(flash_pending && !stock_flash(stock)))\n\t\t\te->pend_stock = stock;" in cm
+    assert ("if (!(flash_pending && (!stock_flash(stock) ||\n\t\t\t\t\t((e->pend_stock & STOCK_FLASH) && "
+            "!(stock & STOCK_FLASH)))))\n\t\t\te->pend_stock = stock;") in cm
+    # flash-then-mode as one request (bit 20): the flash is the job taken, the mode stays pending for the same
+    # area (two commits lost the mode pass behind a waiting flash); only with a mode that is not itself a flash
+    assert re.search(r"#define STOCK_FLASH\s+BIT_ULL\(20\)", code) and re.search(r"#define STOCK_DITHER\s+BIT_ULL\(21\)", code)
+    assert "(0x30fffULL | STOCK_FLASH | STOCK_DITHER)" in code
+    assert "return v & STOCK_FLASH ? STOCK_GC16 : v;" in body(code, "stock_stage")
+    tp = body(code, "take_pending")
+    assert "j->stock = (u32)stock_stage(e->pend_stock);" in tp and "e->pend_stock &= ~STOCK_FLASH;" in tp
+    assert tp.index("if (e->pend_stock & STOCK_FLASH) {") < tp.index("e->pend_stock &= ~STOCK_FLASH;") < tp.index("return;")
+    assert ("(ms->eink_stock & STOCK_FLASH) && (!(ms->eink_stock & 0xff) || stock_flash(ms->eink_stock & ~STOCK_FLASH))"
+            in body(code, "eink_plane_check"))
+    # a GC16 with its own dither (bit 21; the stock rule gives a GC16 the last job's dither)
+    assert "q->own_dither = !!(v & STOCK_DITHER);" in body(code, "stock_req")
+    sc = open(os.path.join(ROOT, "mainline/eink/eink_stock.c")).read()
+    assert "if (m == EINK_M_GC16 && s->last_dither && !r->own_dither)\n\t\td = s->last_dither;" in sc
     assert cm.count("e->pend_stock = stock;") == 1
     assert "if (j->stock)\n\t\te->sj_active = false;" in tk.split("refused:")[1]
     assert "e->sj_active = false;" in body(code, "eink_report") and "e->sj_active = false;" in body(code, "prep_requeue")
-    assert "i < DRAIN_MAX" in body(code, "eink_disable") and re.search(r"#define DRAIN_MAX\s+10\b", code)
+    # The queue is finished before the output goes off (drain op, called from the commit tail before the bridge
+    # chain is disabled), bounded; eink_disable drives nothing: until 2026-12-18 it ran the pending updates with
+    # the panel, the ICN6211 and the DSI already off (rails on, no data: the half-drawn sleep screen)
+    dr, di = body(code, "eink_drain"), body(code, "eink_disable")
+    assert "n < DRAIN_MAX" in dr and re.search(r"#define DRAIN_MAX\s+10\b", code) and "eink_update(e);" in dr
+    assert "eink_update(" not in di and "eink_stream(" not in di and "eink_power_off(e);" in di
+    assert di.index("e->stopping = true;") < di.index("eink_power_off(e);")
+    assert "if (e->sj_active && e->known)\n\t\tmark_unknown(e, e->sj.frame);" in di
+    assert ".drain = eink_drain," in code
+    p15 = open(os.path.join(ROOT, "mainline/patches/0015-drm-mediatek-eink-crtc.patch")).read()
+    assert "+\tmtk_crtc_eink_drain(state);\n+\tdrm_atomic_helper_commit_tail_rpm(state);" in p15
+    assert "+\t.atomic_commit_tail = mtk_drm_atomic_commit_tail," in p15
+    assert "+\t\tif (!old_state->active || !drm_atomic_crtc_needs_modeset(new_state))\n+\t\t\tcontinue;" in p15
+    assert p15.index("mtk_crtc_eink_resume_locked(mtk_crtc);\n+\t\tmutex_unlock(&mtk_crtc->eink_scan_lock);\n"
+                     "+\t\tmtk_crtc->eink_ops->drain(mtk_crtc->eink_ctx);") > 0
+    # the frame hash (10 ms per frame) is a test aid: off unless debugfs hash = 1 (b6e2 sets it)
+    assert "e->hash = true" not in code and 'put("hash", "1");' in open(os.path.join(ROOT, "initramfs/b6e2.c")).read()
+    # commit copy in bands of rows (runs of COPY_BAND bytes in the rotated image)
+    cp = body(code, "eink_copy")
+    assert re.search(r"#define COPY_BAND\s+32\b", code) and "kvmalloc(COPY_BAND * SW * 4, GFP_KERNEL)" in code
+    assert "u8 *d = e->cur + (size_t)(EINK_LH - 1 - (c->x1 + i)) * EINK_LW + by;" in cp
     assert "(ms->eink_stock & ~STOCK_MASK)" in body(code, "eink_plane_check")
     assert "!e->sj_active" in body(code, "eink_may_pause")
     rp = body(code, "eink_report")
@@ -190,6 +225,9 @@ def check_engine():
     assert "== 2 && !((struct mtk_eink *)ctx)->dmap" in body(code, "eink_plane_check")
     dl = body(code, "eink_dither2_load")
     assert "fw->size == EINK_DITHER2_MAP" in dl and "cnt[v] == EINK_DITHER2_MAP / 256" in dl
+    # no firmware-cache entry: a cached name is reloaded at every suspend, and the file is only in the initramfs
+    assert "request_firmware_into_buf(&fw, EINK_DITHER2_NAME, e->drm->dev, map, EINK_DITHER2_MAP)" in dl
+    assert "firmware_request_nowarn" not in dl and "request_firmware(" not in dl
     assert re.search(r"if \(!ok\) \{[^}]*prep_requeue\(e, nx\);", up)        # next was indexed on a failed target
     assert re.search(r"chain = 0;\n\t+r = eink_job_power_on\(e, j\);", up)   # not chained: a fresh power on
     ex = body(code, "eink_power_extend")
@@ -205,8 +243,11 @@ def check_engine():
     # CRTC disable: waits for the running update, then powers off; vblank reference for the enabled time
     dis = body(code, "eink_disable")
     assert dis.index("mutex_lock(&e->run_lock)") < dis.index("eink_power_off(e)") < dis.index("drm_crtc_vblank_put")
-    # E3 drain: the pending update runs (under run_lock, vblank still referenced) before stopping/power off
-    assert (dis.index("mutex_lock(&e->run_lock)") < dis.index("eink_update(e)") < dis.index("e->stopping = true")
+    # E3 drain: the pending updates run in eink_drain (before the output goes off), under run_lock; the disable
+    # only stops (under run_lock, vblank still referenced) and powers off
+    drn = body(code, "eink_drain")
+    assert drn.index("mutex_lock(&e->run_lock)") < drn.index("eink_update(e)") < drn.rindex("mutex_unlock(&e->run_lock)")
+    assert (dis.index("mutex_lock(&e->run_lock)") < dis.index("e->stopping = true")
             < dis.index("eink_power_off(e)") < dis.index("mutex_unlock(&e->run_lock)"))
     en = body(code, "eink_enable")
     assert "drm_crtc_vblank_get" in en

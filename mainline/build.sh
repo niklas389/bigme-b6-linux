@@ -55,6 +55,8 @@ cp "$REPO/mainline/drivers/b6-pm.c" "$KSRC/drivers/misc/"
 cp "$REPO/mainline/drivers/b6-cpufreq.c" "$KSRC/drivers/cpufreq/"
 # eFuse copy from LK as nvmem (thermal calibration; patch 0025 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/b6-devinfo.c" "$KSRC/drivers/nvmem/"
+# RAM console of LK: kernel part cleared as stock, no crash-dump pass after a reboot (patch 0030)
+cp "$REPO/mainline/drivers/b6-bootreason.c" "$KSRC/drivers/power/reset/"
 
 DTSDIR=$KSRC/arch/arm64/boot/dts/mediatek
 cp "$REPO"/mainline/dts/*.dts* "$DTSDIR/"

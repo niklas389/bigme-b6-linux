@@ -1,5 +1,5 @@
---- a/drivers/gpu/drm/bridge/chipone-icn6211.c	2026-12-08 15:41:18.167894106 +0100
-+++ b/drivers/gpu/drm/bridge/chipone-icn6211.c	2026-12-08 15:41:18.183541118 +0100
+--- a/drivers/gpu/drm/bridge/chipone-icn6211.c
++++ b/drivers/gpu/drm/bridge/chipone-icn6211.c
 @@ -155,6 +155,8 @@
  	struct clk *refclk;
  	unsigned long refclk_rate;
@@ -16,7 +16,8 @@
 +/*
 + * Fixed board init table ("chipone,init-table"): written in order instead of
 + * the values computed from the mode, then every register is read back from
-+ * the chip (cache bypassed) and logged.
++ * the chip (cache bypassed); a register that differs is logged, and the count
++ * (a line per register cost 40 ms of every enable).
 + */
 +static void chipone_apply_init_table(struct chipone *icn)
 +{
@@ -41,12 +42,11 @@
 +		if (ret || val != icn->init_table[i + 1])
 +			differ++;
 +		if (ret)
-+			dev_info(icn->dev, "init-table 0x%02x: read error %d (table 0x%02x)\n",
++			dev_warn(icn->dev, "init-table 0x%02x: read error %d (table 0x%02x)\n",
 +				 icn->init_table[i], ret, icn->init_table[i + 1]);
-+		else
-+			dev_info(icn->dev, "init-table 0x%02x = 0x%02x (table 0x%02x)%s\n",
-+				 icn->init_table[i], val, icn->init_table[i + 1],
-+				 val == icn->init_table[i + 1] ? "" : " DIFFERS");
++		else if (val != icn->init_table[i + 1])
++			dev_warn(icn->dev, "init-table 0x%02x = 0x%02x (table 0x%02x) DIFFERS\n",
++				 icn->init_table[i], val, icn->init_table[i + 1]);
 +	}
 +	regcache_cache_bypass(icn->regmap, false);
 +	dev_info(icn->dev, "init-table: %d registers, %d differ on read-back\n",

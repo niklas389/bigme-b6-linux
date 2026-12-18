@@ -217,7 +217,7 @@ def parts(lib):
 
 class Req(ctypes.Structure):
     _fields_ = [("mode", ctypes.c_uint32), ("dither", ctypes.c_int), ("clean", ctypes.c_int), ("af", ctypes.c_int),
-                ("area", Rect)]
+                ("own_dither", ctypes.c_int), ("area", Rect)]
 
 
 class Job(ctypes.Structure):
@@ -235,10 +235,10 @@ def plan(lib):
     full = (0, 0, W - 1, H - 1)
     P_PLAIN, P_HD, P_VIDEO, P_DEFAULT, P_REGAL = range(5)
 
-    def job(mode, dither, clean, af, area=full, seq=[0], now=0, done=True):
+    def job(mode, dither, clean, af, area=full, seq=[0], now=0, done=True, own=0):
         seq[0] += 1
         j = Job()
-        lib.eink_stock_plan(st, ctypes.byref(Req(mode, dither, clean, af, rect(area))), seq[0],
+        lib.eink_stock_plan(st, ctypes.byref(Req(mode, dither, clean, af, own, rect(area))), seq[0],
                             ctypes.c_uint64(now), ctypes.byref(j))
         if done:
             lib.eink_stock_done(st, ctypes.byref(j), ctypes.c_uint64(now))
@@ -249,6 +249,10 @@ def plan(lib):
     check("Magazine 0xb1 d4: HD, 1 pass", job(0xb1, 4, 0, 0, now=t) == (0x21, 4, 1, 1, P_HD))
     check("Default 0xb2 d3 clean: mode 2, 4 passes", job(0xb2, 3, 1, 1, now=t) == (2, 3, 1, 4, P_DEFAULT))
     check("Default partial: plain DU", job(0xb2, 3, 1, 1, (10, 10, 99, 99), now=t) == (2, 3, 0, 1, P_PLAIN))
+    # not stock (mainline "eink stock" bit 21): a GC16 that keeps its own dither; planned only (done=False), so
+    # the history the following stock checks build on is untouched
+    check("GC16 with its own dither 4 after a dither-3 job", job(0x04, 4, 0, 0, now=t, done=False, own=1) == (4, 4, 0, 1, P_PLAIN))
+    check("GC16 with its own dither 0", job(0xb0, 0, 0, 0, now=t, done=False, own=1) == (4, 0, 0, 1, P_PLAIN))
     check("GC16 inherits the last dither", job(0xb0, 0, 0, 0, now=t) == (4, 3, 0, 1, P_PLAIN))
     check("Video 0xb3 d3 clean after GC16 with d3: requeued as GU16",
           job(0xb3, 3, 1, 1, now=t)[:2] == (0x84, 3))
@@ -277,7 +281,7 @@ def bands_parallel(lib):
         st = (ctypes.c_uint8 * 4096)()
         lib.eink_stock_init(st, mem, last)
         j = Job()
-        lib.eink_stock_plan(st, ctypes.byref(Req(mode, 3, 1, 1, rect(full))), 1, ctypes.c_uint64(100000),
+        lib.eink_stock_plan(st, ctypes.byref(Req(mode, 3, 1, 1, 0, rect(full))), 1, ctypes.c_uint64(100000),
                             ctypes.byref(j))
         check("bands: job 0x%x has path %d" % (mode, path), j.path == path)
         lib.eink_stock_prepare(st, ctypes.byref(j), img_c)

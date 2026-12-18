@@ -1,3 +1,6 @@
 # einkd options (einkd/einkd.c): -b status bar height in px (default 64), -p start profile
 # (default, magazine, comic, video), -v log every panel update
 EINKD_OPTS="-b 64"
+# Sleep screen quality, whatever mode the app is in: gc16 (default: one GC16 in 16 greys, dither 4), hd or regal
+# (GC16 flash, then a pass in that mode), app (as the app sends it)
+#EINKD_SLEEP_MODE=gc16

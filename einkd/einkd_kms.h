@@ -34,6 +34,7 @@ struct kms {
 	struct { uint32_t active, mode_id, crtc_id, fb, pcrtc, sx, sy, sw, sh, cx, cy, cw, ch, damage, wf, stock; } P;
 	struct drm_mode_modeinfo mode;
 	int commits;
+	uint64_t stock_max;            /* upper end of "eink stock": tells which request flags the kernel has */
 };
 
 static int kms_ioctl(struct kms *k, unsigned long req, void *arg)
@@ -75,6 +76,18 @@ static uint32_t kms_prop(struct kms *k, uint32_t obj, uint32_t type, const char 
 	return 0;
 }
 
+/* Upper end of a range property (0: no property, not a range). */
+static uint64_t kms_prop_max(struct kms *k, uint32_t id)
+{
+	uint64_t v[2] = { 0, 0 };
+	struct drm_mode_get_property gp = { .prop_id = id };
+	if (!id || kms_ioctl(k, DRM_IOCTL_MODE_GETPROPERTY, &gp) || gp.count_values != 2) return 0;
+	gp.values_ptr = (uintptr_t)v;
+	gp.count_enum_blobs = 0;
+	if (kms_ioctl(k, DRM_IOCTL_MODE_GETPROPERTY, &gp)) return 0;
+	return v[1];
+}
+
 /* 0: ready; 1: no e-ink KMS device here (use the stock backend); -1: error (message printed) */
 static int kms_open(struct kms *k, const char *path, int w, int h)
 {
@@ -108,6 +121,7 @@ static int kms_open(struct kms *k, const char *path, int w, int h)
 	static const char *const a2_name[1] = { "a2" };   /* kernels before 2026-12-13 have no a2: DU instead */
 	if (!kms_prop(k, k->plane, DRM_MODE_OBJECT_PLANE, "eink waveform", a2_name, &k->wf[4], 1)) k->wf[4] = k->wf[1];
 	k->P.stock = kms_prop(k, k->plane, DRM_MODE_OBJECT_PLANE, "eink stock", NULL, NULL, 0);   /* 0: older kernel */
+	k->stock_max = kms_prop_max(k, k->P.stock);
 	for (uint32_t i = 0; i < res.count_connectors && !k->conn; i++) {
 		struct drm_mode_get_connector c = { .connector_id = conns[i] };
 		struct drm_mode_modeinfo modes[8];

@@ -1,0 +1,30 @@
+diff -uNr a/drivers/power/reset/Kconfig b/drivers/power/reset/Kconfig
+--- a/drivers/power/reset/Kconfig	2026-12-18 21:24:16.288334616 +0100
++++ b/drivers/power/reset/Kconfig	2026-12-18 21:24:16.315558901 +0100
+@@ -327,6 +327,15 @@
+ 	help
+ 	  Reboot support for Renesas R-Mobile and SH-Mobile SoCs.
+ 
++config B6_BOOTREASON
++	bool "Bigme B6 (MT6765): mark a started kernel in LK's RAM console"
++	depends on ARM64 && OF && HAS_IOMEM
++	help
++	  Clears the kernel part of the MediaTek boot loader's RAM console
++	  (/chosen/ram_console) as the vendor kernel does. Without it LK
++	  treats every reboot as a crash, writes a dump and resets once more,
++	  which also loses the reboot command (reboot bootloader).
++
+ config REBOOT_MODE
+ 	tristate
+ 
+diff -uNr a/drivers/power/reset/Makefile b/drivers/power/reset/Makefile
+--- a/drivers/power/reset/Makefile	2026-12-18 21:24:16.288375222 +0100
++++ b/drivers/power/reset/Makefile	2026-12-18 21:24:16.315646285 +0100
+@@ -37,6 +37,7 @@
+ obj-$(CONFIG_POWER_RESET_SYSCON) += syscon-reboot.o
+ obj-$(CONFIG_POWER_RESET_SYSCON_POWEROFF) += syscon-poweroff.o
+ obj-$(CONFIG_POWER_RESET_RMOBILE) += rmobile-reset.o
++obj-$(CONFIG_B6_BOOTREASON) += b6-bootreason.o
+ obj-$(CONFIG_REBOOT_MODE) += reboot-mode.o
+ obj-$(CONFIG_SYSCON_REBOOT_MODE) += syscon-reboot-mode.o
+ obj-$(CONFIG_POWER_RESET_SC27XX) += sc27xx-poweroff.o

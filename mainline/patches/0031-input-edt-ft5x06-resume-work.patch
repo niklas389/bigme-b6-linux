@@ -1,0 +1,111 @@
+Input: edt-ft5x06: do not wait for the controller in the system resume
+
+A resume from power-off waited 300 ms after the reset (314 ms of every wake-up on the Bigme B6, trace
+2026-12-18). The reset is released in the resume callback as before; the register restore and the irq enable
+run 300 ms later from a work item. A suspend inside that time cancels the work and leaves the irq disabled.
+
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -116,6 +116,7 @@
+ 
+ 	struct gpio_desc *reset_gpio;
+ 	struct gpio_desc *wake_gpio;
++	struct delayed_work resume_work;	/* late part of a power-off resume */
+ 
+ 	struct regmap *regmap;
+ 
+@@ -1113,6 +1114,8 @@
+ 	regulator_disable(data->iovcc);
+ }
+ 
++static void edt_ft5x06_ts_resume_work(struct work_struct *work);
++
+ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+ {
+ 	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+@@ -1244,6 +1247,7 @@
+ 	}
+ 
+ 	mutex_init(&tsdata->mutex);
++	INIT_DELAYED_WORK(&tsdata->resume_work, edt_ft5x06_ts_resume_work);
+ 	tsdata->client = client;
+ 	tsdata->input = input;
+ 	tsdata->factory_mode = false;
+@@ -1340,14 +1344,34 @@
+ {
+ 	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
+ 
++	if (cancel_delayed_work_sync(&tsdata->resume_work))
++		enable_irq(tsdata->client->irq);
+ 	edt_ft5x06_ts_teardown_debugfs(tsdata);
+ }
+ 
++/*
++ * Late part of a resume from power-off: the controller needs 300 ms after the
++ * reset before it answers. The system resume does not wait for that (it cost
++ * 314 ms of every wake-up on the Bigme B6); touches arrive once this ran.
++ */
++static void edt_ft5x06_ts_resume_work(struct work_struct *work)
++{
++	struct edt_ft5x06_ts_data *tsdata =
++		container_of(to_delayed_work(work), struct edt_ft5x06_ts_data, resume_work);
++
++	edt_ft5x06_restore_reg_parameters(tsdata);
++	enable_irq(tsdata->client->irq);
++
++	if (tsdata->factory_mode && edt_ft5x06_factory_mode(tsdata))
++		dev_warn(&tsdata->client->dev, "Failed to restore factory mode\n");
++}
++
+ static int edt_ft5x06_ts_suspend(struct device *dev)
+ {
+ 	struct i2c_client *client = to_i2c_client(dev);
+ 	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
+ 	struct gpio_desc *reset_gpio = tsdata->reset_gpio;
++	bool late;
+ 	int ret;
+ 
+ 	if (device_may_wakeup(dev))
+@@ -1356,9 +1380,15 @@
+ 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
+ 		return 0;
+ 
++	/*
++	 * A resume still in its settle time: the controller does not answer yet
++	 * and its irq is still disabled.
++	 */
++	late = cancel_delayed_work_sync(&tsdata->resume_work);
++
+ 	/* Enter hibernate mode. */
+-	ret = regmap_write(tsdata->regmap, PMOD_REGISTER_OPMODE,
+-			   PMOD_REGISTER_HIBERNATE);
++	ret = late ? 0 : regmap_write(tsdata->regmap, PMOD_REGISTER_OPMODE,
++				      PMOD_REGISTER_HIBERNATE);
+ 	if (ret)
+ 		dev_warn(dev, "Failed to set hibernate mode\n");
+ 
+@@ -1371,7 +1401,8 @@
+ 	 * settings. Disable the irq to avoid adjusting each host till the
+ 	 * device is back in a full functional state.
+ 	 */
+-	disable_irq(tsdata->client->irq);
++	if (!late)
++		disable_irq(tsdata->client->irq);
+ 
+ 	gpiod_set_value_cansleep(reset_gpio, 1);
+ 	usleep_range(1000, 2000);
+@@ -1430,13 +1461,7 @@
+ 
+ 		usleep_range(1000, 2000);
+ 		gpiod_set_value_cansleep(reset_gpio, 0);
+-		msleep(300);
+-
+-		edt_ft5x06_restore_reg_parameters(tsdata);
+-		enable_irq(tsdata->client->irq);
+-
+-		if (tsdata->factory_mode)
+-			ret = edt_ft5x06_factory_mode(tsdata);
++		schedule_delayed_work(&tsdata->resume_work, msecs_to_jiffies(300));
+ 	} else {
+ 		struct gpio_desc *wake_gpio = tsdata->wake_gpio;
+ 

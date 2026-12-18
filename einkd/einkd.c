@@ -348,6 +348,9 @@ struct state {
 	long long pend_first, pend_last, last_flush;
 	struct rect dirty;         /* screen rect drawn in non-GC16 modes since the last clean */
 	int profile, regal_ok, verbose;
+	int flash_ok, own_ok;           /* the kernel takes CODE_FLASH / CODE_OWN_DITHER */
+	int sleeping, sleep_mode;       /* between "sleep" and "resume"; SLEEPMODE_* (EINKD_SLEEP_MODE) */
+	struct rect sleep_rect;         /* what this sleep's screen covers so far (sleep_img) */
 	struct policy pol;         /* policy of the focused app (profile = its preset, or custom) */
 	int since_clean;           /* content updates since the last GC16 covering the dirty rect */
 	int pend_follow;           /* pend is a redraw (scroll tail): not dirty, not counted */
@@ -373,7 +376,15 @@ static long long mono_us(void)
 	return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
-static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_override)
+/* Request flags in the update code (mainline driver only, "eink stock" bits 20/21; st->flash_ok, st->own_ok):
+ * CODE_FLASH = GC16 flash of the rect first, then the mode, as one request (two commits lost the mode pass
+ * behind a flash that was still waiting, 2026-12-13); CODE_OWN_DITHER = a GC16 keeps the dither sent with it
+ * (the stock rule gives it the last job's: 1 bit Atkinson after Fast updates). */
+#define CODE_FLASH 0x100000u
+#define CODE_OWN_DITHER 0x200000u
+enum { SLEEPMODE_APP, SLEEPMODE_GC16, SLEEPMODE_HD, SLEEPMODE_REGAL };
+
+static void flush_x(struct state *st, int mode, struct rect c, uint32_t code_override, uint32_t flags, int dither_ov)
 {
 	if (mode == EINKD_REGAL && !st->regal_ok)
 		mode = EINKD_HD;                /* no key: the kernel would refuse REGAL */
@@ -386,7 +397,8 @@ static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_
 	/* dither: the mode's (Bigme's hwcomposer values) unless the app policy picks a type for its content mode */
 	uint32_t dither = code_override ? 0 : mode == st->pol.mode && st->pol.dither ? (uint32_t)st->pol.dither
 										 : MODES[mode].dither;
-	if (st->send(st->ctx, t, code, dither, p) < 0)
+	if (dither_ov >= 0) dither = (uint32_t)dither_ov;
+	if (st->send(st->ctx, t, code | flags, dither, p) < 0)
 		fprintf(stderr, "einkd: update failed: %s\n", strerror(errno));
 	if (st->verbose) {
 		long long t1 = mono_us();
@@ -398,15 +410,59 @@ static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_
 	st->last_sent = p;
 }
 
+static void flush_code(struct state *st, int mode, struct rect c, uint32_t code_override)
+{
+	flush_x(st, mode, c, code_override, 0, -1);
+}
 static void flush(struct state *st, int mode, struct rect c) { flush_code(st, mode, c, 0); }
 
 static int gray_content(const struct state *st);
+static uint8_t sleep_img[EINKD_W * EINKD_H];   /* the screen as sent in sleep-screen quality, inside st->sleep_rect */
 
 static void flush_pending(struct state *st, long long now)
 {
 	if (rect_empty(st->pend) || st->hold) return;
 	int was_gc16 = st->pend_mode == EINKD_GC16;
-	flush(st, st->pend_mode, st->pend);
+	struct rect sent = st->pend;
+	/* The sleep screen (st->sleeping, every request is a GC16 then) in 16 greys whatever the app's mode is:
+	 * one GC16 with the Magazine dither (4), or a flash and an HD / REGAL pass. Else the follow-up pass of a
+	 * grey content mode. fm = mode of the pass behind the GC16; with CODE_FLASH both are one request. */
+	int sm = st->sleeping && was_gc16 ? st->sleep_mode : SLEEPMODE_APP;
+	if (sm == SLEEPMODE_GC16 && !st->own_ok) sm = SLEEPMODE_HD;
+	int fm = sm == SLEEPMODE_HD ? EINKD_HD : sm == SLEEPMODE_REGAL ? EINKD_REGAL :
+		 sm == SLEEPMODE_APP && was_gc16 && !rect_empty(st->follow) && gray_content(st) ? st->pol.mode : -1;
+	int compound = fm >= 0 && st->flash_ok && (sm != SLEEPMODE_APP || rect_contains(st->pend, st->follow));
+	if (sm != SLEEPMODE_APP) {
+		/* An app repeating its sleep screen (KOReader's extra redraws: four full GC16s, 1.5 s, 2026-12-18):
+		 * what the panel already shows in this quality is not sent again. */
+		int same = rect_contains(st->sleep_rect, st->pend);
+		for (int y = st->pend.y0; same && y <= st->pend.y1; y++)
+			same = !memcmp(st->screen + (size_t)y * EINKD_W + st->pend.x0,
+				       sleep_img + (size_t)y * EINKD_W + st->pend.x0, (size_t)(st->pend.x1 - st->pend.x0 + 1));
+		if (same) {
+			if (st->verbose) fprintf(stderr, "einkd: sleep screen unchanged: not sent again\n");
+			st->pend_follow = 0;
+			st->pend = st->follow = EMPTY;
+			return;
+		}
+		if (st->verbose && rect_contains(st->sleep_rect, st->pend)) {
+			long nd = 0;
+			for (int y = st->pend.y0; y <= st->pend.y1; y++)
+				for (int x = st->pend.x0; x <= st->pend.x1; x++)
+					nd += st->screen[(size_t)y * EINKD_W + x] != sleep_img[(size_t)y * EINKD_W + x];
+			fprintf(stderr, "einkd: sleep screen changed in %ld pixels: sent again\n", nd);
+		}
+		for (int y = st->pend.y0; y <= st->pend.y1; y++)
+			memcpy(sleep_img + (size_t)y * EINKD_W + st->pend.x0,
+			       st->screen + (size_t)y * EINKD_W + st->pend.x0, (size_t)(st->pend.x1 - st->pend.x0 + 1));
+		if (!rect_contains(st->sleep_rect, st->pend)) st->sleep_rect = st->pend;
+	}
+	if (sm == SLEEPMODE_GC16)
+		flush_x(st, EINKD_GC16, st->pend, 0, CODE_OWN_DITHER, 4);
+	else if (compound)
+		flush_x(st, fm, st->pend, 0, CODE_FLASH, -1);
+	else
+		flush(st, st->pend_mode, st->pend);
 	if (st->pend_mode == EINKD_GC16) {
 		if (rect_contains(st->pend, st->dirty)) { st->dirty = EMPTY; st->since_clean = 0; st->clean_due = 0; }
 		if (rect_contains(st->pend, st->fastdirty)) st->fastdirty = EMPTY;
@@ -428,10 +484,10 @@ static void flush_pending(struct state *st, long long now)
 	/* the follow-up of all GC16 rects merged into this update, as one update (not dirty, not counted).
 	 * It used to be queued right behind each GC16 request: the mode switch flushed every rect on its
 	 * own, a list page in Settings became ~12 GC16 + 12 REGAL updates (panel log 2026-12-07). */
-	if (was_gc16 && !rect_empty(st->follow)) {
-		struct rect f = st->follow;
+	if (was_gc16) {
+		struct rect f = sm == SLEEPMODE_APP ? st->follow : sent;
 		st->follow = EMPTY;
-		if (gray_content(st)) flush(st, st->pol.mode, f);
+		if (fm >= 0 && !compound) flush(st, fm, f);
 	}
 }
 
@@ -667,7 +723,7 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 	st->screen = screen;
 	st->buf[0] = b0;
 	st->buf[1] = b1;
-	st->last_sent = st->pend = st->dirty = st->scrolled = st->follow = st->fastdirty = EMPTY;
+	st->last_sent = st->pend = st->dirty = st->scrolled = st->follow = st->fastdirty = st->sleep_rect = EMPTY;
 	st->pol = PRESETS[EINKD_PROF_DEFAULT];
 	copy_rotated(b0, screen, SCREEN);
 	copy_rotated(b1, screen, SCREEN);
@@ -683,7 +739,9 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
 /* wait after the last update before the display may be switched off. The driver queues: KOReader's two GC16s of
  * the sleep screen (0.63 s each with rails-on) end up to 1.3 s after the last commit; with 1.2 s the display went
  * off during the second and the driver's drain at CRTC disable left the sleep screen broken (2026-12-13). */
-#define SLEEP_SETTLE_MS 2000
+#define SLEEP_SETTLE_MS 600    /* was 2000 while the kernel broke an update still running at display off (its
+                                * CRTC-disable drain ran with the output already off); it now finishes the
+                                * queue first (mtk_crtc_eink_drain), so this only catches an app drawing twice */
 static long long sleep_settle_ms = SLEEP_SETTLE_MS;   /* EINKD_SLEEP_SETTLE_MS (tests) */
 #define AUTO_N 4               /* AUTO: a damage after this many earlier ones ... */
 #define AUTO_WINDOW_MS 1000    /* ... within this time is sent in EXTREME (A2) */
@@ -898,6 +956,8 @@ static void srv_request(struct srv *s, int mode, struct rect r, long long now)
 	/* the sleep screen is final once the app answered SLEEP_READY: later small updates (KOReader redraws a corner
 	 * indicator) are composed but held and sent on resume. On mainline an EXTREME there became the driver's 8-pass
 	 * Video job over the GC16 sleep screen and left it half drawn, partly negative (2026-12-13). GC16 goes out. */
+	if (s->p.sleeping && s->p.sleep_mode != SLEEPMODE_APP && s->sleep_phase == SLEEP_WAIT_APP)
+		mode = EINKD_GC16;              /* the app draws its sleep screen: sent in the sleep-screen quality */
 	if (s->sleep_phase == SLEEP_SETTLE && mode != EINKD_GC16) {
 		if (s->p.verbose) fprintf(stderr, "einkd: %s during sleep: held\n", einkd_mode_names[mode]);
 		s->sleep_held = rect_union(s->sleep_held, rect_clip(r, lscreen(s)));
@@ -1468,6 +1528,9 @@ static void spawn(const char *cmd)
 		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); }
 		for (int fd = 3; fd < 1024; fd++) close(fd);
 		signal(SIGPIPE, SIG_DFL);
+		sigset_t none;
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);   /* the main loop blocks TERM/INT/USR1 outside ppoll */
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -1541,6 +1604,7 @@ static void sleep_finish(struct srv *s, int status)
 		ctl_reply(&s->cl[s->sleep_ctl], status, status ? "sleep cancelled" : "ready for sleep");
 	s->sleep_ctl = -1;
 	s->sleep_phase = SLEEP_NONE;
+	if (status) s->p.sleeping = 0;
 }
 
 static void sleep_settle(struct srv *s, long long now)
@@ -1565,7 +1629,7 @@ static void remove_client(struct srv *s, int i, long long now)
 	c->fd = -1;
 	if (s->await == i) s->await = -1;
 	if (s->owner == i) s->owner = -1;
-	if (s->sleep_ctl == i) { s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; }
+	if (s->sleep_ctl == i) { s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; s->p.sleeping = 0; }
 	else if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) sleep_settle(s, now);
 	if (s->ovl == i) {
 		int was_open = s->ovl_open;
@@ -1950,6 +2014,9 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		if (s->sleep_phase != SLEEP_NONE) { ctl_reply(c, EBUSY, "sleep already in progress"); return; }
 		if (s->asleep) { ctl_reply(c, 0, "already asleep"); return; }
 		ovl_close(s, now, 1);
+		flush_pending(&s->p, now);      /* what is queued is not sleep screen yet */
+		s->p.sleeping = 1;
+		s->p.sleep_rect = EMPTY;
 		s->sleep_ctl = i;
 		s->sleep_serial++;
 		int f = focused(s);
@@ -1987,7 +2054,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	case EINKD_CTL_RESUME:
 		s->last_input = now;
 		if (s->sleep_phase != SLEEP_NONE) sleep_finish(s, ECANCELED);
-		s->asleep = s->p.hold = s->p.noclean = 0;
+		s->asleep = s->p.hold = s->p.noclean = s->p.sleeping = 0;
 		if (!rect_empty(s->sleep_held)) {
 			struct rect h = s->sleep_held;
 			s->sleep_held = EMPTY;
@@ -2376,8 +2443,12 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		return 0;
 	}
 	if (hw->kms) {
+		uint32_t fl = code & (CODE_FLASH | CODE_OWN_DITHER);
+		code &= ~fl;
 		int wf = kms_wf(code);
 		uint64_t stock = kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p);
+		if (stock && (fl & CODE_FLASH)) stock |= 1ull << 20;
+		if (stock && (fl & CODE_OWN_DITHER)) stock |= 1ull << 21;
 		struct rect c = to_screen(p);
 		if (!hw->k.active || stock)    /* enabling commit: whole plane; stock: the driver dithers, true greys */
 			kms_fill(hw->k.map, hw->k.pitch, hw->screen, hw->k.active ? c : SCREEN);
@@ -2505,6 +2576,13 @@ int main(int argc, char **argv)
 	state_profile(&s.p, profile, NULL);
 	s.p.verbose = verbose;
 	s.p.regal_ok = hw.kms || access(REGAL_KEY, R_OK) == 0;   /* mainline: GLR16 from the file, no key */
+	s.p.flash_ok = hw.kms && (hw.k.stock_max >> 20 & 1);
+	s.p.own_ok = hw.kms && (hw.k.stock_max >> 21 & 1);
+	{
+		const char *m = env_or("EINKD_SLEEP_MODE", "gc16");   /* sleep screen: app = as the app sends it */
+		s.p.sleep_mode = !strcmp(m, "app") ? SLEEPMODE_APP : !strcmp(m, "hd") ? SLEEPMODE_HD :
+				 !strcmp(m, "regal") ? SLEEPMODE_REGAL : SLEEPMODE_GC16;
+	}
 	s.p.self_clean = hw.kms && !hw.k.P.stock;   /* the driver's stock pipeline cleans (clean passes) */
 	s.bar = -1;
 	s.bar_h = bar_h;
@@ -2567,6 +2645,14 @@ int main(int argc, char **argv)
 	signal(SIGINT, on_signal);
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGUSR1, on_shot);
+	/* Signals arrive only inside ppoll. With poll, a SIGTERM during the loop body (einkd recomposes as its
+	 * clients go at shutdown) set stop, and the poll after it waited forever: every reboot and power-off took
+	 * systemd's 90 s stop timeout (journal 2026-12-18). */
+	sigset_t sigs, sigs_poll;
+	sigemptyset(&sigs);
+	sigaddset(&sigs, SIGTERM); sigaddset(&sigs, SIGINT); sigaddset(&sigs, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &sigs, &sigs_poll);
+	sigdelset(&sigs_poll, SIGTERM); sigdelset(&sigs_poll, SIGINT); sigdelset(&sigs_poll, SIGUSR1);
 	while (!stop) {
 		if (shot) { shot = 0; write_shot(s.p.screen); }
 		long long now = now_ms(), next = tick(&s.p, now);
@@ -2619,7 +2705,8 @@ int main(int argc, char **argv)
 		if (s.in_fd >= 0) { pfd[n] = (struct pollfd){ s.in_fd, POLLIN, 0 }; map[n++] = -2; }
 		for (int i = 0; i < MAXCL; i++)
 			if (s.cl[i].fd >= 0) { pfd[n] = (struct pollfd){ s.cl[i].fd, POLLIN, 0 }; map[n++] = i; }
-		if (poll(pfd, (nfds_t)n, timeout) < 0) {
+		struct timespec pto = { timeout / 1000, (long)(timeout % 1000) * 1000000L };
+		if (ppoll(pfd, (nfds_t)n, timeout < 0 ? NULL : &pto, &sigs_poll) < 0) {
 			if (errno == EINTR) continue;
 			perror("einkd: poll");
 			break;
@@ -2798,6 +2885,42 @@ int main(int argc, char **argv)
 	req(&st, EINKD_REGAL, 0, 0, 5, 5, 2410);
 	tick(&st, 2500);
 	assert(sent.code == 0xb4 && sent.dither == 0);
+
+	/* mainline request flags: a GC16 in a grey content mode is one request (flash + mode); the sleep screen is
+	 * one GC16 with its own dither 4, or a flash + HD / REGAL; without the flags two updates as before */
+	{
+		int km = st.pol.mode, kd = st.pol.dither;
+		st.pol.mode = EINKD_HD; st.pol.dither = 0;
+		st.flash_ok = 1; sent.n = 0;
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2510); flush_pending(&st, 2520);
+		assert(sent.n == 1 && sent.code == (0xb1 | CODE_FLASH) && sent.dither == 4 && rect_empty(st.follow));
+		st.pol.mode = EINKD_FAST;
+		st.sleeping = 1; st.sleep_mode = SLEEPMODE_GC16; st.own_ok = 1; sent.n = 0;
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2530); flush_pending(&st, 2540);
+		assert(sent.n == 1 && sent.code == (0x04 | CODE_OWN_DITHER) && sent.dither == 4);
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2542); flush_pending(&st, 2544);   /* the same again: not sent */
+		req(&st, EINKD_GC16, 1, 1, 2, 2, 2545); flush_pending(&st, 2546);   /* nor a part of it */
+		assert(sent.n == 1 && rect_empty(st.pend) && rect_empty(st.follow));
+		screen[2 * EINKD_W + 2] ^= 0x80;                  /* changed content is sent */
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2547); flush_pending(&st, 2548);
+		assert(sent.n == 2 && sent.code == (0x04 | CODE_OWN_DITHER));
+		screen[2 * EINKD_W + 2] ^= 0x80;
+		st.sleep_rect = EMPTY;
+		st.own_ok = st.flash_ok = 0; sent.n = 0;          /* older kernel: GC16, then an HD pass */
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2550); flush_pending(&st, 2560);
+		assert(sent.n == 2 && sent.code == 0xb1 && sent.dither == 4);
+		st.sleep_rect = EMPTY;
+		st.sleep_mode = SLEEPMODE_REGAL; st.flash_ok = 1; sent.n = 0;
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2570); flush_pending(&st, 2580);
+		assert(sent.n == 1 && sent.code == (0xb4 | CODE_FLASH) && sent.dither == 0);
+		st.sleep_rect = EMPTY;
+		st.sleep_mode = SLEEPMODE_APP; sent.n = 0;        /* app: as sent (Fast: no follow-up) */
+		req(&st, EINKD_GC16, 0, 0, 5, 5, 2585); flush_pending(&st, 2590);
+		assert(sent.n == 1 && sent.code == 0x04);
+		st.sleeping = st.flash_ok = 0; st.sleep_mode = SLEEPMODE_GC16;
+		st.pol.mode = km; st.pol.dither = kd;
+		st.dirty = st.fastdirty = EMPTY; st.since_clean = st.clean_due = 0;
+	}
 
 	/* no delayed GC16 (Bigme's auto clean is the driver's clean_a2) */
 	sent.n = 0;

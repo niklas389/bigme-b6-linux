@@ -176,8 +176,7 @@ post() {
 	"$EINKCTL" resume > /dev/null 2>&1
 	if [ -r "$RUN/b6-suspend.light" ]; then
 		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
-		"$LIGHT" -t cold "$cold" > /dev/null 2>&1
-		"$LIGHT" -t warm "$warm" > /dev/null 2>&1
+		"$LIGHT" -t set "$cold" "$warm" > /dev/null 2>&1    # one fade for both channels
 		rm -f "$RUN/b6-suspend.light"
 	fi
 	rm -f "$RUN/b6-screen.off"
@@ -228,6 +227,13 @@ battery_empty() {
 	return 1
 }
 
+# The wake line of the journal, written after post: reading the battery, the interrupt counts and the logger
+# call (about 0.1 s together, 2026-12-18) kept the screen waiting.
+awake_log() {
+	[ -n "${AWAKE_N:-}" ] || return 0
+	log "awake after $AWAKE_N suspend(s), battery $(battery), last sleep $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $AWAKE_REASON"
+}
+
 # Suspend until a wanted wake. The wakeup_count handshake makes the kernel refuse to suspend if a
 # wakeup event (key press) arrived after the count was read, so no press is lost. Reading the count
 # blocks while wakeup events are in progress, which with USB connected can last indefinitely
@@ -261,7 +267,8 @@ sleep_loop() {
 		n=$((n + 1))
 		start=$(cut -d. -f1 "$UPTIME")
 		if wanted; then
-			log "awake after $n suspend(s), battery $(battery), last sleep $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
+			AWAKE_N=$n                           # the journal line comes after the screen: awake_log
+			AWAKE_REASON=$r                      # from wanted: later the counts include the wake-up's own work
 			return 0
 		fi
 		if battery_empty; then
@@ -301,15 +308,16 @@ case ${1:-now} in
 		exec 9> "$RUN/b6-suspend.lock"
 		flock -n 9 || { log "already running"; exit 0; }
 		rm -f "$RUN/b6-suspend.cancel"
+		pre                                      # the sleep screen first, then the bookkeeping
 		log "suspending, battery $(battery)"
 		wake_setup
-		pre
 		battlog asleep
 		sleep_loop
 		rc=$?
-		battlog awake
-		post
+		post                                     # the screen first
 		wifi_restore
+		battlog awake
+		awake_log
 		rm -f "$RUN/b6-suspend.cancel"
 		exit $rc
 		;;
