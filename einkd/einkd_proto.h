@@ -116,6 +116,10 @@ enum einkd_ctl_op {
 	                                focus that app, as its tile); ENOENT without a launcher */
 	EINKD_CTL_ROTATE = 15,       /* arg = rotation (EINKD_ROT_*; stored in the policy file); arg
 	                                EINKD_PROFILE_BACK = query. Reply text: the rotation */
+	EINKD_CTL_SLEEP_MODE = 16,   /* how the sleep screen is drawn: arg 0 app (as the app sends it), 1 gc16 (one
+	                                GC16 in 16 greys), 2 hd, 3 regal (flash, then a pass in that mode); stored
+	                                in the policy file (then it wins over EINKD_SLEEP_MODE); arg
+	                                EINKD_PROFILE_BACK = query. Reply text: the mode's name */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };

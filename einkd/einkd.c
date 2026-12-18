@@ -383,6 +383,8 @@ static long long mono_us(void)
 #define CODE_FLASH 0x100000u
 #define CODE_OWN_DITHER 0x200000u
 enum { SLEEPMODE_APP, SLEEPMODE_GC16, SLEEPMODE_HD, SLEEPMODE_REGAL };
+/* EINKD_CTL_SLEEP_MODE arg (the self-test build has no server: unused there) */
+__attribute__((unused)) static const char *const sleep_mode_names[4] = { "app", "gc16", "hd", "regal" };
 
 static void flush_x(struct state *st, int mode, struct rect c, uint32_t code_override, uint32_t flags, int dither_ov)
 {
@@ -822,6 +824,7 @@ struct srv {
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
+	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
 	uint32_t sleep_serial;
 	long long sleep_deadline;
 	/* input */
@@ -1154,6 +1157,11 @@ static void prof_load(struct srv *s)
 		if (cust) *cust++ = 0;
 		int p = einkd_lookup(einkd_profile_names, EINKD_NPROFILES, pr);
 		if (!name[0]) continue;
+		if (!legacy && !strcmp(name, "!sleep")) {      /* sleep-screen mode (CTL_SLEEP_MODE) */
+			int m = einkd_lookup(sleep_mode_names, 4, pr);
+			if (m >= 0) { s->p.sleep_mode = m; s->sleep_stored = 1; }
+			continue;
+		}
 		if (!legacy && !strcmp(name, "!rotation")) {   /* system rotation (CTL_ROTATE) */
 			int r = atoi(pr);
 			if (r >= 0 && r <= 3) s->rot_saved = r;
@@ -1194,6 +1202,7 @@ static void prof_write(struct srv *s)
 	fprintf(f, "# einkd: display policy per app (name<TAB>preset<TAB>custom values; docs/eink-center.md)\n");
 	if (s->def_stored) fprintf(f, "*\t%s\n", einkd_profile_names[s->def_profile]);   /* default for other apps */
 	if (s->rot) fprintf(f, "!rotation\t%d\n", s->rot);
+	if (s->sleep_stored) fprintf(f, "!sleep\t%s\n", sleep_mode_names[s->p.sleep_mode]);
 	for (int j = 0; j < s->nsaved; j++) {
 		const char *pr = s->saved[j].prof >= 0 ? einkd_profile_names[s->saved[j].prof] : "-";
 		if (s->saved[j].has_custom) {
@@ -2044,6 +2053,16 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		snprintf(text, sizeof text, "%d", s->rot);
 		ctl_reply(c, 0, text);
 		return;
+	case EINKD_CTL_SLEEP_MODE:
+		if (q->arg != EINKD_PROFILE_BACK) {
+			if (q->arg > SLEEPMODE_REGAL) { ctl_reply(c, EINVAL, "sleep mode 0..3"); return; }
+			s->p.sleep_mode = (int)q->arg;
+			s->sleep_stored = 1;
+			prof_write(s);
+			fprintf(stderr, "einkd: sleep screen mode %s\n", sleep_mode_names[s->p.sleep_mode]);
+		}
+		ctl_reply(c, 0, sleep_mode_names[s->p.sleep_mode]);
+		return;
 	case EINKD_CTL_IDLE:
 		if (q->arg != EINKD_PROFILE_BACK) {
 			if (q->arg > 1440) { ctl_reply(c, EINVAL, "0..1440 minutes"); return; }
@@ -2584,9 +2603,9 @@ int main(int argc, char **argv)
 	s.p.flash_ok = hw.kms && (hw.k.stock_max >> 20 & 1);
 	s.p.own_ok = hw.kms && (hw.k.stock_max >> 21 & 1);
 	{
-		const char *m = env_or("EINKD_SLEEP_MODE", "gc16");   /* sleep screen: app = as the app sends it */
-		s.p.sleep_mode = !strcmp(m, "app") ? SLEEPMODE_APP : !strcmp(m, "hd") ? SLEEPMODE_HD :
-				 !strcmp(m, "regal") ? SLEEPMODE_REGAL : SLEEPMODE_GC16;
+		/* sleep screen: app = as the app sends it; a mode stored by CTL_SLEEP_MODE (prof_load) wins */
+		int m = einkd_lookup(sleep_mode_names, 4, env_or("EINKD_SLEEP_MODE", "gc16"));
+		s.p.sleep_mode = m >= 0 ? m : SLEEPMODE_GC16;
 	}
 	s.p.self_clean = hw.kms && !hw.k.P.stock;   /* the driver's stock pipeline cleans (clean passes) */
 	s.bar = -1;

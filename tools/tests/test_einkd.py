@@ -1213,6 +1213,43 @@ def test_power_fallback(exe, ctl, tmp):
     assert "power menu: echo power" in err
 
 
+def test_sleep_mode(exe, ctl, tmp):
+    """CTL_SLEEP_MODE (einkctl sleep-mode, Settings → Display): default gc16 or EINKD_SLEEP_MODE; a mode set here is
+    stored in the policy file and wins over the environment after a restart."""
+    d = os.path.join(tmp, "sleepmode")
+    os.makedirs(d)
+
+    def einkctl(srv, *args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    srv = Server(exe, d)
+    try:
+        assert einkctl(srv, "sleep-mode").stdout.strip() == "gc16"
+        assert not os.path.exists(srv.state) or "!sleep" not in open(srv.state).read()
+        assert einkctl(srv, "sleep-mode", "bogus").returncode == 2
+        assert einkctl(srv, "sleep-mode", "app").stdout.strip() == "app"
+        assert "!sleep\tapp\n" in open(srv.state).read()
+        assert einkctl(srv, "rotate", "1").returncode == 0          # other stored settings keep it
+        assert "!sleep\tapp\n" in open(srv.state).read() and "!rotation\t1" in open(srv.state).read()
+    finally:
+        srv.stop()
+    srv = Server(exe, d, env={"EINKD_SLEEP_MODE": "hd"})
+    try:
+        assert einkctl(srv, "sleep-mode").stdout.strip() == "app"   # stored: wins over the environment
+        assert einkctl(srv, "sleep-mode", "regal").stdout.strip() == "regal"
+        assert "!sleep\tregal\n" in open(srv.state).read()
+    finally:
+        srv.stop()
+    d2 = os.path.join(tmp, "sleepmode2")
+    os.makedirs(d2)
+    srv = Server(exe, d2, env={"EINKD_SLEEP_MODE": "hd"})
+    try:
+        assert einkctl(srv, "sleep-mode").stdout.strip() == "hd"    # nothing stored: the environment
+    finally:
+        srv.stop()
+    print("  sleep-screen mode: query, set, stored, stored wins over EINKD_SLEEP_MODE ok")
+
+
 def test_rotation(exe, ctl, tmp):
     """Q6 rotation (CTL_ROTATE, einkctl rotate): clients get a new CONFIGURE in the landscape size + ORIENT;
     einkd composes in screen coordinates and sends the portrait panel (pixel mapping per rotation); touch in
@@ -1407,6 +1444,7 @@ def main():
         test_idle(exe, ctl, t)
         test_power_fallback(exe, ctl, t)
         test_rotation(exe, ctl, t)
+        test_sleep_mode(exe, ctl, t)
         test_first_frame(exe, t)
         test_shot(exe, t)
         test_term(exe, term, t)

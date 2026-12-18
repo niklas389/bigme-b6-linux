@@ -337,7 +337,8 @@ and Settings.
 - Pages (page stack, Back arrow and Back key; lists in pages of whole rows, no scrolling): WiFi (on/off, state,
   Scan, networks: current first, then by signal, hidden left out; network page: password with the keyboard, Show,
   Connect, Forget; WiFi country: automatic or a country from `iso3166.tab`), Display and light (frontlight sliders
-  and presets as the quick menu, display mode for apps without their own), Sleep and power (battery, use per hour
+  and presets as the quick menu, display mode for apps without their own, since 2026-12-19 the sleep-screen
+  mode: 16 greys / Magazine / Comic / As the app = einkd `CTL_SLEEP_MODE` gc16 / hd / regal / app), Sleep and power (battery, use per hour
   awake/asleep, last charge, 24 h graph from `b6-battlog`, sleep after Off/2…60 min, USB stay awake, USB wake,
   cover wake), Soft keys (5 keys; actions System / Apps / KOReader), Date and time (zone by region and city, network
   time on/off, Sync now, set by hand with −/+, 12/24 h), Language (English/Deutsch: localed, then b6-system,

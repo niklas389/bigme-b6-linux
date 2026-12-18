@@ -118,6 +118,22 @@ void Settings::setProfile(const QString &name)
     if (i >= 0) ctl(EINKD_CTL_PROFILE, i);
 }
 
+static const QStringList SLEEP_MODES = { QStringLiteral("app"), QStringLiteral("gc16"), QStringLiteral("hd"),
+                                         QStringLiteral("regal") };   // EINKD_CTL_SLEEP_MODE arg
+
+QString Settings::sleepMode()
+{
+    QByteArray r;
+    if (ctl(EINKD_CTL_SLEEP_MODE, EINKD_PROFILE_BACK, QByteArray(), &r) != 0) return QString();
+    return QString::fromUtf8(r).trimmed();
+}
+
+void Settings::setSleepMode(const QString &name)
+{
+    const int i = SLEEP_MODES.indexOf(name);
+    if (i >= 0) ctl(EINKD_CTL_SLEEP_MODE, i);
+}
+
 QStringList Settings::keys()
 {
     QStringList k(5);

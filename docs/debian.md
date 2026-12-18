@@ -33,6 +33,10 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
   missing, the rescue root on `super` (the legacy p42 layout still works there). `b6-rescue main` on the rescue
   root clears the counter. Verified 2026-12-13: main via A and B, rescue on request, rescue after 2 failed boots,
   back to main.
+  Rescue root reinstalled 2026-12-19 with a fresh image (`debian/build.sh` 189 s, `debian/install.sh rescue
+  --erase` 50 s over WiFi): booted once with `b6-rescue once` (hostname `b6-rescue`, root on p42, kernel #165,
+  system "running", no failed unit, einkd/b6-suspend/Settings identical to the main root), back with
+  `b6-rescue main`.
 - `b6-boot-ok.service`: 30 s after the UI is up, `b6slot mark` (LK stops counting the slot) and the counter removed.
 - `b6-kernel install IMAGE` (from the running Debian): writes the slot not booted, reads it back, pre-arms `para`,
   checks `seccfg`, makes that slot active with **3** tries. After a mainline reboot LK finds no normal reboot

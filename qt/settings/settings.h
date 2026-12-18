@@ -4,7 +4,8 @@
 //                        install = apt-get upgrade, never interactive; progress from apt's status lines)
 //   polkit               timedated (time zone, clock, network time), localed (language), systemctl restart of the
 //                        UI services after a language change and of systemd-timesyncd ("Sync now")
-//   einkd (socket 0666)  soft keys (CTL_KEYS), default display mode (CTL_PROFILE), auto sleep (CTL_IDLE)
+//   einkd (socket 0666)  soft keys (CTL_KEYS), default display mode (CTL_PROFILE), auto sleep (CTL_IDLE),
+//                        sleep-screen mode (CTL_SLEEP_MODE)
 // Env (tests): B6_SYS (prefix for /sys, /proc, /etc and /var files), EINKD_SOCK, B6_APPS, B6_SYSTEMCTL,
 // B6_TIMEDATECTL, B6_LOCALECTL, B6_POWER_CONF, B6_TIME_CONF, B6_BATTLOG_FILE, B6_ROOT_FS, B6_TIMESYNC_CLOCK.
 #pragma once
@@ -42,6 +43,8 @@ public:
     // ---- display, keys (einkd) ----
     Q_INVOKABLE QString profile();                       // default, magazine, comic, video
     Q_INVOKABLE void setProfile(const QString &name);
+    Q_INVOKABLE QString sleepMode();                     // sleep screen: gc16, hd, regal, app (CTL_SLEEP_MODE)
+    Q_INVOKABLE void setSleepMode(const QString &name);
     Q_INVOKABLE QStringList keys();                      // 5 actions
     Q_INVOKABLE void setKey(int key, const QString &action);   // key 1..5
     Q_INVOKABLE QStringList apps() const;                // app names (/usr/share/b6/apps), for app:NAME

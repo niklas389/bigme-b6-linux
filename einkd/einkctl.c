@@ -15,6 +15,9 @@
  *   einkctl rotate [ROT]         system rotation: 0 portrait, 1 landscape (device turned clockwise, soft
  *                                keys left), 2 upside down, 3 landscape (counter-clockwise, keys right);
  *                                names portrait|left|upside-down|right; no argument: query
+ *   einkctl sleep-mode [MODE]    how the sleep screen is drawn: gc16 (one full refresh in 16 greys), hd, regal
+ *                                (flash, then a pass in that mode), app (as the app sends it); stored; no
+ *                                argument: query
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -188,6 +191,17 @@ int main(int argc, char **argv)
 		}
 		return ctl(EINKD_CTL_IDLE, (int)m, 1, 2000);
 	}
+	if (!strcmp(cmd, "sleep-mode") && argc <= 3) {
+		static const char *const names[4] = { "app", "gc16", "hd", "regal" };
+		int m = EINKD_PROFILE_BACK;
+		if (argc == 3) {
+			m = -1;
+			for (int k = 0; k < 4; k++)
+				if (!strcmp(argv[2], names[k])) m = k;
+			if (m < 0) goto usage;
+		}
+		return ctl(EINKD_CTL_SLEEP_MODE, m, 1, 2000);
+	}
 	if (!strcmp(cmd, "rotate") && argc <= 3) {
 		static const char *const names[4] = { "portrait", "left", "upside-down", "right" };
 		long r = EINKD_PROFILE_BACK;
@@ -244,6 +258,7 @@ usage:
 		"       einkctl launch NAME\n"
 		"       einkctl idle [MINUTES]   (auto sleep; 0 = off)\n"
 		"       einkctl rotate [0|1|2|3|portrait|left|upside-down|right]\n"
+		"       einkctl sleep-mode [gc16|hd|regal|app]   (how the sleep screen is drawn)\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

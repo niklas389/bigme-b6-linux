@@ -455,10 +455,15 @@ def app(exe):
                 sock=sock)
         assert "2=ko:toc" in rd(T, "b6-keys.conf"), rd(T, "b6-keys.conf")
         assert "Contents" in texts("keys"), texts("keys")
-        # Display: default mode Comic
-        run_app("Display", ["shot:%s/display.png" % TT, "obj:pill-comic"], sock=sock)
+        # Display: default mode Comic; sleep screen "As the app" (einkd stores it)
+        run_app("Display", ["obj:pill-comic", "obj:pill-app", "wait300", "shot:%s/display.png" % TT,
+                            "texts:%s/display.txt" % TT], sock=sock)
         r = subprocess.run([os.path.join(T, "einkctl"), "profile"], env=ein.env, capture_output=True, text=True)
         assert "comic" in r.stdout, r.stdout
+        r = subprocess.run([os.path.join(T, "einkctl"), "sleep-mode"], env=ein.env, capture_output=True, text=True)
+        assert r.stdout.strip() == "app", r.stdout
+        t = texts("display")
+        assert "Sleep screen" in t and "16 greys" in t and "As the app" in t, t
         print("  soft keys and display mode through einkd ok")
 
         # Date and time: zone Europe/Paris, network time off; language German

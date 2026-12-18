@@ -180,6 +180,22 @@
         <source>Each app can have its own mode and values: quick menu → Advanced refresh while the app is open.</source>
         <translation>Jede App kann eigene Werte haben: Schnellmenü → Erweiterte Aktualisierung, während die App offen ist.</translation>
     </message>
+    <message>
+        <source>Sleep screen</source>
+        <translation>Ruhebildschirm</translation>
+    </message>
+    <message>
+        <source>16 greys</source>
+        <translation>16 Graustufen</translation>
+    </message>
+    <message>
+        <source>As the app</source>
+        <translation>Wie die App</translation>
+    </message>
+    <message>
+        <source>How the sleep screen is drawn. 16 greys: one full refresh with all grey levels. Magazine, Comic: a full refresh, then a pass in that mode. As the app: in the display mode of the app that shows it.</source>
+        <translation>So wird der Ruhebildschirm gezeichnet. 16 Graustufen: eine volle Aktualisierung mit allen Graustufen. Magazin, Comic: eine volle Aktualisierung, dann ein Durchgang in diesem Modus. Wie die App: im Anzeigemodus der App, die ihn zeigt.</translation>
+    </message>
 </context>
 <context>
     <name>KeyChoicePage</name>
