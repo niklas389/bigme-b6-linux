@@ -367,6 +367,8 @@ and Settings.
   status line in `/run/b6-update.status`; a reopened page shows that upgrade and checks again when it is done.
   `/run/reboot-required` adds "Restart the reader to finish". Not covered: a package that needs an answer no
   default exists for (apt then fails; the output is under Details), our own programs (not packaged).
+  Verified on the device 2026-12-19 (Niklas): three security updates (dropbear, dropbear-bin, libtomcrypt1)
+  installed through the page; versions checked with dpkg, no failed unit, status file gone afterwards.
 - Root side, by purpose: `b6-settings-helper` (C, `qt/settings/helper`, socket `/run/b6-settings.sock` root:b6 0660,
   systemd `Accept=yes`: one process per connection, peer checked again with SO_PEERCRED) does only `conf` (AUTO_SLEEP,
   USB_STAY_AWAKE, USB_WAKE, COVER_WAKE in `/etc/b6-power.conf`, CLOCK_FORMAT in `/etc/b6-time.conf`, fixed values),

@@ -268,7 +268,7 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   (`gc16 0x0`, waveform path, whole plane); the next one is KOReader's clock tick a minute later
   (`stock 0x21`, HD). einkd's screen was right at every point (SIGUSR1 dumps after four off/on cycles differ from
   the page only in the clock and the quote): the driver drew something einkd never sent.
-- Cause (certain for the mechanism: replayed on the host; that it is the whole symptom: panel check pending): the
+- Cause (certain for the mechanism: replayed on the host; Niklas on #165, 2026-12-19: the wake-up looks right): the
   whole-layer paths of the stock engine (HD, Default, Video) compare `last` with the engine's `work` image for
   every pixel of the layer, and `eink_stock_prepare` copies only the request area into `work`. Stock keeps
   `work` complete because every update is a stock job. Our waveform path (first update after an enable, INIT,
