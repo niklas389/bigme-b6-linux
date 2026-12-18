@@ -215,6 +215,19 @@ watch() {
 	done
 }
 
+# Battery empty by b6-system's rule (discharging and <= 2 % or under 3.45 V): the loop must not sleep again.
+# b6-system starts the power-off (b6-power empty) at the same timed wake; sleeping again froze it for two more
+# 90-minute periods (2026-12-17: empty at 16:44, power-off at 19:44).
+battery_empty() {
+	b=$SYS/class/power_supply/battery
+	[ "$(cat "$b/status" 2>/dev/null)" = Discharging ] || return 1
+	cap=$(cat "$b/capacity" 2>/dev/null)
+	uv=$(cat "$b/voltage_now" 2>/dev/null)
+	[ -n "$cap" ] && [ "$cap" -le 2 ] && return 0
+	[ -n "$uv" ] && [ "$uv" -gt 0 ] && [ "$uv" -lt 3450000 ] && return 0
+	return 1
+}
+
 # Suspend until a wanted wake. The wakeup_count handshake makes the kernel refuse to suspend if a
 # wakeup event (key press) arrived after the count was read, so no press is lost. Reading the count
 # blocks while wakeup events are in progress, which with USB connected can last indefinitely
@@ -251,7 +264,11 @@ sleep_loop() {
 			log "awake after $n suspend(s), battery $(battery), last sleep $(cat "$SYS/kernel/wakeup_reasons/last_suspend_time" 2>/dev/null): $(reason)"
 			return 0
 		fi
-		log "woken by $(reason)- sleeping again"
+		if battery_empty; then
+			log "woken by $(reason)- battery empty ($(battery)): staying awake for the power-off"
+			return 0
+		fi
+		log "woken by $(reason)- sleeping again, battery $(battery)"
 	done
 	log "cancelled"
 }

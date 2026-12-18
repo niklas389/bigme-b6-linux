@@ -1528,6 +1528,21 @@ static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, 
 	case PM_POST_SUSPEND:
 	case PM_POST_HIBERNATION:
 		mutex_lock(&c->lock);
+		/*
+		 * genpd powers the CONN domain on in every system resume (genpd_finish_resume), with the CONNSYS
+		 * supplies off, and cannot switch it off again: the scpsys power-off fails without the supplies
+		 * (pm_genpd idle_states "Rejected"). The chip then holds its 26 MHz request (SPM r13 CONN_STATE |
+		 * CONN_SRCCLKENA, req_sta bit 10; debug_flag 0x110fc instead of 0x110ff) and every sleep after the
+		 * first timed wake drew ~20 mA instead of ~7 mA (2026-12-18: battery empty in standby). So: the
+		 * normal power-on to the chip ID (supplies, reset, domain) and off again, as debugfs power 1, 0;
+		 * here, before user space can suspend again. A WiFi restart then begins from a clean power-on.
+		 */
+		if (!c->on) {
+			if (!consys_on(c, 1))
+				consys_off(c);
+			else
+				dev_warn(c->dev, "CONN domain off after resume failed\n");
+		}
 		if (c->wifi_resume) {
 			c->wifi_resume = false;
 			if (!READ_ONCE(c->wifi_block))

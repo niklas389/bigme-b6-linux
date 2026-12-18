@@ -133,6 +133,42 @@ def main():
         subprocess.run(["sh", "-n", s], check=True)
         assert os.stat(s).st_mode & stat.S_IXUSR, s
 
+    # 0. battery empty at a timed wake: no further sleep (the power-off started at that wake was frozen for 3 h,
+    #    2026-12-17); a normal timed wake logs the battery for the per-period drain
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        f.w("class/power_supply/battery/status", "Discharging\n")
+        f.w("class/power_supply/battery/capacity", "40\n")
+        f.w("class/power_supply/battery/voltage_now", "3800000\n")
+
+        def drained(i):
+            if i == 1:
+                f.w("class/power_supply/battery/capacity", "2\n")
+        th = f.wakes([RTC, RTC, RTC], on_mem=drained)
+        r = f.suspend()
+        th.join(2)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems, log)
+        assert "sleeping again, battery 40% 3800mV" in log and "battery empty (2% 3800mV): staying awake" in log, log
+        f.w("class/power_supply/battery/capacity", "40\n")
+    with tempfile.TemporaryDirectory() as t:                     # under 3.45 V counts as empty; charging never does
+        f = Fake(t)
+        f.w("class/power_supply/battery/status", "Discharging\n")
+        f.w("class/power_supply/battery/capacity", "9\n")
+        f.w("class/power_supply/battery/voltage_now", "3440000\n")
+        th = f.wakes([RTC, RTC])
+        r = f.suspend()
+        th.join(2)
+        assert f.mems == ["mem"] and "battery empty" in f.text(f.log), (f.mems, f.text(f.log))
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        f.w("class/power_supply/battery/status", "Charging\n")
+        f.w("class/power_supply/battery/capacity", "1\n")
+        th = f.wakes([RTC, KEY])
+        r = f.suspend()
+        th.join(5)
+        assert f.mems == ["mem"] * 2 and "battery empty" not in f.text(f.log), (f.mems, f.text(f.log))
+
     # 1. charger alarm twice, then the power key: three suspends, display and light restored
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)

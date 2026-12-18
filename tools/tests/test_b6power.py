@@ -29,7 +29,8 @@ def main():
                    B6_POWEROFF=stub("poweroff", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
                    B6_REBOOT=stub("reboot", '[ -e %s/cmd-fail ] && exit 1; exit 0' % t),
                    B6_FASTBOOT=stub("fastboot", "exit 0"), B6_SETTLE="0.3", B6_LOG=os.path.join(t, "log"),
-                   B6_OFF_IMAGE=os.path.join(t, "custom.png"), B6_OFF_DEFAULT=os.path.join(t, "default.png"))
+                   B6_OFF_IMAGE=os.path.join(t, "custom.png"), B6_OFF_DEFAULT=os.path.join(t, "default.png"),
+                   B6_RUN=t)
 
         def run(*a):
             if os.path.exists(calls):
@@ -55,6 +56,10 @@ def main():
         rc, c = run("empty")                         # battery empty (b6-system): message, then poweroff
         assert rc == 0 and c[0] == "screen -i ea34 Battery empty Connect the charger, then hold the power key to start" \
             and c[1:] == ["einkctl sleep", "poweroff "], c
+        cancel = os.path.join(t, "b6-suspend.cancel")   # a running sleep loop ends instead of sleeping again
+        assert os.path.exists(cancel)
+        os.unlink(cancel)
+        assert run("bogus")[0] == 2 and not os.path.exists(cancel)
         rc, c = run("reboot")
         assert rc == 0 and c[0].startswith("screen -i eb13 Restarting") and c[1:] == ["einkctl sleep", "reboot "], c
         rc, c = run("fastboot")

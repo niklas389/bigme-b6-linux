@@ -45,6 +45,11 @@ failed() {
 	exit 1
 }
 
+# a sleep loop (b6-suspend) that is between two sleeps must not suspend again under the power action
+case "$1" in
+shutdown|empty|reboot|fastboot|slot-a) : > "${B6_RUN:-/run}/b6-suspend.cancel" 2> /dev/null ;;
+esac
+
 case "$1" in
 shutdown)
 	log "shutdown"

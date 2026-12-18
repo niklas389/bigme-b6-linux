@@ -239,6 +239,13 @@ def main():
     assert "c->wifi_resume = true;" in prep and "ret = notifier_from_errno(-EBUSY);" in prep
     post = pn[pn.index("case PM_POST_SUSPEND:"):]
     assert "case PM_POST_HIBERNATION:" in post and "if (!READ_ONCE(c->wifi_block))" in post
+    # genpd switches the CONN domain on in every system resume and cannot switch it off without the supplies:
+    # power-on to the chip ID and off again while CONNSYS is unused, before WiFi's restart is queued
+    # (standby drain 2026-12-18)
+    cyc = "if (!c->on) {\n\t\t\tif (!consys_on(c, 1))\n\t\t\t\tconsys_off(c);"
+    assert cyc in post and post.index(cyc) < post.index("if (c->wifi_resume) {")
+    off = src[src.index("static void consys_off("):src.index("/* step 6")]
+    assert off.index("pm_runtime_put_sync(c->dev);") < off.index("regulator_disable(c->vcn28);")   # domain off first
     assert "queue_work(system_long_wq, &c->wifi_work);" in post and "wifi_start" not in post
     assert "register_pm_notifier(&c->pm_nb);" in src and "unregister_pm_notifier(&c->pm_nb);" in src
     rm = src[src.index("static void b6_consys_remove("):src.index("static void b6_consys_shutdown(")]

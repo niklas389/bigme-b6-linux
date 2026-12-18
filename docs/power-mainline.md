@@ -360,6 +360,45 @@ USB connected to the laptop, no `b6-suspend`:
 - 2 kernel lines per cycle matched error|fail|timeout|warn (text not kept: dmesg -c, no kernel syslog). Next run:
   keep the kernel log.
 
+### Standby drain: CONN domain left on after a wake (2026-12-18, fixed in #156)
+
+Finding (certain: journal + debugfs sleeps, `work/device/2026-12-18_poweroff/`): long sleeps averaged ~20 mA
+instead of 6.8 mA, the battery ran empty in standby (15 % → empty in 16.5 h).
+
+| Sleep (journal, `charge_counter` at start and end) | Length | Used | Average |
+|---|---|---|---|
+| 2026-12-13 22:38 | 10.1 h | 190 mAh | 18.8 mA |
+| 2026-12-14 08:43 | 2.1 h | 17 mAh | 8.3 mA |
+| 2026-12-14 10:48 | 2.2 h | 21 mAh | 9.8 mA |
+| 2026-12-14 12:58 | 26.2 h | 542 mAh | 20.7 mA |
+| 2026-12-15 15:09 | 2.6 h | 47 mAh | 18.0 mA |
+| 2026-12-15 17:45 | 16.6 h | 351 mAh | 21.1 mA |
+| 2026-12-16 10:24 | 13.5 h | 276 mAh | 20.5 mA |
+
+Cause: the device wakes every 90 min (PCM timer) and `b6-suspend` sleeps again. In every system resume genpd
+powers the CONN domain on (`genpd_finish_resume`), with the CONNSYS supplies (VCN18/28/33) off, and cannot switch
+it off again: the scpsys power-off fails without the supplies (`pm_genpd/conn/idle_states` "Rejected" counts up),
+so the domain stays "on" with b6-consys runtime-suspended. In the next sleep the chip holds its clock request:
+
+| Before the sleep | r13 | req_sta | debug_flag |
+|---|---|---|---|
+| CONN domain off (first sleep after `b6-wifi` stop) | 0x6040000 | 0x42000000 | 0x110ff |
+| CONN domain left on by a resume | 0x6046000 (CONN_STATE, CONN_SRCCLKENA) | 0x42000400 | 0x110fc (26 MHz not asleep) |
+| after debugfs `b6consys/power` 1, 0 | 0x6040000 | 0x42000000 | 0x110ff |
+
+So only the first 90 minutes of a sleep were at the low current. Fix (#156): b6-consys's PM notifier
+(PM_POST_SUSPEND, before user space runs) does the normal power-on to the chip ID and off again while CONNSYS is
+unused; three sleeps in a row then stay at r13 0x6040000 / 0x110ff with the domain off. Open: the long-sleep
+current with the fix (the journal now has the battery at every timed wake: `b6-suspend` "sleeping again, battery
+…"); earlier single-period figures: 6.8 mA (#136), 12.7 mA on Debian (short run).
+
+Also fixed: the battery-empty power-off, started by b6-system at a timed wake, was frozen by the next sleep for
+two more periods (16:44 → 19:44). `b6-suspend` no longer sleeps again when the battery is empty (discharging and
+≤ 2 % or < 3.45 V), and `b6-power` sets the sleep loop's cancel flag.
+
+Seen during the tests, open: WiFi on 5 GHz channel 60 at −72…−75 dBm lost 70–90 % of pings (143 TX retries for 61
+packets at a fixed VHT MCS 9 rate): rate selection on a weak link.
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware
