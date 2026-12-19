@@ -75,8 +75,18 @@ def main():
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
     assert "regmap_write" not in code and "regmap_bulk_write" not in code
     upd = re.findall(r"regmap_update_bits\(fg->regmap, (\w+), ([^,]+), ([^)]+)\)", code)
-    assert upd and all(r == "FGADC_CON1" for r, _, _ in upd), upd
-    assert all(set(re.findall(r"FG_\w+", m + " " + v)) <= {"FG_SW_READ_PRE", "FG_SW_CLEAR"} for _, m, v in upd), upd
+    # FGADC_CON1: only the latch bits; FGADC_CON0: only FG_SON_SLP_EN (cleared at probe as MediaTek's
+    # fgauge_initial does; test switch son_slp)
+    assert upd and all(r in ("FGADC_CON1", "FGADC_CON0") for r, _, _ in upd), upd
+    allowed = {"FGADC_CON1": {"FG_SW_READ_PRE", "FG_SW_CLEAR"}, "FGADC_CON0": {"FG_SON_SLP_EN"}}
+    assert all(set(re.findall(r"FG_\w+", m + " " + v)) <= allowed[r] for r, m, v in upd), upd
+    assert all(m.strip() == "FG_SON_SLP_EN" for r, m, _ in upd if r == "FGADC_CON0"), upd
+    assert re.search(r"#define FG_SON_SLP_EN\s+BIT\(8\)", code)
+    pr0 = code[code.index("static int mt6357_fg_probe"):]
+    assert "regmap_update_bits(fg->regmap, FGADC_CON0, FG_SON_SLP_EN, 0)" in pr0
+    assert pr0.index("platform_set_drvdata(pdev, fg)") < pr0.index("FG_ON") < pr0.index("FG_SON_SLP_EN, 0)") \
+        < pr0.index("devm_power_supply_register")
+    assert "DEVICE_ATTR_ADMIN_RW(son_slp)" in code and ".dev_groups = mt6357_fg_groups" in code
     for reg, val in (("FGADC_CON0", "0xd08"), ("FGADC_CON1", "0xd0a"), ("FGADC_CAR_CON0", "0xd12"),
                      ("FGADC_CAR_CON1", "0xd14"), ("FGADC_CUR_CON0", "0xd8a")):
         assert re.search(r"#define %s\s+%s\b" % (reg, val), code), reg

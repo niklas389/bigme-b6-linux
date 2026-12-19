@@ -451,7 +451,7 @@ rails on only with all frames generated. Possible next step (not done): generate
 bridge enable waits (about 0.15 s); the commit copy (32–39 ms per full screen, uncached reads of the dumb
 buffer). WiFi is back about 2.5 s after the wake, associated after 5 s (unchanged).
 
-### Night sleep 2026-12-19 (#171, `work/device/2026-12-19_nightsleep/`): two current levels, cause open
+### Night sleep 2026-12-19 (#171, `work/device/2026-12-19_nightsleep/`): scattered readings = the gauge's sleep mode
 
 One sleep of 9.1 h, USB unplugged, WiFi off, 100 % → 96 % (101 mAh, 11.2 mA on average). Per period, from the
 coulomb counter in `b6-suspend`'s journal lines:
@@ -479,17 +479,83 @@ delay (`sleepcur.sh`, 12:45–13:57, each run a 15 s sleep, the delay, then 600 
 | 0.15 s | 13.80 mA |
 | 5 s | **8.78 mA** |
 
-The first and the last run are the same procedure (certain: journal, no aborted attempt in either). So:
+The first and the last run are the same procedure (certain: journal, no aborted attempt in either), so the delay
+is not the cause. The "two levels" these tables suggest do not exist either:
 
-- The sleep current has (at least) two levels, about 5–9 mA and 13–14.5 mA, and changes between them without
-  anything the suspend script does (strong evidence: two series). Neither the delay before the suspend nor the
-  CPU frequency at entry matters.
-- The SPM state is the same in every sleep, low or high (r13 0x6040000, req_sta 0x42000000, debug_flag 0x110ff,
-  CONN domain off): the difference is outside what the SPM reports.
-- Open: a consumer with its own state (candidates, guesses: a floating input or an unpowered chip's pins, a PMIC
-  rail mode, the charger IC), or an artefact of the coulomb counter with a pulsed load. Next: a series of equal
-  5-minute sleeps with a state snapshot before each (GPIO, pin configuration, regulators, PMIC and charger
-  registers, temperatures; `sleeplog.sh`) to see what goes with the level.
+- **47 equal 5-minute sleeps** (`sleeplog.sh`, 14:12–18:08, USB unplugged, WiFi off, sleep screen, a state
+  snapshot before each): 0.9–15.8 mA, mean 8.8 mA, spread evenly over the range, nearly independent from one
+  sleep to the next. SPM state equal in all (r13 0x6040000, debug_flag 0x110ff). Pin configuration, power
+  domains and charger registers identical in all 47 snapshots; GPIO levels and regulators differ only in items
+  that do not go with the current (gpio-0 once, the cpufreq voltages); no PMIC register goes with it (certain
+  for the awake state before each sleep).
+- **USB connected, charger "Full"** (`usbsleep.sh`, 6 × 300 s): 0.1, 9.0, 5.6, −2.4, −0.5, 0.3 mA. A negative
+  value = the counter saw charge going into the battery while the charger was idle.
+- Voltage as a second measure (OCV slope 11.7 mV per 1 % near 4.25 V): the night's 04:54 → 10:54 drop of 28 mV
+  is about 52 mAh (8.6 mA) where the counter showed 82.5 mAh (13.8 mA).
+
+**Cause (certain for the scatter, A/B below): the MT6357 gauge's own sleep mode.** `FG_SON_SLP_EN` (FGADC_CON0
+bit 8) is set after power-on; with it the gauge changes to a slow mode while the current is below
+`FG_SON_SLP_CUR_TH` (31 LSB = 9.7 mA, exactly the B6's sleep current). MediaTek's MT6765 driver clears the bit in
+`fgauge_initial` (4.19 `mt6357_gauge.c`); our driver did not. Since #172 `mt6357-fg` clears it at probe
+(`docs/battery-gauge.md`).
+
+A/B on #172 (`fgab.sh`, 19:14–21:24, 27 × 300 s, blocks of 6, device attribute `son_slp`; panel 28 → 23 °C):
+
+| Gauge sleep mode | Sleeps | Mean | Standard deviation | Range |
+|---|---|---|---|---|
+| off (`son_slp` 0, as stock, default since #172) | 15 | **9.73 mA** | 0.29 mA | 9.25–10.30 mA |
+| on (`son_slp` 1, power-on value) | 12 | 12.80 mA | 1.63 mA | 7.64–14.06 mA |
+
+Consequences:
+
+- Every sleep current measured before #172 was taken in the gauge's sleep mode and is unreliable, including
+  the 6.8 mA of 2026-12-12 (one 15-minute sleep) and the per-period figures above. The battery percentage was
+  affected the same way (the counter over-read at night).
+- **Standby current of the B6 on mainline: 9.7 mA** (strong evidence: continuous measurement, ±0.3 mA from
+  sleep to sleep; absolute error of the counter's offset not checked against a reference). 2162 mAh / 9.7 mA =
+  9 days; 1 % per 2.2 h. The V1 reference ("below ~6.5 mA", from one 3.3 h sleep without a 1 % step) is too
+  coarse to say whether stock is lower.
+- A steady counter makes A/B tests of single consumers possible: 6 sleeps of 5 minutes resolve about 0.15 mA.
+
+Checked and not the cause (certain, register reads):
+
+- MT6357 low-power settings (`*_OP_EN`/`*_OP_CFG`, 31 rails): equal to MediaTek's kernel list
+  `PMIC_LP_INIT_SETTING` for MT6765 (suspend + deep idle users: SRCLKEN0/SRCLKEN2 low-power for VMODEM, VS1,
+  VXO22, VAUX18, VIO28, VIO18, VDRAM, VUSB33, VSRAM_OTHERS; VAUD28 SRCLKEN0; VFE28/VRF18/VRF12 off with
+  SRCLKEN1). The preloader/LK sets them; mainline changes none.
+- Modem power domain: off (`PWR_STATUS` bit 0 clear, `MD1_PWR_CON` 0x112).
+
+### Search for the standby consumers (2026-12-19, #173, in progress)
+
+Method: equal 5-minute sleeps in blocks of 6, one configuration per block, in turn (`abrun.sh` in
+`work/device/2026-12-19_nightsleep/`), current from the coulomb counter with the gauge sleep mode off.
+
+Test switches in `b6pm/suspend` (#173):
+
+| Switch | Effect during the sleep | Why |
+|---|---|---|
+| `pins keep` (existing) | I2C0/I2C1 pins 81–84 stay in I²C mode instead of GPIO output low | parked low, the lines draw current through their pull-ups if the pull-up rail stays on; stock parks them, but stock may switch the rail |
+| `low 72` | GPIO72 low: supply of the touch controller and the ICN6211 off | the supply is `regulator-always-on` in our DT, so it stays on in every sleep (certain: GPIO snapshot, DOUT bit set); the touch driver only holds the controller in reset |
+| `low 20` | GPIO20 low: LM3630A frontlight enable | the chip is only set to brightness 0 before a sleep; with the enable low it is shut down (it loses its registers: probe it again afterwards) |
+
+`low` accepts only these two pins and only drives an output that is high; never the EPD PMIC's pins. Function
+check (certain, `swtest-173.log`): both sleeps wake by the PCM timer, the ICN6211 init table reads back equal after
+the power cycle, the touch driver stays bound, the frontlight works after a re-probe.
+
+The read of `b6pm/suspend` now shows GPIO DIR/DOUT/DIN as they were during the last sleep. Outputs high during a
+normal sleep: GPIO20 (frontlight enable), GPIO45 (TPS65185 WAKEUP: chip in standby), GPIO72, and the unclaimed
+GPIO28, 87, 98, 101, 102, 145, 172, 174 as LK left them (function on the B6 unknown; the stock overlay names 87,
+98, 101, 102 only in reference-board camera/fingerprint nodes).
+
+Watchdog trap found on the way (certain for the cause, one observation for the hang): `wdt keep` switches the
+TOPRGU watchdog on for the sleep with the timeout user space set, and systemd sets 16 s (the init: 31 s). A
+20-second test sleep with `wdt keep` was reset by the watchdog after 16 s; the reader then did not boot by itself
+and stayed dark to the user (old image on the panel, no reaction) until the power key was held for 20 s
+(`wdt_status 0x2` in LK's RAM console at the next boot). So the watchdog is not a safety net for sleep trials:
+use `wdt stop` (default) and the long press.
+
+Not yet tested: TPS65185 standby (WAKEUP high, V3P3 switch on) against its sleep mode: only through
+`b6-epd-pmic`, after checking what the stock driver does at suspend.
 
 ## cpufreq and Vcore: study (2026-12-12)
 

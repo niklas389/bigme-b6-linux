@@ -60,6 +60,8 @@ discharge).
   channel; low-voltage floor (3.4 V) drives the last percent.
 - Properties: status (from the MT6370 charger), capacity, charge_now, charge_full, current_now, voltage_now, temp.
 - Writes only FG latch/clear bits (no FG configuration change in the first step: read-only bring-up).
+  Since #172 (2026-12-19) one configuration write: `FG_SON_SLP_EN` (FGADC_CON0 bit 8) is cleared at probe, see
+  "Gauge sleep mode" below.
 - Shutdown at empty stays with user space at first (b6-power), kernel low-voltage power off later.
 
 Bring-up: (1) read-only: latch + read current, CAR, AUXADC VBAT/temp, compare with the MT6370 ADC; (2) SOC from
@@ -101,3 +103,21 @@ Status bar showed 100 % on mainline (Niklas, 2026-12-09).
 
 Discharge run tool: `tools/b6_drainlog.sh` (one synced line per minute to `/var/log/b6-drain.log`; below 3.40 V for
 3 samples while discharging: stops einkd, powers off). Test `tools/tests/test_b6_drainlog.py`.
+
+## Gauge sleep mode (`FG_SON_SLP_EN`, 2026-12-19, kernel #172)
+
+- The MT6357 gauge has its own sleep mode: `FG_SON_SLP_EN` (FGADC_CON0 0xd08 bit 8), entered while the current is
+  below `FG_SON_SLP_CUR_TH` (0xd26; on the B6 0x1f = 31 LSB = 9.7 mA) for `FG_SON_SLP_TIME` (0xd28, 0x14), with
+  `FG_SON_DET_TIME` (0xd2a, 0xff) and `FG_FP_FTIME` (0xd2c, 3). Field definitions: MediaTek's
+  `mach/upmu_hw.h` for MT6765 (certain). What the mode does inside the chip is not documented in the source.
+- The bit is set after power-on (FGADC_CON0 read 0x0129 on mainline). MediaTek's 4.19 MT6765 driver clears it:
+  `fgauge_initial` in `drivers/misc/mediatek/pmic/mt6357/v1/mt6357_gauge.c`,
+  `pmic_set_register_value(PMIC_FG_SON_SLP_EN, 0)` (certain, source). The 5.10 copy for MT6789 does not touch it.
+- Effect on the B6 (certain, A/B in `docs/power-mainline.md` "Night sleep 2026-12-19"): the sleep current is at
+  the threshold, and with the mode on equal 5-minute sleeps read anything from 0.9 to 15.8 mA (mean 8.8–12.8 mA
+  depending on the run, negative values with the charger idle); with the mode off 9.73 mA ± 0.29 mA.
+- `mt6357-fg` clears the bit at probe (kernel log "gauge sleep mode off (FGADC_CON0 was 0x0129)"). Test switch:
+  device attribute `son_slp` (0/1, root) in `/sys/bus/platform/drivers/mt6357-fg/*/`.
+- Not checked: the counter's absolute accuracy at ~10 mA (offset register 0xd92 read −207…−220 LSB between
+  snapshots; 1 LSB = 0.31 mA).
+

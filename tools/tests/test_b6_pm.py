@@ -102,7 +102,9 @@ def main():
            "b6pm_pins_saved[0] & ~B6_GPIO_MODE_81_84_MASK, b6pm_gpio + B6_GPIO_MODE_81_84",
            "b6pm_pins_saved[0], b6pm_gpio + B6_GPIO_MODE_81_84",
            "b6pm_pins_saved[1], b6pm_gpio + B6_GPIO_DIR_64_95",
-           "b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95"]
+           "b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95",
+           "readl(w + B6_GPIO_DOUT) & ~BIT(pin % 32), w + B6_GPIO_DOUT",
+           "readl(w + B6_GPIO_DOUT) | BIT(pin % 32), w + B6_GPIO_DOUT"]
     assert not any("b6pm_spm," in w or "b6pm_spm +" in w for w in writes)
     assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY",
                                      "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"] + p7w), writes
@@ -197,6 +199,21 @@ def main():
     assert pw == ["B6_GPIO_DOUT_64_95", "B6_GPIO_DIR_64_95", "B6_GPIO_MODE_81_84"], pw
     assert enter.index("b6pm_gic_mask()") < enter.index("b6pm_pins_park();") < enter.index("b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND")
     assert enter.index("b6pm_i2c2_restore();") < enter.index("b6pm_pins_restore();") < enter.index("b6pm_gic_restore()")
+    # test switch "low": only GPIO20 (frontlight enable) and GPIO72 (touch/ICN6211 supply), never the EPD PMIC's
+    # pins (19, 43, 45); only outputs that are high; inside the parking; the snapshot only reads
+    assert "static const u8 b6pm_low_pins[] = { 20, 72 };" in code
+    for define, val in (("B6_GPIO_DIR", "0x000"), ("B6_GPIO_DOUT", "0x100"), ("B6_GPIO_DIN", "0x200")):
+        assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
+    low = code[code.index("static void b6pm_low_apply("):code.index("static void b6pm_low_restore(")]
+    assert "!(readl(w + B6_GPIO_DIR) & BIT(pin % 32))" in low and "!(readl(w + B6_GPIO_DOUT) & BIT(pin % 32))" in low
+    assert low.index("continue;") < low.index("writel(") < low.index("b6pm_low_done |= BIT(i);")
+    snap = code[code.index("static void b6pm_gpio_snapshot("):code.index("static int b6pm_spm_finisher(")]
+    assert "writel" not in snap
+    assert (enter.index("b6pm_pins_park();") < enter.index("b6pm_low_apply();") < enter.index("b6pm_gpio_snapshot();")
+            < enter.index("b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND"))
+    assert enter.index("b6pm_i2c2_restore();") < enter.index("b6pm_low_restore();") < enter.index("b6pm_pins_restore();")
+    wr = code[code.index("static ssize_t b6pm_susp_write("):]
+    assert re.findall(r'"low (\w+)"', wr) == ["none", "20", "72"]
     # the SPM interrupt stays masked (no polarity set on mainline: pending all the time, #131)
     mask_fn = code[code.index("static void b6pm_gic_mask("):code.index("static void b6pm_gic_restore(")]
     assert "keep[1 + B6_GIC_SPI_EINT / 32]" in mask_fn and "B6_GIC_SPI_SPM" not in mask_fn

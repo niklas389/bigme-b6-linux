@@ -4,8 +4,11 @@
  *
  * Hardware (MediaTek GPL mt6357-gauge.c): the FGADC block of the MT6357 PMIC, enabled by the preloader (FG_ON),
  * read through the PMIC's regmap. A read latches the counters: FG_SW_READ_PRE = 1, wait LATCHDATA_ST = 1, read,
- * FG_SW_CLEAR = 1 + READ_PRE = 0, wait LATCHDATA_ST = 0, SW_CLEAR = 0. The driver writes nothing else: no FG
- * configuration, no counter reset.
+ * FG_SW_CLEAR = 1 + READ_PRE = 0, wait LATCHDATA_ST = 0, SW_CLEAR = 0. The only other write: FG_SON_SLP_EN = 0 at
+ * probe, as MediaTek's fgauge_initial (4.19 mt6357_gauge.c) does. The bit is set after power-on; with it the gauge
+ * goes into its own sleep mode below FG_SON_SLP_CUR_TH (31 LSB = 9.7 mA): the B6's sleep current, where the
+ * counter then scattered between 0 and 16 mA per 5 minutes (docs/power-mainline.md). Test switch: device attribute
+ * son_slp (0/1). No other FG configuration, no counter reset.
  *   current: FG_CURRENT_OUT, s16, 314.331 uA per LSB (positive = charging)
  *   charge:  FG_CAR bits 31..11 as a signed 21-bit value, 11.176 uAh per LSB
  * B6 tuning: R_FG 10 mOhm (= the MT6357 default), CAR_TUNE 1.000: no correction.
@@ -39,6 +42,7 @@
 /* MT6357 FGADC registers (MediaTek include/linux/mfd/mt6357/registers.h) */
 #define FGADC_CON0		0xd08
 #define FG_ON			BIT(0)
+#define FG_SON_SLP_EN		BIT(8)
 #define FGADC_CON1		0xd0a
 #define FG_SW_READ_PRE		BIT(0)
 #define FG_SW_CLEAR		BIT(3)
@@ -367,6 +371,7 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 	if (!fg)
 		return -ENOMEM;
 	fg->dev = dev;
+	platform_set_drvdata(pdev, fg);
 	mutex_init(&fg->lock);
 	fg->regmap = fg_pmic_regmap(dev);
 	if (IS_ERR(fg->regmap))
@@ -383,6 +388,12 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 		return r;
 	if (!(con0 & FG_ON))
 		return dev_err_probe(dev, -ENODEV, "FG not enabled (FGADC_CON0 0x%04x)\n", con0);
+	if (con0 & FG_SON_SLP_EN) {
+		r = regmap_update_bits(fg->regmap, FGADC_CON0, FG_SON_SLP_EN, 0);
+		if (r)
+			return dev_err_probe(dev, r, "FG_SON_SLP_EN\n");
+		dev_info(dev, "gauge sleep mode off (FGADC_CON0 was 0x%04x)\n", con0);
+	}
 
 	/* before the registration: the charger may call external_power_changed at once */
 	r = devm_delayed_work_autocancel(dev, &fg->work, fg_work);
@@ -417,6 +428,34 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/* test switch: the gauge's own sleep mode (0 = off, the driver's setting, as stock; 1 = the power-on value) */
+static ssize_t son_slp_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	unsigned int con0;
+	int r = regmap_read(fg->regmap, FGADC_CON0, &con0);
+
+	return r ? r : sysfs_emit(buf, "%d\n", !!(con0 & FG_SON_SLP_EN));
+}
+
+static ssize_t son_slp_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	bool on;
+	int r = kstrtobool(buf, &on);
+
+	if (!r)
+		r = regmap_update_bits(fg->regmap, FGADC_CON0, FG_SON_SLP_EN, on ? FG_SON_SLP_EN : 0);
+	return r ? r : n;
+}
+static DEVICE_ATTR_ADMIN_RW(son_slp);
+
+static struct attribute *mt6357_fg_attrs[] = {
+	&dev_attr_son_slp.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(mt6357_fg);
+
 static const struct of_device_id mt6357_fg_of_match[] = {
 	{ .compatible = "bigme,b6-mt6357-fuel-gauge" },
 	{ }
@@ -428,6 +467,7 @@ static struct platform_driver mt6357_fg_driver = {
 	.driver = {
 		.name = "mt6357-fg",
 		.of_match_table = mt6357_fg_of_match,
+		.dev_groups = mt6357_fg_groups,
 	},
 };
 module_platform_driver(mt6357_fg_driver);

@@ -42,7 +42,9 @@
  *   The PCM watchdog resets through TOPRGU if the SPM firmware does not wake within PCM timer + 30 s.
  * debugfs b6pm/suspend: read = settings, counters, wake status of the last sleep; write "timer SEC" (PCM timer
  * wake, 0 = off, default 5400 as V1's ~5401), "wdt keep|stop" (keep = TOPRGU watchdog switched on for the
- * sleep: trials with sleeps < 31 s, a hang then resets), "gic stock|off" (off = no SPI masking, for comparison).
+ * sleep with the timeout user space set: 31 s from the init, 16 s once systemd has it. Only for sleeps shorter
+ * than that: the watchdog then resets out of the sleep, and on 2026-12-19 the B6 did not boot again by itself
+ * after such a reset), "gic stock|off" (off = no SPI masking, for comparison).
  * CIRQ (edge interrupts while the GIC sleeps) is not used yet: the wake lines EINT and SPM are level.
  * I2C2 (11009100, shared with the camera CCU) runs in multi-channel DMA mode, a secure register the sleep resets:
  * after the wake SiP I2C_SEC_WRITE(2, V2_OFFSET_MULTI_DMA 0xf8c, I2C_SHADOW_REG_MODE 2) with the I2C and AP DMA
@@ -52,6 +54,11 @@
  * SCL0, SCL1) are switched to GPIO output low for the sleep and restored after the wake (MODE 0x3a0 bits 4-19,
  * DIR 0x20 / DOUT 0x120 bits 17-20 of GPIO 0x10005000). I2C1 carries the TPS65185: its rails are off in suspend
  * (b6-epd-pmic), as on stock. debugfs "pins park|keep" (default park).
+ * Test switch "low N|none" (sleep-current search, docs/power-mainline.md): an output that is high is driven low for
+ * the sleep and set high again after the wake; only GPIO20 (frontlight LM3630A enable: the chip loses its registers,
+ * probe it again afterwards) and GPIO72 (supply switch of the touch controller and the ICN6211; both drivers set
+ * their chips up again after a power cycle). Never the EPD PMIC's pins. The read also shows GPIO DIR/DOUT/DIN as
+ * they were during the last sleep.
  * SMC IDs: MediaTek mtk_secure_api.h, SMC64 (0xC2000xxx).
  */
 #include <linux/arm-smccc.h>
@@ -521,6 +528,10 @@ static const struct file_operations b6pm_dvfsrc_fops = {
 #define B6_GPIO_DIR_64_95		0x020
 #define B6_GPIO_DOUT_64_95		0x120
 #define B6_GPIO_BITS_81_84		0x001e0000
+#define B6_GPIO_DIR			0x000	/* 32 pins per word, words 0x10 apart */
+#define B6_GPIO_DOUT			0x100
+#define B6_GPIO_DIN			0x200
+#define B6_GPIO_WORDS			6
 #define B6_GIC_SPI_EINT			171
 #define B6_GIC_SPI_SPM			181
 #define B6_GIC_MAX_WORDS		32	/* 1024 lines */
@@ -554,6 +565,9 @@ static void __iomem *b6pm_spm, *b6pm_mbox1, *b6pm_mbox1_ctrl, *b6pm_toprgu, *b6p
 static bool b6pm_pins_keep;
 static u32 b6pm_pins_saved[3];	/* MODE, DIR, DOUT */
 static bool b6pm_pins_parked;
+static const u8 b6pm_low_pins[] = { 20, 72 };	/* test switch "low": the only pins it may drive */
+static u8 b6pm_low_req, b6pm_low_done;		/* bit i = b6pm_low_pins[i] */
+static u32 b6pm_gpio_snap[3][B6_GPIO_WORDS];	/* DIR, DOUT, DIN during the last sleep */
 static u32 b6pm_susp_sec = 5400;
 static bool b6pm_susp_wdt_keep, b6pm_susp_gic_off;
 static unsigned int b6pm_susp_count, b6pm_susp_fail;
@@ -711,6 +725,49 @@ static void b6pm_pins_restore(void)
 	writel(b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95);
 }
 
+/* test: listed outputs that are high go low for the sleep (after the parking, so the saved words stay valid) */
+static void b6pm_low_apply(void)
+{
+	unsigned int i, pin;
+	void __iomem *w;
+
+	b6pm_low_done = 0;
+	for (i = 0; i < ARRAY_SIZE(b6pm_low_pins); i++) {
+		pin = b6pm_low_pins[i];
+		w = b6pm_gpio + 0x10 * (pin / 32);
+		if (!(b6pm_low_req & BIT(i)) || !(readl(w + B6_GPIO_DIR) & BIT(pin % 32)) ||
+		    !(readl(w + B6_GPIO_DOUT) & BIT(pin % 32)))
+			continue;
+		writel(readl(w + B6_GPIO_DOUT) & ~BIT(pin % 32), w + B6_GPIO_DOUT);
+		b6pm_low_done |= BIT(i);
+	}
+}
+
+static void b6pm_low_restore(void)
+{
+	unsigned int i, pin;
+	void __iomem *w;
+
+	for (i = 0; i < ARRAY_SIZE(b6pm_low_pins); i++) {
+		pin = b6pm_low_pins[i];
+		w = b6pm_gpio + 0x10 * (pin / 32);
+		if (b6pm_low_done & BIT(i))
+			writel(readl(w + B6_GPIO_DOUT) | BIT(pin % 32), w + B6_GPIO_DOUT);
+	}
+	b6pm_low_done = 0;
+}
+
+static void b6pm_gpio_snapshot(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < B6_GPIO_WORDS; i++) {
+		b6pm_gpio_snap[0][i] = readl(b6pm_gpio + B6_GPIO_DIR + 0x10 * i);
+		b6pm_gpio_snap[1][i] = readl(b6pm_gpio + B6_GPIO_DOUT + 0x10 * i);
+		b6pm_gpio_snap[2][i] = readl(b6pm_gpio + B6_GPIO_DIN + 0x10 * i);
+	}
+}
+
 static int b6pm_spm_finisher(unsigned long arg)
 {
 	return psci_ops.cpu_suspend(B6_PSCI_STATE_SUSPEND, __pa_symbol(cpu_resume));
@@ -777,6 +834,8 @@ static int b6pm_spm_enter(suspend_state_t state)
 	if (!b6pm_susp_gic_off)
 		b6pm_gic_mask();
 	b6pm_pins_park();
+	b6pm_low_apply();
+	b6pm_gpio_snapshot();
 
 	b6pm_susp_ipi[0] = b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND, &b6pm_susp_ack[0]);
 	if (b6pm_susp_ipi[0]) {
@@ -793,6 +852,7 @@ static int b6pm_spm_enter(suspend_state_t state)
 		b6pm_i2c2_restore();
 	}
 
+	b6pm_low_restore();
 	b6pm_pins_restore();
 	if (!b6pm_susp_gic_off)
 		b6pm_gic_restore();
@@ -821,33 +881,42 @@ static ssize_t b6pm_susp_read(struct file *f, char __user *buf, size_t len, loff
 	int n;
 	ssize_t r;
 
-	out = kzalloc(2048, GFP_KERNEL);
+	out = kzalloc(4096, GFP_KERNEL);
 	if (!out)
 		return -ENOMEM;
 	mutex_lock(&b6pm_lock);
-	n = scnprintf(out, 2048, "timer %u s wdt %s gic %s pins %s\ncount %u failed %u last ret %d\n"
+	n = scnprintf(out, 4096, "timer %u s wdt %s gic %s pins %s low%s%s%s\ncount %u failed %u last ret %d\n"
 		      "ipi suspend %d ack %#x resume %d ack %#x\n"
 		      "wake_src(atf) %#x wdt_mode %#x gic_unmasked %u i2c2_restore %#lx\n",
 		      b6pm_susp_sec, b6pm_susp_wdt_keep ? "keep" : "stop", b6pm_susp_gic_off ? "off" : "stock",
-		      b6pm_pins_keep ? "keep" : "park",
+		      b6pm_pins_keep ? "keep" : "park", b6pm_low_req ? "" : " none", b6pm_low_req & 1 ? " 20" : "",
+		      b6pm_low_req & 2 ? " 72" : "",
 		      b6pm_susp_count, b6pm_susp_fail, b6pm_susp_last_ret, b6pm_susp_ipi[0], b6pm_susp_ack[0],
 		      b6pm_susp_ipi[1], b6pm_susp_ack[1], b6pm_susp_wake_src, b6pm_susp_wdt_mode, b6pm_susp_unmasked,
 		      b6pm_i2c_ret);
 	for (i = 0; i < ARRAY_SIZE(b6pm_wake_regs); i++)
-		n += scnprintf(out + n, 2048 - n, "%s %#x\n", b6pm_wake_regs[i].name, b6pm_susp_wake[i]);
-	n += scnprintf(out + n, 2048 - n, "pending before");
+		n += scnprintf(out + n, 4096 - n, "%s %#x\n", b6pm_wake_regs[i].name, b6pm_susp_wake[i]);
+	n += scnprintf(out + n, 4096 - n, "pending before");
 	for (i = 0; i < b6pm_pend_before.n; i++)
-		n += scnprintf(out + n, 2048 - n, " %u", b6pm_pend_before.id[i]);
-	n += scnprintf(out + n, 2048 - n, "\npending after");
+		n += scnprintf(out + n, 4096 - n, " %u", b6pm_pend_before.id[i]);
+	n += scnprintf(out + n, 4096 - n, "\npending after");
 	for (i = 0; i < b6pm_pend_after.n; i++)
-		n += scnprintf(out + n, 2048 - n, " %u", b6pm_pend_after.id[i]);
-	n += scnprintf(out + n, 2048 - n, "\n");
+		n += scnprintf(out + n, 4096 - n, " %u", b6pm_pend_after.id[i]);
+	n += scnprintf(out + n, 4096 - n, "\n");
+	for (i = 0; i < 3; i++) {
+		unsigned int j;
+
+		n += scnprintf(out + n, 4096 - n, "gpio %s", i == 0 ? "dir" : i == 1 ? "dout" : "din");
+		for (j = 0; j < B6_GPIO_WORDS; j++)
+			n += scnprintf(out + n, 4096 - n, " %08x", b6pm_gpio_snap[i][j]);
+		n += scnprintf(out + n, 4096 - n, "\n");
+	}
 	r12 = b6pm_susp_wake[1];
-	n += scnprintf(out + n, 2048 - n, "wake by");
+	n += scnprintf(out + n, 4096 - n, "wake by");
 	for (i = 0; i < 32; i++)
 		if (r12 & BIT(i))
-			n += scnprintf(out + n, 2048 - n, " %s", b6pm_r12_names[i] ?: "?");
-	n += scnprintf(out + n, 2048 - n, "\n");
+			n += scnprintf(out + n, 4096 - n, " %s", b6pm_r12_names[i] ?: "?");
+	n += scnprintf(out + n, 4096 - n, "\n");
 	mutex_unlock(&b6pm_lock);
 	r = simple_read_from_buffer(buf, len, ppos, out, n);
 	kfree(out);
@@ -875,6 +944,12 @@ static ssize_t b6pm_susp_write(struct file *f, const char __user *ubuf, size_t l
 		b6pm_susp_gic_off = cmd[4] == 'o';
 	else if (!strcmp(cmd, "pins park") || !strcmp(cmd, "pins keep"))
 		b6pm_pins_keep = cmd[5] == 'k';
+	else if (!strcmp(cmd, "low none"))
+		b6pm_low_req = 0;
+	else if (!strcmp(cmd, "low 20"))
+		b6pm_low_req |= 1;
+	else if (!strcmp(cmd, "low 72"))
+		b6pm_low_req |= 2;
 	else
 		ret = -EINVAL;
 	mutex_unlock(&b6pm_lock);
