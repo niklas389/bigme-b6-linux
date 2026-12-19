@@ -28,6 +28,7 @@
  * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames; off by
  * default: 10 ms per frame, 290 ms of every GC16, trace 2026-12-18; b6e2 switches it on), pause
  * ("depth N": scanout pause depth 1-3; "deep_rails 0/1": rails after a pause deeper than 1, locked by default),
+ * colder (0-2, 0 at boot: tables of a range that many steps colder, a test switch; eink_range),
  * fault (CONFIG_DRM_MEDIATEK_EINK_FAULTS only: "skip_copy K", "stall_ms N", "none").
  */
 #include <linux/atomic.h>
@@ -129,7 +130,7 @@ enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
 
 /* one update from taking the pending damage to its report (E4: two, the next one prepared while one streams) */
 struct eink_job {
-	u32 seq, commits, window, pstat;
+	u32 seq, commits, window, pstat, rails;
 	int set, wf, slot, ti, temp, n, retemp, chain;
 	const u8 *tabs;
 	const u16 *idx;			/* per-pixel index the frames are generated from */
@@ -250,6 +251,7 @@ struct mtk_eink {
 	u32 seq;
 	int busy;			/* jobs taken and not reported yet */
 	bool hash;
+	int colder;			/* debugfs: tables of a range 0..2 colder (tests of the long tables) */
 	int power_ons, power_offs;
 };
 
@@ -258,6 +260,21 @@ static struct mtk_eink *the_eink;
 /* ------------------------------------------------------------------ power (real or stub) */
 
 /* *temp: the temperature read by the power on (stub: unchanged) */
+/*
+ * Temperature range of an update. debugfs colder = 1 or 2 (tests; 0 at boot): the tables of a range that many
+ * steps colder, which are longer, as long as the panel is at most COLDER_MAX C above the range used (stock itself
+ * drives with a reading up to 10 s old across a range boundary).
+ */
+#define COLDER_MAX	4
+static int eink_range(struct mtk_eink *e, int temp)
+{
+	int ti = eink_temp_range(&e->wf, temp);
+
+	for (int k = READ_ONCE(e->colder); k > 0 && ti > 0 && temp - e->wf.temps[ti] <= COLDER_MAX; k--)
+		ti--;			/* range ti - 1 ends at temps[ti] */
+	return ti;
+}
+
 static int eink_power_on(struct mtk_eink *e, u32 window_ms, int *temp)
 {
 	e->power_ons++;
@@ -292,6 +309,16 @@ static u32 eink_power_status(void)
 {
 #if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
 	return b6_epd_status();
+#else
+	return 0;
+#endif
+}
+
+/* the rails at the end of the last drive (power off or extend): bit 0 fault, bits 8.. PG, 16.. INT1, 24.. INT2 */
+static u32 eink_power_rails(void)
+{
+#if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
+	return b6_epd_rails();
 #else
 	return 0;
 #endif
@@ -1170,7 +1197,7 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		r = r ? r : -ERANGE;
 		goto refused;
 	}
-	j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);
+	j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_range(e, j->temp);
 	r = eink_job_table(e, j);
 	if (r)
 		goto refused;
@@ -1256,7 +1283,7 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 			eink_power_off(e);
 			return r;
 		}
-		ti_on = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, temp_on);
+		ti_on = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_range(e, temp_on);
 		if (ti_on == j->ti || abs(temp_on - j->temp) <= TEMP_TOL)
 			return 0;
 		eink_power_off(e);
@@ -1327,21 +1354,22 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 		  "seq %u commits %u\nwaveform %s%s slot %d built %d\nstock 0x%x mode 0x%x dither %d pass %d/%d path %d%s%s\n"
 		  "area %d %d %d %d\ntemp %d range %d retemp %d\n"
 		  "frames %d fnv %016llx\nidx_us %lld gen_us %lld copy_in_us %lld copy_us_max %lld\n"
-		  "power window_ms %u ons %d offs %d status 0x%x chain %d on_us %lld\nlatched %d underruns %d state %s\n"
+		  "power window_ms %u ons %d offs %d status 0x%x rails 0x%x chain %d on_us %lld\nlatched %d underruns %d state %s\n"
 		  "interval_us %lld %lld\nreason %s\nstatus %s\n",
 		  j->seq, j->commits, j->stock ? "stock" : wf_names[j->wf].name, j->forced ? " (forced)" : "", j->slot,
 		  j->built, j->stock, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes, j->sj.path,
 		  j->sj.requeued ? " requeued" : "", j->sj.fast ? " fast" : "", j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->n, j->fnv, j->idx_us, j->gen_us,
-		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->chain, j->on_us,
+		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->rails, j->chain, j->on_us,
 		  latched, underruns, state_name[st], iv_min, iv_max, j->why[0] ? j->why : "-",
 		  ok && latched == j->n + 1 ? "ok" : "fail");
 	if (e->busy > 0)
 		e->busy--;
 	mutex_unlock(&e->rep_lock);
-	drm_info(e->drm, "b6eink: update %u: %s 0x%x dither %d pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s\n",
+	drm_info(e->drm, "b6eink: update %u: %s 0x%x dither %d pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s%s\n",
 		 j->seq, j->stock ? "stock" : wf_names[j->wf].name, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes,
 		 j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
-		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why);
+		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why,
+		 streamed && (j->rails & 1) ? ", rails fault" : "");
 }
 
 /* ------------------------------------------------------------------ E4: next update prepared while streaming */
@@ -1499,6 +1527,7 @@ static void eink_update(struct mtk_eink *e)
 		if (!chained)
 			eink_power_off(e);		/* directly after the idle frame, or at once on abort */
 		j->pstat = eink_power_status();
+		j->rails = eink_power_rails();
 		eink_report(e, j, r, true);
 		if (next == 2)
 			next = prep_finish(e, &nr);
@@ -1566,11 +1595,11 @@ static ssize_t eink_state_read(struct file *file, char __user *ubuf, size_t len,
 	int n;
 
 	mutex_lock(&e->rep_lock);
-	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s\n"
+	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s colder %d\n"
 		      "scanout %s pauses %d resumes %d pause_fails %d\n",
 		      e->seq, e->busy, READ_ONCE(e->pend), READ_ONCE(e->known), READ_ONCE(e->enabled),
 		      READ_ONCE(e->hash), IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS),
-		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub",
+		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub", READ_ONCE(e->colder),
 		      mtk_crtc_eink_paused(e->crtc) ? "paused" : "running", e->pauses, e->resumes, e->pause_fails);
 	mutex_unlock(&e->rep_lock);
 	return simple_read_from_buffer(ubuf, len, pos, b, n);
@@ -1636,6 +1665,27 @@ static const struct file_operations eink_hash_fops = {
 	.owner = THIS_MODULE,
 	.open = simple_open,
 	.write = eink_hash_write,
+};
+
+/* "0".."2": updates use the tables of a range that many steps colder (eink_range; shown in state) */
+static ssize_t eink_colder_write(struct file *file, const char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct mtk_eink *e = file->private_data;
+	unsigned int v;
+	int r = kstrtouint_from_user(ubuf, len, 10, &v);
+
+	if (r)
+		return r;
+	if (v > 2)
+		return -EINVAL;
+	WRITE_ONCE(e->colder, v);
+	return len;
+}
+
+static const struct file_operations eink_colder_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.write = eink_colder_write,
 };
 
 /* pause_depth: "1".."3"; deep_rails: "0"/"1" (rails allowed after a pause deeper than 1) */
@@ -1831,6 +1881,7 @@ int mtk_eink_init(struct drm_device *drm)
 	debugfs_create_file("last", 0400, e->dir, e, &eink_last_fops);
 	debugfs_create_file("state", 0400, e->dir, e, &eink_state_fops);
 	debugfs_create_file("hash", 0200, e->dir, e, &eink_hash_fops);
+	debugfs_create_file("colder", 0200, e->dir, e, &eink_colder_fops);
 	debugfs_create_file("pause", 0600, e->dir, e, &eink_pause_fops);
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)
 	debugfs_create_file("fault", 0200, e->dir, e, &eink_fault_fops);

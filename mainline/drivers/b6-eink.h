@@ -17,5 +17,6 @@ int b6_epd_power_on(u32 window_ms, int *temp);
 void b6_epd_power_off(void);
 int b6_epd_power_extend(u32 window_ms);	/* E4: rails stay on, new window from now */
 u32 b6_epd_status(void);
+u32 b6_epd_rails(void);			/* last power off / extend: bit 0 fault, PG, INT1, INT2 */
 
 #endif

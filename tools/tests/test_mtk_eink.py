@@ -106,7 +106,16 @@ def check_engine():
     for bad in ("i2c", "gpio", "regulator", "writel", "readl", "ioremap", "b6epd", "tps65185"):
         assert bad not in code.lower(), bad
     assert set(re.findall(r"b6_epd_\w+", code)) == {"b6_epd_temperature", "b6_epd_power_on", "b6_epd_power_off",
-                                                   "b6_epd_status", "b6_epd_power_extend"}
+                                                   "b6_epd_status", "b6_epd_power_extend", "b6_epd_rails"}
+    # rail status of the drive in the report and the log; test switch for the tables of a colder range: off at boot,
+    # at most 2 steps and COLDER_MAX C above the range used, both range decisions go through it
+    assert "j->rails = eink_power_rails();" in code and "rails 0x%x" in code and '", rails fault"' in code
+    rng = body(code, "eink_range")
+    assert "READ_ONCE(e->colder)" in rng and "temp - e->wf.temps[ti] <= COLDER_MAX" in rng
+    assert int(re.search(r"#define COLDER_MAX\s+(\d+)", code).group(1)) <= 4
+    assert "if (v > 2)\n\t\treturn -EINVAL;" in body(code, "eink_colder_write")
+    assert len(re.findall(r"eink_temp_range\(", code)) == 1 and len(re.findall(r"eink_range\(e, ", code)) == 2
+    assert "e->colder =" not in code.replace("WRITE_ONCE(e->colder, v)", "")
     assert re.search(r"#if IS_ENABLED\(CONFIG_DRM_MEDIATEK_EINK_FAULTS\) && IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n"
                      r"#error", code)
     on, off = body(code, "eink_power_on"), body(code, "eink_power_off")
@@ -150,7 +159,7 @@ def check_engine():
     # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
     tk = body(code, "eink_take")
     assert re.search(r"if \(!e->known\) \{[^}]*j->wf = WF_INIT;", tk) and re.search(r"#define INIT_RANGE\s+13\b", code)
-    assert "j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_temp_range(&e->wf, j->temp);" in tk
+    assert "j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_range(e, j->temp);" in tk
     assert "j->temp < TEMP_MIN || j->temp > TEMP_MAX" in tk and "n > MAX_FRAMES" in body(code, "eink_job_table")
     assert tk.index("if (!e->hw_ok)") < tk.index("b6_epd_temperature(") < tk.index("eink_index(")
     assert tk.index("b6_epd_temperature(") < tk.index("eink_stock_pass_mt(")
@@ -268,7 +277,7 @@ def check_pmic_panel():
     pm = open(os.path.join(DRV, "b6-epd-pmic.c")).read()
     assert "#define B6EPD_UAPI\t(IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) && !IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK))" in pm
     # ioctl interface only without the engine; exported power calls only with the power option
-    m = pm.index("#ifdef CONFIG_B6_EPD_PMIC_POWER\nstatic")
+    m = pm.index("#ifdef CONFIG_B6_EPD_PMIC_POWER\n/*\n * The rails at the end of a drive")
     exp_on, uapi = pm.index("EXPORT_SYMBOL_GPL(b6_epd_power_on)"), pm.index("#if B6EPD_UAPI\n#define B6EPD_IOC_ON")
     end = pm.index("#endif /* CONFIG_B6_EPD_PMIC_POWER */")
     assert m < exp_on < uapi < end

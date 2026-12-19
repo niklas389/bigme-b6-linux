@@ -114,13 +114,25 @@ def main():
     check("E4 extend: window <= 2000 ms; only on and not tripped; on-time cap; PG read; re-check trip after cancel",
           "ms < 1 || ms > WINDOW_MAX_MS" in ext and "!e->on || atomic_read(&e->tripped)" in ext
           and "ktime_ms_delta(ktime_get(), e->on_at) + ms > ON_MAX_MS" in ext
-          and "(v & PG_MASK) != PG_MASK" in ext
+          and 'rails_check_locked(e, "before a chained update")' in ext
           and ext.index("hrtimer_cancel(&e->window)") < ext.rindex("atomic_read(&e->tripped)")
           < ext.index("hrtimer_start(&e->window")
           and "ENABLE_ON" not in ext and "gpiod_set_value" not in ext and "wr(" not in ext
           and "e->on_at = ktime_get();" in on2
           and on2.index("e->on_at = ktime_get();") < on2.index("wr(e, REG_ENABLE, ENABLE_ON)")
           and 0 < int(re.search(r"#define ON_MAX_MS\s+(\d+)", code).group(1)) <= 10000)
+    # rail check (2026-12-19): reads only (PG, INT1, INT2), at every regular power off and before a window is
+    # extended; the flags of an earlier power on are read away before the rails go on
+    rc = func(code, "rails_check_locked")
+    offl = func(code, "off_locked")
+    check("rail check: PG + INT1 + INT2 read only; at power off before the rails go off; old flags cleared at power on",
+          all(r in rc for r in ("rd(e, REG_PG)", "rd(e, REG_INT1)", "rd(e, REG_INT2)"))
+          and "wr(" not in rc and "gpiod_set_value" not in rc
+          and "return pg >= 0 && (pg & PG_MASK) == PG_MASK;" in rc
+          and re.search(r"#define REG_INT1\s+0x07", code) and re.search(r"#define REG_INT2\s+0x08", code)
+          and offl.index("rails_check_locked(e,") < offl.index("gpiod_set_value(e->vcom, 0)")
+          and on2.index("rd(e, REG_INT2);") < on2.index("wr(e, REG_ENABLE, ENABLE_ON)")
+          and "READ_ONCE(e->last_rails)" in func(code, "b6_epd_rails"))
     check("probe never powers on", "ENABLE_ON" not in probe and "gpiod_set_value(e->vcom, 1)" not in probe)
     check("panic and reboot notifiers registered", "atomic_notifier_chain_register(&panic_notifier_list" in probe
           and "register_reboot_notifier" in probe)

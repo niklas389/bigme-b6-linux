@@ -63,7 +63,7 @@ they exist. "built" = a table the driver computes at init from the file's blocks
 Note: einkd's REGAL (0xb4) is translated to 0x40 before this lookup (`map=0x40`, measured 2026-12-06), so it uses
 GLR16, not the null GLD16 slot.
 
-Frame rate for timing: 85 Hz (`eink_fresh_hz`), so GC16 at 21–24 °C (47 frames) ≈ 0.55 s (strong evidence).
+Frame rate for timing: 85 Hz (`eink_fresh_hz`), so GC16 at 21–24 °C (34 frames) ≈ 0.40 s and at 15–18 °C (47 frames) ≈ 0.55 s (frame counts certain; corrected 2026-12-19: 47 frames is range 5, not 21–24 °C).
 Helper for further disassembly: `work/re/kdis.py SYMBOL` (stock Image + kallsyms, not committed: it reads only local files).
 
 ## Output path to the panel (reverse engineered 2026-12-08)
@@ -124,7 +124,7 @@ TI TPS65185 datasheet.
 | Frames | 85 Hz (11.5–13.5 ms apart); ring buffer `frame % 10`; GC16 at 26–27 °C: 29 frames, dominant drive per frame = waveform table GC16/temperature index 8, white→white sequence exactly; DU partial update: 15 drive frames + 1 empty, each of the 116 changed pixels follows the DU table (61 white→black, 55 black→white), no other pixel driven | certain |
 | Frame encoding | byte 2 (control lines) equal to the template from `init_eink_ctrl_data_std` + DT timing in every frame; byte 0 always 0; idle buffer all 0; no drive value 3 (`tools/b6trace_check.py`) | certain |
 | Line length | the driver fills **368** clocks per line (1472 px = 1448 rounded up to 46×32), 6 clocks after the data-enable window; never latched | certain (observed); harmless (strong evidence) |
-| Temperature range | index i for breakpoint i < t ≤ breakpoint i+1: at 27 °C (NTC 27, battery 27.5–27.6, three runs) the driver used index 8 (24..27), the known-image run excludes index 9 completely | strong evidence (lower end not observed) |
+| Temperature range | index i for breakpoint i < t ≤ breakpoint i+1: at 27 °C (NTC 27, battery 27.5–27.6, three runs) the driver used index 8 (24..27), the known-image run excludes index 9 completely. Code (`get_waveform_data`, decompiled 2026-12-19): first i with t ≤ breakpoint i, table i − 1 (i = 0 → 0; the first empty table slot ends the search): 24 °C → 7, 25 °C → 8 | certain |
 
 **Frame model, checked byte-exact against all four captured updates (2× GC16 full, 2× DU partial; RE step 3,
 `tools/eink_frames.py verify`)** — certain unless marked:

@@ -281,6 +281,49 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   the engine, wake through the waveform path, partial HD job: new image everywhere; without the call more than
   1000 sampled pixels show the old image), static check in `test_mtk_eink.py`.
 
+## Negative sleep screen at 22–24 °C (2026-12-19, #170/#171, cause open)
+
+- Symptom (Niklas, 01:50:59): the sleep cover appeared as a negative with ghosting; after the wake the book cover
+  on KOReader's home screen was "inverted and unfinished", text and icons were right. A full refresh at 26 °C
+  repaired it. Logs: `work/device/2026-12-19_sleepinvert/`.
+- Temperature: the reader had been at 28–31 °C all evening and reached 22–24 °C for the first time at 01:40
+  (idle temperature of the room). Since 2026-12-16 nearly every grey update on mainline ran at 25 °C or above,
+  where all GC16 tables have 29 frames; range 7 (21 < t ≤ 24 °C) has 34. Grey updates below 24 °C were never
+  checked on the panel before (certain: journal). Text and icons (black and white) were right at 22–24 °C.
+- What KOReader sends for the sleep screen (einkd `-v`, SIGUSR1 dumps): four full GC16 requests, first frame →
+  cover → all black → cover (its `screensaver_extra_flash_count` = 1), 0 / 0.08 / 0.51 / 1.02 s. They differ, so
+  einkd's "unchanged sleep screen" rule does not drop them. The last update is black → cover. In the GC16 tables
+  that transition shows the exact negative half way (black targets: 14 frames white first; white targets: idle,
+  then 17 frames white), so a negative is what the panel keeps when the second half of that update has no
+  effect. Same for the wake update: greys get their level in the last frames.
+- Excluded (each checked):
+  - einkd's image: the dump of the sleep screen is the cover (certain).
+  - Frames: with `b6eink/hash` on, the kernel's frame hash of a sleep update (stock GC16, own dither) and of a
+    wake update (waveform path) equals the host model (`eink_stock.c` through ctypes + `eink_host frames`), for
+    range 7 and range 8 (certain; four hashes).
+  - Table choice: stock's `get_waveform_data` (decompiled) takes the first breakpoint i with t ≤ breakpoint i and
+    uses table i − 1: 24 °C → range 7, 25 °C → range 8, as our `eink_temp_range` (certain; this also settles the
+    lower end that the captures left open). Stock rounds the frame count up to a multiple of 3
+    (`estimate_total_frame`), which adds no drive.
+  - Timing of the screen-off commit (watched: entering 55 ms into the fourth update is fine), a minute tick
+    during the fourth update (watched), scanout pause (refused under `run_lock`), power window (no trip),
+    underruns (0), frame-count limits in the driver (none).
+  - Rails at the end of a drive: #171 reads PG, INT1 and INT2 at every power off and before a window is extended
+    (`rails_check_locked`); 172 updates in 83 power-ons at 27–28 °C, chains up to 1.75 s: PG 0xfa, no flag, no warning.
+- Tests with the range-7 tables forced at 27–28 °C (`b6eink/colder` = 2, #171), watched by Niklas: the sleep
+  cover was right three times; KOReader's cover after the wake was "slightly off" and every manual refresh made it
+  worse; back on the range-8 tables one refresh repaired it and it stayed right. This does not separate the two
+  explanations (the tables are 3–4 °C off there, which alone costs grey accuracy).
+- Open: the same sleep and refresh with the panel really at 24 °C or below (idle for about 25 minutes), with
+  #171's rail check in the log. If it fails there with clean rails, the difference to stock is in how the
+  frames reach the pixels below 24 °C, not in the frames; candidates (guesses): our frame period (12.13 ms;
+  stock nominally 85 Hz = 11.8 ms, measured 11.5–13.5 ms) and the panel timing.
+- Kept from the investigation: `b6_epd_rails()` / "rails 0x…" in `b6eink/last` and ", rails fault" in the update
+  line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch, to be
+  removed or kept when the cause is known).
+- Side findings: KOReader's sleep sequence costs four full flashes and 1.5–1.75 s of rails; one GC16 of the final
+  image would do. Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
+
 ## Open questions
 
 1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table

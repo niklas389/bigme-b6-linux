@@ -50,6 +50,8 @@
 #define REG_VADJ	0x02
 #define REG_VCOM1	0x03
 #define REG_VCOM2	0x04
+#define REG_INT1	0x07
+#define REG_INT2	0x08
 #define REG_UPSEQ0	0x09
 #define REG_UPSEQ1	0x0a
 #define REG_DWNSEQ0	0x0b
@@ -65,6 +67,8 @@
 #define ENABLE_OFF	0x6f	/* stock power off: STANDBY, V3P3, VDDH, VPOS, VEE, VNEG */
 #define PG_MASK		0x5a
 #define PG_POLLS	100
+#define INT1_FAULTS	0x64	/* TSD, HOT, UVLO */
+#define INT2_FAULTS	0xfe	/* VB_UV, VDDH_UV, VN_UV, VPOS_UV, VEE_UV, VCOMF, VN_OC (not EOC) */
 #define OFF_MIN_MS	200	/* power-down strobes 81 ms + discharge 100 ms (stock DWNSEQ1), + margin */
 #define TMST1_READ	0x80
 #define TMST1_CONV_END	0x20
@@ -93,6 +97,7 @@ struct b6epd {
 	struct miscdevice misc;
 	struct file *owner;
 	unsigned int last_pg_polls;
+	u32 last_rails;			/* rails_check: bit 0 fault, bits 8.. PG, 16.. INT1, 24.. INT2 */
 	ktime_t off_at;			/* last power off or trip */
 	ktime_t on_at;			/* last power on (E4 on-time cap) */
 #endif
@@ -154,9 +159,35 @@ static int read_temp_locked(struct b6epd *e, int *temp)
 }
 
 #ifdef CONFIG_B6_EPD_PMIC_POWER
+/*
+ * The rails at the end of a drive (before power off, before a window is extended): power good and the chip's
+ * fault flags since the power on (reading clears them; power_on reads them once before the rails go on). A fault
+ * shuts the rails down inside the chip while the engine goes on streaming: the rest of the update never reaches
+ * the pixels. Read only. Returns power good; the flags are reported (last_rails bit 0, log).
+ */
+static bool rails_check_locked(struct b6epd *e, const char *when)
+{
+	int pg, i1, i2;
+	bool bad;
+
+	if (!gpiod_get_value(e->wakeup))
+		return false;
+	pg = rd(e, REG_PG);
+	i1 = rd(e, REG_INT1);
+	i2 = rd(e, REG_INT2);
+	bad = pg < 0 || i1 < 0 || i2 < 0 || (pg & PG_MASK) != PG_MASK || (i1 & INT1_FAULTS) || (i2 & INT2_FAULTS);
+	e->last_rails = (bad ? 1 : 0) | (pg & 0xff) << 8 | (i1 & 0xff) << 16 | (u32)(i2 & 0xff) << 24;
+	if (bad)
+		dev_warn(&e->client->dev, "rails fault %s, %lld ms after power on: PG 0x%02x INT1 0x%02x INT2 0x%02x\n",
+			 when, ktime_ms_delta(ktime_get(), e->on_at), pg, i1, i2);
+	return pg >= 0 && (pg & PG_MASK) == PG_MASK;
+}
+
 static void off_locked(struct b6epd *e)
 {
 	hrtimer_cancel(&e->window);
+	if (e->on && !atomic_read(&e->tripped))
+		rails_check_locked(e, "at power off");
 	gpiod_set_value(e->vcom, 0);
 	if (!gpiod_get_value(e->wakeup) || wr(e, REG_ENABLE, ENABLE_OFF) < 0)
 		gpiod_set_value(e->wakeup, 0);	/* I2C failed (or chip asleep): SLEEP drops every rail */
@@ -231,6 +262,8 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 			goto fail;
 		}
 	}
+	rd(e, REG_INT1);			/* old flags: rails_check reports this power on only */
+	rd(e, REG_INT2);
 	/* window first: from here on the rails drop on time even if this thread stalls */
 	e->on = true;
 	e->on_at = ktime_get();
@@ -266,7 +299,7 @@ out:
 /* E4: rails stay on for a chained update: new window of ms from now; -EIO when not safe (caller powers off) */
 static int extend(struct b6epd *e, u32 ms)
 {
-	int v, ret = -EIO;
+	int ret = -EIO;
 
 	if (ms < 1 || ms > WINDOW_MAX_MS)
 		return -EINVAL;
@@ -275,11 +308,8 @@ static int extend(struct b6epd *e, u32 ms)
 		goto out;
 	if (ktime_ms_delta(ktime_get(), e->on_at) + ms > ON_MAX_MS)
 		goto out;
-	v = rd(e, REG_PG);
-	if (v < 0 || (v & PG_MASK) != PG_MASK) {
-		dev_err(&e->client->dev, "extend: no power good (PG 0x%02x)\n", v);
+	if (!rails_check_locked(e, "before a chained update"))
 		goto out;
-	}
 	hrtimer_cancel(&e->window);
 	if (atomic_read(&e->tripped))		/* expired meanwhile: the rails are already dropping */
 		goto out;
@@ -333,6 +363,16 @@ u32 b6_epd_status(void)
 	return e ? (e->on ? 1 : 0) | (atomic_read(&e->tripped) ? 2 : 0) | (e->last_pg_polls << 8) : 0;
 }
 EXPORT_SYMBOL_GPL(b6_epd_status);
+
+/* the rails at the last power off or extend: bit 0 fault (the drive before it was not complete), bits 8.. PG,
+ * 16.. INT1, 24.. INT2 */
+u32 b6_epd_rails(void)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	return e ? READ_ONCE(e->last_rails) : 0;
+}
+EXPORT_SYMBOL_GPL(b6_epd_rails);
 
 #if B6EPD_UAPI
 #define B6EPD_IOC_ON		_IOW('E', 1, __u32)
