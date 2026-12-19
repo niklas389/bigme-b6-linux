@@ -318,6 +318,12 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   #171's rail check in the log. If it fails there with clean rails, the difference to stock is in how the
   frames reach the pixels below 24 °C, not in the frames; candidates (guesses): our frame period (12.13 ms;
   stock nominally 85 Hz = 11.8 ms, measured 11.5–13.5 ms) and the panel timing.
+- Panel really at 20 °C (2026-12-19 12:41, range 6, 39 frames, #171, watched by Niklas,
+  `t14-cold-20C.txt`): KOReader's home (GC16 + HD) correct, sleep cover (four chained GC16) correct, rails
+  clean; the home cover after the wake (waveform path, no dither) "slightly off". So the long tables work at
+  their own temperature and the errors of the forced-table tests were the 3–4 °C mismatch (strong evidence).
+  The negative of 01:50 has not been reproduced (one observation). Open, smaller: the first update after a wake
+  draws greys through the waveform path without the profile's dither; visible on covers when the panel is cool.
 - Kept from the investigation: `b6_epd_rails()` / "rails 0x…" in `b6eink/last` and ", rails fault" in the update
   line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch, to be
   removed or kept when the cause is known).

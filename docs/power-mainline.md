@@ -451,6 +451,46 @@ rails on only with all frames generated. Possible next step (not done): generate
 bridge enable waits (about 0.15 s); the commit copy (32–39 ms per full screen, uncached reads of the dumb
 buffer). WiFi is back about 2.5 s after the wake, associated after 5 s (unchanged).
 
+### Night sleep 2026-12-19 (#171, `work/device/2026-12-19_nightsleep/`): two current levels, cause open
+
+One sleep of 9.1 h, USB unplugged, WiFi off, 100 % → 96 % (101 mAh, 11.2 mA on average). Per period, from the
+coulomb counter in `b6-suspend`'s journal lines:
+
+| Period | Entered | Length | Used | Average |
+|---|---|---|---|---|
+| 03:24 → 04:54 | by the power key | 90 min | 7.16 mAh | **4.8 mA** |
+| 04:54 → 06:24 | 0.17 s after the timed wake | 90 min | 21.36 mAh | 14.2 mA |
+| 06:24 → 07:54 | 0.16 s after the timed wake | 90 min | 21.89 mAh | 14.6 mA |
+| 07:54 → 09:24 | 0.16 s after the timed wake | 90 min | 19.84 mAh | 13.2 mA |
+| 09:24 → 10:54 | 0.16 s after the timed wake | 90 min | 19.38 mAh | 12.9 mA |
+| 10:54 → 11:13 | 1.2 s after the timed wake (first attempt aborted, retry after 1 s) | 18 min | 2.10 mAh | 6.9 mA |
+| 11:13 → 12:29 | by the power key | 76 min | 10.68 mAh | 8.5 mA |
+
+First reading: sleeps entered right after a timed wake cost 8–9 mA more. **Refuted** by a measurement of the
+delay (`sleepcur.sh`, 12:45–13:57, each run a 15 s sleep, the delay, then 600 s measured; panel 21 °C):
+
+| Delay after the timed wake | Average |
+|---|---|
+| 5 s | 14.21 mA |
+| 0.15 s | 13.26 mA |
+| 0.4 s | 14.15 mA |
+| 1 s | 13.47 mA |
+| 0.15 s, both clusters at the lowest frequency | 13.54 mA |
+| 0.15 s | 13.80 mA |
+| 5 s | **8.78 mA** |
+
+The first and the last run are the same procedure (certain: journal, no aborted attempt in either). So:
+
+- The sleep current has (at least) two levels, about 5–9 mA and 13–14.5 mA, and changes between them without
+  anything the suspend script does (strong evidence: two series). Neither the delay before the suspend nor the
+  CPU frequency at entry matters.
+- The SPM state is the same in every sleep, low or high (r13 0x6040000, req_sta 0x42000000, debug_flag 0x110ff,
+  CONN domain off): the difference is outside what the SPM reports.
+- Open: a consumer with its own state (candidates, guesses: a floating input or an unpowered chip's pins, a PMIC
+  rail mode, the charger IC), or an artefact of the coulomb counter with a pulsed load. Next: a series of equal
+  5-minute sleeps with a state snapshot before each (GPIO, pin configuration, regulators, PMIC and charger
+  registers, temperatures; `sleeplog.sh`) to see what goes with the level.
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware
