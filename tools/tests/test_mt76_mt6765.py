@@ -63,7 +63,8 @@ def main():
         "!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)) {",
         "if (info->flags & IEEE80211_TX_CTL_LDPC)",
         # regulatory domain: gen4m's own command first, connac's in the else branch
-        "if (mt7615_firmware_offload(phy->dev)) {", "if (mt7615_firmware_offload(dev)) {"]), removed
+        "if (mt7615_firmware_offload(phy->dev)) {", "if (mt7615_firmware_offload(dev)) {",
+        "if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000))"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -93,7 +94,7 @@ def main():
     assert "off >= rmem->size || len > rmem->size - off" in mcu          # bounds against the reserved memory
     assert "if (dev->soc_mt6765)\n\t\tflag &= ~FW_START_DLYCAL;" in mcu   # start option 0 as gen4m
     # quirks: TX power table (+ REG_READ of the CONNAC2 address 0x820c8000) skipped by default, both call sites
-    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4;" in mcu
+    assert "unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |\n\t\t\t     MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4 | MT6765_HOST_RATE;" in mcu
     # firmware-run scan with gen4m BSS_ACTIVATE_CTRL / SET_RX_FILTER (W4b step 1)
     h, mn, it = added(p, "mt7615.h"), added(p, "main.c"), added(p, "init.c")
     assert "#define MT6765_FW_SCAN\t\t\tBIT(6)" in h
@@ -159,7 +160,7 @@ def main():
     assert "if (dev->mt6765_gen4 && dev->mt6765_ch_token) {" in mcu
     assert "err = mt6765_set_key(dev, vif, sta, wcid, key, true);" in mn
     assert "dev->ops->mgd_prepare_tx = mt6765_mgd_prepare_tx;" in it
-    assert "MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4;" in mcu
+    assert "MT6765_SKIP_EEPROM | MT6765_FW_SCAN |\n\t\t\t     MT6765_GEN4 | MT6765_HOST_RATE;" in mcu
     assert "debugfs.o trace.o mt6765.o" in added(p, "Makefile")
     # scan with the stock timing (captured SCAN_REQ_V2: probe delay, dwell, timeout 0)
     i = g4.index("int mt6765_hw_scan(")
@@ -172,7 +173,8 @@ def main():
     assert "static const u8 aci[IEEE80211_NUM_ACS] = { 3, 2, 0, 1 };" in g4
     assert g4.index("g4_wmm(dev, vif);\t/* stock order") < g4.index("g4_bss_info(phy, vif, sta, true);")
     assert "err = mt6765_conf_tx(dev, vif, queue, params);" in mn
-    # TX count: firmware rate adaptation, no MMIO WTBL rate writes (trial 15: frames queued with count 0, flushed)
+    # TX count without a rate table (fixed-rate scheme, or the WTBL busy): never 0 (trial 15: frames queued with
+    # count 0, flushed)
     mc = added(p, "mac.c")
     assert "sta->rate_count = MT6765_G4_TX_COUNT;" in mc and "if (clear && !dev->mt6765_gen4) {" in mc
     assert "#define MT6765_G4_TX_COUNT\t\t30" in added(p, "mt7615.h")
@@ -296,10 +298,39 @@ def main():
     assert "unsigned int mt6765_dbg_rate = 0x4b;" in added(p, "mcu.c")
     assert "#define MT6765_DBG_DATA_6M\t\tBIT(12)" in added(p, "mt7615.h")
 
-    # gen4m data rate: minstrel's primary rate as fixed TXD rate (WTBL rate table not adapted, trials 20/21/23)
-    assert "if (dev->mt6765_gen4 && ieee80211_is_data(hdr->frame_control) && !(rate->idx >= 0 && rate->count)) {" in mc
+    # Rates since 2026-12-19 (MT6765_HOST_RATE, default): mt7615's own scheme, the driver writes minstrel's rates
+    # into the WTBL rate table and the hardware falls back inside a frame. The firmware fills the table once from
+    # the station record (top rate in all entries, never adapted): written again after the record, and whenever a
+    # TX status shows a rate that is in neither rate set. Failed frames report table index 0.
+    hdr = added(p, "mt7615.h")
+    bits = re.findall(r"#define (MT6765_\w+)\s+BIT\((\d+)\)", hdr)
+    assert len(bits) >= 16 and len({b for _, b in bits}) == len(bits), "quirk bits must be distinct"
+    assert ("MT6765_HOST_RATE", "18") in bits and ("MT6765_DBG_FW_RATE", "15") in bits
+    assert "MT6765_GEN4 | MT6765_HOST_RATE;" in added(p, "mcu.c")
+    assert ("if (dev->mt6765_gen4 && (!(mt6765_quirks & MT6765_HOST_RATE) || (mt6765_quirks & MT6765_DBG_FW_RATE))) {"
+            in mc)
+    busy = mc[mc.index("if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000)) {"):][:400]
+    assert "sta->rate_count = MT6765_G4_TX_COUNT;" in busy and "sta->wcid.tx_info |= MT_WCID_TX_INFO_SET;" in busy
+    known = mc[mc.index("static bool mt6765_txs_rate_known("):][:1400]
+    assert "idx == ieee80211_rate_get_vht_mcs(r)" in known and "&sta->rateset[i].probe_rate" in known
+    fix = mc[mc.index("!mt6765_txs_rate_known(sta, final_rate)"):][:700]
+    assert "(mt6765_quirks & MT6765_HOST_RATE) && sta->n_rates" in mc
+    assert "time_after(jiffies, sta->g4_rate_fix + HZ / 10)" in fix
+    assert "mt7615_mac_set_rates(phy, sta, NULL, sta->rates);" in fix and "return false;" in fix
+    assert ("if (dev->soc_mt6765 && ack_timeout && !fixed_rate && !last_idx)\n"
+            "\t\tlast_idx = min_t(int, (count - 1) / MT7615_RATE_RETRY, 7);") in mc
+    g4 = added(p, "mt6765.c")
+    re_ = g4[g4.index("ret = g4_sta_record(phy, vif, sta, true);"):]
+    assert re_.index("mt7615_mac_set_rates(phy, msta, NULL, msta->rates);") < re_.index('"mt6765: connected')
+    # the firmware builds its table from the station record: no LDPC in it (as stock; mac80211 keeps the peer's
+    # VHT RXLDPC whatever we advertise). With LDPC every frame sent through the WTBL rates failed (#166).
+    assert "req.ht_cap_info = cpu_to_le16(ht->cap & ~IEEE80211_HT_CAP_LDPC_CODING);" in g4
+    assert "req.vht_cap_info = cpu_to_le32(vht->cap & ~IEEE80211_VHT_CAP_RXLDPC);" in g4
+    # the older scheme (bit 18 off): minstrel's primary rate as fixed TXD rate, 15 tries
+    assert ("if (dev->mt6765_gen4 && !(mt6765_quirks & (MT6765_DBG_FW_RATE | MT6765_HOST_RATE)) &&\n"
+            "\t\t    ieee80211_is_data(hdr->frame_control) && !(rate->idx >= 0 && rate->count)) {") in mc
     assert "g4_rate = msta->rates[0];" in mc and "g4_rate.count = clamp(n, 1, 15);" in mc
-    assert "(!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) || dev->mt6765_gen4)) {" in mc
+    assert "(dev->mt6765_gen4 && !(mt6765_quirks & MT6765_HOST_RATE))) &&" in mc
     assert "if (dev->mt6765_gen4 && ieee80211_is_data(fc))\n\t\t\ttx_count = max(tx_count, 15);" in mc
     # ... and its TX status keeps the rate's bandwidth and guard interval: without them minstrel booked VHT80 tries to
     # VHT20 entries and stayed on a failing top rate (2026-12-18, packet loss on a weak 5 GHz link)

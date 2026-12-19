@@ -4,7 +4,7 @@
 # Mainline (b6-consys present, docs/wifi-mainline.md): "up" = b6-consys "wifi 1" (full CONNSYS start, mt76
 # probes wlan0), "down" = "wifi 0" (mt76 removed, CONNSYS powered off). Same fixed MAC as below.
 #
-# Usage: b6-wifi up | down | status | country [XX|auto]
+# Usage: b6-wifi up | down | status | country [XX|auto] | wpa3
 #   up      load wmt_drv, run MediaTek's wmt_loader (chip detect + init) and wmt_launcher (firmware
 #           patch download, stays running) in the Android chroot with the property shim, load the
 #           WiFi modules, power WiFi on (/dev/wmtWifi) and wait for wlan0. Order as Android's
@@ -18,7 +18,15 @@
 #           $CONFFILE and applies it at once; "country auto" = derived from the time zone (zone.tab:
 #           Europe/Berlin -> DE), the default. Applied at every "up". Needs /lib/firmware/regulatory.db
 #           (wireless-regdb); without it the kernel stays on the world domain 00.
-# Test overrides: B6_ANDROID (chroot), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir),
+#   wpa3    saved networks and WPA3: counts (with WPA3, to upgrade, not upgradable), and the upgrade itself when
+#           wpa_supplicant does not run. A saved WPA2 network with a passphrase (psk="...") and no key_mgmt line
+#           (or one with WPA-PSK and without SAE) gets "key_mgmt=SAE WPA-PSK WPA-PSK-SHA256" and "ieee80211w=1"
+#           (management frame protection when the access point offers it): what Settings writes for a new
+#           network, so the reader uses WPA3 where the access point offers it and WPA2 elsewhere. Entries are
+#           never reduced. A network stored with a 64-digit key instead of the passphrase cannot use WPA3 (SAE
+#           needs the passphrase): forget it and enter the password again. Done at every "up" before
+#           wpa_supplicant starts (it owns the file while it runs); WPA3_UPGRADE=no in $CONFFILE switches it off.
+# Test overrides: B6_ANDROID (chroot), B6_WPA_CONF (wpa_supplicant config), B6_WPA_CTRL (its control socket), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir),
 # B6_WIFI_CONF (config file), B6_LOCALTIME (/etc/localtime), B6_TZ (time zone file), B6_ZONETAB (zone.tab), B6_IW (iw
 # command), B6_RUN (/run).
 R=${B6_ANDROID:-/opt/android}
@@ -34,6 +42,8 @@ LOCALTIME=${B6_LOCALTIME:-/etc/localtime}
 ZONETAB=${B6_ZONETAB:-/usr/share/zoneinfo/zone.tab}
 IW=${B6_IW:-iw}
 RUNDIR=${B6_RUN:-/run}
+WPACONF=${B6_WPA_CONF:-/etc/wpa_supplicant/wpa_supplicant-wlan0.conf}
+WPACTRL=${B6_WPA_CTRL:-/run/wpa_supplicant/wlan0}
 
 log() { echo "b6-wifi: $*"; logger -t b6-wifi "$*" 2>/dev/null; }
 die() { log "$*"; exit 1; }
@@ -89,6 +99,7 @@ setmac() {
 	fi
 }
 
+conf_get() { sed -n "s/^$1=//p" "$CONFFILE" 2>/dev/null | tr -d '"' | tail -n 1; }
 conf_country() { sed -n 's/^COUNTRY=//p' "$CONFFILE" 2>/dev/null | tr -d '"' | tail -n 1; }
 # the zone: the /etc/localtime link (timedated on Debian sets only this), else /etc/timezone (Alpine's Settings)
 tz_name() {
@@ -172,7 +183,85 @@ up_mainline() {
 	log "wlan0 up ($(cat /sys/class/net/wlan0/address)), mainline"
 }
 
+# The network blocks of the wpa_supplicant config, see "wpa3" above. Mode "count" prints "WPA3 UPGRADABLE HEX
+# OTHER" (numbers only); mode "write" prints the file with the upgradable blocks changed to OUT and the number of
+# changed blocks to stdout. Never prints a line of the file anywhere else: it holds the passphrases.
+wpa3_awk() {   # count|write FILE [OUT]
+	awk -v mode="$1" -v out="${3:-/dev/null}" '
+	function emit(l) { if (mode == "write") print l > out }
+	function flush(   i, up) {
+		up = pass && !other
+		if (up && kmline && (kmval ~ /SAE/ || kmval !~ /(^|[ \t])WPA-PSK([ \t]|$)/ || kmval ~ /EAP|NONE|IEEE8021X/)) up = 0
+		if (up && proto != "" && proto !~ /RSN|WPA2/) up = 0          # WPA (TKIP) only
+		if (kmline && kmval ~ /SAE/) nsae++
+		else if (up) nup++
+		else if (hex && !other && (!kmline || kmval ~ /WPA-PSK/)) nhex++
+		else nother++
+		for (i = 1; i <= n; i++) {
+			if (up && i == kmline) { emit(ind "key_mgmt=SAE WPA-PSK WPA-PSK-SHA256"); continue }
+			if (up && i == pmfline && pmfval == 0) { emit(ind "ieee80211w=1"); continue }
+			if (up && i == n) {                                     # the closing brace: missing lines before it
+				if (!kmline) emit(ind "key_mgmt=SAE WPA-PSK WPA-PSK-SHA256")
+				if (!pmfline) emit(ind "ieee80211w=1")
+			}
+			emit(line[i])
+		}
+		n = 0; inblk = 0
+	}
+	!inblk && /^[ \t]*network[ \t]*=[ \t]*\{[ \t]*$/ {
+		inblk = 1; n = 0; pass = 0; hex = 0; other = 0; kmline = 0; kmval = ""; pmfline = 0; pmfval = 0; proto = ""; ind = "\t"
+	}
+	!inblk { emit($0); next }
+	{
+		line[++n] = $0
+		if ($0 ~ /^[ \t]*psk[ \t]*=[ \t]*"/) { pass = 1; ind = $0; sub(/psk.*$/, "", ind) }
+		else if ($0 ~ /^[ \t]*psk[ \t]*=/) hex = 1
+		else if ($0 ~ /^[ \t]*key_mgmt[ \t]*=/) { kmline = n; kmval = $0; sub(/^[^=]*=/, "", kmval) }
+		else if ($0 ~ /^[ \t]*ieee80211w[ \t]*=/) { pmfline = n; pmfval = $0; sub(/^[^=]*=[ \t]*/, "", pmfval); pmfval += 0 }
+		else if ($0 ~ /^[ \t]*proto[ \t]*=/) { proto = $0; sub(/^[^=]*=/, "", proto) }
+		else if ($0 ~ /^[ \t]*(sae_password|eap|identity|password|wep_key[0-3]|mode)[ \t]*=/) other = 1
+		if ($0 ~ /^[ \t]*\}[ \t]*$/) flush()
+	}
+	END {
+		for (i = 1; i <= n; i++) emit(line[i])                          # unterminated block: unchanged
+		if (mode == "count") print nsae + 0, nup + 0, nhex + 0, nother + 0
+		else print (inblk ? 0 : nup + 0)
+	}' "$2"
+}
+
+wpa_running() { [ -S "$WPACTRL" ] && pidof wpa_supplicant > /dev/null 2>&1; }
+
+wpa3_upgrade() {
+	[ "$(conf_get WPA3_UPGRADE)" = no ] && return 0
+	[ -f "$WPACONF" ] || return 0
+	wpa_running && return 0                 # it rewrites the file itself (update_config): at the next start
+	set -- $(wpa3_awk count "$WPACONF")
+	[ "${2:-0}" -gt 0 ] || return 0
+	tmp=$WPACONF.b6new
+	rm -f "$tmp"
+	n=$( (umask 077; wpa3_awk write "$WPACONF" "$tmp") )
+	# only blocks gained lines: 1 or 2 per upgraded network, nothing lost
+	old=$(wc -l < "$WPACONF"); new=$(wc -l < "$tmp" 2>/dev/null || echo 0)
+	if [ "${n:-0}" -gt 0 ] && [ "$new" -ge "$old" ] && [ "$new" -le $((old + 2 * n)) ]; then
+		chmod 600 "$tmp" && mv "$tmp" "$WPACONF" && sync &&
+			log "WPA3: $n saved network(s) now also use WPA3 (SAE) where the access point offers it"
+	else
+		rm -f "$tmp"
+		log "WPA3: upgrade of the saved networks skipped (unexpected result)"
+	fi
+}
+
+wpa3_cmd() {
+	[ -r "$WPACONF" ] || { echo "wpa3: no saved networks ($WPACONF)"; return 0; }
+	wpa3_upgrade
+	set -- $(wpa3_awk count "$WPACONF")
+	echo "wpa3: $1 network(s) with WPA3, $2 to upgrade at the next WiFi start, $3 without the passphrase (WPA2 only), $4 other"
+	[ "$(conf_get WPA3_UPGRADE)" = no ] && echo "wpa3: upgrade switched off (WPA3_UPGRADE=no)"
+	return 0
+}
+
 up() {
+	wpa3_upgrade
 	if mainline; then up_mainline; return; fi
 	# the stock LK passes firmware_class.path=/vendor/firmware
 	[ -e /vendor/firmware ] || ln -s "$R/vendor/firmware" /vendor/firmware
@@ -263,5 +352,6 @@ case ${1:-status} in
 	down) down ;;
 	status) status ;;
 	country) country_cmd "$2" ;;
-	*) echo "usage: b6-wifi up|down|status|country [XX|auto]" >&2; exit 2 ;;
+	wpa3) wpa3_cmd ;;
+	*) echo "usage: b6-wifi up|down|status|country [XX|auto]|wpa3" >&2; exit 2 ;;
 esac

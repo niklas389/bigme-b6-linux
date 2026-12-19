@@ -234,8 +234,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/init.c b/drivers/net/wirel
  	skb_queue_head_init(&dev->phy.scan_event_list);
  	skb_queue_head_init(&dev->coredump.msg_list);
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c
---- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-18 20:39:54.814127068 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-18 20:39:54.817833293 +0100
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-19 01:05:12.820401515 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mac.c	2026-12-19 01:26:19.073599231 +0100
 @@ -500,7 +500,8 @@
  		status->phy_idx = phy_idx;
  	}
@@ -254,7 +254,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	int tx_count = 8;
  	u16 seqno = 0;
  
-@@ -737,6 +739,22 @@
+@@ -737,6 +739,23 @@
  		struct mt7615_sta *msta = (struct mt7615_sta *)sta->drv_priv;
  
  		tx_count = msta->rate_count;
@@ -263,7 +263,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
 +		 * fallback; fixed TXD rates up to HT MCS7 work, trial 23). Data frames carry minstrel's current primary
 +		 * rate (sta_rate_tbl_update) as fixed TXD rate; probe frames keep their probe rate below.
 +		 */
-+		if (dev->mt6765_gen4 && ieee80211_is_data(hdr->frame_control) && !(rate->idx >= 0 && rate->count)) {
++		if (dev->mt6765_gen4 && !(mt6765_quirks & (MT6765_DBG_FW_RATE | MT6765_HOST_RATE)) &&
++		    ieee80211_is_data(hdr->frame_control) && !(rate->idx >= 0 && rate->count)) {
 +			int i, n = 0;
 +
 +			g4_rate = msta->rates[0];
@@ -277,7 +278,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	}
  
  	if (phy_idx && dev->mt76.phys[MT_BAND1])
-@@ -748,7 +766,9 @@
+@@ -748,7 +767,9 @@
  	if (beacon) {
  		p_fmt = MT_TX_TYPE_FW;
  		q_idx = phy_idx ? MT_LMAC_BCN1 : MT_LMAC_BCN0;
@@ -288,16 +289,18 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  		p_fmt = is_mmio ? MT_TX_TYPE_CT : MT_TX_TYPE_SF;
  		q_idx = phy_idx ? MT_LMAC_ALTX1 : MT_LMAC_ALTX0;
  	} else {
-@@ -796,7 +816,7 @@
+@@ -796,7 +817,9 @@
  	txwi[6] = 0;
  
  	if (rate->idx >= 0 && rate->count &&
 -	    !(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)) {
-+	    (!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) || dev->mt6765_gen4)) {
++	    (!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) ||
++	     (dev->mt6765_gen4 && !(mt6765_quirks & MT6765_HOST_RATE))) &&
++	    !(dev->mt6765_gen4 && (mt6765_quirks & MT6765_DBG_FW_RATE) && sta && ieee80211_is_data(fc))) {
  		bool stbc = info->flags & IEEE80211_TX_CTL_STBC;
  		u8 bw;
  		u16 rateval = mt7615_mac_tx_rate_val(dev, mphy, rate, stbc,
-@@ -812,7 +832,7 @@
+@@ -812,7 +835,7 @@
  		if (rate->flags & IEEE80211_TX_RC_SHORT_GI)
  			txwi[6] |= cpu_to_le32(MT_TXD6_SGI);
  
@@ -306,7 +309,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  			txwi[6] |= cpu_to_le32(MT_TXD6_LDPC);
  
  		if (!(rate->flags & (IEEE80211_TX_RC_MCS |
-@@ -820,6 +840,18 @@
+@@ -820,6 +843,18 @@
  			txwi[2] |= cpu_to_le32(MT_TXD2_BA_DISABLE);
  
  		tx_count = rate->count;
@@ -325,7 +328,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	}
  
  	if (!ieee80211_is_beacon(fc)) {
-@@ -928,7 +960,7 @@
+@@ -928,7 +963,7 @@
  				clear = true;
  		}
  
@@ -334,14 +337,14 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  			mt7615_mac_wtbl_update(dev, msta->wcid.idx,
  					       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
  			memset(msta->airtime_ac, 0, sizeof(msta->airtime_ac));
-@@ -1101,6 +1133,17 @@
+@@ -1101,13 +1136,31 @@
  	u32 w5, w27, addr;
  	u16 idx = sta->vif->mt76.omac_idx;
  
-+	if (dev->mt6765_gen4) {
-+		/* gen4m: the firmware owns the WTBL and adapts the rate itself (STA record); data frames use the WTBL
-+		 * rates with gen4m's retry limit. Without this the TX count stayed 0 whenever the WTBL update poll
-+		 * timed out: frames queued, never sent, flushed at disconnect (W4b trial 15).
++	if (dev->mt6765_gen4 && (!(mt6765_quirks & MT6765_HOST_RATE) || (mt6765_quirks & MT6765_DBG_FW_RATE))) {
++		/* gen4m without MT6765_HOST_RATE: no table writes; data frames carry a fixed TXD rate (or, with
++		 * MT6765_DBG_FW_RATE, use the firmware's table). The TX count is set here: it stayed 0 whenever the
++		 * WTBL update poll below timed out: frames queued, never sent, flushed at disconnect (W4b trial 15).
 +		 */
 +		sta->rate_count = MT6765_G4_TX_COUNT;
 +		sta->wcid.tx_info |= MT_WCID_TX_INFO_SET;
@@ -352,9 +355,76 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  	if (!mt76_is_mmio(&dev->mt76)) {
  		mt7615_mac_queue_rate_update(phy, sta, probe_rate, rates);
  		return;
-@@ -1335,6 +1378,32 @@
+ 	}
+ 
+-	if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000))
++	if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000)) {
++		if (dev->mt6765_gen4) {		/* keep a TX count (trial 15); the next update writes the table */
++			if (!sta->rate_count)
++				sta->rate_count = MT6765_G4_TX_COUNT;
++			sta->wcid.tx_info |= MT_WCID_TX_INFO_SET;
++			dev_warn_ratelimited(dev->mt76.dev, "mt6765: WTBL busy, rate table not written\n");
++		}
+ 		return;
++	}
+ 
+ 	memset(&rd, 0, sizeof(struct mt7615_rate_desc));
+ 	mt7615_mac_update_rate_desc(phy, sta, probe_rate, rates, &rd);
+@@ -1290,6 +1343,36 @@
+ 	return err;
+ }
+ 
++/*
++ * MT6765: is the rate of a TX status (mode and index, as in the WTBL) one of the station's two rate sets? The
++ * gen4m firmware fills the WTBL rate table itself when it gets a station record; frames then go out at rates
++ * minstrel did not choose until the table is written again.
++ */
++static bool mt6765_txs_rate_known(struct mt7615_sta *sta, u32 final_rate)
++{
++	u32 mode = FIELD_GET(MT_TX_RATE_MODE, final_rate), idx = final_rate & MT_TX_RATE_IDX;
++	int i, j;
++
++	for (i = 0; i < ARRAY_SIZE(sta->rateset); i++) {
++		for (j = 0; j <= ARRAY_SIZE(sta->rateset[i].rates); j++) {
++			struct ieee80211_tx_rate *r = j ? &sta->rateset[i].rates[j - 1] : &sta->rateset[i].probe_rate;
++
++			if (r->idx < 0)
++				continue;
++			if (r->flags & IEEE80211_TX_RC_VHT_MCS) {
++				if (mode == MT_PHY_TYPE_VHT && idx == ieee80211_rate_get_vht_mcs(r))
++					return true;
++			} else if (r->flags & IEEE80211_TX_RC_MCS) {
++				if ((mode == MT_PHY_TYPE_HT || mode == MT_PHY_TYPE_HT_GF) && idx == r->idx)
++					return true;
++			} else if (mode == MT_PHY_TYPE_CCK || mode == MT_PHY_TYPE_OFDM) {
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
+ static bool mt7615_fill_txs(struct mt7615_dev *dev, struct mt7615_sta *sta,
+ 			    struct ieee80211_tx_info *info, __le32 *txs_data)
+ {
+@@ -1332,9 +1415,47 @@
+ 	if (ampdu || (info->flags & IEEE80211_TX_CTL_AMPDU))
+ 		info->flags |= IEEE80211_TX_STAT_AMPDU | IEEE80211_TX_CTL_AMPDU;
+ 
++	/*
++	 * MT6765: a frame that failed after all tries reports table index 0, whatever entry its last try used
++	 * (2026-12-19: 12 tries, final rate three MCS below the first entry, index 0). The tries then count from
++	 * the first entry, MT7615_RATE_RETRY per entry.
++	 */
++	if (dev->soc_mt6765 && ack_timeout && !fixed_rate && !last_idx)
++		last_idx = min_t(int, (count - 1) / MT7615_RATE_RETRY, 7);
++
  	first_idx = max_t(int, 0, last_idx - (count - 1) / MT7615_RATE_RETRY);
  
++	/* diagnostic: the firmware's rate table is not known here; book all tries to the final rate */
++	if (dev->mt6765_gen4 && (mt6765_quirks & MT6765_DBG_FW_RATE))
++		fixed_rate = true;
++
  	if (fixed_rate) {
 +		/*
 +		 * MT6765 gen4m: every data frame has a fixed TXD rate, and most are reported without their skb (info
@@ -385,7 +455,47 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mac.c b/drivers/net/wirele
  		info->status.rates[0].count = count;
  		i = 0;
  		goto out;
-@@ -1648,6 +1717,28 @@
+@@ -1346,6 +1467,20 @@
+ 	rs_idx ^= rate_set_tsf & BIT(0);
+ 	rs = &sta->rateset[rs_idx];
+ 
++	if (dev->mt6765_gen4 && (mt6765_quirks & MT6765_HOST_RATE) && sta->n_rates &&
++	    !mt6765_txs_rate_known(sta, final_rate) && time_after(jiffies, sta->g4_rate_fix + HZ / 10)) {
++		struct mt7615_phy *phy = &dev->phy;
++
++		/* not one of our rates: the firmware has filled the table again (station record, reconnect) */
++		sta->g4_rate_fix = jiffies;
++		dev_info_ratelimited(dev->mt76.dev, "mt6765: rate %03x not from the rate table, table written again\n",
++				     final_rate);
++		spin_lock_bh(&dev->mt76.lock);
++		mt7615_mac_set_rates(phy, sta, NULL, sta->rates);
++		spin_unlock_bh(&dev->mt76.lock);
++		return false;
++	}
++
+ 	if (!first_idx && rs->probe_rate.idx >= 0) {
+ 		info->status.rates[0] = rs->probe_rate;
+ 
+@@ -1494,6 +1629,18 @@
+ 	sta = wcid_to_sta(wcid);
+ 	mt76_wcid_add_poll(&dev->mt76, &msta->wcid);
+ 
++	if (dev->soc_mt6765 && (mt6765_quirks & MT6765_DBG_TXS)) {
++		static DEFINE_RATELIMIT_STATE(rs, HZ, 60);
++		u32 t0 = le32_to_cpu(txs_data[0]), t1 = le32_to_cpu(txs_data[1]), t3 = le32_to_cpu(txs_data[3]);
++
++		if ((!(mt6765_quirks & MT6765_DBG_TXS_RETRY) || FIELD_GET(MT_TXS3_TX_COUNT, t3) > 1) && __ratelimit(&rs))
++			dev_info(dev->mt76.dev, "mt6765 txs pid %u rate %03x fixed %u bw %u tries %u last %u ampdu %u err %x\n",
++				 pid, (u32)FIELD_GET(MT_TXS0_TX_RATE, t0), !!(t0 & MT_TXS0_FIXED_RATE),
++				 (u32)FIELD_GET(MT_TXS1_BW, t1), (u32)FIELD_GET(MT_TXS3_TX_COUNT, t3),
++				 (u32)FIELD_GET(MT_TXS3_LAST_TX_RATE, t3), !!(t1 & MT_TXS1_AMPDU),
++				 (u32)FIELD_GET(MT_TXS0_ACK_ERROR_MASK, t0));
++	}
++
+ 	if (mt7615_mac_add_txs_skb(dev, msta, pid, txs_data))
+ 		goto out;
+ 
+@@ -1648,6 +1795,28 @@
  		break;
  	case PKT_TYPE_NORMAL_MCU:
  	case PKT_TYPE_NORMAL:
@@ -661,8 +771,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile b/drivers/net/wir
  
  mt7615e-y := pci.o pci_init.o dma.o pci_mac.o mmio.o
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
---- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 12:54:16.891114481 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-09 21:58:41.215448639 +0100
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-19 01:05:12.824235539 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-19 01:26:19.077133238 +0100
 @@ -6,6 +6,9 @@
   */
  
@@ -810,7 +920,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  static int
  mt7615_mcu_uni_ctrl_pm_state(struct mt7615_dev *dev, int band, int state)
  {
-@@ -1532,6 +1583,52 @@
+@@ -1532,6 +1583,53 @@
  				 sizeof(data), false);
  }
  
@@ -822,10 +932,11 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
 +
 +unsigned int mt6765_quirks = MT6765_SKIP_RATE_TXPOWER | MT6765_SKIP_CHAN_DOMAIN | MT6765_SKIP_PM_STATE |
 +			     MT6765_SKIP_EEPROM | MT6765_FW_SCAN |
-+			     MT6765_GEN4;
++			     MT6765_GEN4 | MT6765_HOST_RATE;
 +module_param(mt6765_quirks, uint, 0644);
 +MODULE_PARM_DESC(mt6765_quirks, "MT6765 WMAC: bit 0 skip SET_RATE_TX_POWER, bit 1 skip SET_CHAN_DOMAIN, "
-+		 "bit 2 MCU trace, bit 3 skip PM_STATE_CTRL, bit 4 V3 offload commands (read at firmware load)");
++		 "bit 2 MCU trace, bit 3 skip PM_STATE_CTRL, bit 4 V3 offload commands (read at firmware load), "
++		 "bit 18 rate table written by the driver (default; off: fixed rate per frame); more in mt7615.h");
 +EXPORT_SYMBOL_GPL(mt6765_quirks);
 +
 +unsigned int mt6765_dbg_rate = 0x4b;
@@ -863,7 +974,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  static int mt7663_load_n9(struct mt7615_dev *dev, const char *name)
  {
  	u32 offset = 0, override_addr = 0, flag = FW_START_DLYCAL;
-@@ -1569,6 +1666,14 @@
+@@ -1569,6 +1667,14 @@
  		addr = le32_to_cpu(buf->img_dest_addr);
  		len = le32_to_cpu(buf->img_size);
  
@@ -878,7 +989,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  		ret = mt76_connac_mcu_init_download(&dev->mt76, addr, len,
  						    mode);
  		if (ret) {
-@@ -1593,6 +1698,9 @@
+@@ -1593,6 +1699,9 @@
  
  	if (override_addr)
  		flag |= FW_START_OVERRIDE;
@@ -888,7 +999,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	dev_info(dev->mt76.dev, "override_addr = 0x%08x, option = %d\n",
  		 override_addr, flag);
-@@ -1664,9 +1772,23 @@
+@@ -1664,9 +1773,23 @@
  		return -EIO;
  	}
  
@@ -915,7 +1026,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	ret = mt7663_load_n9(dev, n9_firmware);
  	if (ret)
-@@ -1757,6 +1879,52 @@
+@@ -1757,6 +1880,52 @@
  }
  EXPORT_SYMBOL_GPL(mt7615_mcu_exit);
  
@@ -994,8 +1105,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mmio.c b/drivers/net/wirel
  	dev->bus_ops = dev->mt76.bus;
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c
 --- a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	1970-01-01 01:00:00.000000000 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	2026-12-10 01:10:18.149126894 +0100
-@@ -0,0 +1,953 @@
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,971 @@
 +// SPDX-License-Identifier: ISC
 +/*
 + * MT6765 (CONNAC1 SoC WiFi) station mode with the gen4m command set.
@@ -1450,11 +1561,20 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +		if (ht->ht_supported) {
 +			req.mcs_set = ht->mcs.rx_mask[0];
 +			memcpy(req.rx_mcs_bitmask, ht->mcs.rx_mask, sizeof(req.rx_mcs_bitmask));
-+			req.ht_cap_info = cpu_to_le16(ht->cap);
++			/*
++			 * No LDPC towards the firmware: it builds the WTBL rate table from this record, and LDPC frames
++			 * of this chip are not received (W4b trials 24-28). Stock sends the peer's capabilities without
++			 * the LDPC bits (0x8ee, VHT 0x...e5); mac80211 keeps the peer's VHT RXLDPC whatever we advertise.
++			 */
++			req.ht_cap_info = cpu_to_le16(ht->cap & ~IEEE80211_HT_CAP_LDPC_CODING);
++			if (mt6765_quirks & MT6765_DBG_STA_LDPC)
++				req.ht_cap_info = cpu_to_le16(ht->cap);
 +			req.ampdu_param = ht->ampdu_factor | (ht->ampdu_density << 2);
 +		}
 +		if (vht->vht_supported) {
-+			req.vht_cap_info = cpu_to_le32(vht->cap);
++			req.vht_cap_info = cpu_to_le32(vht->cap & ~IEEE80211_VHT_CAP_RXLDPC);
++			if (mt6765_quirks & MT6765_DBG_STA_LDPC)
++				req.vht_cap_info = cpu_to_le32(vht->cap);
 +			req.vht_rx_mcs_map = vht->vht_mcs.rx_mcs_map;
 +			req.vht_rx_highest = vht->vht_mcs.rx_highest;
 +			req.vht_tx_mcs_map = vht->vht_mcs.tx_mcs_map;
@@ -1683,6 +1803,15 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +		g4_ch_privilege(phy, vif, false);
 +	if (!(mt6765_quirks & MT6765_DBG_NO_PM_CONN))
 +		g4_pm_bss(dev, vif, true);
++	if ((mt6765_quirks & MT6765_HOST_RATE) && !(mt6765_quirks & MT6765_DBG_FW_RATE)) {
++		struct mt7615_sta *msta = (struct mt7615_sta *)sta->drv_priv;
++
++		/* the firmware has just filled the WTBL rate table from the record: minstrel's rates back in */
++		spin_lock_bh(&dev->mt76.lock);
++		if (msta->n_rates)
++			mt7615_mac_set_rates(phy, msta, NULL, msta->rates);
++		spin_unlock_bh(&dev->mt76.lock);
++	}
 +	dev_info(dev->mt76.dev, "mt6765: connected, aid %u, sta record %d\n", vif->cfg.aid, ret);
 +}
 +
@@ -1950,9 +2079,9 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt6765.c b/drivers/net/wir
 +	return g4_send(dev, MCU_CE_CMD(MT6765_INFRASTRUCTURE), NULL, 0, false);
 +}
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h
---- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-09 12:54:16.892220288 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-10 01:10:18.148183267 +0100
-@@ -50,6 +50,74 @@
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-19 01:05:12.826395817 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h	2026-12-19 01:26:19.080863464 +0100
+@@ -50,6 +50,85 @@
  #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
  #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
  #define MT7663_FIRMWARE_N9		"mediatek/mt7663_n9_rebb.bin"
@@ -1971,7 +2100,12 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
 +#define MT6765_FW_SCAN			BIT(6)	/* firmware-run scan (CE START_HW_SCAN = gen4m SCAN_REQ_V2) on the V2
 +						 * command set, BSS via gen4m BSS_ACTIVATE_CTRL; the firmware
 +						 * acknowledges EXT CHANNEL_SWITCH without tuning (trial 9) */
-+#define MT6765_G4_TX_COUNT		30	/* gen4m NIC_TX_DATA_DEFAULT_RETRY_COUNT_LIMIT */
++#define MT6765_G4_TX_COUNT		30	/* gen4m NIC_TX_DATA_DEFAULT_RETRY_COUNT_LIMIT (until the first rate table) */
++#define MT6765_HOST_RATE		BIT(18)	/* rates as on every other mt7615: the driver writes minstrel's rates into
++						 * the station's WTBL rate table and the hardware falls back inside a frame
++						 * (2 tries per entry). Works next to the gen4m firmware, which fills the
++						 * table once from the station record and does not adapt it (2026-12-19).
++						 * Without the bit: minstrel's primary rate as fixed TXD rate, 15 tries */
 +/* W4b diagnostics (runtime, off by default) */
 +#define MT6765_DBG_KEEP_CH		BIT(8)	/* keep the JOIN channel grant after association */
 +#define MT6765_DBG_NO_PM_CONN		BIT(9)	/* do not send PM_BSS_CONNECTED */
@@ -1982,6 +2116,12 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
 +						 * until verified: sent during the post-firmware init (#96) the firmware
 +						 * answered nothing after it */
 +#define MT6765_DBG_RX			BIT(13)	/* log RX descriptors (no group 4: addresses) of unicast and rejected frames */
++#define MT6765_DBG_FW_RATE		BIT(15)	/* data frames through the firmware's own WTBL rate table (static: the
++						 * station's top rate in every entry), no table writes by the driver */
++#define MT6765_DBG_TXS			BIT(16)	/* log TX status reports (rate, tries, last table index; rate limited) */
++#define MT6765_DBG_TXS_RETRY		BIT(19)	/* with bit 16: only reports with more than one try */
++#define MT6765_DBG_STA_LDPC		BIT(17)	/* station record with the peer's LDPC bits (read at association): frames
++						 * through the firmware's rate table then all fail, for fallback tests */
 +#define MT6765_SKIP_EEPROM		BIT(5)	/* EXT EFUSE_BUFFER_MODE: stock never sends it (W4a trial 8) */
 +#define MT6765_SKIP_PM_STATE		BIT(3)	/* EXT PM_STATE_CTRL: never answered (W4a trial 6) */
 +#define MT6765_OFFLOAD			BIT(4)	/* V3 offload command set; its UNI commands (DEV_INFO_UPDATE)
@@ -2027,7 +2167,16 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  
  #define MT7615_EEPROM_SIZE		1024
  #define MT7663_EEPROM_SIZE		1536
-@@ -187,6 +255,10 @@
+@@ -137,6 +216,8 @@
+ 	u8 n_rates;
+ 
+ 	u8 rate_probe;
++
++	unsigned long g4_rate_fix;	/* MT6765: last rewrite of a rate table the firmware replaced */
+ };
+ 
+ struct mt7615_vif {
+@@ -187,6 +268,10 @@
  
  	struct sk_buff_head scan_event_list;
  	struct delayed_work scan_work;
@@ -2038,7 +2187,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  
  	struct work_struct roc_work;
  	struct timer_list roc_timer;
-@@ -247,6 +319,11 @@
+@@ -247,6 +332,11 @@
  
  	const struct mt76_bus_ops *bus_ops;
  	struct mt7615_phy phy;
@@ -2050,7 +2199,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  	u64 omac_mask;
  
  	u16 chainmask;
-@@ -412,8 +489,17 @@
+@@ -412,8 +502,17 @@
  	return dev->fw_ver > MT7615_FIRMWARE_V2;
  }
  
@@ -2068,7 +2217,7 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mt7615.h b/drivers/net/wir
  	if (is_mt7663(&dev->mt76) && mt7615_firmware_offload(dev))
  		return MT7663_WTBL_SIZE;
  	else
-@@ -488,6 +574,24 @@
+@@ -488,6 +587,24 @@
  int mt7615_rf_wr(struct mt7615_dev *dev, u32 wf, u32 reg, u32 val);
  int mt7615_mcu_set_dbdc(struct mt7615_dev *dev);
  int mt7615_mcu_set_eeprom(struct mt7615_dev *dev);

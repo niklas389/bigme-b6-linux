@@ -110,7 +110,118 @@ def main():
     body = src[src.index("up() {"):]
     body = body[:body.index("\n}\n")]
     assert body.index('wait_for /sys/class/net/wlan0') < body.index("set_country") < body.index("setmac")
+    test_wpa3(src)
     print("b6-wifi self-test OK")
+
+
+WPA_SAMPLE = """ctrl_interface=/run/wpa_supplicant
+update_config=1
+
+network={
+\tssid="A"
+\tpsk="secret pass}"
+}
+
+network={
+\tssid="B"
+\tpsk=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+}
+network={
+\tssid="C"
+\tkey_mgmt=NONE
+}
+network={
+\tssid="D"
+\tpsk="x12345678"
+\tkey_mgmt=WPA-PSK
+\tieee80211w=0
+\tdisabled=1
+}
+network={
+\tssid="E"
+\tpsk="y12345678"
+\tkey_mgmt=SAE WPA-PSK WPA-PSK-SHA256
+\tieee80211w=1
+}
+network={
+\tssid="F"
+\tkey_mgmt=WPA-EAP
+\tidentity="u"
+\tpassword="p"
+}
+network={
+\tssid="G"
+\tpsk="old wpa1 only"
+\tproto=WPA
+}
+network={
+\tssid="H"
+\tpsk="pmf required"
+\tieee80211w=2
+}
+"""
+
+
+def test_wpa3(src):
+    """b6-wifi wpa3 / the upgrade at "up": saved WPA2 passphrase networks also get SAE + optional PMF; hex keys,
+    open, enterprise, WPA1-only and SAE entries stay; nothing while wpa_supplicant runs; passphrases never printed."""
+    NEW = "\tkey_mgmt=SAE WPA-PSK WPA-PSK-SHA256\n"
+    with tempfile.TemporaryDirectory() as t:
+        conf, wconf, sock = os.path.join(t, "b6-wifi.conf"), os.path.join(t, "wpa.conf"), os.path.join(t, "ctrl")
+        env = {**os.environ, "B6_WIFI_CONF": conf, "B6_WPA_CONF": wconf, "B6_WPA_CTRL": sock, "B6_RUN": t,
+               "B6_CONSYS": "/nonexistent", "B6_ANDROID": "/nonexistent", "PATH": t + ":" + os.environ["PATH"]}
+
+        def run(*a):
+            return subprocess.run(["sh", B6WIFI, *a], capture_output=True, text=True, env=env)
+        r = run("wpa3")
+        assert r.returncode == 0 and "no saved networks" in r.stdout, r
+        open(wconf, "w").write(WPA_SAMPLE)
+        os.chmod(wconf, 0o600)
+        # wpa_supplicant runs (control socket + process): counted, not changed
+        import socket
+        sk = socket.socket(socket.AF_UNIX)
+        sk.bind(sock)
+        open(os.path.join(t, "pidof"), "w").write("#!/bin/sh\necho 123\n")
+        os.chmod(os.path.join(t, "pidof"), 0o755)
+        r = run("wpa3")
+        assert "1 network(s) with WPA3, 3 to upgrade at the next WiFi start, 1 without the passphrase" in r.stdout, r
+        assert open(wconf).read() == WPA_SAMPLE
+        # switched off in the config
+        os.remove(os.path.join(t, "pidof"))
+        open(os.path.join(t, "pidof"), "w").write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(t, "pidof"), 0o755)
+        open(conf, "w").write("COUNTRY=DE\nWPA3_UPGRADE=no\n")
+        r = run("wpa3")
+        assert "upgrade switched off" in r.stdout and open(wconf).read() == WPA_SAMPLE, r
+        open(conf, "w").write("COUNTRY=DE\n")
+        # the upgrade
+        r = run("wpa3")
+        assert "WPA3: 3 saved network(s)" in r.stdout, r
+        assert "4 network(s) with WPA3, 0 to upgrade at the next WiFi start, 1 without the passphrase (WPA2 only), 3 other" in r.stdout, r
+        for secret in ("secret pass", "x12345678", "0123456789abcdef", "pmf required"):
+            assert secret not in r.stdout + r.stderr
+        new = open(wconf).read()
+        blocks = dict((b.split('ssid="')[1][0], b) for b in new.split("network={")[1:])
+        assert blocks["A"] == '\n\tssid="A"\n\tpsk="secret pass}"\n' + NEW + "\tieee80211w=1\n}\n\n", blocks["A"]
+        assert blocks["D"] == '\n\tssid="D"\n\tpsk="x12345678"\n' + NEW + "\tieee80211w=1\n\tdisabled=1\n}\n"
+        assert blocks["H"] == '\n\tssid="H"\n\tpsk="pmf required"\n\tieee80211w=2\n' + NEW + "}\n"   # PMF kept
+        old = dict((b.split('ssid="')[1][0], b) for b in WPA_SAMPLE.split("network={")[1:])
+        for k in "BCEFG":
+            assert blocks[k] == old[k], k
+        assert new.startswith("ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n\nnetwork={")
+        assert os.stat(wconf).st_mode & 0o777 == 0o600 and not os.path.exists(wconf + ".b6new")
+        # again: nothing left to do, file unchanged
+        r = run("wpa3")
+        assert "WPA3:" not in r.stdout and open(wconf).read() == new, r
+        # a block without its closing brace: left alone
+        broken = 'network={\n\tssid="X"\n\tpsk="no end of block"\n'
+        open(wconf, "w").write(broken)
+        r = run("wpa3")
+        assert open(wconf).read() == broken and "no end of block" not in r.stdout + r.stderr, r
+        sk.close()
+    up = src[src.index("\nup() {"):]
+    assert up.index("wpa3_upgrade") < up.index("if mainline; then up_mainline; return; fi")
+    assert "wpa_running && return 0" in src
 
 
 if __name__ == "__main__":

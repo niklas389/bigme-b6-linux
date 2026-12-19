@@ -204,6 +204,15 @@ Key management (WPA3), found 2026-12-10 on mainline (router in WPA2/WPA3 transit
   WPA-PSK WPA-EAP) and connects with WPA2 although the AP offers WPA3; entering it again in Settings reuses the
   saved entry. Requirement: when the scan shows SAE for a saved PSK network whose entry lacks SAE, upgrade the
   entry (set key_mgmt/ieee80211w as above, save), as Android's "WPA3 auto-upgrade" does; never downgrade an entry.
+- **Done 2026-12-19, in `b6-wifi` instead of Settings** (works without the app, needs root for the file): at every
+  WiFi start, before wpa_supplicant runs, a saved network with a passphrase and no SAE gets
+  `key_mgmt=SAE WPA-PSK WPA-PSK-SHA256` and `ieee80211w=1` (an explicit 2 stays), whatever the scan shows: the
+  result equals a network entered today and still connects to WPA2-only access points. Open, enterprise,
+  WPA1-only and SAE entries are left alone. An entry stored as a 64-digit key cannot be upgraded (SAE needs the
+  passphrase): forget it and enter the password again. `b6-wifi wpa3` prints the counts; `WPA3_UPGRADE=no` in
+  `/etc/b6-wifi.conf` switches it off. Verified on the reader (#170): the saved entry was upgraded at the WiFi
+  restart, then `key_mgmt=SAE`, `pmf=1`, group 19, ping 0 % loss. No way back in the UI (by hand: remove the two
+  lines). Test `tools/tests/test_b6wifi.py`.
 - Verified on mainline #97: SAE group 19, PMF on, 5 GHz VHT80, ping and IPv6 multicast (group key) fine,
   stable (`work/device/w4b/run61-sae.txt`); set at runtime only, the saved entry is unchanged (WPA2).
   V1 (stock gen4m): not tested.

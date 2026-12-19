@@ -343,15 +343,53 @@ retries per frame (e.g. 313 retries, 15 failed for 42 frames) while `tx bitrate`
 - Result on #160 at −67…−71 dBm: 8 × 80 pings: 0 % in seven runs, 7.5 % in one (before: up to 100 %); `rc_stats`
   (debug build #159) now counts the real attempts (VHT80 SGI MCS 9: 1067/1392, MCS 8: 2912/3028) and the rate
   moves between MCS 7 and 9; 8 MiB over SSH from the reader in 0.9–2.0 s (one run 8.3 s at −71 dBm).
-- Remaining (strong evidence): a frame keeps one rate for all its tries (up to 15, no fallback inside a frame:
+- Remaining then (strong evidence): a frame keeps one rate for all its tries (up to 15, no fallback inside a frame:
   gen4m fixed TXD rate), so a frame sent at a rate that has just become too high is lost after 15 tries
-  (`tx failed` still counts a few per thousand on a weak link; TCP recovers). Idea, not done: fewer tries plus a
-  software retry at the next lower rate.
+  (`tx failed` still counts a few per thousand on a weak link; TCP recovers). Solved differently on 2026-12-19:
+  "Rate table" below.
 - `txpower 0.00 dBm` in `iw` is the default EEPROM's table (no calibration data), not the real power: VHT80
   MCS 8 reaches the AP with 96–99 % success at a −68 dBm downlink, which 0 dBm could not (strong evidence,
   indirect; the AP's RSSI of the reader was not read).
 - Logs: `work/device/2026-12-18_wifi/`. The production config keeps mac80211 debugfs off; for `rc_stats` build
   with `B6_EXTRA_CONFIG` (both options above).
+
+### Rate table: fallback inside a frame (2026-12-19, trial kernels #166–#170)
+
+Question: why did frames sent through the WTBL rate table fail in trials 20–23, and can the hardware's own
+fallback (8 table entries per station) be used instead of one fixed TXD rate per frame? Diagnostic quirk bits
+(runtime, `/sys/module/mt7615_common/parameters/mt6765_quirks`): 15 = data through the firmware's table, 16 = log
+TX status reports (rate, tries, last table index; 19 = only reports with retries), 17 = station record with the
+peer's LDPC bits. Link during the trials: 5 GHz VHT80, −61…−65 dBm. Logs: `work/device/2026-12-19_wifirate/`.
+
+- **The firmware's table failed because of LDPC (certain).** #166, bit 15: every frame VHT MCS 9, 30 tries, no
+  ACK, ping 100 % loss; the same MCS 9 as fixed TXD rate: 1 try. Our station record carried the peer's VHT RXLDPC
+  bit (`vht_cap_info` 0x…f4; mac80211 keeps that bit whatever we advertise), stock's does not (0x…e5, HT 0x8ee):
+  the firmware builds the table with LDPC, and LDPC frames of this chip are not received (trials 24–28). With the
+  LDPC bits cleared in the record (#167): MCS 9, 1 try, 0 % loss, 16 MiB over SSH in 1.2 s. This was the "cause
+  open" of trials 20–23.
+- **The firmware does not adapt its table (strong evidence).** Forced failure (bit 17 after an association with
+  fixed rates, then bit 15): 41 frames in 6 s, all 30 tries at MCS 9, never a lower rate; the same with the
+  stock values in the auto-rate registers (AGG 0x22010 `0x02701f03`, 0x22018/0x2201c 0; mainline writes
+  `0x00490200`, `0x11112227`, `0x11111111`). Stock polls statistics every second (`GET_STA_STATISTICS` 0x85,
+  `GET_STATISTICS` 0x82, `PERF_IND` 0x7e); whether that drives the firmware's adaptation was not tried. Not needed:
+- **mt7615's own scheme works next to the gen4m firmware (certain for the mechanism).** The driver writes
+  minstrel's rates into the station's WTBL rate table through the MAC registers (`mt7615_mac_set_rates`, skipped
+  on MT6765 since trial 15) and the hardware falls back inside a frame, 2 tries per entry. #169/#170: rates capped
+  with `iw … set bitrates vht-mcs-5 1:0-3` → 50 of 50 data frames at MCS 3 (the table is ours); under load
+  17 998 frames, 39 retries, 0 failed, frames with 3 tries end on table index 1; forced failure: 12 tries
+  (2 × 2 × 3 rates), final rates three and more MCS below the first entry.
+- The firmware fills the table again when it gets a station record, and once about 12 s after a reassociation
+  (first traffic; guess: its block-ack setup): 1–2 frames go out at MCS 9. The driver writes the table again
+  after the associated record and whenever a TX status shows a rate that is in neither of its two rate sets
+  (log line "rate … not from the rate table", at most every 100 ms).
+- A frame that failed after all tries reports table index 0 (seen with 12 tries); the status code then counts
+  the tries from the first entry so that minstrel books them to the right rates.
+- Implementation: patch 0020, quirk bit 18 `MT6765_HOST_RATE` (default on; off = the fixed-rate scheme of #160),
+  station record without LDPC bits. Static checks in `tools/tests/test_mt76_mt6765.py`.
+- **Open:** behaviour on a weak link (≤ −70 dBm: the case of 2026-12-18) is not measured yet; minstrel's
+  `rc_stats` with the new scheme not read (needs the debug build); 2.4 GHz not retested.
+- Patch workflow: `tools/patch_regen.py` rewrites the patch from the edited kernel tree (unpatched copies in
+  `work/src/mainline/pristine`).
 
 ### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
 
