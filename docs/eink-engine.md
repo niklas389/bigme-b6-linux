@@ -104,8 +104,9 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
    aligned area): ~1 ms in cached memory, kept in every phase.
 6. **Updates in flight**: phase 1 serialises updates (einkd already coalesces damage; a new update waits for the
    running one). Stock merges overlapping updates per pixel while running (not reverse-engineered); phase 3.
-7. **Temperature**: TPS65185 NTC every 10 s as stock; stock takes min(PMIC, battery), the battery temperature
-   needs a mainline fuel gauge (not available) → PMIC only, documented deviation.
+7. **Temperature**: as stock, min(TPS65185 NTC, battery NTC) since #191 (2026-12-20; before: PMIC only). The
+   PMIC value is read per update, the battery value (`mt6357-fg`, power supply "battery") at most every 10 s;
+   see "Battery temperature source" below.
 8. **Power**: one PMIC window per update (frames · 12.13 ms + margin), OFF directly after the idle frame, as
    `b6play`. Back-to-back updates keep the rails on in stock (`power_down_work` only when nothing is pending);
    phase 2 adds a window-extend ioctl in the driver (total cap stays).
@@ -330,6 +331,24 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
 - Side findings: KOReader's sleep sequence costs four full flashes and 1.5–1.75 s of rails; one GC16 of the final
   image would do. Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
 
+### Battery temperature source (2026-12-20, #191)
+
+Stock (`eink_get_temperature_thread`, `docs/eink-driver.md`): panel temperature = min(PMIC NTC, battery NTC), the
+battery alone when the PMIC reads 0. `mtk_eink.c` does the same now (`eink_panel_temp`): the PMIC reading stays
+the one that is checked against 0..50 °C (refusal, also in `b6-epd-pmic`'s power on); the battery value comes from
+the power supply "battery" (0.1 °C, whole degrees truncated as stock: 26.7 → 26), is read at most every 10 s
+(stock reads both every 10 s) and counts only inside 0..50 °C: without a gauge, with a read error or an open NTC
+the PMIC value alone is used, as before. The power on's second reading (H5) is combined in the same way, so a
+battery colder than the PMIC does not cause a regeneration at every update. Report: `b6eink/last` line
+`temp T range R retemp N pmic P battery B` (B in 0.1 °C, −1 = not used). Test: `test_mtk_eink.py` compiles the two
+functions for the host (stock measurement 27 / 26.7 → 26, cache, plausibility window).
+
+On the reader (#191, certain): `temp 27 range 8 … pmic 28 battery 277`, three later readings PMIC 28 / battery
+27.8; 29 updates after the boot, none failed, `retemp 0`. The PMIC NTC read 1 °C above the battery here and on V1
+(27 vs 26.7): up to #190 a reading on a range boundary used the warmer range where stock uses the colder one
+(here 9 instead of 8). Whether that is part of the grey errors at 22–24 °C is open (guess: it can shift the
+range by one near 24/25 °C, where the tables change from 34 to 29 frames; not checked on a cool panel).
+
 ## Open questions
 
 1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table
@@ -337,4 +356,4 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
    history, anti-flicker blend.
 2. Frame deadlines in a kernel thread under load (one frame per 12.13 ms vblank); measured in E2.
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
-3. Battery temperature on mainline (fuel gauge) — separate mainline item.
+3. ~~Battery temperature on mainline (fuel gauge)~~ — done in #191 (2026-12-20).

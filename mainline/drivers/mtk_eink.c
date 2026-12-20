@@ -39,6 +39,7 @@
 #include <linux/firmware.h>
 #include <linux/kthread.h>
 #include <linux/ktime.h>
+#include <linux/power_supply.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -132,6 +133,7 @@ enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
 struct eink_job {
 	u32 seq, commits, window, pstat, rails;
 	int set, wf, slot, ti, temp, n, retemp, chain;
+	int temp_pmic, temp_bat;	/* the two sources of temp (eink_panel_temp); battery in 0.1 C */
 	const u8 *tabs;
 	const u16 *idx;			/* per-pixel index the frames are generated from */
 	struct eink_rect area;
@@ -252,6 +254,10 @@ struct mtk_eink {
 	int busy;			/* jobs taken and not reported yet */
 	bool hash;
 	int colder;			/* debugfs: tables of a range 0..2 colder (tests of the long tables) */
+	struct power_supply *bat;	/* "battery" (fuel gauge), looked up at the first use that finds it */
+	int bat_temp;			/* its last temperature in 0.1 C, BAT_NONE = no usable reading */
+	unsigned long bat_at;		/* jiffies of that reading */
+	bool bat_read;
 	int power_ons, power_offs;
 };
 
@@ -273,6 +279,43 @@ static int eink_range(struct mtk_eink *e, int temp)
 	for (int k = READ_ONCE(e->colder); k > 0 && ti > 0 && temp - e->wf.temps[ti] <= COLDER_MAX; k--)
 		ti--;			/* range ti - 1 ends at temps[ti] */
 	return ti;
+}
+
+/*
+ * Panel temperature as stock (eink_get_temperature_thread, docs/eink-driver.md): min(EPD PMIC NTC, battery NTC),
+ * the battery alone when the PMIC reads 0. The battery value (power supply "battery", 0.1 C; whole degrees
+ * truncated as stock: 26.7 -> 26) is read at most every BAT_TEMP_MS (stock reads both every 10 s; one AUXADC
+ * conversion, not per update). It counts only inside TEMP_MIN..TEMP_MAX: a missing or broken battery NTC or gauge
+ * must not select another range; then the PMIC alone, as before. The caller has checked pmic (0..50 C refusal).
+ */
+#define BAT_TEMP_MS	10000
+#define BAT_NONE	INT_MIN
+static int eink_bat_temp(struct mtk_eink *e)
+{
+	union power_supply_propval v;
+
+	if (e->bat_read && time_before(jiffies, e->bat_at + msecs_to_jiffies(BAT_TEMP_MS)))
+		return e->bat_temp;
+	if (!e->bat)
+		e->bat = power_supply_get_by_name("battery");
+	e->bat_temp = BAT_NONE;
+	if (e->bat && !power_supply_get_property(e->bat, POWER_SUPPLY_PROP_TEMP, &v) &&
+	    v.intval >= TEMP_MIN * 10 && v.intval <= TEMP_MAX * 10)
+		e->bat_temp = v.intval;
+	e->bat_at = jiffies;
+	e->bat_read = true;
+	return e->bat_temp;
+}
+
+static int eink_panel_temp(struct mtk_eink *e, int pmic, int *bat_out)
+{
+	int bat = eink_bat_temp(e);
+
+	if (bat_out)
+		*bat_out = bat;
+	if (bat == BAT_NONE)
+		return pmic;
+	return pmic == 0 ? bat / 10 : min(pmic, bat / 10);
 }
 
 static int eink_power_on(struct mtk_eink *e, u32 window_ms, int *temp)
@@ -1197,6 +1240,8 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		r = r ? r : -ERANGE;
 		goto refused;
 	}
+	j->temp_pmic = j->temp;
+	j->temp = eink_panel_temp(e, j->temp_pmic, &j->temp_bat);
 	j->ti = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_range(e, j->temp);
 	r = eink_job_table(e, j);
 	if (r)
@@ -1271,7 +1316,7 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 	}
 
 	for (int attempt = 0;; attempt++) {
-		int temp_on = j->temp, ti_on;
+		int temp_on = j->temp_pmic, ti_on, pmic_on;
 		ktime_t t0 = ktime_get();
 		u32 window = min_t(u32, (u32)j->n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
 
@@ -1283,6 +1328,8 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 			eink_power_off(e);
 			return r;
 		}
+		pmic_on = temp_on;		/* the power on's own NTC reading, checked 0..50 C there */
+		temp_on = eink_panel_temp(e, pmic_on, &j->temp_bat);
 		ti_on = j->wf == WF_INIT && !j->stock ? INIT_RANGE : eink_range(e, temp_on);
 		if (ti_on == j->ti || abs(temp_on - j->temp) <= TEMP_TOL)
 			return 0;
@@ -1293,6 +1340,7 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
 			return -EAGAIN;
 		}
 		j->temp = temp_on;
+		j->temp_pmic = pmic_on;
 		j->ti = ti_on;
 		r = eink_job_table(e, j);	/* a stock pass keeps its index (net drives of the old range) */
 		if (r)
@@ -1352,13 +1400,14 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 	mutex_lock(&e->rep_lock);
 	scnprintf(e->report, sizeof(e->report),
 		  "seq %u commits %u\nwaveform %s%s slot %d built %d\nstock 0x%x mode 0x%x dither %d pass %d/%d path %d%s%s\n"
-		  "area %d %d %d %d\ntemp %d range %d retemp %d\n"
+		  "area %d %d %d %d\ntemp %d range %d retemp %d pmic %d battery %d\n"
 		  "frames %d fnv %016llx\nidx_us %lld gen_us %lld copy_in_us %lld copy_us_max %lld\n"
 		  "power window_ms %u ons %d offs %d status 0x%x rails 0x%x chain %d on_us %lld\nlatched %d underruns %d state %s\n"
 		  "interval_us %lld %lld\nreason %s\nstatus %s\n",
 		  j->seq, j->commits, j->stock ? "stock" : wf_names[j->wf].name, j->forced ? " (forced)" : "", j->slot,
 		  j->built, j->stock, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes, j->sj.path,
-		  j->sj.requeued ? " requeued" : "", j->sj.fast ? " fast" : "", j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->n, j->fnv, j->idx_us, j->gen_us,
+		  j->sj.requeued ? " requeued" : "", j->sj.fast ? " fast" : "", j->area.l, j->area.t, j->area.r, j->area.b, j->temp, j->ti, j->retemp, j->temp_pmic,
+		  j->temp_bat == BAT_NONE ? -1 : j->temp_bat, j->n, j->fnv, j->idx_us, j->gen_us,
 		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->rails, j->chain, j->on_us,
 		  latched, underruns, state_name[st], iv_min, iv_max, j->why[0] ? j->why : "-",
 		  ok && latched == j->n + 1 ? "ok" : "fail");
@@ -1903,6 +1952,8 @@ void mtk_eink_fini(struct drm_device *drm)
 	if (!e || e->drm != drm)
 		return;
 	debugfs_remove_recursive(e->dir);
+	if (e->bat)
+		power_supply_put(e->bat);
 	the_eink = NULL;
 	eink_free(e);
 }

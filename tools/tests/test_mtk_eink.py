@@ -116,6 +116,16 @@ def check_engine():
     assert "if (v > 2)\n\t\treturn -EINVAL;" in body(code, "eink_colder_write")
     assert len(re.findall(r"eink_temp_range\(", code)) == 1 and len(re.findall(r"eink_range\(e, ", code)) == 2
     assert "e->colder =" not in code.replace("WRITE_ONCE(e->colder, v)", "")
+    # panel temperature = min(PMIC NTC, battery) as stock: both range decisions use it, after the 0..50 C check of
+    # the PMIC reading; the two functions are compiled for the host and run (battery_temp_model)
+    assert len(re.findall(r"eink_panel_temp\(e, ", code)) == 2 and "pmic %d battery %d" in code
+    prep = code[code.index("r = b6_epd_temperature(&j->temp);"):]
+    assert prep.index("j->temp > TEMP_MAX") < prep.index("j->temp = eink_panel_temp(e, j->temp_pmic, &j->temp_bat);") < \
+        prep.index("eink_range(e, j->temp)")
+    assert po.index("pmic_on = temp_on;") < po.index("temp_on = eink_panel_temp(e, pmic_on, &j->temp_bat);") < \
+        po.index("eink_range(e, temp_on)") and "int temp_on = j->temp_pmic" in po
+    assert "power_supply_put(e->bat);" in code
+    battery_temp_model(code)
     assert re.search(r"#if IS_ENABLED\(CONFIG_DRM_MEDIATEK_EINK_FAULTS\) && IS_ENABLED\(CONFIG_B6_EPD_PMIC_POWER\)\n"
                      r"#error", code)
     on, off = body(code, "eink_power_on"), body(code, "eink_power_off")
@@ -314,6 +324,81 @@ def check_config():
     e2b = "CONFIG_B6_EPD_PMIC_POWER=y" in cfg and "# CONFIG_DRM_MEDIATEK_EINK_FAULTS is not set" in cfg
     assert e2a != e2b, "config is neither the E2a nor the E2b profile"
     assert not ("CONFIG_B6_EPD_PMIC_POWER=y" in cfg and "CONFIG_DRM_MEDIATEK_EINK_FAULTS=y" in cfg)
+
+
+def battery_temp_model(code):
+    """eink_bat_temp + eink_panel_temp from the driver, compiled with stubs: stock rule (min, truncated tenths,
+    battery alone at PMIC 0), plausibility window, 10 s cache, lookup retried while the gauge is missing."""
+    import shutil, subprocess, tempfile
+    a = code.index("#define BAT_TEMP_MS")
+    src = code[a:code.index("static int eink_power_on(")]
+    assert "#define BAT_TEMP_MS\t10000\n" in src
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        print("  (no host compiler: battery temperature model skipped)")
+        return
+    harness = r"""
+#include <limits.h>
+#include <stdbool.h>
+#include <stdio.h>
+#define TEMP_MIN 0
+#define TEMP_MAX 50
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define POWER_SUPPLY_PROP_TEMP 1
+union power_supply_propval { int intval; };
+struct power_supply { int dummy; };
+static struct power_supply the_psy;
+static unsigned long jiffies = 1000;
+static int have_psy, psy_err, psy_temp, lookups, reads;
+#define time_before(a, b) ((long)((a) - (b)) < 0)
+static unsigned long msecs_to_jiffies(unsigned ms) { return ms; }
+static struct power_supply *power_supply_get_by_name(const char *n)
+{ lookups++; return have_psy && n[0] == 'b' ? &the_psy : NULL; }
+static int power_supply_get_property(struct power_supply *p, int prop, union power_supply_propval *v)
+{ reads++; (void)p; (void)prop; v->intval = psy_temp; return psy_err; }
+struct mtk_eink { struct power_supply *bat; int bat_temp; unsigned long bat_at; bool bat_read; };
+%s
+int main(void)
+{
+	struct mtk_eink e = { 0 };
+	int bat, fail = 0;
+#define T(pmic, want, wantbat) do { int r = eink_panel_temp(&e, pmic, &bat); \
+	if (r != (want) || bat != (wantbat)) { printf("line %%d: got %%d bat %%d\n", __LINE__, r, bat); fail = 1; } } while (0)
+#define NEW() (jiffies += 10000)
+	T(27, 27, BAT_NONE);				/* no gauge yet: PMIC alone */
+	if (lookups != 1 || reads != 0) fail = 1;
+	T(27, 27, BAT_NONE);				/* cached for 10 s */
+	if (lookups != 1) fail = 1;
+	have_psy = 1; psy_temp = 267; NEW();
+	T(27, 26, 267);					/* stock measurement 2026-12-08: 27 / 26.7 -> 26 */
+	if (lookups != 2 || reads != 1) fail = 1;
+	psy_temp = 100; jiffies += 9999;
+	T(27, 26, 267);					/* not read again inside 10 s */
+	if (reads != 1) fail = 1;
+	jiffies += 1;
+	T(27, 10, 100);
+	if (reads != 2 || lookups != 2) fail = 1;
+	psy_temp = 281; NEW(); T(27, 27, 281);		/* warmer battery: the PMIC value */
+	psy_temp = 220; NEW(); T(0, 22, 220);		/* PMIC reads 0: battery alone */
+	psy_temp = 9;   NEW(); T(5, 0, 9);		/* tenths truncated */
+	psy_temp = 501; NEW(); T(27, 27, BAT_NONE);	/* outside 0..50 C: not used */
+	psy_temp = -1;  NEW(); T(27, 27, BAT_NONE);
+	psy_temp = -400; NEW(); T(27, 27, BAT_NONE);	/* open NTC */
+	psy_temp = 500; NEW(); T(50, 50, 500);
+	psy_temp = 250; psy_err = -11; NEW(); T(27, 27, BAT_NONE);	/* read error */
+	psy_err = 0; NEW(); T(27, 25, 250);
+	if (eink_panel_temp(&e, 30, NULL) != 25) fail = 1;
+	puts(fail ? "FAIL" : "OK");
+	return fail;
+}
+"""
+    with tempfile.TemporaryDirectory() as t:
+        c, exe = os.path.join(t, "bt.c"), os.path.join(t, "bt")
+        open(c, "w").write(harness % src)
+        r = subprocess.run([cc, "-Wall", "-Werror", "-o", exe, c], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.strip() == "OK", r.stdout
 
 
 def main():

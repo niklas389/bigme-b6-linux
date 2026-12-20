@@ -74,6 +74,13 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   its IGTK into the firmware (without it every agreement was deleted). 10 starts with power save: 457 pings, 0
   lost, median 4 ms; 100–110 Mbit/s down, 180–200 up; good after sleep and roams. Open: saving in mA (battery
   run), broadcast deauthentication with BIP untested (`docs/wifi-mainline.md` "Power save").
+- [x] **Power key presses in a row** (2026-12-20): `b6-power-key` ignored every press for 3 s after a screen-on, and
+  presses during the sleep entry or the wake-up were lost. Now every press counts (phase files mark the wake press;
+  a press during the wake-up sleeps again); light off without a fade, WiFi stop in parallel with the sleep screen.
+  Checked on the reader with the key script (six presses in a row); the real key around a real sleep is still to be
+  tried by Niklas. `docs/power-mainline.md` "Power key presses in a row".
+- [x] **E-ink temperature = min(PMIC NTC, battery)** as stock (2026-12-20, #191): `docs/eink-engine.md` "Battery
+  temperature source". On the reader: PMIC 28, battery 27.7 → 27, range 8 (PMIC alone: 9).
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").
