@@ -683,6 +683,24 @@ Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb cou
 - Scaling as before: schedutil on two policies, 16 OPPs each through the SSPM, normal mode capped at
   1750/1050 MHz, cpuidle governor menu with core-off and cluster-off (99.6 % cluster-off at idle).
 
+### Energy-aware scheduling (2026-12-20, #183)
+
+Stock runs EAS with MediaTek's own energy tables. Mainline needs three things: different capacities (#175), the
+schedutil governor on every policy (given) and an energy model per cluster. `b6-cpufreq` registers one through
+cpufreq's `register_em`: active power per OPP = C · V² · f, with stock's `dynamic-power-coefficient` (DT: 275 for
+cpu0-3, 85 for cpu4-7) and the VPROC voltages in use (the per-chip table when `b6-pm` has loaded it).
+
+- Model on this chip (per-chip voltages): cpu0-3 100 mW at 900 MHz … 605 mW at 2.2 GHz; cpu4-7 14 mW at 400 MHz …
+  127 mW at 1.6 GHz (`/sys/kernel/debug/energy_model/`).
+- Active (certain): `root_domain 0-7: pd4:{ cpus=4-7 nr_pstate=16 } pd0:{ cpus=0-3 nr_pstate=16 }`,
+  "starting EAS" in the kernel log with `sched/verbose`.
+- Placement (`work/device/2026-12-20_wifi-ps/eas.sh`, 100 samples per task): a light periodic task (2 ms of work
+  every 20 ms) runs on cpu4-7 in 94–96 % of the samples with EAS and on cpu0-3 in 100 % without
+  (`sched_energy_aware` 0); a busy loop runs on cpu0-3 in both cases.
+- Limits: both clusters share VPROC, so the rail follows the higher request; a per-cluster model cannot express
+  that and is a little optimistic for the cluster that asks for less. The saving in mA is not measured yet (needs
+  a battery run with and without `sched_energy_aware`).
+
 ## Thermal limits (2026-12-12, kernels #118–#121)
 
 - Stock: thermal controller at 0x1100b000 (5 CPU sensors TS1-TS5 on two controllers: TS1-3 at offset 0, TS4/5 at

@@ -55,10 +55,14 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots: B = #176 (active; #175 + WiFi power-save test switch, off), A = #175 (#174 + CPU capacities for the scheduler + USB name "Bigme B6").
-- [ ] **WiFi power save** (2026-12-20, first step of the awake-current work): connected idle costs 81 mA; power
-  save was never advertised. Test switch in #176 (quirk bit 20): the firmware enters power save, but 70–85 % of
-  incoming pings are lost; next checks in `docs/wifi-mainline.md` "Power save".
+  slots: A = #183 (active; energy-aware scheduling, WiFi beacon information as stock, WiFi diagnostics), B = #182 (test build: shared memory cleared at every WiFi start; replace with the next kernel).
+- [x] **Energy-aware scheduling** (2026-12-20, #183): energy model from `b6-cpufreq` (stock coefficients 275 / 85); light
+  tasks go to cpu4-7 (94–96 % of samples), busy ones to cpu0-3; saving in mA not measured (`docs/power-mainline.md`).
+- [ ] **WiFi power save** (2026-12-20, first step of the awake-current work): connected idle costs 81 mA. Test switch
+  (quirk bit 20) works in 41 of 101 WiFi starts; in the others incoming frames arrive seconds late or never. Cause
+  narrowed to the firmware coming up in one of two states per start (also without power save; marker: all beacons
+  reach the host); DTIM, command order, band, host register access, ownership and shared memory ruled out. Off by
+  default. Next: init command trace good vs bad, firmware disassembly (`docs/wifi-mainline.md` "Power save").
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

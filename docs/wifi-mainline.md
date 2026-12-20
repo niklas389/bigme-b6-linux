@@ -391,37 +391,59 @@ peer's LDPC bits. Link during the trials: 5 GHz VHT80, −61…−65 dBm. Logs: 
 - Patch workflow: `tools/patch_regen.py` rewrites the patch from the edited kernel tree (unpatched copies in
   `work/src/mainline/pristine`).
 
-### Power save (2026-12-20, #176, in progress; `work/device/2026-12-20_wifi-ps/`)
+### Power save (2026-12-20, #176–#183, not usable yet; `work/device/2026-12-20_wifi-ps/`)
 
 Why: WiFi connected and idle costs 81 mA on top of an idle reader at 55 mA (`docs/power-mainline.md` "Awake
 budget"); power save was never on.
 
-- State before (certain): `iw dev wlan0 get power_save` = off and not switchable. mt7615 sets mac80211's
-  `SUPPORTS_PS` only for its offload firmware; our gen4m mode never did, so mac80211 never asked for power save.
-- Stock: gen4m's default profile is `ENUM_PSP_FAST_SWITCH` (`CFG_INIT_POWER_SAVE_PROF`), sent as
-  `CMD_ID_POWER_SAVE_MODE` (CE 0x05, `struct CMD_PS_PROFILE`: BSS index, profile, 2 reserved bytes). The stock
-  kernel has `CONFIG_CFG80211_DEFAULT_PS` off, so V1's 45 mA for connected idle was probably measured without
-  power save (guess: cfg80211 then tells the driver "off" when the interface comes up).
-- #176: quirk bit 20 (`MT6765_PS`, test switch, off by default, read at a WiFi start): `SUPPORTS_PS` +
-  `SUPPORTS_DYNAMIC_PS`, and a PS change sends the profile (2 = fast switch, 0 = active) as stock's 4-byte
-  command (`mt6765_set_ps`).
-- Trial 1 (`pstest-176.log`, laptop pinging the reader 4 times per second, windows of 40 s):
+**What exists.** Quirk bit 20 (`MT6765_PS`, test switch, off by default, read at a WiFi start): mac80211's
+`SUPPORTS_PS` + `SUPPORTS_DYNAMIC_PS`, and a PS change sends gen4m's profile (`CMD_ID_POWER_SAVE_MODE`, CE 0x05,
+`struct CMD_PS_PROFILE`: BSS index, profile, 2 reserved bytes; 2 = fast switch = stock's default
+`CFG_INIT_POWER_SAVE_PROF`, 0 = active). Before: mt7615 sets `SUPPORTS_PS` only for its offload firmware, so
+mac80211 never asked. The stock kernel has `CONFIG_CFG80211_DEFAULT_PS` off: V1's 45 mA for connected idle was
+probably measured without power save (guess).
 
-  | Window | Lost | Median answer time |
-  |---|---|---|
-  | power save on (2.4 GHz) | 70 % | 386 ms, up to 4.4 s |
-  | power save off | 5 % | 4 ms |
-  | power save on again | 85 % | 2.2 s, up to 5 s |
+**Result (certain for the observations): it works in about half of the WiFi sessions.** In the others 50–100 % of
+incoming pings are lost and the rest arrive 1–5 s late (laptop pinging 4 times per second). Over all runs 41 of
+101 WiFi starts were good. Per session it is all or nothing.
 
-  The profile command is accepted and the firmware enters power save right after the association (certain:
-  the link changes at once and returns to normal with profile 0). Frames buffered at the access point reach the
-  reader late or never. Twice in the power-save windows wpa_supplicant dropped the link by its own choice
-  (reason 2) and reconnected. Reverted on the reader (bit cleared, power save off: 0 % loss, 3 ms).
-- Not checked yet, in this order: the DTIM period the firmware gets in `PM_BSS_CONNECTED` (mac80211 knows it only
-  after the first beacon; the 5 GHz network uses DTIM 3); whether the firmware's own null frames are sent (the
-  earlier WMM-set problem hit firmware-queued frames); what else gen4m sends for power save on V1 (trace
-  `kmod/b6wlantrace`); the driver-own / firmware-own handshake, which stock uses and we never release.
-- The current of a working power save is unknown; the measurement needs the reader on battery.
+| Finding | Evidence |
+|---|---|
+| The loss is on the way in | Reader stamps every echo request (raw socket): each request that arrives is answered at once; the request leg carries the delay (`pstest8`) |
+| The firmware really dozes | With the profile on, the MAC registers read zero from the host except for wake-ups of 2–4 ms every 102.4 ms, locked to the beacons within ±0.2 ms (`pstest15`, `pstest16`) |
+| Bad session = no reaction to the TIM | The chip wakes for every beacon and sleeps again while the access point holds our frames; in good sessions it stays awake 0.2–1.2 s after traffic |
+| Fixed per firmware start | 4 WiFi starts × 4 associations (both bands): all 16 windows matched their session (`pstest14`) |
+| Marker without power save | In a bad session RMAC 0x10/0x14 (an address register the firmware writes about 0.5 s after the association) stays zero, LPON 0x5c stays 0x40007700 instead of 0x60007700, and **every** beacon is passed to the host; in a good session only the first ≈ 12 beacons after an association are. Seen with bit 20 clear too: 8 of 16 starts (`pstest17`) |
+
+So the firmware comes up in one of two states at every start, with or without power save; in one of them its
+hardware beacon handling (filter + TIM check) never switches on. Without power save that state is harmless (and
+went unnoticed); with power save nobody acts on the TIM. Stock's own snapshot (`work/device/w4b/v1-wlanregs-5g.txt`,
+connected, traffic) also shows RMAC 0x10/0x14 at zero, so the register alone is not the fault; what stock's LPON
+looked like is not recorded.
+
+**Ruled out** (each with ≥ 8 sessions unless noted):
+
+1. DTIM period: the firmware gets the right value (1 on 2.4 GHz, 3 on 5 GHz; logged since #177).
+2. When `PM_BSS_CONNECTED` is sent: #178 sends it as stock, with the first beacon after the association
+   (`aisUpdateBssInfoForJOIN` defers it to `scanProcessBeaconAndProbeResp`), the profile after it. Kept, no effect.
+   A further 3 s between the two (#181): no effect, removed.
+3. Band, association order, reassociation: no effect.
+4. Host register access while the MAC sleeps: mt76's rate-table writes incl. the TSF latch in LPON TCR (quirk bit
+   18 off) and SCS off: no effect. (Host reads of a sleeping MAC return 0; mt76's `mt76_set`/`rmw` on MAC
+   registers would then write garbage. Not the cause here, but a reason to keep host MAC access out of a
+   power-save design.)
+5. Ownership: mt76's runtime PM (firmware own when idle; the handshake works on this chip, `runtime-pm` debugfs,
+   usable in the gen4m mode since #179) does not change the outcome (5 sessions).
+6. Shared memory left over from the previous session: cleared at every start (#182): no effect, removed.
+
+**Diagnostics kept:** debugfs `mt76/mt6765_beacons` (count of beacons of the joined BSS that reached the host and
+the arrival times of the last 64; a count that keeps rising = the bad state), `runtime-pm`, `regidx`/`regval`.
+
+**Open, in this order:** (a) what decides the state at a start: compare the complete init command stream of a good
+and a bad start (quirk bit 2 trace) and the events the firmware sends; (b) find the code that writes RMAC 0x10 /
+LPON 0x5c bit 29 in the firmware (decrypted regions are readable over `b6consys/peek`) and its condition; (c) a
+V1 boot with `kmod/b6wlanregs` extended by LPON, power save on, to see stock's values. The current that a working
+power save saves is not measured (needs the reader on battery).
 
 ### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
 

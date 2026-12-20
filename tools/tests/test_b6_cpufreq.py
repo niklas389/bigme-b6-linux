@@ -91,6 +91,23 @@ def main():
     # CPU capacities as the stock DT: the scheduler must know that cpu0-3 (2.2 GHz) are faster than cpu4-7 (1.6 GHz)
     caps = re.findall(r"cpu(\d): cpu@[0-9a-f]+ \{[^}]*?capacity-dmips-mhz = <(\d+)>;", dts)
     assert caps == [(str(i), "1024" if i < 4 else "801") for i in range(8)], caps
+    # energy model (energy-aware scheduling): stock's dynamic-power-coefficient in the DT, P = C * V^2 * f in the
+    # driver from its own table, registered through cpufreq's register_em
+    coef = re.findall(r"cpu(\d): cpu@[0-9a-f]+ \{[^}]*?dynamic-power-coefficient = <(\d+)>;", dts)
+    assert coef == [(str(i), "275" if i < 4 else "85") for i in range(8)], coef
+    drv = open(os.path.join(REPO, "mainline/drivers/b6-cpufreq.c")).read()
+    assert ".register_em\t= b6cf_register_em," in drv and "#include <linux/energy_model.h>" in drv
+    em = drv[drv.index("static int b6cf_active_power("):drv.index("static struct cpufreq_driver b6cf_driver")]
+    assert 'of_property_read_u32(dev->of_node, "dynamic-power-coefficient", &coeff)' in em
+    assert "mv = (518750 + 6250 * c->pmic[cl][i]) / 1000;" in em and "p = (u64)coeff * mv * mv * b6cf_tbl[cl][i].mhz;" in em
+    assert "*uw = div_u64(p, 1000000);" in em and "for (i = B6CF_NR_OPP - 1; i > (int)c->top; i--)" in em
+    assert "em_dev_register_perf_domain(dev, B6CF_NR_OPP - b6cf->top, &cb, policy->cpus, true);" in em
+    # the formula on the signoff table: plausible powers, rising with the OPP, below the kernel's limit
+    rows = re.findall(r"\{\s*(\d+), 0x([0-9a-f]+), \d, \d \}", drv[drv.index("static const struct b6cf_opp b6cf_tbl"):])
+    assert len(rows) == 48, len(rows)
+    for cl, c in ((0, 275), (1, 85)):
+        pw = [c * ((518750 + 6250 * int(st, 16)) // 1000) ** 2 * int(mhz) // 1000000 for mhz, st in rows[16 * cl:16 * cl + 16]]
+        assert pw == sorted(pw, reverse=True) and 10000 < pw[-1] < pw[0] < 64000000, pw
     print("b6_cpufreq self-test OK" + ("" if os.path.exists(IMAGE) else " (no work/boot/Image: table not compared)"))
 
 

@@ -34,7 +34,7 @@ def added(patch, fname):
 def main():
     p = rd("mainline", "patches", "0020-wifi-mt76-mt7615-mt6765-wmac.patch")
     files = sorted(set(re.findall(r"^\+\+\+ b/drivers/net/wireless/mediatek/mt76/mt7615/(\S+)", p, re.M)))
-    assert files == ["Makefile", "dma.c", "eeprom.c", "init.c", "mac.c", "main.c", "mcu.c", "mmio.c", "mt6765.c", "mt7615.h",
+    assert files == ["Makefile", "debugfs.c", "dma.c", "eeprom.c", "init.c", "mac.c", "main.c", "mcu.c", "mmio.c", "mt6765.c", "mt7615.h",
                      "pci_init.c", "soc.c"], files
     removed = [l for l in p.splitlines() if l.startswith("-") and not l.startswith("---")]
     # only lines that come back gated (doorbell, ROM patch, RGU reset, reg map choice) are removed
@@ -43,6 +43,8 @@ def main():
         "mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);",
         "mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);",
         "ret = mt7663_load_rom_patch(dev, &n9_firmware);", "if (ret)", "return ret;",
+        # runtime-pm debugfs switch: also in the gen4m mode
+        "if (!mt7615_firmware_offload(dev) || mt76_is_usb(&dev->mt76))",
         "if (is_mt7663(&dev->mt76)) {", "/* Reset RGU */",
         "return mt7615_mmio_probe(&pdev->dev, mem_base, irq, mt7615e_reg_map);",
         "ret = mt76_connac_mcu_set_channel_domain(phy->mt76);", "if (ret)", "goto out;",
@@ -440,6 +442,26 @@ def main():
     ps = ps[:ps.index("\n}\n")]
     assert "u8 bss_idx;\n\t\tu8 profile;\n\t\tu8 rsv[2];" in ps and ".profile = vif->cfg.ps ? 2 : 0," in ps
     assert "g4_send(dev, MCU_CE_CMD(SET_PS_PROFILE), &req, sizeof(req), false)" in ps
+    # beacon information as stock: PM_BSS_CONNECTED not at the association but with the first beacon of the joined
+    # BSS (RX hook -> wiphy work), the profile after it; both dropped at a disassociation
+    ac = m[m.index("void mt6765_assoc_changed("):]
+    ac = ac[:ac.index("\n}\n")]
+    assert "g4_pm_bss(dev, vif, true);" not in ac and "WRITE_ONCE(dev->mt6765_pm_wait, true);" in ac
+    assert ac.index("WRITE_ONCE(dev->mt6765_pm_wait, false);") < ac.index("wiphy_work_cancel(") < ac.index("g4_pm_bss(dev, vif, false);")
+    rb = m[m.index("void mt6765_rx_beacon("):]
+    rb = rb[:rb.index("\n}\n")]
+    assert rb.index("ether_addr_equal(hdr->addr3, dev->mt6765_pm_bssid)") < rb.index("wiphy_work_queue(")
+    sy = m[m.index("static void g4_pm_sync("):]
+    sy = sy[:sy.index("\n}\n")]
+    assert sy.index("g4_pm_bss(dev, vif, true);") < sy.index("dev->mt6765_pm_done = true;") < sy.index("mt6765_set_ps(dev, vif);")
+    assert "if (req.profile && !dev->mt6765_pm_done)" in ps
+    assert "if (dev->mt6765_gen4 && ieee80211_is_beacon(fc))\n\t\t\tmt6765_rx_beacon(dev, hdr);" in added(p, "mac.c")
+    assert "wiphy_work_init(&dev->mt6765_pm_work, mt6765_pm_work);" in added(p, "init.c")
+    # diagnostics: beacons that reached the host (count + last 64 arrival times; no addresses), and mt76's
+    # runtime-pm switch (firmware own when idle) usable in the gen4m mode
+    dbg = added(p, "debugfs.c")
+    assert '"mt6765_beacons", dir, mt6765_beacons_show' in dbg and "mt6765_pm_bssid" not in dbg
+    assert "if ((!mt7615_firmware_offload(dev) && !dev->mt6765_gen4) || mt76_is_usb(&dev->mt76))" in dbg
     print("mt76 MT6765 self-test OK")
 
 

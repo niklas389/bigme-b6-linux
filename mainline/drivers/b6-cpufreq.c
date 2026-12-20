@@ -32,12 +32,14 @@
 #include <linux/bitops.h>
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
+#include <linux/energy_model.h>
 #include <linux/cpumask.h>
 #include <linux/debugfs.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -279,6 +281,45 @@ static unsigned int b6cf_get(unsigned int cpu)
 	return b6cf_tbl[cl][READ_ONCE(c->req[cl])].mhz * 1000;
 }
 
+/*
+ * Energy model for the scheduler (energy-aware placement, as stock's EAS): active power per OPP by the
+ * kernel's usual formula P = C * V^2 * f, with stock's dynamic-power-coefficient of the cluster (DT: 275 for
+ * cpu0-3, 85 for cpu4-7) and the VPROC voltages in use (signoff, or the per-chip table loaded before the
+ * start). Both clusters share VPROC: the rail follows the higher request, which a per-cluster model cannot
+ * express; the model is a little optimistic for the cluster that asks for less.
+ */
+static int b6cf_active_power(struct device *dev, unsigned long *uw, unsigned long *khz)
+{
+	struct b6cf *c = b6cf;
+	int cl = b6cf_cluster(dev->id), i;
+	u32 coeff = 0, mv;
+	u64 p;
+
+	if (cl >= B6CF_CLUSTERS || of_property_read_u32(dev->of_node, "dynamic-power-coefficient", &coeff) || !coeff)
+		return -EINVAL;
+	for (i = B6CF_NR_OPP - 1; i > (int)c->top; i--)		/* slowest allowed OPP that reaches *khz */
+		if (b6cf_tbl[cl][i].mhz * 1000UL >= *khz)
+			break;
+	mv = (518750 + 6250 * c->pmic[cl][i]) / 1000;
+	p = (u64)coeff * mv * mv * b6cf_tbl[cl][i].mhz;	/* mW * 1e9 */
+	*uw = div_u64(p, 1000000);
+	*khz = b6cf_tbl[cl][i].mhz * 1000UL;
+	return 0;
+}
+
+static void b6cf_register_em(struct cpufreq_policy *policy)
+{
+	struct em_data_callback cb = EM_DATA_CB(b6cf_active_power);
+	struct device *dev = get_cpu_device(policy->cpu);
+	int ret;
+
+	if (!dev)
+		return;
+	ret = em_dev_register_perf_domain(dev, B6CF_NR_OPP - b6cf->top, &cb, policy->cpus, true);
+	if (ret && ret != -EEXIST)
+		dev_warn(b6cf->dev, "energy model for cpu%u: %d\n", policy->cpu, ret);
+}
+
 static struct cpufreq_driver b6cf_driver = {
 	.name		= "b6-cpufreq",
 	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK | CPUFREQ_IS_COOLING_DEV,
@@ -289,6 +330,7 @@ static struct cpufreq_driver b6cf_driver = {
 	.exit		= b6cf_cpu_exit,
 	.online		= b6cf_cpu_online,
 	.offline	= b6cf_cpu_offline,
+	.register_em	= b6cf_register_em,
 };
 
 static int b6cf_start(struct b6cf *c, unsigned int top)

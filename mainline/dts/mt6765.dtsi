@@ -40,40 +40,42 @@
 
 		/*
 		 * capacity-dmips-mhz as the stock DT (1024 / 801): cpu0-3 are the faster cluster (2.2 GHz, cpu4-7 1.6 GHz).
+		 * dynamic-power-coefficient as the stock DT (275 / 85): b6-cpufreq builds the scheduler's energy
+		 * model from it and its voltage table.
 		 * With the cpufreq policies the scheduler gets capacities 1024 / 583; without the property it took all eight
 		 * cores as equal (until #174).
 		 */
 		cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <1024>;
+			capacity-dmips-mhz = <1024>; dynamic-power-coefficient = <275>;
 			#cooling-cells = <2>; };
 		cpu1: cpu@1 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <1024>;
+			capacity-dmips-mhz = <1024>; dynamic-power-coefficient = <275>;
 			#cooling-cells = <2>; };
 		cpu2: cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <1024>;
+			capacity-dmips-mhz = <1024>; dynamic-power-coefficient = <275>;
 			#cooling-cells = <2>; };
 		cpu3: cpu@3 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <1024>;
+			capacity-dmips-mhz = <1024>; dynamic-power-coefficient = <275>;
 			#cooling-cells = <2>; };
 		cpu4: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <801>;
+			capacity-dmips-mhz = <801>; dynamic-power-coefficient = <85>;
 			#cooling-cells = <2>; };
 		cpu5: cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <801>;
+			capacity-dmips-mhz = <801>; dynamic-power-coefficient = <85>;
 			#cooling-cells = <2>; };
 		cpu6: cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <801>;
+			capacity-dmips-mhz = <801>; dynamic-power-coefficient = <85>;
 			#cooling-cells = <2>; };
 		cpu7: cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci";
 			cpu-idle-states = <&CPU_SLEEP &CLUSTER_SLEEP>;
-			capacity-dmips-mhz = <801>;
+			capacity-dmips-mhz = <801>; dynamic-power-coefficient = <85>;
 			#cooling-cells = <2>; };
 
 		/*
