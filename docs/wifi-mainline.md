@@ -391,6 +391,38 @@ peer's LDPC bits. Link during the trials: 5 GHz VHT80, −61…−65 dBm. Logs: 
 - Patch workflow: `tools/patch_regen.py` rewrites the patch from the edited kernel tree (unpatched copies in
   `work/src/mainline/pristine`).
 
+### Power save (2026-12-20, #176, in progress; `work/device/2026-12-20_wifi-ps/`)
+
+Why: WiFi connected and idle costs 81 mA on top of an idle reader at 55 mA (`docs/power-mainline.md` "Awake
+budget"); power save was never on.
+
+- State before (certain): `iw dev wlan0 get power_save` = off and not switchable. mt7615 sets mac80211's
+  `SUPPORTS_PS` only for its offload firmware; our gen4m mode never did, so mac80211 never asked for power save.
+- Stock: gen4m's default profile is `ENUM_PSP_FAST_SWITCH` (`CFG_INIT_POWER_SAVE_PROF`), sent as
+  `CMD_ID_POWER_SAVE_MODE` (CE 0x05, `struct CMD_PS_PROFILE`: BSS index, profile, 2 reserved bytes). The stock
+  kernel has `CONFIG_CFG80211_DEFAULT_PS` off, so V1's 45 mA for connected idle was probably measured without
+  power save (guess: cfg80211 then tells the driver "off" when the interface comes up).
+- #176: quirk bit 20 (`MT6765_PS`, test switch, off by default, read at a WiFi start): `SUPPORTS_PS` +
+  `SUPPORTS_DYNAMIC_PS`, and a PS change sends the profile (2 = fast switch, 0 = active) as stock's 4-byte
+  command (`mt6765_set_ps`).
+- Trial 1 (`pstest-176.log`, laptop pinging the reader 4 times per second, windows of 40 s):
+
+  | Window | Lost | Median answer time |
+  |---|---|---|
+  | power save on (2.4 GHz) | 70 % | 386 ms, up to 4.4 s |
+  | power save off | 5 % | 4 ms |
+  | power save on again | 85 % | 2.2 s, up to 5 s |
+
+  The profile command is accepted and the firmware enters power save right after the association (certain:
+  the link changes at once and returns to normal with profile 0). Frames buffered at the access point reach the
+  reader late or never. Twice in the power-save windows wpa_supplicant dropped the link by its own choice
+  (reason 2) and reconnected. Reverted on the reader (bit cleared, power save off: 0 % loss, 3 ms).
+- Not checked yet, in this order: the DTIM period the firmware gets in `PM_BSS_CONNECTED` (mac80211 knows it only
+  after the first beacon; the 5 GHz network uses DTIM 3); whether the firmware's own null frames are sent (the
+  earlier WMM-set problem hit firmware-queued frames); what else gen4m sends for power save on V1 (trace
+  `kmod/b6wlantrace`); the driver-own / firmware-own handshake, which stock uses and we never release.
+- The current of a working power save is unknown; the measurement needs the reader on battery.
+
 ### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
 
 - b6-consys registers an rfkill switch `b6-consys-wifi` (type wlan). Unblock = CONNSYS start (W3b sequence) +

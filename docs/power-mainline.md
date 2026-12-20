@@ -614,7 +614,7 @@ Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb cou
 | display on and idle (scanout paused), WiFi off, light off | 55.5 mA | |
 | display output off (`b6-suspend pre`, no system sleep) | 35.0 mA | display path idle: 20.5 mA |
 | display on, frontlight cold 159 / warm 159 | 80.8 mA | light: 25.3 mA |
-| display on, light off, WiFi connected and idle (5 GHz) | 136.8 mA | WiFi: 81.3 mA |
+| display on, light off, WiFi connected and idle (band not recorded; power save off) | 136.8 mA | WiFi: 81.3 mA |
 
 - The CPUs are not the lever: 99.6 % of all CPU time in the cluster-off idle state in every phase, 80
   interrupts/s and 51 context switches/s at idle (certain, cpuidle residency).

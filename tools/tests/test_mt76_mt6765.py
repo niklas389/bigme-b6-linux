@@ -55,7 +55,10 @@ def main():
         "wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;", "if (!mt7615_firmware_offload(dev))",
         "if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)",
         # gen4m station mode (W4b step 2): replaced by gated versions
-        "if (mt76_is_mmio(&dev->mt76))", "if (changed & BSS_CHANGED_ASSOC)",
+        "if (mt76_is_mmio(&dev->mt76))",
+        # power save (2026-12-20): the gen4m mode sends its own profile command
+        "if (changed & BSS_CHANGED_PS)", "mt76_connac_mcu_set_vif_ps(&dev->mt76, vif);",
+        "if (changed & BSS_CHANGED_ASSOC)",
         "mt7615_mac_wtbl_update(dev, idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
         "mt7615_mac_wtbl_update(dev, msta->wcid.idx,", "MT_WTBL_UPDATE_ADM_COUNT_CLEAR);",
         "debugfs.o trace.o", "phy = mphy->priv;", "err = mt76_connac_mcu_hw_scan(mphy, vif, req);",
@@ -424,6 +427,19 @@ def main():
     assert [l.split()[0] for l in st.splitlines()[1:] if l.strip()] == ["__le32", "u8", "u8", "u8", "u8", "u8", "u8", "u8", "u8", "struct"]
     assert "if (dev->mt6765_gen4) {\n\t\tif (test_bit(MT76_STATE_RUNNING, &mphy->state))\n\t\t\tmt6765_set_domain(phy);" in added(p, "init.c")
     assert "if (dev->mt6765_gen4)\n\t\tmt6765_set_domain(phy);" in added(p, "main.c")
+    # power save (2026-12-20, test switch): advertised only with quirk bit 20, which is not in the default; the
+    # profile goes out as gen4m's CMD_PS_PROFILE (4 bytes: bss, profile 2 = fast switch / 0 = active)
+    h = added(p, "mt7615.h")
+    assert re.search(r"#define MT6765_PS\s+BIT\(20\)", h) and "MT6765_PS" not in mcu
+    assert "if (mt6765_quirks & MT6765_PS) {" in added(p, "init.c")
+    it = added(p, "init.c")
+    assert it.index("if (mt6765_quirks & MT6765_PS) {") < it.index("ieee80211_hw_set(hw, SUPPORTS_PS);") \
+        < it.index("ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);")
+    assert "if (dev->mt6765_gen4)\n\t\t\tmt6765_set_ps(dev, vif);\n\t\telse\n\t\t\tmt76_connac_mcu_set_vif_ps(&dev->mt76, vif);" in added(p, "main.c")
+    ps = m[m.index("int mt6765_set_ps("):]
+    ps = ps[:ps.index("\n}\n")]
+    assert "u8 bss_idx;\n\t\tu8 profile;\n\t\tu8 rsv[2];" in ps and ".profile = vif->cfg.ps ? 2 : 0," in ps
+    assert "g4_send(dev, MCU_CE_CMD(SET_PS_PROFILE), &req, sizeof(req), false)" in ps
     print("mt76 MT6765 self-test OK")
 
 
