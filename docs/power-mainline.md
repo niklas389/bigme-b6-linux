@@ -605,6 +605,25 @@ and stayed dark to the user (old image on the panel, no reaction) until the powe
 (`wdt_status 0x2` in LK's RAM console at the next boot). So the watchdog is not a safety net for sleep trials:
 use `wdt stop` (default) and the long press.
 
+## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
+
+Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
+
+| Phase | Current | Difference |
+|---|---|---|
+| display on and idle (scanout paused), WiFi off, light off | 55.5 mA | |
+| display output off (`b6-suspend pre`, no system sleep) | 35.0 mA | display path idle: 20.5 mA |
+| display on, frontlight cold 159 / warm 159 | 80.8 mA | light: 25.3 mA |
+| display on, light off, WiFi connected and idle (5 GHz) | 136.8 mA | WiFi: 81.3 mA |
+
+- The CPUs are not the lever: 99.6 % of all CPU time in the cluster-off idle state in every phase, 80
+  interrupts/s and 51 context switches/s at idle (certain, cpuidle residency).
+- Idle is 55.5 mA here against 62 mA on #112 (2026-12-10, V1 Alpine root); not compared under equal conditions.
+- Order of the consumers while reading: WiFi if it is on (81 mA, no power save), the base system awake (35 mA),
+  the frontlight (25 mA at this level), the idle display path (20 mA: ICN6211 and the mm path, not separated).
+- Cost of switching the display path off between updates, from the wake trace above: the bridge enable takes
+  0.17–0.19 s (stock's 100 ms wait, 24 writes and read-backs at 100 kHz).
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware
