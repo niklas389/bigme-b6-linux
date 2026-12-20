@@ -55,7 +55,13 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots: A = #183 (active; energy-aware scheduling, WiFi beacon information as stock, WiFi diagnostics), B = #182 (test build: shared memory cleared at every WiFi start; replace with the next kernel).
+  slots: A = #185, B = #186 (active; both with voltage tracking and the thermal sleep fix; #186 = final log text).
+- [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
+  `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
+  all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
+  fallback. Found with it and fixed: the CPU thermal sensor read 0 °C after every system sleep (no throttling,
+  no critical trip); patch 0024 now restores the controller after the wake (`docs/power-mainline.md` "Live
+  voltage tracking"). Open: saving in mA, long-term run.
 - [x] **Energy-aware scheduling** (2026-12-20, #183): energy model from `b6-cpufreq` (stock coefficients 275 / 85); light
   tasks go to cpu4-7 (94–96 % of samples), busy ones to cpu0-3; saving in mA not measured (`docs/power-mainline.md`).
 - [x] **Settings WiFi page** (2026-12-20): scan = refresh icon and three dots → Advanced settings in the header; country and a

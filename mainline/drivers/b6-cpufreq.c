@@ -46,6 +46,8 @@
 #include <linux/platform_device.h>
 #include <linux/uaccess.h>
 
+#include "b6-cpufreq.h"
+
 #define B6CF_NR_OPP		16
 #define B6CF_PMIC_UV(s)		(518750 + 6250 * (s))	/* MT6357 VPROC step -> uV */
 #define B6CF_PMIC_MAX		0x6d	/* 1200 mV: highest signoff step */
@@ -65,6 +67,7 @@
 #define CS_PPM_LIMIT		0x0320
 #define CS_CUR_VPROC		0x032c	/* + 4: VSRAM */
 #define CS_CUR_FREQ		0x0354
+#define CS_EEM			0x0300	/* + 4 * cluster: 1 = the table's voltages changed (stock OFFS_EEM_S) */
 #define CS_REQ			0x037c
 #define CS_GUARD0		0x55aa55aa
 #define CS_GUARD1		0xaa55aa55
@@ -119,6 +122,7 @@ struct b6cf {
 	struct cpufreq_frequency_table ftbl[B6CF_CLUSTERS][B6CF_NR_OPP + 1];
 	u8 pmic[B6CF_CLUSTERS][B6CF_NR_OPP];	/* VPROC steps in use (signoff or loaded per-chip values) */
 	bool volt_loaded[B6CF_CLUSTERS];
+	unsigned int volt_live[B6CF_CLUSTERS];	/* updates from b6-eem */
 	struct dentry *dir;
 };
 
@@ -396,13 +400,69 @@ static ssize_t b6cf_start_write(struct file *f, const char __user *ubuf, size_t 
 	return ret ? ret : len;
 }
 
+/* the rules for every voltage table: first refused OPP, or -1 */
+static int b6cf_volt_bad(unsigned int cl, const unsigned int *v)
+{
+	int i;
+
+	for (i = 0; i < B6CF_NR_OPP; i++)
+		if (v[i] > b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP || v[i] > B6CF_PMIC_MAX || v[i] < B6CF_PMIC_MIN ||
+		    (i && v[i] > v[i - 1]))
+			return i;
+	return -1;
+}
+
+bool b6cf_started(void)
+{
+	return b6cf && b6cf->started;
+}
+
+unsigned int b6cf_signoff_step(unsigned int cluster, unsigned int opp)
+{
+	return b6cf_tbl[cluster][opp].pmic;
+}
+
+unsigned int b6cf_opp_mhz(unsigned int cluster, unsigned int opp)
+{
+	return b6cf_tbl[cluster][opp].mhz;
+}
+
+/*
+ * Voltage tracking (b6-eem.c), stock cpuhvfs_update_volt: the VPROC step of every OPP in the CSRAM table, then
+ * the cluster's flag; the SSPM takes the table from there. Before the start only stored (written with the table).
+ */
+int b6cf_update_volt(unsigned int cluster, const u8 *steps)
+{
+	struct b6cf *c = b6cf;
+	unsigned int v[B6CF_NR_OPP], i, w;
+
+	if (!c || cluster >= B6CF_CLUSTERS)
+		return -ENODEV;
+	for (i = 0; i < B6CF_NR_OPP; i++)
+		v[i] = steps[i];
+	if (b6cf_volt_bad(cluster, v) >= 0)
+		return -ERANGE;
+	mutex_lock(&c->lock);
+	for (i = 0; i < B6CF_NR_OPP; i++)
+		c->pmic[cluster][i] = v[i];
+	c->volt_live[cluster]++;
+	if (c->started) {
+		w = CS_TBL_S / 4 + cluster * CS_DOMAIN_WORDS;
+		for (i = 0; i < B6CF_NR_OPP; i++)
+			writel(v[i] << 16 | (readl(c->csram + 4 * (w + i)) & 0xffff), c->csram + 4 * (w + i));
+		writel(1, c->csram + CS_EEM + 4 * cluster);
+	}
+	mutex_unlock(&c->lock);
+	return 0;
+}
+
 /* "L s0 .. s15" or "LL s0 .. s15": per-chip VPROC steps for one cluster, only before start */
 static ssize_t b6cf_volt_write(struct file *f, const char __user *ubuf, size_t len, loff_t *ppos)
 {
 	struct b6cf *c = b6cf;
-	unsigned int v[B6CF_NR_OPP], i;
+	unsigned int v[B6CF_NR_OPP];
 	char buf[160], name[4];
-	int cl, n, ret = len;
+	int cl, n, i, ret = len;
 
 	if (len >= sizeof(buf))
 		return -EINVAL;
@@ -419,13 +479,11 @@ static ssize_t b6cf_volt_write(struct file *f, const char __user *ubuf, size_t l
 		cl = 1;
 	else
 		return -EINVAL;
-	for (i = 0; i < B6CF_NR_OPP; i++) {
-		if (v[i] > b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP || v[i] > B6CF_PMIC_MAX || v[i] < B6CF_PMIC_MIN ||
-		    (i && v[i] > v[i - 1])) {
-			dev_err(c->dev, "volt %s: OPP %u step %u refused (signoff %u + %u, range %u-%u)\n", name, i,
-				v[i], b6cf_tbl[cl][i].pmic, B6CF_PMIC_EEM_CAP, B6CF_PMIC_MIN, B6CF_PMIC_MAX);
-			return -ERANGE;
-		}
+	i = b6cf_volt_bad(cl, v);
+	if (i >= 0) {
+		dev_err(c->dev, "volt %s: OPP %u step %u refused (signoff %u + %u, range %u-%u)\n", name, i,
+			v[i], b6cf_tbl[cl][i].pmic, B6CF_PMIC_EEM_CAP, B6CF_PMIC_MIN, B6CF_PMIC_MAX);
+		return -ERANGE;
 	}
 	mutex_lock(&c->lock);
 	if (c->started) {
@@ -450,7 +508,7 @@ static ssize_t b6cf_volt_read(struct file *f, char __user *ubuf, size_t len, lof
 
 	for (cl = 0; cl < B6CF_CLUSTERS; cl++) {
 		n += scnprintf(out + n, sizeof(out) - n, "%s %s", cl ? "LL" : "L",
-			       c->volt_loaded[cl] ? "per-chip" : "signoff");
+			       c->volt_live[cl] ? "eem" : c->volt_loaded[cl] ? "per-chip" : "signoff");
 		for (i = 0; i < B6CF_NR_OPP; i++)
 			n += scnprintf(out + n, sizeof(out) - n, " %u", c->pmic[cl][i]);
 		n += scnprintf(out + n, sizeof(out) - n, "\n");

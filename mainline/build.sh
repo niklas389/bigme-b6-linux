@@ -52,7 +52,9 @@ cp "$REPO/mainline/drivers/b6-consys.c" "$KSRC/drivers/misc/"
 # Power management bring-up, SPM/MCDI ATF calls (docs/power-mainline.md; patch 0021 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/b6-pm.c" "$KSRC/drivers/misc/"
 # CPU DVFS through the SSPM (docs/power-mainline.md "cpufreq"; patch 0023 adds Kconfig/Makefile entries)
-cp "$REPO/mainline/drivers/b6-cpufreq.c" "$KSRC/drivers/cpufreq/"
+cp "$REPO/mainline/drivers/b6-cpufreq.c" "$REPO/mainline/drivers/b6-cpufreq.h" "$KSRC/drivers/cpufreq/"
+# CPU voltage tracking with the EEM block (docs/power-mainline.md "Live voltage tracking"; same Kconfig entry)
+cp "$REPO/mainline/drivers/b6-eem.c" "$KSRC/drivers/cpufreq/"
 # eFuse copy from LK as nvmem (thermal calibration; patch 0025 adds Kconfig/Makefile entries)
 cp "$REPO/mainline/drivers/b6-devinfo.c" "$KSRC/drivers/nvmem/"
 # RAM console of LK: kernel part cleared as stock, no crash-dump pass after a reboot (patch 0030)

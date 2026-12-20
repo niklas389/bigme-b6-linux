@@ -20,14 +20,20 @@
 #           "L s0 .. s15" / "LL s0 .. s15", VPROC steps from V1's EEM, tools/b6_eem_table.py) plus
 #           CPUFREQ_VOLT_MARGIN steps (default 4 = 25 mV) into b6cpufreq/volt; missing file or a refused line =
 #           signoff voltages for that cluster
+#           Voltage tracking (b6-eem, stock's EEM; EEM=on|dry|off, default on): started after that table and
+#           before the DVFS start, because its calibration needs the boot state (VPROC 800 mV, no DVFS). "on" =
+#           its voltages replace the table and follow the temperature, plus EEM_MARGIN steps (default 2 =
+#           12.5 mV; 0 = as stock); "dry" = measured and shown in b6eem/status, not applied; a failed start
+#           or a refused setting leaves the fixed table.
 #   cpufreq mode normal|performance: speed cap per policy (scaling_max_freq): normal = OPP CPUFREQ_NORMAL_OPP
 #           (default 8 = 1750/1050 MHz), performance = full range; without an argument prints the mode.
 #           The default at boot is CPUFREQ_MODE (normal); the mode is not stored.
 #   status  b6pm state, per-CPU idle state usage, b6cpufreq state
 # Test overrides: B6_PMDIR (b6pm debugfs dir), B6_CFDIR (b6cpufreq debugfs dir), B6_CPUDIR
-# (/sys/devices/system/cpu), B6_PM_CONF (config file), B6_SYSPOWER (/sys/power).
+# (/sys/devices/system/cpu), B6_PM_CONF (config file), B6_SYSPOWER (/sys/power), B6_EEMDIR (b6eem debugfs dir).
 PM=${B6_PMDIR:-/sys/kernel/debug/b6pm}
 CF=${B6_CFDIR:-/sys/kernel/debug/b6cpufreq}
+EM=${B6_EEMDIR:-/sys/kernel/debug/b6eem}
 CPUS=${B6_CPUDIR:-/sys/devices/system/cpu}
 CONFFILE=${B6_PM_CONF:-/etc/b6-pm.conf}
 SYSPOWER=${B6_SYSPOWER:-/sys/power}
@@ -40,6 +46,8 @@ CPUFREQ_MODE=normal
 CPUFREQ_NORMAL_OPP=8
 CPUFREQ_VOLT=/etc/b6-cpufreq-volt
 CPUFREQ_VOLT_MARGIN=4
+EEM=on
+EEM_MARGIN=2
 [ -r "$CONFFILE" ] && . "$CONFFILE"
 
 log() { echo "b6-pm: $*"; logger -t b6-pm "$*" 2>/dev/null; }
@@ -84,10 +92,30 @@ cpufreq_volt() {
 	return 0
 }
 
+# voltage tracking: the fixed table loaded before stays when this fails
+eem_start() {
+	case "$EEM" in on|dry) ;; off|no) return 0;; *) log "EEM=$EEM invalid: fixed voltages"; return 0;; esac
+	[ -d "$EM" ] || { log "no $EM (kernel without b6-eem): fixed voltages"; return 0; }
+	a=0; m=0
+	if [ "$EEM" = on ]; then
+		a=1; m=$EEM_MARGIN
+		case "$m" in ''|*[!0-9]*) log "EEM_MARGIN invalid: fixed voltages"; return 0;; esac
+	fi
+	{ echo "margin $m" > "$EM/ctl" && echo "apply $a" > "$EM/ctl"; } 2>/dev/null ||
+		{ log "voltage tracking: margin $m / apply $a refused: fixed voltages"; return 0; }
+	if echo start > "$EM/ctl" 2>/dev/null; then
+		[ $a = 1 ] && log "voltage tracking started (applied, + $m steps)" || log "voltage tracking started (dry run)"
+	else
+		log "voltage tracking did not start: fixed voltages"
+	fi
+	return 0
+}
+
 cpufreq_on() {
 	[ -d "$CF" ] || { log "no $CF (kernel without b6-cpufreq)"; return 1; }
 	grep -q "^started 1" "$CF/state" 2>/dev/null && { log "cpufreq already started"; return 0; }
 	cpufreq_volt
+	eem_start
 	echo "start $CPUFREQ_TOP" > "$CF/start" || { log "cpufreq start $CPUFREQ_TOP failed"; return 1; }
 	log "cpufreq started (top OPP $CPUFREQ_TOP)"
 }
@@ -173,6 +201,7 @@ status)
 			echo "${c##*/}: $st disable $(cat "$s/disable") usage $(cat "$s/usage") time_us $(cat "$s/time")"
 		done
 	done
-	[ -r "$CF/state" ] && { cat "$CF/state"; echo "mode $(cpufreq_mode_show)"; }; true ;;
+	[ -r "$CF/state" ] && { cat "$CF/state"; echo "mode $(cpufreq_mode_show)"; }
+	[ -r "$EM/status" ] && echo "voltage tracking: $(head -1 "$EM/status")"; true ;;
 *) echo "usage: b6-pm up | idle on|off | cluster on|off | cpufreq on | cpufreq mode [normal|performance] | status" >&2; exit 2 ;;
 esac

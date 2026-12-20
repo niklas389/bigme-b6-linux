@@ -158,6 +158,11 @@
 	mediatek,pre-emphasis = <1>;	/* RG_USB20_PHY_REV6 / ACR6[31:30] */
 };
 
+/* b6-eem: VPROC code and the buck's forced-PWM bit for the calibration at boot, through the PMIC's regmap */
+&eem {
+	b6,pmic = <&pmic>;
+};
+
 /*
  * MT6357 PMIC. Read-only as far as possible: the "regulators" node describes only the three CONNSYS LDOs (WiFi W1);
  * every other regulator registers without constraints and the core never changes a voltage or switches a rail

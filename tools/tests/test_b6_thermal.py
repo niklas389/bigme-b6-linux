@@ -50,6 +50,19 @@ def main():
     n += 1
 
     p = rd("mainline", "patches", "0024-thermal-mediatek-auxadc-mt6765.patch")
+    # system sleep: the controller loses its registers; stock sequence (pause, off, buffer off / setup of probe)
+    for t in ("+static int mtk_thermal_suspend(struct device *dev)", "+static int mtk_thermal_resume(struct device *dev)",
+              "+static DEFINE_SIMPLE_DEV_PM_OPS(mtk_thermal_pm_ops, mtk_thermal_suspend, mtk_thermal_resume);",
+              "+		.pm = pm_sleep_ptr(&mtk_thermal_pm_ops),", "+	platform_set_drvdata(pdev, mt);",
+              "+		writel(readl(base + TEMP_MSRCTL1) | 0x10e, base + TEMP_MSRCTL1);",
+              "+		writel(0, mt->thermal_base + conf->controller_offset[i] + TEMP_MONCTL0);",
+              "+	writel(readl(mt->apmixed_base + conf->apmixed_buffer_ctl_reg) | ~conf->apmixed_buffer_ctl_mask,",
+              "+		writel(readl(base + TEMP_MSRCTL1) & ~0x10e, base + TEMP_MSRCTL1);"):
+        assert t in p, t
+    res = p[p.index("+static int mtk_thermal_resume("):p.index("+static DEFINE_SIMPLE_DEV_PM_OPS(mtk_thermal_pm_ops")]
+    assert "+	mtk_thermal_hw_init(mt);" in res and p.count("mtk_thermal_hw_init(mt);") == 2   # probe and resume
+    assert p.count("+	if (!conf->stock_mt6765_formula)\n+		return 0;") == 2                   # MT6765 only
+    n += 1
     add = "\n".join(l[1:] for l in p.splitlines() if l.startswith("+") and not l.startswith("+++"))
     for s in ('.compatible = "mediatek,mt6765-thermal"', "TEMP_MSR0, TEMP_MSR1, TEMP_MSR2, TEMP_MSR0_1, TEMP_MSR1_1",
               "TEMP_ADCPNP0, TEMP_ADCPNP1, TEMP_ADCPNP2, TEMP_ADCPNP0_1, TEMP_ADCPNP1_1",

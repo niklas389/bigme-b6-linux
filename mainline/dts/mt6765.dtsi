@@ -220,6 +220,10 @@
 			reg = <0x78 0x4>;		/* index 30: CPU speed bin */
 		};
 
+		eem_calibration: eem@c8 {
+			reg = <0xc8 0x38>;		/* indices 50-63: EEM detector data (b6-eem) */
+		};
+
 		thermal_calibration: calib@190 {
 			reg = <0x190 0xc>;		/* indices 100-102: thermal sensors */
 		};
@@ -279,6 +283,20 @@
 			nvmem-cells = <&thermal_calibration>;
 			nvmem-cell-names = "calibration-data";
 			#thermal-sensor-cells = <1>;
+		};
+
+		/*
+		 * EEM ("PTP-OD", upstream SVS): CPU voltage tracking, mainline/drivers/b6-eem.c. The block lives in the
+		 * thermal controller's page (stock eem_fsm@1100b000, same reg; registers 0xc00-0xf30, the thermal
+		 * driver uses 0x000-0x1ff): mapped without a claim. Interrupt as stock (SPI 125).
+		 */
+		eem: eem@1100b000 {
+			compatible = "b6,mt6765-eem";
+			reg = <0 0x1100b000 0 0x1000>;
+			interrupts = <GIC_SPI 125 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_THERM>;
+			nvmem-cells = <&eem_calibration>, <&thermal_calibration>;
+			nvmem-cell-names = "eem-data", "thermal-data";
 		};
 
 		gic: interrupt-controller@c000000 {

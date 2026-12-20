@@ -69,9 +69,18 @@ def main():
     assert "#define B6CF_PMIC_MAX\t\t0x6d" in code
     w = code[code.index("static ssize_t b6cf_volt_write"):]
     w = w[:w.index("\n}\n")]
-    for s_ in ("b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP", "v[i] < B6CF_PMIC_MIN", "v[i] > B6CF_PMIC_MAX",
-               "(i && v[i] > v[i - 1])", "if (c->started) {", "ret = -EBUSY;", '"LL"', "n != 1 + B6CF_NR_OPP"):
+    for s_ in ("i = b6cf_volt_bad(cl, v);", "return -ERANGE;", "if (c->started) {", "ret = -EBUSY;", '"LL"',
+               "n != 1 + B6CF_NR_OPP"):
         assert s_ in w, s_
+    # one rule set for the static table and for the tracking driver's updates (b6cf_update_volt)
+    vb = code[code.index("static int b6cf_volt_bad("):code.index("bool b6cf_started(")]
+    for s_ in ("v[i] > b6cf_tbl[cl][i].pmic + B6CF_PMIC_EEM_CAP", "v[i] < B6CF_PMIC_MIN", "v[i] > B6CF_PMIC_MAX",
+               "(i && v[i] > v[i - 1])"):
+        assert s_ in vb, s_
+    up = code[code.index("int b6cf_update_volt("):]
+    up = up[:up.index("\n}\n")]
+    assert up.index("b6cf_volt_bad(cluster, v)") < up.index("c->pmic[cluster][i] = v[i];") < up.index("writel(")
+    assert "if (c->started) {" in up and "writel(1, c->csram + CS_EEM + 4 * cluster);" in up
     assert "u32 pmic = d < B6CF_CLUSTERS ? c->pmic[d][i] : o->pmic;" in code   # CCI keeps signoff
     assert "c->pmic[i][j] = b6cf_tbl[i][j].pmic;" in code                      # default = signoff
     # mailbox 2 notices are cleared (write 1 to clear)
@@ -80,7 +89,8 @@ def main():
     patch = open(os.path.join(REPO, "mainline/patches/0023-cpufreq-b6-cpufreq-kconfig.patch")).read()
     assert "+config ARM_B6_CPUFREQ" in patch and "+obj-$(CONFIG_ARM_B6_CPUFREQ)\t\t+= b6-cpufreq.o" in patch
     assert "CONFIG_ARM_B6_CPUFREQ=y" in open(os.path.join(REPO, "mainline/b6.config")).read()
-    assert 'drivers/b6-cpufreq.c" "$KSRC/drivers/cpufreq/"' in open(os.path.join(REPO, "mainline/build.sh")).read()
+    assert ('cp "$REPO/mainline/drivers/b6-cpufreq.c" "$REPO/mainline/drivers/b6-cpufreq.h" "$KSRC/drivers/cpufreq/"'
+            in open(os.path.join(REPO, "mainline/build.sh")).read())
     dts = open(os.path.join(REPO, "mainline/dts/mt6765.dtsi")).read()
     node = dts[dts.index("sspm-dvfs@110c00"):]
     node = node[:node.index("};")]

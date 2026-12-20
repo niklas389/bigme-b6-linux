@@ -66,7 +66,8 @@ def disabled(cpu, state=1):
 
 def run(t, pm, cpu, *args, conf=None):
     env = dict(os.environ, B6_PMDIR=pm, B6_CPUDIR=cpu, B6_PM_CONF=conf or os.path.join(t, "none.conf"),
-               B6_CFDIR=os.path.join(t, "b6cpufreq"), B6_SYSPOWER=os.path.join(t, "power"))
+               B6_CFDIR=os.path.join(t, "b6cpufreq"), B6_SYSPOWER=os.path.join(t, "power"),
+               B6_EEMDIR=os.path.join(t, "b6eem"))
     return subprocess.run(["sh", SCRIPT, *args], env=env, capture_output=True, text=True)
 
 
@@ -204,6 +205,48 @@ def main():
             r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
             assert r.returncode == 0 and cfstart(t) == "start 0\n" and "LL refused: signoff" in r.stdout, r
             n += 1
+    with tempfile.TemporaryDirectory() as t:   # voltage tracking: started before the DVFS start, modes
+        pm, cpu = tree(t)
+        conf = os.path.join(t, "b6-pm.conf")
+        open(conf, "w").write("CPUFREQ_VOLT=%s\n" % os.path.join(t, "missing"))
+        r = run(t, pm, cpu, "cpufreq", "on", conf=conf)   # kernel without b6-eem
+        assert r.returncode == 0 and cfstart(t) == "start 0\n" and "kernel without b6-eem" in r.stdout, r
+        n += 1
+        em = os.path.join(t, "b6eem")
+        os.makedirs(em)
+        ctl = os.path.join(em, "ctl")
+        open(os.path.join(em, "status"), "w").write("state running, apply 1, margin 2, efuse ok, error 0\nL: x\n")
+        for cfg, want, last in (("", "voltage tracking started (applied, + 2 steps)", "start\n"),
+                                ("EEM_MARGIN=0\n", "voltage tracking started (applied, + 0 steps)", "start\n"),
+                                ("EEM=dry\nEEM_MARGIN=5\n", "voltage tracking started (dry run)", "start\n"),
+                                ("EEM=off\n", None, ""),
+                                ("EEM=maybe\n", "EEM=maybe invalid: fixed voltages", ""),
+                                ("EEM_MARGIN=x\n", "EEM_MARGIN invalid: fixed voltages", "")):
+            open(ctl, "w").close()
+            open(os.path.join(t, "b6cpufreq", "start"), "w").close()
+            open(conf, "w").write("CPUFREQ_VOLT=%s\n%s" % (os.path.join(t, "missing"), cfg))
+            r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
+            assert r.returncode == 0 and cfstart(t) == "start 0\n" and open(ctl).read() == last, (cfg, r)
+            if want:
+                assert want in r.stdout and r.stdout.index(want) < r.stdout.index("cpufreq started"), (cfg, r)
+            else:
+                assert "voltage tracking" not in r.stdout, (cfg, r)
+            n += 1
+        if os.geteuid() != 0:   # the kernel refuses (here: unwritable): DVFS still starts, fixed table
+            open(os.path.join(t, "b6cpufreq", "start"), "w").close()
+            os.chmod(ctl, stat.S_IRUSR)
+            open(conf, "w").write("CPUFREQ_VOLT=%s\n" % os.path.join(t, "missing"))
+            r = run(t, pm, cpu, "cpufreq", "on", conf=conf)
+            assert r.returncode == 0 and cfstart(t) == "start 0\n" and "refused: fixed voltages" in r.stdout, r
+            os.chmod(ctl, stat.S_IRUSR | stat.S_IWUSR)
+            n += 1
+        r = run(t, pm, cpu, "status")
+        assert "voltage tracking: state running, apply 1, margin 2" in r.stdout, r
+        n += 1
+        src = open(SCRIPT).read()   # order in the script: table, tracking, start
+        body = src[src.index("cpufreq_on() {"):]
+        assert body.index("cpufreq_volt\n") < body.index("eem_start\n") < body.index('echo "start $CPUFREQ_TOP"'), body[:400]
+        n += 1
     with tempfile.TemporaryDirectory() as t:   # speed modes: up = normal (OPP 8), runtime switch, show
         pm, cpu = tree(t)
         r = run(t, pm, cpu, "up")

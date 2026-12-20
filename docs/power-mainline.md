@@ -734,6 +734,7 @@ cpu0-3, 85 for cpu4-7) and the VPROC voltages in use (the per-chip table when `b
 
 - Decision (Niklas 2026-12-12): option 2, a static per-chip table from V1's EEM results; the full EEM port (stock
   `eem_v2/mt6765`, ~5,400 lines, hardware state machine; or an adaptation of upstream `mtk-svs`) is in the backlog.
+  Done 2026-12-20 ("Live voltage tracking" below); the static table is the fallback since then.
 - Stock application (certain: V1 CSRAM dump vs `/proc/eem/*/eem_status`): EEM replaces the VPROC step of each L/LL
   OPP in the CSRAM table (L word 4 = 0x49 = 975 mV = `EEM_DET_L` OPP 0); the CCI keeps signoff. Stock caps each
   value at signoff + 10 steps (`MARGIN_ADD_OFF`, 62.5 mV) and VMAX, so at the lowest OPPs V1 runs *above* signoff
@@ -751,6 +752,76 @@ cpu0-3, 85 for cpu4-7) and the VPROC voltages in use (the per-chip table when `b
   OPP 8: VPROC 800 mV (signoff 850 mV), 3 min 8 CPUs hashing 64 MiB: 381/381 correct, 42.9 °C; 2 min bursty load
   (~700 OPP transitions): 911/911 correct; no kernel errors (certain; `work/device/eem-ml122-*.txt`). Idle VPROC
   is higher than with signoff (675 mV seen vs 643.75 mV): the low OPPs run above signoff, as on V1.
+
+## Live voltage tracking (2026-12-20, kernels #184–#186)
+
+Stock's EEM ("PTP-OD", upstream name SVS) ported: `mainline/drivers/b6-eem.c`. It replaces the static per-chip
+table of the section above as the normal source of the CPU voltages; that table stays as the fallback.
+
+- Hardware (certain: stock `eem_v2/mt6765`, and it runs): a state machine in the thermal controller's register
+  page (0x1100b000 + 0xc00, bank select at 0xf00, interrupt SPI 125). Four banks in stock's two-line layout:
+  L and LL low half (OPP 8–15) and L_HI, LL_HI (OPP 0–7); the CCI bank has no features. Phases: INIT01 (at a fixed
+  VPROC of 800 mV without DVFS: DC and aging offsets of the chip), INIT02 (from eFuse words 50–63 and those
+  offsets: one voltage per OPP, valid at any temperature), MON (INIT02 values corrected for the temperature of
+  the thermal controller; an interrupt when they change). The thermal constants MTS/BTS per bank come from eFuse
+  words 100–102 (stock `get_thermal_slope_intercept`).
+- Sequence on mainline: `b6-pm` starts it after the static table and before `b6cpufreq/start`, because INIT01
+  needs the state LK leaves (VPROC code 45 = 800 mV, no DVFS; the driver checks both and refuses otherwise).
+  During INIT01: CPU latency QoS 0 and forced PWM on the VPROC buck (MT6357 0x170e bit 2, set for the
+  measurement and cleared again, as stock; the only PMIC write). INIT02 on the four banks, then MON from the
+  interrupt. A table reaches `b6-cpufreq` only when both halves of a cluster have a result
+  (`b6cf_update_volt`: stock `cpuhvfs_update_volt`, VPROC step in bits 27:16 of each CSRAM table word, then
+  flag `0x300 + 4 * cluster`); `b6-cpufreq` checks every table again (signoff + 10 steps at most, 600 mV at
+  least, falling with the OPP index).
+- Fallbacks as stock: at or below 25 °C (until above 27 °C), with an unreadable temperature and after any error
+  the INIT02 table; before a system sleep the INIT02 table, after it INIT02 again (the offsets are kept). A
+  failed start leaves the static table.
+- Settings: `/etc/b6-pm.conf` `EEM=on|dry|off` (default on; dry = measured, shown in debugfs `b6eem/status`, not
+  applied), `EEM_MARGIN` = steps added to every value (default 2 = 12.5 mV; 0 = stock). Debugfs `b6eem/ctl`:
+  `start`, `stop`, `apply 0|1`, `margin N`.
+
+Results (logs in `work/device/2026-12-20_eem/`; per-chip values stay there):
+
+- #184, dry run: the three phases finished at the first try on all four banks, no error interrupt (certain).
+- Against V1 (7 `eem_status` captures at 29.8–31.5 °C, all equal): at 30–31 °C every OPP of both clusters is
+  within one step (6.25 mV) of V1's value; over two boots and the re-runs after sleeps the difference was −1, 0
+  or +1 step (certain). Cause (strong evidence for the first, guess for the second): the INIT01 offsets differ
+  by a few counts from boot to boot (two boots: both clusters' values differed), and MON reports a change only
+  beyond the block's thresholds (DTHI/DTLO), so a table depends a little on its history. V1's own offsets were
+  never captured, so a constant bias of our INIT01 (CPU frequency and load at that moment are LK's and the
+  boot's, stock pins an OPP) cannot be excluded: this is the reason for the default margin of 2 steps, which
+  keeps every value at or above V1's.
+- Temperature (certain, #184 load test): the tracked voltages rise with the temperature, L OPP 0 by 3 steps
+  between 30 °C and 56 °C (975 → 993.75 mV); the INIT02 table used when cold is 7 steps above the 30 °C value at
+  L OPP 0 (1018.75 mV) and 4 steps at OPP 15. Consequence for the static table (30 °C maximum + 4 steps): below
+  25 °C it was 3–4 steps under stock's voltage at the upper L OPPs, at 56 °C one step was left, and by
+  extrapolation it falls under stock's value above about 65 °C (guess). Tracking closes both ends.
+- Load (certain): #184, tracked values without margin, 2 min, 8 workers hashing 64 MiB, full range: 1099 rounds,
+  0 wrong, 56 °C. #185, without margin, both clusters capped to each of the 16 OPPs for 8 s under the same load:
+  3118 rounds, 0 wrong; VPROC equals the L table's step at every OPP (987.5 mV at OPP 0 … 618.75 mV at OPP 15).
+- Sleep (certain, #185/#186, 2 × 20 s SPM sleeps each): INIT02 table before the sleep, INIT02 after the wake on
+  all banks, tracked values again within 3 s.
+- Cold fallback (certain, #186, `emul_temp`): 20 °C → INIT02 table; 26 °C → still the INIT02 table; real
+  temperature (31 °C) → cold state cleared. The tracked values return with the next MON interrupt, as stock (not
+  watched: the sleep test that followed brought them back through its INIT02).
+- #186 as it boots: `voltage tracking started (applied, + 2 steps)`; L 993.75–631.25 mV, LL 962.5–631.25 mV at
+  37 °C. Against the static table this is 1–2 steps lower at 30 °C; the saving in mA is not measured (estimate
+  from V²: about 2–3 % of the CPU's dynamic power, a guess).
+
+### Thermal sensor after a system sleep (found with the tracking, fixed in #185)
+
+- Finding (certain: register dump on #184): the SPM sleep clears the thermal controller's registers (and the
+  AUXADC's), and mainline's `auxadc_thermal` has no sleep handling. From the first sleep on every CPU sensor read
+  raw 0 = 0 °C: no throttling at 85 °C and no critical trip at 117 °C for the rest of the boot. The driver never
+  had sleep handling, so this held for every kernel since the SPM sleep exists (2026-12-12; strong evidence,
+  not re-tested on an old kernel).
+- Fix (patch 0024): the stock sequence (`tscpu_thermal_suspend` / `_resume`): before the sleep measurements
+  paused and off, sensor buffer off (TS_CON0 bits 29:28); after it buffer on and the controller setup of probe.
+  #185/#186: 28.7–31.3 °C right after the wake, registers set (certain). Effect of the buffer on the sleep
+  current: not measured.
+
+Open: saving in mA; long-term stability at `EEM_MARGIN=0`; stock's "picachu" eFuse overrides (in the source, no
+node in the stock DT; whether LK applies them is unknown, the match with V1 says they do not matter here).
 
 ## Speed modes (2026-12-12, kernel #123)
 
