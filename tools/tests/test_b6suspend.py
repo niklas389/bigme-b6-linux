@@ -183,9 +183,12 @@ def main():
         assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
         # the light goes out before the sleep screen is drawn (its flashes are not lit)
-        assert f.text(f.calls).split("\n")[:5] == ["status", "-t off", "einkctl sleep", "einkctl resume",
+        assert f.text(f.calls).split("\n")[:5] == ["status", "-t -i off", "einkctl sleep", "einkctl resume",
                                                   "-t set 40 10"], f.text(f.calls)
-        assert f.text(os.path.join(f.run, "b6-suspend.resumed")).strip() == "1000"
+        # woken by the key and its press not handled yet: stamped (uptime in 1/100 s) for b6-power-key; the phase
+        # files are gone
+        assert f.text(os.path.join(f.run, "b6-suspend.wakepress")).strip() == "100050"
+        assert not any(os.path.exists(os.path.join(f.run, "b6-suspend." + n)) for n in ("asleep", "pressed", "waking", "again"))
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.light"))
 
     # 1b. WiFi running: stopped before the first suspend (not again on re-suspend), started in the
@@ -199,7 +202,9 @@ def main():
         th.join(5)
         assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems)
         calls = f.text(f.calls).split("\n")
-        assert calls[:4] == ["status", "-t off", "einkctl sleep", "rc b6-wifi stop"], calls
+        # the stop runs in the background while the sleep screen is drawn
+        assert sorted(calls[:4]) == ["-t -i off", "einkctl sleep", "rc b6-wifi stop", "status"], calls
+        assert calls.index("rc b6-wifi stop") < calls.index("einkctl resume"), calls   # awaited before the suspend
         assert calls.count("rc b6-wifi stop") == 1 and "WiFi off for the sleep" in f.text(f.log)
         assert subprocess.run(["flock", "-n", os.path.join(f.run, "b6-suspend.lock"), "true"]).returncode == 0
         for _ in range(30):
@@ -308,6 +313,76 @@ def main():
         assert f.mems == ["mem"] and "cancelled" in f.text(f.log), (f.mems, f.text(f.log))
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.cancel"))
         th.join(0.1)
+
+    # 3b. a press while the reader goes to sleep (here: while WiFi stops) is seen right before the kernel is asked:
+    #     no suspend, screen on again, WiFi started again
+    with tempfile.TemporaryDirectory() as t:
+        import time
+        f = Fake(t)
+        open(f.wifi_on, "w").close()
+        open(f.rc, "w").write('#!/bin/sh\ncase $2 in\n status) [ -e %s ] ;;\n stop) sleep 0.4; echo "rc $*" >> %s; '
+                              ': > %s/b6-suspend.cancel ;;\n start) echo "rc $*" >> %s ;;\nesac\n'
+                              % (f.wifi_on, f.calls, f.run, f.calls))
+        r = f.suspend()
+        assert r.returncode == 0 and f.mems == [] and "cancelled" in f.text(f.log), (r, f.text(f.log))
+        for _ in range(20):
+            if "rc b6-wifi start" in f.text(f.calls):
+                break
+            time.sleep(0.1)
+        calls = f.text(f.calls).split("\n")
+        assert calls.index("rc b6-wifi stop") < calls.index("einkctl resume") < calls.index("rc b6-wifi start"), calls
+        assert not os.path.exists(os.path.join(f.run, "b6-suspend.asleep"))
+    # 3c. the key's press is handled while b6-suspend.asleep exists (the reader slept): a wanted wake whatever the
+    #     interrupt counts say, and no stamp is left for a later press
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        th = f.wakes([RTC, RTC], on_mem=lambda i: i == 0 and open(os.path.join(f.run, "b6-suspend.pressed"), "w").close())
+        assert f.suspend().returncode == 0
+        assert f.mems == ["mem"] and "(power key)" in f.text(f.log) and "awake after 1" in f.text(f.log), f.text(f.log)
+        assert not any(os.path.exists(os.path.join(f.run, "b6-suspend." + n)) for n in ("asleep", "pressed", "wakepress"))
+        th.join(0.1)
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        th = f.wakes([KEY], on_mem=lambda i: open(os.path.join(f.run, "b6-suspend.pressed"), "w").close())
+        assert f.suspend().returncode == 0 and f.mems == ["mem"]
+        th.join(5)
+        assert not any(os.path.exists(os.path.join(f.run, "b6-suspend." + n)) for n in ("asleep", "pressed", "wakepress"))
+    # 3d. a press that makes the kernel refuse the suspend: awake at once, no retry
+    with tempfile.TemporaryDirectory() as t:
+        import time
+        f = Fake(t)
+        wc, st = os.path.join(f.sys, "power/wakeup_count"), os.path.join(f.sys, "power/state")
+        os.remove(wc); os.mkfifo(wc); os.remove(st); os.mkdir(st)      # "echo mem" fails
+
+        def serve():
+            with open(wc, "w") as fh:
+                fh.write("7\n")
+            while not os.path.exists(os.path.join(f.run, "b6-suspend.asleep")):
+                time.sleep(0.01)
+            open(os.path.join(f.run, "b6-suspend.pressed"), "w").close()
+            with open(wc) as fh:
+                fh.read()
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        r = f.suspend()
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and "power key while suspending: staying awake" in log and "aborted" not in log, log
+        assert "einkctl resume" in f.text(f.calls)
+    # 3e. a press while the reader is still waking up (b6-suspend.again): asleep again after the screen is back
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(f.einkctl, "w").write('#!/bin/sh\necho "einkctl $*" >> %s\nif [ "$1" = resume ] && [ ! -e %s/once ]; then\n'
+                                   '  : > %s/once; [ -e %s/b6-suspend.waking ] && : > %s/b6-suspend.again\nfi\nexit 0\n'
+                                   % (f.calls, t, t, f.run, f.run))
+        th = f.wakes([KEY, KEY])
+        r = f.suspend()
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem", "mem"], (r, f.mems, log)
+        assert "power key while waking up: sleeping again" in log and log.count("awake after 1 suspend(s)") == 2, log
+        assert f.text(f.calls).split("\n").count("einkctl sleep") == 2
+        assert not any(os.path.exists(os.path.join(f.run, "b6-suspend." + n)) for n in ("again", "waking", "cancel"))
 
     # 4. every attempt aborted (wakeup_count not writable): give up after ABORT_TIMEOUT, display
     #    restored; active wakeup sources logged; USB plugged in during the aborts ends the loop
@@ -425,10 +500,23 @@ def main():
         key = lambda: subprocess.run(SH + [POWERKEY], env=env, capture_output=True, text=True, timeout=10)
         stublog = os.path.join(t, "stub.log")
         assert key().returncode == 0 and f.text(stublog) == "now\n", f.text(stublog)
-        open(os.path.join(f.run, "b6-suspend.resumed"), "w").write("999\n")     # resumed 1 s ago
+        # the press that woke the reader: stamped by b6-suspend (uptime 1000.5 = 100050), swallowed once within
+        # 1.5 s; no time window otherwise: the next press counts at once
+        wp, R = os.path.join(f.run, "b6-suspend.wakepress"), lambda n: os.path.join(f.run, "b6-suspend." + n)
+        open(wp, "w").write("100000\n")
         key()
-        assert f.text(stublog) == "now\n", "press that woke the device was not ignored"
-        os.remove(os.path.join(f.run, "b6-suspend.resumed"))
+        assert f.text(stublog) == "now\n" and not os.path.exists(wp), "press that woke the device was not ignored"
+        key()
+        assert f.text(stublog) == "now\nnow\n", "press right after a wake was ignored"
+        open(wp, "w").write("99000\n")                           # an old stamp (10 s): not that press
+        key()
+        assert f.text(stublog) == "now\nnow\nnow\n" and not os.path.exists(wp)
+        open(stublog, "w").write("now\n")
+        # handled while the reader slept (b6-suspend.asleep): marked for b6-suspend, nothing else
+        open(R("asleep"), "w").close()
+        key()
+        assert os.path.exists(R("pressed")) and f.text(stublog) == "now\n"
+        os.remove(R("asleep")); os.remove(R("pressed"))
         f.w("class/power_supply/chg/online", "1\n")
         key()                                                   # USB: screen off + unplug watcher
         assert f.text(stublog) == "now\npre\nwatch\n", f.text(stublog)
@@ -436,6 +524,19 @@ def main():
         key()                                                   # USB, screen off: screen on
         assert f.text(stublog) == "now\npre\nwatch\npost\n", f.text(stublog)
         os.remove(os.path.join(f.run, "b6-screen.off"))
+        # USB: a second press while the screen still goes off waits and then switches it on (one toggle at a time)
+        open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-host ] && exec %s usb-host\necho "$*" >> %s/stub.log\n'
+                              '[ "$1" = pre ] && { sleep 0.5; : > %s/b6-screen.off; }\nexit 0\n' % (SUSPEND, t, f.run))
+        open(stublog, "w").close()
+        p1 = subprocess.Popen(SH + [POWERKEY], env=env)
+        import time
+        time.sleep(0.15)
+        p2 = subprocess.Popen(SH + [POWERKEY], env=env)
+        assert p1.wait(10) == 0 and p2.wait(10) == 0
+        assert sorted(f.text(stublog).split()) == ["post", "pre", "watch"] and \
+            f.text(stublog).index("pre") < f.text(stublog).index("post"), f.text(stublog)
+        os.remove(os.path.join(f.run, "b6-screen.off"))
+        open(stublog, "w").write("now\npre\nwatch\npost\n")
         f.w("class/power_supply/chg/online", "0\n")
         holder = subprocess.Popen(["flock", os.path.join(f.run, "b6-suspend.lock"), "sleep", "3"])
         try:
@@ -444,6 +545,12 @@ def main():
             key()
             assert os.path.exists(os.path.join(f.run, "b6-suspend.cancel")), "no cancel while running"
             assert f.text(stublog) == "now\npre\nwatch\npost\n"
+            # ... while it is waking up: sleep again afterwards; a second press takes that back
+            os.remove(R("cancel")); open(R("waking"), "w").close()
+            key()
+            assert os.path.exists(R("again")) and not os.path.exists(R("cancel"))
+            key()
+            assert not os.path.exists(R("again")) and f.text(stublog) == "now\npre\nwatch\npost\n"
         finally:
             holder.kill()
 
@@ -470,7 +577,7 @@ def main():
         th.join(5)
         calls = f.text(f.calls).split("\n")
         # the screen comes first on both edges: the battery log runs after it (2026-12-18)
-        assert calls.index("-t off") < calls.index("battlog asleep") < calls.index("einkctl resume") < \
+        assert calls.index("-t -i off") < calls.index("battlog asleep") < calls.index("einkctl resume") < \
             calls.index("battlog awake"), calls
 
     # 9. auto (idle timeout): sleeps; not on USB to a computer; not if the screen is already off
@@ -517,7 +624,7 @@ def main():
         assert "awake after 3 suspend(s)" in log and "179 mtk-pmic-keys" in log, log
         assert r.stderr == "", r.stderr      # no fb0 writes on mainline
         assert "suspending, battery 80% 4000mV cc -123456uAh" in log, log   # coulomb counter in the log
-        assert f.text(f.calls).split("\n")[:3] == ["status", "-t off", "einkctl sleep"], f.text(f.calls)
+        assert f.text(f.calls).split("\n")[:3] == ["status", "-t -i off", "einkctl sleep"], f.text(f.calls)
 
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
     with tempfile.TemporaryDirectory() as t:

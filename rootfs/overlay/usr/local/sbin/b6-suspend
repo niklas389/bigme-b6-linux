@@ -3,8 +3,9 @@
 # today b6-power-key, later elogind). docs/rootfs.md "Power".
 #
 # Usage: b6-suspend [now|auto|pre|post|watch|usb-online|usb-host]
-#   pre         "screen off": frontlight off first (setting saved; the sleep screen's flashes are not lit:
-#               Niklas 2026-12-18, bright in the dark), then einkd lets the focused app draw its sleep screen
+#   pre         "screen off": frontlight off first, without a fade (setting saved; the sleep screen's flashes are
+#               not lit: Niklas 2026-12-18, bright in the dark; at once: it is the key's first visible reaction),
+#               then einkd lets the focused app draw its sleep screen
 #               and waits for the panel (einkctl sleep), display path off: fb0 blank 4
 #               (POWERDOWN) releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
 #               off ($RUN/b6-screen.off), so the saved frontlight setting survives.
@@ -18,9 +19,19 @@
 #               sleep and is on within USB_WAKE_WAIT s of a charger wake, computer or wall charger); stop when USB power is connected and USB_STAY_AWAKE=yes
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
 #               Kernel wake sources follow the settings (mainline power/wakeup of the MT6371 and the cover
-#               switch): a disabled one does not wake at all. Only one instance runs; touching $RUN/b6-suspend.cancel ends the loop.
-#               WIFI_SLEEP=off: a running b6-wifi service is stopped before the first suspend and
-#               started again (in the background) after the wake.
+#               switch): a disabled one does not wake at all. Only one instance runs; touching $RUN/b6-suspend.cancel
+#               ends the loop (checked again right before the kernel is asked to sleep).
+#               WIFI_SLEEP=off: a running b6-wifi service is stopped (in the background, while the sleep screen
+#               is drawn; the first suspend waits for it) and started again (in the background) after the wake.
+#               Power key while this runs (b6-power-key reads the phase files in $RUN):
+#                 b6-suspend.asleep   from the last check until the kernel's suspend call has returned: user
+#                                     space is frozen in between, so a press handled then is the one that woke
+#                                     the reader or stopped the suspend: it leaves b6-suspend.pressed and
+#                                     counts as a wanted wake
+#                 b6-suspend.wakepress  uptime (1/100 s) of a power-key wake whose press has not arrived
+#                                     yet: b6-power-key swallows one press within 1.5 s
+#                 b6-suspend.waking   from the wake until this script ends: a press then leaves
+#                                     b6-suspend.again and the reader goes to sleep again after "post"
 #               SYSTEM_SLEEP=no: nothing, "now" and "auto" only log and exit (screen stays on).
 #               Wake reason: Android's /sys/kernel/wakeup_reasons on the stock kernel; on mainline (none) the
 #               interrupts whose count rose during the sleep ("179 mtk-pmic-keys"; /proc/interrupts, the
@@ -172,7 +183,7 @@ pre() {
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
 		*) rm -f "$RUN/b6-suspend.light" ;;
 	esac
-	"$LIGHT" -t off > /dev/null 2>&1                        # -t: not kept for the next boot
+	"$LIGHT" -t -i off > /dev/null 2>&1                     # -t: not kept for the next boot; -i: no fade
 	"$EINKCTL" sleep > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
 	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 4 > "$SYS/class/graphics/fb0/blank"   # stock kernel only
 	: > "$RUN/b6-screen.off"
@@ -201,22 +212,35 @@ post() {
 		rm -f "$RUN/b6-suspend.light"
 	fi
 	rm -f "$RUN/b6-screen.off"
-	cut -d. -f1 "$UPTIME" > "$RUN/b6-suspend.resumed"
 }
 
 # Without wake-on-WLAN the WiFi driver disconnects on every suspend attempt and wpa_supplicant's
 # reconnect aborts it (WLAN wakeup sources, seen 2026-12-07): WiFi off for the sleep.
-wifi_off() {
+# The stop takes about a second: started before the sleep screen is drawn (wifi_off_start), awaited before the
+# first suspend (wifi_off).
+wifi_off_start() {
 	[ "$WIFI_SLEEP" = off ] && [ ! -e "$RUN/b6-suspend.wifi" ] || return 0
 	"$RC" b6-wifi status > /dev/null 2>&1 || return 0
 	: > "$RUN/b6-suspend.wifi"
-	"$RC" b6-wifi stop > /dev/null 2>&1
+	"$RC" b6-wifi stop > /dev/null 2>&1 8>&- 9>&- &
+	WIFI_PID=$!
 	log "WiFi off for the sleep"
+}
+
+wifi_wait() {
+	[ -n "${WIFI_PID:-}" ] && wait "$WIFI_PID"
+	WIFI_PID=
+}
+
+wifi_off() {
+	wifi_off_start
+	wifi_wait
 }
 
 # In the background, so the screen is back first; without our lock fds (wpa_supplicant would keep
 # the suspend lock held as long as it runs)
 wifi_restore() {
+	wifi_wait
 	[ -e "$RUN/b6-suspend.wifi" ] || return 0
 	rm -f "$RUN/b6-suspend.wifi"
 	"$RC" b6-wifi start < /dev/null > /dev/null 2>&1 8>&- 9>&- &
@@ -274,7 +298,16 @@ sleep_loop() {
 		irq_snapshot
 		usb_snapshot
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
+		[ -e "$RUN/b6-suspend.cancel" ] && break     # a press while the sleep screen was drawn or WiFi stopped
+		rm -f "$RUN/b6-suspend.pressed"
+		: > "$RUN/b6-suspend.asleep"
 		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
+			rm -f "$RUN/b6-suspend.asleep"
+			if [ -e "$RUN/b6-suspend.pressed" ]; then
+				rm -f "$RUN/b6-suspend.pressed"
+				log "power key while suspending: staying awake"
+				return 0
+			fi
 			aborts=$((aborts + 1))
 			log "suspend aborted by a wakeup event ($aborts), active: $(active_sources)"
 			if [ $(($(cut -d. -f1 "$UPTIME") - start)) -ge "$ABORT_TIMEOUT" ]; then
@@ -290,6 +323,18 @@ sleep_loop() {
 		if wanted; then
 			AWAKE_N=$n                           # the journal line comes after the screen: awake_log
 			AWAKE_REASON=$r                      # from wanted: later the counts include the wake-up's own work
+			# the press that woke the reader is not a request to sleep: b6-power-key swallows it, now
+			# (b6-suspend.asleep) or, when it comes later, by the stamp
+			case $r in *mtk-pmic-keys*) awk '{ printf "%d\n", $1 * 100 }' "$UPTIME" > "$RUN/b6-suspend.wakepress" ;; esac
+			rm -f "$RUN/b6-suspend.asleep"
+			if [ -e "$RUN/b6-suspend.pressed" ]; then rm -f "$RUN/b6-suspend.pressed" "$RUN/b6-suspend.wakepress"; fi
+			return 0
+		fi
+		rm -f "$RUN/b6-suspend.asleep"
+		if [ -e "$RUN/b6-suspend.pressed" ]; then      # a press, whatever the interrupt counts say
+			rm -f "$RUN/b6-suspend.pressed"
+			AWAKE_N=$n
+			AWAKE_REASON="$(reason)(power key)"
 			return 0
 		fi
 		if battery_empty; then
@@ -328,18 +373,27 @@ case ${1:-now} in
 	now)
 		exec 9> "$RUN/b6-suspend.lock"
 		flock -n 9 || { log "already running"; exit 0; }
-		rm -f "$RUN/b6-suspend.cancel"
+		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.again" "$RUN/b6-suspend.waking" "$RUN/b6-suspend.asleep" \
+			"$RUN/b6-suspend.pressed" "$RUN/b6-suspend.wakepress"
+		{ [ "$USB_STAY_AWAKE" = yes ] && usb_host; } || wifi_off_start
 		pre                                      # the sleep screen first, then the bookkeeping
 		log "suspending, battery $(battery)"
 		wake_setup
 		battlog asleep
 		sleep_loop
 		rc=$?
+		: > "$RUN/b6-suspend.waking"             # a press from here on: sleep again when this is done
 		post                                     # the screen first
 		wifi_restore
 		battlog awake
 		awake_log
-		rm -f "$RUN/b6-suspend.cancel"
+		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.waking"
+		if [ -e "$RUN/b6-suspend.again" ]; then
+			rm -f "$RUN/b6-suspend.again"
+			log "power key while waking up: sleeping again"
+			exec 9>&-
+			exec "$0" now
+		fi
 		exit $rc
 		;;
 	*) echo "usage: b6-suspend [now|auto|pre|post|watch|usb-online|usb-host]" >&2; exit 2 ;;

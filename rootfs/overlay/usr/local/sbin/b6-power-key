@@ -1,12 +1,16 @@
 #!/bin/sh
 # b6-power-key: policy for a short power-key press (run by b6keys -s). Temporary: to be replaced
 # by elogind (HandlePowerKey) once several apps need to take part in sleep (docs/STATUS.md).
-#   - while b6-suspend runs (going to sleep): cancel it
-#   - within 3 s after a resume: ignore (it is the press that woke the device)
+#   - the press that woke the reader (b6-suspend marks it: handled while b6-suspend.asleep exists, or within
+#     1.5 s of the stamp b6-suspend.wakepress): nothing
+#   - while b6-suspend is going to sleep: cancel it (it checks again right before the kernel sleeps)
+#   - while b6-suspend is still waking up (screen, WiFi): go to sleep again when it is done; a second press
+#     takes that back
 #   - USB connected to a computer (b6-suspend usb-host) and USB_STAY_AWAKE=yes: stay awake, toggle the
 #     screen instead (off: frontlight and display off, b6-suspend watch sends the device to sleep once
-#     USB is unplugged; on: restore)
+#     USB is unplugged; on: restore). One toggle at a time: a press during one waits for it.
 #   - otherwise: b6-suspend now
+# No time window after a wake: every press counts at once (Niklas 2026-12-20: on, off, on was not instant).
 # Test overrides as b6-suspend, plus B6_SUSPEND.
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
@@ -19,21 +23,42 @@ log() {
 	if [ -n "${B6_LOG:-}" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-power-key "$*"; fi
 }
 
-if ! flock -n "$RUN/b6-suspend.lock" true; then
-	touch "$RUN/b6-suspend.cancel"
-	log "press while going to sleep: cancel"
+if [ -e "$RUN/b6-suspend.asleep" ]; then           # the reader slept (or was about to) when the key went down
+	: > "$RUN/b6-suspend.pressed"
+	[ -e "$RUN/b6-suspend.asleep" ] || rm -f "$RUN/b6-suspend.pressed" "$RUN/b6-suspend.wakepress"   # it just looked
 	exit 0
 fi
-up=$(cut -d. -f1 "$UPTIME")
-last=$(cat "$RUN/b6-suspend.resumed" 2>/dev/null || echo -100)
-[ $((up - last)) -lt 3 ] && exit 0
+if [ -r "$RUN/b6-suspend.wakepress" ]; then        # woken by the key, the press arrives only now
+	w=$(cat "$RUN/b6-suspend.wakepress" 2>/dev/null)
+	rm -f "$RUN/b6-suspend.wakepress"
+	now=$(awk '{ printf "%d\n", $1 * 100 }' "$UPTIME")
+	[ -n "$w" ] && [ $((now - w)) -lt 150 ] && [ $((now - w)) -ge 0 ] && exit 0
+fi
+if ! flock -n "$RUN/b6-suspend.lock" true; then
+	if [ -e "$RUN/b6-suspend.waking" ]; then
+		if [ -e "$RUN/b6-suspend.again" ]; then
+			rm -f "$RUN/b6-suspend.again"
+			log "second press while waking up: staying awake"
+		else
+			: > "$RUN/b6-suspend.again"
+			log "press while waking up: sleep again"
+		fi
+	else
+		touch "$RUN/b6-suspend.cancel"
+		log "press while going to sleep: cancel"
+	fi
+	exit 0
+fi
 if [ "$USB_STAY_AWAKE" = yes ] && "$SUSPEND" usb-host; then
+	exec 7> "$RUN/b6-screen.lock"
+	flock 7                                        # a toggle that still runs: wait, then do the opposite
 	if [ -e "$RUN/b6-screen.off" ]; then
 		log "USB (computer): screen on"
 		exec "$SUSPEND" post
 	fi
 	log "USB (computer): screen off, staying awake until USB is unplugged"
 	"$SUSPEND" pre
+	exec 7>&-
 	exec "$SUSPEND" watch
 fi
 exec "$SUSPEND" now

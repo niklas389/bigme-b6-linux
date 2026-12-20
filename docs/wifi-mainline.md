@@ -458,7 +458,8 @@ firmware in sync only the first ≈ 12 after an association, and about 2 per sec
 
 **Open:** (a) the current that power save saves is not measured (needs the reader on battery); (b) a
 BIP-protected broadcast deauthentication with the IGTK in the firmware is not tested (no way to trigger one
-here); (c) a DELBA event that overtakes its ADDBA inside mac80211's work item would leave the host without a
+here; the unicast case passed: "Reconnect" in the UniFi controller on the PMF connection, #190, WiFi back
+after a couple of seconds, Niklas 2026-12-20); (c) a DELBA event that overtakes its ADDBA inside mac80211's work item would leave the host without a
 session until the next request (not seen); (d) during a full scan pings are held for more than 1 s; (e) at WiFi
 restarts the access point sometimes answers "rejected temporarily" (status 30) and the association takes up to
 about 10 s; (f) one session on #187 reached full throughput with PMF although its agreements were deleted in the

@@ -451,6 +451,49 @@ rails on only with all frames generated. Possible next step (not done): generate
 bridge enable waits (about 0.15 s); the commit copy (32–39 ms per full screen, uncached reads of the dumb
 buffer). WiFi is back about 2.5 s after the wake, associated after 5 s (unchanged).
 
+### Power key presses in a row (2026-12-20, #190, `work/device/2026-12-20_powerkey/`)
+
+Niklas: on → off → on was not instant, the key did not react for some time after a press. Cause (strong
+evidence: script logic, and the journal of the presses shows none accepted inside the window): `b6-power-key`
+ignored every press for 3 s (whole seconds of uptime: up to 4 s) after each `post`, meant for the press that
+woke the reader, but applied after the USB screen toggle too. Three more ways a press was lost: a press while
+`b6-suspend now` was waking up (screen, WiFi) only set the cancel file, which nobody read any more; a press
+while WiFi stopped (1 s) was seen only at the next loop start, i.e. after the reader had slept; in the USB
+path a press during `pre` started a second `pre`. The speed of the single steps was not the cause (table
+above; measured again below).
+
+New rules (`b6-suspend`, `b6-power-key`; phase files in `/run`, self-test `test_b6suspend.py`):
+
+| Press arrives | Result |
+|---|---|
+| while the reader sleeps or enters the suspend (`b6-suspend.asleep`) | it is the wake press: awake, nothing else (`b6-suspend.pressed`) |
+| ≤ 1.5 s after a power-key wake whose press was not handled yet (`b6-suspend.wakepress`, 1/100 s) | swallowed once |
+| while the sleep screen is drawn or WiFi stops | cancel: checked again right before the kernel is asked to sleep |
+| while the reader wakes up (`b6-suspend.waking`) | sleeps again when the wake is finished; a second press takes that back |
+| USB (computer), a screen toggle still running | waits for it (`b6-screen.lock`), then toggles |
+| any other time | acts at once: no time window |
+
+Also: the light goes out without a fade (`b6light -t -i off`: the key's first visible reaction, was 0.35 s);
+the WiFi stop (1.1 s) runs in the background while the sleep screen is drawn and is awaited before the first
+suspend.
+
+Measured on the reader (#190, USB connected, KOReader in front, key script started by hand; kernel clock):
+
+| Step | Time after the press |
+|---|---|
+| Off: first sleep GC16 starts / complete | 0.5 s / 1.1 s |
+| Off: KOReader's three further GC16s complete, display off | 2.2 s |
+| On: redraw reaches the kernel | 0.25 s |
+| On: bridge enabled / rails on / GC16 complete | 0.40 s / 0.62 s / 0.98 s |
+| Real sleep (`now`, timer wake): start → suspend entry | 2.37 s (0.21 s after display off; was 1.1 s) |
+| Real sleep: suspend exit → redraw in the kernel → GC16 complete | 0.38 s → 1.13 s |
+| Six presses in a row, three of them 0.4 s apart and one 0.2 s after a screen-on | all acted, in order (pass) |
+
+Not checked: the real key around a real sleep (wake press swallowed, second press sleeps again): needs the
+reader off USB and a hand on the key. Left: the screen-off time is KOReader's four full flashes (next change:
+one GC16); with the launcher in front nothing is drawn at screen off or on (no sleep screen of its own), only the
+light changes; `b6keys` acts on the release of a short press (a hold is the power menu).
+
 ### Night sleep 2026-12-19 (#171, `work/device/2026-12-19_nightsleep/`): scattered readings = the gauge's sleep mode
 
 One sleep of 9.1 h, USB unplugged, WiFi off, 100 % → 96 % (101 mAh, 11.2 mA on average). Per period, from the
