@@ -69,7 +69,9 @@ def main():
         "if (info->flags & IEEE80211_TX_CTL_LDPC)",
         # regulatory domain: gen4m's own command first, connac's in the else branch
         "if (mt7615_firmware_offload(phy->dev)) {", "if (mt7615_firmware_offload(dev)) {",
-        "if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000))"]), removed
+        "if (!mt76_poll(dev, MT_WTBL_UPDATE, MT_WTBL_UPDATE_BUSY, 0, 5000))",
+        # block ack by the firmware: BA_DISABLE no longer follows mac80211's TX session alone
+        "if (!(info->flags & IEEE80211_TX_CTL_AMPDU))"]), removed
 
     mmio = added(p, "mmio.c")
     assert 'of_device_is_compatible(pdev->of_node, "mediatek,mt6765-wmac")' in mmio
@@ -204,7 +206,7 @@ def main():
     assert "(dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||" in mcu
     # in the patch: the condition precedes the (unchanged) unsolicited branch of mt7615_mcu_rx_event
     i = p.index("+	    (dev->soc_mt6765 && rxd->eid == MCU_EVENT_LP_INFO) ||")
-    assert p[i:i + 200].count("!rxd->seq)") == 1 and "mt7615_mcu_rx_unsolicited_event(dev, skb);" in p[i:i + 300]
+    assert p[i:i + 330].count("!rxd->seq)") == 1 and "mt7615_mcu_rx_unsolicited_event(dev, skb);" in p[i:i + 430]
     # TX rings as gen4m CONNAC1: data/mgmt 0, FWDL 3 (unchanged), MCU 15; checked before the multi-queue layout
     dma = added(p, "dma.c")
     assert "if (dev->soc_mt6765) {" in dma and "mt76_connac_init_tx_queues(&dev->mphy, 0, MT7615_TX_RING_SIZE," in dma
@@ -438,6 +440,54 @@ def main():
     assert it.index("if (mt6765_quirks & MT6765_PS) {") < it.index("ieee80211_hw_set(hw, SUPPORTS_PS);") \
         < it.index("ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);")
     assert "if (dev->mt6765_gen4)\n\t\t\tmt6765_set_ps(dev, vif);\n\t\telse\n\t\t\tmt76_connac_mcu_set_vif_ps(&dev->mt76, vif);" in added(p, "main.c")
+    # RX routing and block ack (2026-12-20, #187-#190). mt76's write of MT_DMA_RCFR0 raced with the firmware's and
+    # took the management frames away from it in about 6 of 10 WiFi starts (no beacon sync: power save lost
+    # frames): left to the firmware. The firmware then runs block ack itself: its RX_ADDBA / RX_DELBA events start
+    # and stop mac80211's offloaded RX session (mt76 reorders from the event's sequence number), mac80211 sends no
+    # ADDBA requests, unicast QoS data goes out without BA_DISABLE. A PMF connection needs the IGTK in the
+    # firmware (group key 3, cipher BIP), else every agreement is deleted. Quirk bit 21 = behaviour before,
+    # bit 22 = IGTK withheld; neither is in the default.
+    assert re.search(r"#define MT6765_HOST_BA\s+BIT\(21\)", h) and re.search(r"#define MT6765_DBG_NO_BIP\s+BIT\(22\)", h)
+    assert re.search(r"#define MT6765_EVENT_RX_ADDBA\s+0x0a", h) and re.search(r"#define MT6765_EVENT_RX_DELBA\s+0x0b", h)
+    assert not re.search(r"mt6765_quirks = [^;]*MT6765_(HOST_BA|DBG_NO_BIP)", p)
+    rr = it[it.index("if (dev->soc_mt6765 && !(mt6765_quirks & MT6765_HOST_BA))\n\t\treturn;"):]
+    assert "MT_DMA_RCFR0" not in it[:it.index("if (dev->soc_mt6765 && !(mt6765_quirks & MT6765_HOST_BA))")] and rr
+    assert "if (dev->mt6765_fw_ba)" in it and "ieee80211_hw_set(hw, TX_AMPDU_SETUP_IN_HW);" in it
+    assert "dev->mt6765_fw_ba = dev->mt6765_gen4 && !(mt6765_quirks & MT6765_HOST_BA);" in mcu
+    assert ("case MT6765_EVENT_RX_ADDBA:\n\tcase MT6765_EVENT_RX_DELBA:\n\t\tif (dev->mt6765_fw_ba)\n"
+            "\t\t\tmt6765_ba_event(dev, skb);") in mcu
+    assert "(dev->mt6765_fw_ba && (rxd->eid == MT6765_EVENT_RX_ADDBA || rxd->eid == MT6765_EVENT_RX_DELBA)) ||" in mcu
+    assert "if (dev->mt6765_fw_ba)" in added(p, "main.c") and "ssn = READ_ONCE(dev->g4_rx_ssn[tid]);" in added(p, "main.c")
+    mac = added(p, "mac.c")
+    assert ("if (!(info->flags & IEEE80211_TX_CTL_AMPDU) &&\n\t    !(dev->mt6765_fw_ba && sta && !multicast && "
+            "ieee80211_is_data_qos(fc) &&\n\t      ieee80211_is_data_present(fc) && "
+            "!(info->control.flags & IEEE80211_TX_CTRL_PORT_CTRL_PROTO)))") in mac
+    be = m[m.index("void mt6765_ba_event("):]
+    be = be[:be.index("\n}\n")]
+    assert "d[0] != G4_STA_REC_IDX" in be and "tid >= IEEE80211_NUM_TIDS" in be
+    assert "(get_unaligned_le16(d + 2) & IEEE80211_ADDBA_PARAM_TID_MASK) >> 2" in be      # parameter set at 2
+    assert "IEEE80211_SEQ_TO_SN(get_unaligned_le16(d + 6))" in be                           # start sequence at 6
+    assert be.index("WRITE_ONCE(dev->g4_rx_ssn[tid]") < be.index("ieee80211_start_rx_ba_session_offl(")
+    assert "ieee80211_stop_rx_ba_session_offl(" in be
+    sk = m[m.index("int mt6765_set_key("):]
+    sk = sk[:sk.index("\n}\n")]
+    assert re.search(r"#define G4_CIPHER_BIP\s+6\b", m) and re.search(r"#define G4_KEY_ID_IGTK\s+3\b", m)
+    assert "case WLAN_CIPHER_SUITE_AES_CMAC:" in sk and "if (sta || (mt6765_quirks & MT6765_DBG_NO_BIP)) {" in sk
+    assert "req->key_id = req->alg == G4_CIPHER_BIP ? G4_KEY_ID_IGTK : key->keyidx;" in sk
+    assert "mgmt_protection =" not in sk          # stock sets it in AP mode only; alone it did not help (#188)
+    g4 = os.path.join(REPO, "work", "src", "moto", "gen4m-b6")
+    if os.path.exists(g4):                        # layouts and numbers against the vendor source
+        q = open(os.path.join(g4, "include", "nic", "que_mgt.h")).read()
+        st = q[q.index("struct EVENT_RX_ADDBA {"):]
+        st = re.findall(r"^\s*(uint\d+_t)\s+(\w+);", st[:st.index("};")], re.M)
+        assert st == [("uint8_t", "ucStaRecIdx"), ("uint8_t", "ucDialogToken"), ("uint16_t", "u2BAParameterSet"),
+                      ("uint16_t", "u2BATimeoutValue"), ("uint16_t", "u2BAStartSeqCtrl")], st
+        st = q[q.index("struct EVENT_RX_DELBA {"):]
+        assert re.findall(r"^\s*uint8_t\s+(\w+)", st[:st.index("};")], re.M)[:2] == ["ucStaRecIdx", "ucTid"]
+        ev = open(os.path.join(g4, "include", "wsys_cmd_handler_fw.h")).read()
+        assert re.search(r"EVENT_ID_RX_ADDBA,\s*/\* 0x0a", ev) and re.search(r"EVENT_ID_RX_DELBA,\s*/\* 0x0b", ev)
+        assert re.search(r"#define CIPHER_SUITE_BIP\s+6\b", open(os.path.join(g4, "include", "nic", "nic_rx.h")).read())
+        assert "/* Reserve keyid 3 for IGTK */" in open(os.path.join(g4, "common", "wlan_oid.c")).read()
     ps = m[m.index("int mt6765_set_ps("):]
     ps = ps[:ps.index("\n}\n")]
     assert "u8 bss_idx;\n\t\tu8 profile;\n\t\tu8 rsv[2];" in ps and ".profile = vif->cfg.ps ? 2 : 0," in ps

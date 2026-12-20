@@ -843,12 +843,8 @@
         <translation>Energiesparen</translation>
     </message>
     <message>
-        <source>Experimental</source>
-        <translation>Experimentell</translation>
-    </message>
-    <message>
-        <source>The radio sleeps between the access point&apos;s beacons. With this firmware incoming data stalls for seconds in about half of the WiFi sessions; switching WiFi off and on starts a new one. Switching power save on restarts WiFi.</source>
-        <translation>Das Funkmodul schläft zwischen den Beacons des Zugangspunkts. Mit dieser Firmware stocken eingehende Daten in etwa der Hälfte der WLAN-Sitzungen für Sekunden; WLAN aus- und einschalten startet eine neue. Das Einschalten des Energiesparens startet WLAN neu.</translation>
+        <source>The radio sleeps between the access point&apos;s beacons and wakes up for waiting data. Incoming data can be delayed by up to a beacon interval (about 0.1 s). Switching power save on restarts WiFi when the running session was started without it.</source>
+        <translation>Das Funkmodul schläft zwischen den Beacons des Zugangspunkts und wacht für wartende Daten auf. Eingehende Daten können sich um bis zu ein Beacon-Intervall (etwa 0,1 s) verzögern. Das Einschalten des Energiesparens startet WLAN neu, wenn die laufende Sitzung ohne es gestartet wurde.</translation>
     </message>
 </context>
 <context>

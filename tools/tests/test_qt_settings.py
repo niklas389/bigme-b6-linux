@@ -444,7 +444,7 @@ def app(exe):
                         "shot:%s/adv.png" % TT, "obj:country", "wait500", "texts:%s/country.txt" % TT], sock=sock)
         t = texts("adv")
         assert t[1] == "Advanced settings" and fact(t, "Country") == "DE (auto)", t
-        assert "Power save" in t and "Experimental" in t and "Networks" not in t, t
+        assert "Power save" in t and "Experimental" not in t and "Networks" not in t, t
         assert "SCAN" in wpa.got[n:], wpa.got[n:]
         assert "Networks" in texts("scan") and "Scanning …" in texts("scan"), texts("scan")   # the scan tap stays on the page
         assert rd(T, "wifi.log").split("\n")[-4:-1] == ["args: country", "args: powersave", "args: powersave on"], rd(T, "wifi.log")

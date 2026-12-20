@@ -391,19 +391,82 @@ peer's LDPC bits. Link during the trials: 5 GHz VHT80, −61…−65 dBm. Logs: 
 - Patch workflow: `tools/patch_regen.py` rewrites the patch from the edited kernel tree (unpatched copies in
   `work/src/mainline/pristine`).
 
-### Power save (2026-12-20, #176–#183, not usable yet; `work/device/2026-12-20_wifi-ps/`)
+### Power save (2026-12-20, #176–#190: works; `work/device/2026-12-20_wifi-ps/`)
 
 Why: WiFi connected and idle costs 81 mA on top of an idle reader at 55 mA (`docs/power-mainline.md` "Awake
 budget"); power save was never on.
 
-**What exists.** Quirk bit 20 (`MT6765_PS`, test switch, off by default, read at a WiFi start): mac80211's
+**What exists.** Quirk bit 20 (`MT6765_PS`, read at a WiFi start; `b6-wifi` sets it): mac80211's
 `SUPPORTS_PS` + `SUPPORTS_DYNAMIC_PS`, and a PS change sends gen4m's profile (`CMD_ID_POWER_SAVE_MODE`, CE 0x05,
 `struct CMD_PS_PROFILE`: BSS index, profile, 2 reserved bytes; 2 = fast switch = stock's default
 `CFG_INIT_POWER_SAVE_PROF`, 0 = active). Before: mt7615 sets `SUPPORTS_PS` only for its offload firmware, so
 mac80211 never asked. The stock kernel has `CONFIG_CFG80211_DEFAULT_PS` off: V1's 45 mA for connected idle was
 probably measured without power save (guess).
 
-**Result (certain for the observations): it works in about half of the WiFi sessions.** In the others 50–100 % of
+**Cause of the lost frames (certain; shown by an intervention).** `mt7615_mac_init_radio()` rewrites the RX
+routing register `MT_DMA_RCFR0` (0x27070): management and control frames to the host instead of the MCU. The
+gen4m-type firmware writes the same register when it starts and needs those frames (beacon sync and TIM, block
+ack requests). The two writes raced. Firmware's value last (0xc15f001e / 0xc15d001e): good session. mt76's value
+last (0xca570002, about 6 of 10 starts): the firmware never saw a beacon, so with power save nobody acted on the
+TIM. The register separated 8 of 8 traced starts; writing the firmware's value back in a bad session repaired it
+within 2 s (LPON 0x5c → 0x60007700, beacons to the host stop). Fix (#187): mt76 leaves the register alone on this
+chip. 10 of 10 starts then came up good.
+
+**Consequence: the firmware runs block ack (#188–#190, strong evidence).** With the management frames at the
+firmware it answers the access point's ADDBA requests itself and sends its own (stock's design: events
+`EVENT_ID_RX_ADDBA` 0x0a, `RX_DELBA` 0x0b, `TX_ADDBA` 0x2e). Three things were missing, and without them a
+session had no aggregation (15–25 Mbit/s instead of > 100; before #187 that was the state of the "good" 4 of 10
+sessions):
+
+1. **PMF connections need the IGTK in the firmware.** On a WPA3-SAE network with management frame protection
+   every agreement was deleted 2–3 ms after the request (RX_ADDBA + RX_DELBA pairs, repeated for minutes). The
+   driver kept the IGTK in mac80211 only. Now installed as stock does (`wlanoidSetAddKey`: cipher BIP = 6, group
+   key id 3, the BSS's broadcast entry). Control: with the key withheld (quirk bit 22) the deletions and the low
+   throughput are back; the same access point joined as WPA2 without PMF never showed them. The pairwise key's
+   `ucMgmtProtection` alone (#188) did not help and stays 0 as in stock's station mode.
+2. **The host has to know the RX agreements.** The RX_ADDBA / RX_DELBA events start and stop mac80211's
+   offloaded RX session (`ieee80211_start_rx_ba_session_offl`); mt76's reorder buffer starts at the event's
+   sequence number. Without a session mac80211 answers the first aggregated frame with a DELBA.
+3. **No ADDBA requests from mac80211** (`TX_AMPDU_SETUP_IN_HW`): the answers would end at the firmware, and
+   mac80211's timeout would delete the firmware's agreement. Unicast QoS data goes out without `BA_DISABLE`; the
+   firmware aggregates the TIDs it has an agreement for.
+
+**Results on #190** (laptop pinging 4 times per second, throughput = 16 MiB through SSH):
+
+| Check | Result |
+|---|---|
+| 10 WiFi starts, power save on, 15 s each | 457 pings, 0 lost, median 4 ms, 99 % ≤ 126 ms, max 203 ms |
+| Throughput, PMF, power save on / off | 108–111 down, 178–200 up / 102–113 down, 178–186 up (Mbit/s) |
+| Before, session with host-run block ack | about 120 down, 111 up |
+| Two 20 s system sleeps | good state and power save back after each wake, 0 lost |
+| Four roams 2.4 GHz ↔ 5 GHz | good state after each; pings lost only during the roam itself |
+| WPA2 without PMF (run time only) | agreements stay, 80–105 down, 140–150 up |
+| Fallback (bit 21) | connects, 100–113 down, 41–90 up |
+
+The 1 s stalls about 20 s after an association (seen on #187 with and without power save) are gone with the
+block ack fix (10 of 10 windows).
+
+**Switches.** `b6-wifi powersave on|off` (`POWER_SAVE` in `/etc/b6-wifi.conf`; on unless `POWER_SAVE=no`; bit 20
+is set or cleared before every WiFi start), in Settings → WiFi → Advanced settings. Quirk bit 21
+(`MT6765_HOST_BA`) = behaviour before #187 (mt76's routing write, block ack by mac80211; racy: no power save
+then). Bit 22 (`MT6765_DBG_NO_BIP`) = IGTK only in mac80211.
+
+**Diagnostics kept:** debugfs `mt76/mt6765_beacons` (beacons of the joined BSS that reached the host; with the
+firmware in sync only the first ≈ 12 after an association, and about 2 per second while power save is on),
+`runtime-pm`, `regidx`/`regval` (host reads of a dozing MAC return 0: pause power save for a read), quirk bit 2
+(MCU trace; `baev.py` in the log directory lists the block ack events).
+
+**Open:** (a) the current that power save saves is not measured (needs the reader on battery); (b) a
+BIP-protected broadcast deauthentication with the IGTK in the firmware is not tested (no way to trigger one
+here); (c) a DELBA event that overtakes its ADDBA inside mac80211's work item would leave the host without a
+session until the next request (not seen); (d) during a full scan pings are held for more than 1 s; (e) at WiFi
+restarts the access point sometimes answers "rejected temporarily" (status 30) and the association takes up to
+about 10 s; (f) one session on #187 reached full throughput with PMF although its agreements were deleted in the
+first 35 s: not explained.
+
+#### History: the search (#176–#186)
+
+**Before the fix (#176–#186): it worked in about half of the WiFi sessions.** In the others 50–100 % of
 incoming pings are lost and the rest arrive 1–5 s late (laptop pinging 4 times per second). Over all runs 41 of
 101 WiFi starts were good. Per session it is all or nothing.
 
@@ -421,7 +484,7 @@ went unnoticed); with power save nobody acts on the TIM. Stock's own snapshot (`
 connected, traffic) also shows RMAC 0x10/0x14 at zero, so the register alone is not the fault; what stock's LPON
 looked like is not recorded.
 
-**Ruled out** (each with ≥ 8 sessions unless noted):
+**Ruled out before the cause was found** (each with ≥ 8 sessions unless noted):
 
 1. DTIM period: the firmware gets the right value (1 on 2.4 GHz, 3 on 5 GHz; logged since #177).
 2. When `PM_BSS_CONNECTED` is sent: #178 sends it as stock, with the first beacon after the association
@@ -435,18 +498,6 @@ looked like is not recorded.
 5. Ownership: mt76's runtime PM (firmware own when idle; the handshake works on this chip, `runtime-pm` debugfs,
    usable in the gen4m mode since #179) does not change the outcome (5 sessions).
 6. Shared memory left over from the previous session: cleared at every start (#182): no effect, removed.
-
-**User switch:** `b6-wifi powersave on|off` (`POWER_SAVE` in `/etc/b6-wifi.conf`; bit 20 is set or cleared before every
-WiFi start), in Settings → WiFi → Advanced settings, marked experimental. Off by default until the cause is found.
-
-**Diagnostics kept:** debugfs `mt76/mt6765_beacons` (count of beacons of the joined BSS that reached the host and
-the arrival times of the last 64; a count that keeps rising = the bad state), `runtime-pm`, `regidx`/`regval`.
-
-**Open, in this order:** (a) what decides the state at a start: compare the complete init command stream of a good
-and a bad start (quirk bit 2 trace) and the events the firmware sends; (b) find the code that writes RMAC 0x10 /
-LPON 0x5c bit 29 in the firmware (decrypted regions are readable over `b6consys/peek`) and its condition; (c) a
-V1 boot with `kmod/b6wlanregs` extended by LPON, power save on, to see stock's values. The current that a working
-power save saves is not measured (needs the reader on battery).
 
 ### WiFi power through rfkill (2026-12-12, kernels #128/#129, certain)
 

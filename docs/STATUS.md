@@ -55,7 +55,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots: A = #185, B = #186 (active; both with voltage tracking and the thermal sleep fix; #186 = final log text).
+  slots: A = #189, B = #190 (active; both with voltage tracking, the thermal sleep fix and the WiFi block ack fix).
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -65,12 +65,14 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **Energy-aware scheduling** (2026-12-20, #183): energy model from `b6-cpufreq` (stock coefficients 275 / 85); light
   tasks go to cpu4-7 (94–96 % of samples), busy ones to cpu0-3; saving in mA not measured (`docs/power-mainline.md`).
 - [x] **Settings WiFi page** (2026-12-20): scan = refresh icon and three dots → Advanced settings in the header; country and a
-  power-save switch (experimental, off by default; `b6-wifi powersave`) on that page. Checked on the reader with the page script.
-- [ ] **WiFi power save** (2026-12-20, first step of the awake-current work): connected idle costs 81 mA. Test switch
-  (quirk bit 20) works in 41 of 101 WiFi starts; in the others incoming frames arrive seconds late or never. Cause
-  narrowed to the firmware coming up in one of two states per start (also without power save; marker: all beacons
-  reach the host); DTIM, command order, band, host register access, ownership and shared memory ruled out. Off by
-  default. Next: init command trace good vs bad, firmware disassembly (`docs/wifi-mainline.md` "Power save").
+  power-save switch (`b6-wifi powersave`, on by default since #190) on that page. Checked on the reader with the page script.
+- [x] **WiFi power save** (2026-12-20, #187–#190, first step of the awake-current work): works, on by default.
+  Cause of the lost frames: mt76's write of the RX routing register raced with the firmware's and took the
+  management frames away from it in about 6 of 10 WiFi starts (no beacon sync). With the firmware seeing them it
+  runs block ack itself: its events now feed mac80211, mac80211 sends no ADDBA requests, and a PMF connection gets
+  its IGTK into the firmware (without it every agreement was deleted). 10 starts with power save: 457 pings, 0
+  lost, median 4 ms; 100–110 Mbit/s down, 180–200 up; good after sleep and roams. Open: saving in mA (battery
+  run), broadcast deauthentication with BIP untested (`docs/wifi-mainline.md` "Power save").
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

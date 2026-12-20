@@ -19,14 +19,13 @@ Item {
         SwitchRow {
             objectName: "power-save"
             label: qsTr("Power save")
-            sub: qsTr("Experimental")
             checked: Wifi.powerSave
             onToggled: (on) => Wifi.setPowerSave(on)
         }
         Item { width: 1; height: 12 }
         Note {
             small: true
-            text: qsTr("The radio sleeps between the access point's beacons. With this firmware incoming data stalls for seconds in about half of the WiFi sessions; switching WiFi off and on starts a new one. Switching power save on restarts WiFi.")
+            text: qsTr("The radio sleeps between the access point's beacons and wakes up for waiting data. Incoming data can be delayed by up to a beacon interval (about 0.1 s). Switching power save on restarts WiFi when the running session was started without it.")
         }
     }
 }

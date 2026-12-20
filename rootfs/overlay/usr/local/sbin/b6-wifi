@@ -18,12 +18,12 @@
 #           $CONFFILE and applies it at once; "country auto" = derived from the time zone (zone.tab:
 #           Europe/Berlin -> DE), the default. Applied at every "up". Needs /lib/firmware/regulatory.db
 #           (wireless-regdb); without it the kernel stays on the world domain 00.
-#   powersave  WiFi power save (mainline, experimental; docs/wifi-mainline.md "Power save"): the reader's radio
+#   powersave  WiFi power save (mainline; docs/wifi-mainline.md "Power save"): the reader's radio
 #           sleeps between the access point's beacons. "powersave on|off" stores POWER_SAVE=yes|no in $CONFFILE.
 #           The driver reads its switch (quirk bit 20) when it registers: set or cleared before every WiFi
 #           start. A running session that has the bit follows at once (iw power_save); "off" always does.
 #           Prints "powersave: off", "powersave: on (active)" or "powersave: on (restart needed)" (WiFi is on,
-#           but was started without the bit: switch WiFi off and on). Default off.
+#           but was started without the bit: switch WiFi off and on). Default on (no POWER_SAVE line).
 #   wpa3    saved networks and WPA3: counts (with WPA3, to upgrade, not upgradable), and the upgrade itself when
 #           wpa_supplicant does not run. A saved WPA2 network with a passphrase (psk="...") and no key_mgmt line
 #           (or one with WPA-PSK and without SAE) gets "key_mgmt=SAE WPA-PSK WPA-PSK-SHA256" and "ieee80211w=1"
@@ -158,8 +158,8 @@ country_cmd() {   # [XX|auto]
 	echo "kernel: $($IW reg get 2>/dev/null | sed -n 's/^country \([^:]*\):.*/\1/p' | head -n 1)"
 }
 
-# power save: POWER_SAVE=yes in $CONFFILE; the driver's switch is bit 20 of its quirks parameter
-ps_conf() { [ "$(conf_get POWER_SAVE)" = yes ]; }
+# power save: on unless POWER_SAVE=no in $CONFFILE; the driver's switch is bit 20 of its quirks parameter
+ps_conf() { [ "$(conf_get POWER_SAVE)" != no ]; }
 ps_session() { q=$(cat "$QUIRKS" 2>/dev/null) && [ $((q & PS_BIT)) -ne 0 ]; }
 ps_quirk() {   # before a WiFi start: only bit 20 changes
 	q=$(cat "$QUIRKS" 2>/dev/null) || return 0

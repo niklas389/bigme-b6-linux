@@ -181,7 +181,8 @@ def test_powersave(src):
 
         def run(*a):
             return subprocess.run(["sh", B6WIFI, *a], capture_output=True, text=True, env=env)
-        assert run("powersave").stdout == "powersave: off\n"
+        assert run("powersave").stdout == "powersave: on (active)\n"     # no POWER_SAVE line: on (default)
+        assert open(conf).read() == "COUNTRY=DE\n"
         r = run("powersave", "on")                       # WiFi off: stored, taken at the next start
         assert r.stdout == "powersave: on (active)\n" and open(conf).read() == "COUNTRY=DE\nPOWER_SAVE=yes\n", r
         assert not os.path.exists(iwlog)
@@ -203,8 +204,9 @@ def test_powersave(src):
                        for n in ("conf_get", "ps_conf", "ps_session", "ps_quirk"))
         sh = 'CONFFILE=%s; QUIRKS=%s; PS_BIT=1048576; log() { echo "$*"; }\n%s\nps_quirk\n' % (conf, q, fn)
         for setting, before, after in (("no", 262379 | 1 << 20, 262379), ("no", 262379, 262379),
-                                       ("yes", 262379, 262379 | 1 << 20), ("yes", 3 | 1 << 20, 3 | 1 << 20)):
-            open(conf, "w").write("POWER_SAVE=%s\n" % setting)
+                                       ("yes", 262379, 262379 | 1 << 20), ("yes", 3 | 1 << 20, 3 | 1 << 20),
+                                       (None, 262379, 262379 | 1 << 20)):      # no line: on
+            open(conf, "w").write("POWER_SAVE=%s\n" % setting if setting else "COUNTRY=DE\n")
             open(q, "w").write("%d\n" % before)
             r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
             assert r.returncode == 0 and int(open(q).read()) == after, (setting, before, r)
