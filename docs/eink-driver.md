@@ -473,9 +473,14 @@ black/white checker), logs and frames in `work/device/2026-12-13_a2cap/` (not in
 | Partial A2 (area (101,203)–(700,650), `clean_a2` 0, anti-flicker 0, after a dithered GC16): 29 frames, not the A2 table. Explained 2026-12-13: the dither history requeued it as 0x84 with dither 6 ("Stock mode pipeline") | certain |
 | `clean_a2` = 1: A2 maps to 0x11 (built auto-clean A2, 30 frames) | certain |
 
-Mainline: einkd applies the same type-3 dither (four bands for full-screen areas) to DU/A2 updates with dither 3
-on the KMS backend; the driver has waveform `a2` (file table). Not ported: anti-flicker blend, dither history,
-partial-A2 behaviour, auto-clean tables.
+Mainline (state 2026-12-21): einkd sends its updates as "eink stock" requests and the kernel's stock engine
+(`mainline/eink/eink_stock.c`) does the rest as the stock driver: dither types incl. the anti-flicker variants of
+3 and 8, the dither history (`need_dither_again`: A2 inside a GC16 entry with the same dither → GU16, the
+29-frame "partial A2" above), clean modes dropping to the plain path for a partial area, the built auto-clean
+tables (`test_eink_stock_c.py`: C = Python model = stock snapshots). einkd's own type-3 dither is used only on
+kernels without the property (waveform `a2` / `du`). Not ported: the 5-bit A2 clean core (no preset reaches it;
+einkd sends clean Fast/Video updates as whole-layer jobs, as Bigme's hwcomposer does); not exact: a partial
+type-3 dither with anti-flicker (model ~80 %, needs a clean-off + anti-flicker custom policy).
 
 ## Stock mode pipeline (decompiled + traced 2026-12-13)
 

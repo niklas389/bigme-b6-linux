@@ -21,6 +21,8 @@
  * or 8 passes with the stock pre-processing (dither, regal) and per-pixel paths; every pass is one update here
  * (prepared while the one before streams, rails kept on). A newer request that stock would merge (same mode and
  * anti-flicker, area including the running job's) replaces the running job; any other waits for its last pass.
+ * Bits 20-22 are not stock: 20 = GC16 flash first, then the mode; 21 = a GC16 keeps its own dither; 22 alone = the
+ * commit shows nothing (STOCK_KEEP: the enabling commit of a client whose update follows with damage clips).
  * Scanout pause (docs/power-mainline.md, as stock): PAUSE_MS after the last update or commit, with no update running
  * or pending and the idle frame shown (rails off), the CRTC stops RDMA and DSI video mode; the next commit restarts
  * it, and the next power on waits for RESUME_VBL vblanks of the restarted scanout (rails only with running scanout).
@@ -98,7 +100,17 @@
 #define RESUME_WAIT_MS	200
 #define STOCK_FLASH	BIT_ULL(20)	/* "eink stock": GC16 flash of the area first, then the request itself */
 #define STOCK_DITHER	BIT_ULL(21)	/* "eink stock": a GC16 takes the request's dither (stock: the last job's) */
-#define STOCK_MASK	(0x30fffULL | STOCK_FLASH | STOCK_DITHER)	/* mode 0-7, dither 8-11, clean 16, af 17 */
+/*
+ * "eink stock" = STOCK_KEEP alone: this commit shows nothing. For the commit that enables the CRTC: a modeset
+ * loses the damage clips (drm_atomic_helper_check_plane_damage), so its update is always the whole plane, and a
+ * client that re-enables the output after a sleep could only send one full update there instead of its real
+ * request (einkd: a plain GC16, the profile's mode and dither lost; Niklas 2026-12-20). With the flag the panel
+ * keeps its image (bistable, and the engine's images are those of the last update), the output goes on, and the
+ * client's next commit is an ordinary update with clips. Honoured only while the whole panel content is known;
+ * otherwise the commit is the whole-plane update on the waveform path that it would be without the flag.
+ */
+#define STOCK_KEEP	BIT_ULL(22)
+#define STOCK_MASK	(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP)	/* mode 0-7, dither 8-11, clean 16, af 17 */
 #define STOCK_GC16	0x04ULL		/* the flash stage of a STOCK_FLASH request */
 #define STOCK_DITHER_MAX 8
 #define DRAIN_MAX	10
@@ -254,6 +266,7 @@ struct mtk_eink {
 	int busy;			/* jobs taken and not reported yet */
 	bool hash;
 	int colder;			/* debugfs: tables of a range 0..2 colder (tests of the long tables) */
+	unsigned int kept;		/* commits with STOCK_KEEP that showed nothing (state) */
 	struct power_supply *bat;	/* "battery" (fuel gauge), looked up at the first use that finds it */
 	int bat_temp;			/* its last temperature in 0.1 C, BAT_NONE = no usable reading */
 	unsigned long bat_at;		/* jiffies of that reading */
@@ -603,6 +616,8 @@ static int eink_plane_check(void *ctx, struct mtk_plane_state *ms)
 		return -EINVAL;			/* type 2 needs its map */
 	if ((ms->eink_stock & STOCK_FLASH) && (!(ms->eink_stock & 0xff) || stock_flash(ms->eink_stock & ~STOCK_FLASH)))
 		return -EINVAL;			/* flash-then-mode needs a mode that is not a flash itself */
+	if ((ms->eink_stock & STOCK_KEEP) && ms->eink_stock != STOCK_KEEP)
+		return -EINVAL;			/* "show nothing" carries no request */
 	return 0;
 }
 
@@ -775,6 +790,14 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 	stock = to_mtk_plane_state(ns)->eink_stock;
 
 	mutex_lock(&e->img_lock);
+	if (stock & STOCK_KEEP) {
+		if (e->known && !e->unk_valid && !fullref) {
+			e->kept++;		/* nothing copied: cur stays what the panel shows */
+			mutex_unlock(&e->img_lock);
+			return;
+		}
+		stock = 0;			/* content not known everywhere: the whole plane, as without the flag */
+	}
 	if (fullref) {
 		eink_copy(e, ns->fb, &full);
 		area = screen_to_layer(&full);
@@ -1644,11 +1667,11 @@ static ssize_t eink_state_read(struct file *file, char __user *ubuf, size_t len,
 	int n;
 
 	mutex_lock(&e->rep_lock);
-	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s colder %d\n"
+	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s colder %d kept %u\n"
 		      "scanout %s pauses %d resumes %d pause_fails %d\n",
 		      e->seq, e->busy, READ_ONCE(e->pend), READ_ONCE(e->known), READ_ONCE(e->enabled),
 		      READ_ONCE(e->hash), IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS),
-		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub", READ_ONCE(e->colder),
+		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub", READ_ONCE(e->colder), READ_ONCE(e->kept),
 		      mtk_crtc_eink_paused(e->crtc) ? "paused" : "running", e->pauses, e->resumes, e->pause_fails);
 	mutex_unlock(&e->rep_lock);
 	return simple_read_from_buffer(ubuf, len, pos, b, n);

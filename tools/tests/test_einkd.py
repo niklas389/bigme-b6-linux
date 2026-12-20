@@ -1409,7 +1409,20 @@ def test_kms_static():
     assert send.index("if (!hw->k.active || stock)") < send.index("hw->k.active ? c : SCREEN")
     assert "(wf == KWF_DU || wf == KWF_A2) && dither == 3" in send and "kms_dither3(hw->k.map" in send
     # stock modes: the property when the kernel has it, 0 on the enabling commit, no einkd self clean then
-    assert '"eink stock", NULL, NULL, 0)' in k and "if (k->P.stock) KADD(k->P.stock, modeset ? 0 : stock);" in k
+    assert '"eink stock", NULL, NULL, 0)' in k
+    # ... and on the enabling commit only "show nothing" (bit 22), which needs a kernel that has it and is never
+    # the first commit after einkd's start; the update then follows as an ordinary commit with its own request.
+    # At a resume with a repaint announced the output goes on at once.
+    assert "if (k->P.stock) KADD(k->P.stock, modeset ? stock & KMS_STOCK_KEEP : stock);" in k
+    assert "#define KMS_STOCK_KEEP (1ull << 22)" in k
+    en = k[k.index("static int kms_enable"):]
+    assert en.index("if (k->active) return 1;") < en.index("if (!k->commits || !(k->stock_max & KMS_STOCK_KEEP)) return 0;") < \
+        en.index("kms_commit(k, 1, 0, KMS_STOCK_KEEP,")
+    assert send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);") < send.index("kms_enable(&hw->k)") < \
+        send.index("if (!hw->k.active || stock)")
+    wake = d[d.index("static void hw_wake"):d.index("static int hw_open")]
+    assert wake.index("if (!hw->kms || hw->k.active) return;") < wake.index("kms_fill(") < wake.index("kms_enable(")
+    assert "s->wake_on = s->sleep_app;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }" in d
     assert "s.p.self_clean = hw.kms && !hw.k.P.stock;" in d
     assert "kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p)" in send
     sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]

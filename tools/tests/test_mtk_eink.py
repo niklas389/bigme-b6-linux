@@ -191,7 +191,16 @@ def check_engine():
     # flash-then-mode as one request (bit 20): the flash is the job taken, the mode stays pending for the same
     # area (two commits lost the mode pass behind a waiting flash); only with a mode that is not itself a flash
     assert re.search(r"#define STOCK_FLASH\s+BIT_ULL\(20\)", code) and re.search(r"#define STOCK_DITHER\s+BIT_ULL\(21\)", code)
-    assert "(0x30fffULL | STOCK_FLASH | STOCK_DITHER)" in code
+    assert "(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP)" in code
+    # bit 22 alone = the commit shows nothing (the enabling commit after a sleep): only while the whole panel content
+    # is known and no full refresh is asked; else the whole plane on the waveform path, as without the flag
+    assert re.search(r"#define STOCK_KEEP\s+BIT_ULL\(22\)", code)
+    assert "(ms->eink_stock & STOCK_KEEP) && ms->eink_stock != STOCK_KEEP" in body(code, "eink_plane_check")
+    keep = cm[cm.index("if (stock & STOCK_KEEP) {"):]
+    assert keep.index("if (e->known && !e->unk_valid && !fullref) {") < keep.index("mutex_unlock(&e->img_lock);") < \
+        keep.index("return;") < keep.index("stock = 0;") < keep.index("eink_copy(")
+    assert cm.index("mutex_lock(&e->img_lock);") < cm.index("if (stock & STOCK_KEEP) {")
+    assert "kept %u" in code
     assert "return v & STOCK_FLASH ? STOCK_GC16 : v;" in body(code, "stock_stage")
     tp = body(code, "take_pending")
     assert "j->stock = (u32)stock_stage(e->pend_stock);" in tp and "e->pend_stock &= ~STOCK_FLASH;" in tp

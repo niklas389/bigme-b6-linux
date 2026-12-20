@@ -826,6 +826,7 @@ struct srv {
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
+	int wake_on;               /* resume: an app repaints now, switch the output on while it does (main loop) */
 	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
 	uint32_t sleep_serial;
 	long long sleep_deadline;
@@ -2138,6 +2139,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		/* "redraw": an app drew this sleep's screen and repaints now, so an update follows (b6-suspend
 		 * waits for it before the frontlight comes back; without one it would wait for nothing) */
 		ctl_reply(c, 0, s->sleep_app ? "redraw" : NULL);
+		s->wake_on = s->sleep_app;
 		s->sleep_app = 0;
 		return;
 	case EINKD_CTL_LAUNCH:
@@ -2525,6 +2527,10 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		if (stock && (fl & CODE_FLASH)) stock |= 1ull << 20;
 		if (stock && (fl & CODE_OWN_DITHER)) stock |= 1ull << 21;
 		struct rect c = to_screen(p);
+		if (!hw->k.active) {           /* after a sleep: output on first (nothing shown), then this update as it is */
+			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
+			if (kms_enable(&hw->k) < 0) return -1;
+		}
 		if (!hw->k.active || stock)    /* enabling commit: whole plane; stock: the driver dithers, true greys */
 			kms_fill(hw->k.map, hw->k.pitch, hw->screen, hw->k.active ? c : SCREEN);
 		else if ((wf == KWF_DU || wf == KWF_A2) && dither == 3)   /* as the stock driver (anti_flicker: not modelled) */
@@ -2539,6 +2545,15 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		.layer_w = PANEL_W, .layer_h = PANEL_H, .one = 1,
 	};
 	return ioctl(hw->disp, DISP_IOCTL_EINK_UPDATE, &cfg);
+}
+
+/* Resume with a repaint announced: the output goes on (bridge, about 0.2 s; nothing shown) while the app draws.
+ * Kernels without KMS_STOCK_KEEP: nothing, the update's own commit enables the output. */
+static void hw_wake(struct hw *hw)
+{
+	if (!hw->kms || hw->k.active) return;
+	kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
+	if (kms_enable(&hw->k) < 0) fprintf(stderr, "einkd: display on: %s\n", strerror(errno));
 }
 
 static int hw_open(struct hw *hw, int fake)
@@ -2730,6 +2745,7 @@ int main(int argc, char **argv)
 	sigdelset(&sigs_poll, SIGTERM); sigdelset(&sigs_poll, SIGINT); sigdelset(&sigs_poll, SIGUSR1);
 	while (!stop) {
 		if (shot) { shot = 0; write_shot(s.p.screen); }
+		if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }
 		long long now = now_ms(), next = tick(&s.p, now);
 		if (s.sleep_phase == SLEEP_WAIT_APP && now >= s.sleep_deadline) {
 			fprintf(stderr, "einkd: no SLEEP_READY from the focused app, going on\n");

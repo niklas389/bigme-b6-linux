@@ -353,6 +353,38 @@ einkd's image during the sleep is the cover (94 grey levels, checked from a SIGU
 Test: `test_einkd.py` (two draws before `SLEEP_READY` = one update, repeats after it = none, also at resume;
 cancelled sleep sends the held draw).
 
+### First update after an enable (2026-12-21, #192, `work/device/2026-12-20_powerkey/pkwake-192.log`)
+
+Before: einkd enabled the CRTC with its first update after a sleep. That commit is a modeset, the DRM helper
+drops its damage clips (`drm_atomic_helper_check_plane_damage`), so einkd sent it as a whole-plane GC16 on the
+waveform path: every wake drew one plain GC16 without the profile's dither, and the mode pass of the request
+(HD after a flash, the Default passes) was lost in it.
+
+Now: "eink stock" bit 22 alone (`STOCK_KEEP`) = the commit shows nothing. The driver honours it while the whole
+panel content is known (`known`, no unknown area) and no full refresh is asked: nothing is copied, the engine's
+images stay those of the last update, which the panel still shows. Otherwise the commit is the whole-plane
+waveform update it was before. einkd (`kms_enable`) enables the output this way after a sleep and sends the
+update as an ordinary commit with its own mode, dither and area; at `einkctl resume` it does so at once when an
+app repaints (reply "redraw"), so the bridge enable runs while the app draws. The first commit after einkd's
+start is still the whole-plane GC16 (einkd does not know the panel then); kernels without the bit (property
+range) get the old behaviour. `b6eink/state` counts `kept`.
+
+On the reader (#192, key script, USB connected; certain):
+
+| Case | Before (#191) | Now |
+|---|---|---|
+| Wake with KOReader (Magazine page) | one `gc16 0x0 dither 0`, complete 0.98–1.02 s after the key | `stock 0x4 dither 4` (flash) complete at 0.96 s, `stock 0x21 dither 4` (HD pass, chained) at 1.34 s: what KOReader's full refresh is when awake |
+| Enable after the key | 0.25 s (with KOReader's repaint) | 0.07 s; bridge ready at 0.22 s |
+| Wake with the launcher, nothing to draw | output stays off | the same (`enabled 0` until the first update, `kept` counts it then) |
+| First update after that | whole-plane plain GC16, then the request | the request itself |
+
+Cost: the wake's last pass ends 0.36 s later in a grey content mode, because the mode pass is drawn at all;
+the first complete image is as early as before. Not looked at by eye yet (Niklas).
+
+A2 rules on the reader (#192): in the Video profile a request `0x303b3` after a GC16 with dither 3 ran as
+`mode 0x84 dither 3 … requeued` (29 frames: the dither history), Video jobs as 8 passes of `stock 0x11`. The
+"A2 details" that this document listed as open were part of the stock engine already (Open question 1).
+
 ### Battery temperature source (2026-12-20, #191)
 
 Stock (`eink_get_temperature_thread`, `docs/eink-driver.md`): panel temperature = min(PMIC NTC, battery NTC), the
@@ -374,8 +406,10 @@ range by one near 24/25 °C, where the tables change from 34 to 29 frames; not c
 ## Open questions
 
 1. ~~A2 fast path~~ **Answered 2026-12-13:** stock A2 frames equal the general index path with the file's A2 table
-   after the type-3 dither (byte-exact, three full-screen captures). Open: partial A2 (29 frames observed), dither
-   history, anti-flicker blend.
+   after the type-3 dither (byte-exact, three full-screen captures). Partial A2 (29 frames observed), dither
+   history and anti-flicker blend: explained 2026-12-13 and part of the kernel's stock engine since the stock
+   pipeline port (`docs/eink-driver.md` "Stock mode pipeline"; this line still called them open until 2026-12-21).
+   Left: the 5-bit A2 clean core (not reached) and the partial type-3 dither with anti-flicker (model ~80 %).
 2. Frame deadlines in a kernel thread under load (one frame per 12.13 ms vblank); measured in E2.
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. ~~Battery temperature on mainline (fuel gauge)~~ — done in #191 (2026-12-20).

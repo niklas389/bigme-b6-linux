@@ -5,7 +5,11 @@
  * blocking atomic commit with FB_DAMAGE_CLIPS = the rect and the plane property "eink waveform"; the driver
  * copies the damage during the commit, so the buffer may be written again as soon as the ioctl returns.
  * The CRTC is enabled with the first update after start or resume: that commit is a modeset, which damages
- * the whole plane (drm_atomic_helper_check_plane_damage), so it is always sent as a full GC16. Sleep switches
+ * the whole plane (drm_atomic_helper_check_plane_damage), so it is always sent as a full GC16. After a sleep that
+ * lost the update's own mode, dither and area (every wake drew a plain full GC16): on kernels with "eink stock"
+ * bit 22 (KMS_STOCK_KEEP, 2026-12-21) the output is enabled by a commit that shows nothing (kms_enable: the panel
+ * kept its image and the driver knows it), and the update follows as an ordinary commit. The first commit after
+ * einkd's start stays the full GC16: einkd does not know what the panel shows then. Sleep switches
  * the CRTC off; the driver first runs the running and the pending update (drain), then the rails go off.
  * Stock modes: when the plane has "eink stock" (kernels from 2026-12-13), an update with a stock value (Bigme
  * code | dither << 8 | auto clean << 16 | anti-flicker << 17) runs the stock pipeline in the driver (dither, clean
@@ -36,6 +40,7 @@ struct kms {
 	int commits;
 	uint64_t stock_max;            /* upper end of "eink stock": tells which request flags the kernel has */
 };
+#define KMS_STOCK_KEEP (1ull << 22)    /* "eink stock", alone: this commit shows nothing (the enabling commit) */
 
 static int kms_ioctl(struct kms *k, unsigned long req, void *arg)
 {
@@ -170,7 +175,8 @@ no:
 /*
  * One blocking commit. on: 1 = enabled with the plane (modeset if the CRTC is off: full plane damage), 0 =
  * CRTC off (returns once the driver has drained and powered off). Rect in screen coordinates, inclusive.
- * stock: "eink stock" value (0 = waveform wf; ignored without the property; the enabling commit is GC16).
+ * stock: "eink stock" value (0 = waveform wf; ignored without the property; the enabling commit is GC16, or
+ * shows nothing with KMS_STOCK_KEEP).
  */
 static int kms_commit(struct kms *k, int on, int wf, uint64_t stock, int x0, int y0, int x1, int y1)
 {
@@ -206,7 +212,7 @@ static int kms_commit(struct kms *k, int on, int wf, uint64_t stock, int x0, int
 		KADD(k->P.ch, k->mode.vdisplay);
 		KADD(k->P.damage, dblob);
 		KADD(k->P.wf, k->wf[modeset ? 0 : wf]);   /* the enabling commit: full GC16 (whole plane) */
-		if (k->P.stock) KADD(k->P.stock, modeset ? 0 : stock);
+		if (k->P.stock) KADD(k->P.stock, modeset ? stock & KMS_STOCK_KEEP : stock);
 	}
 	struct drm_mode_atomic a = {
 		.flags = modeset ? DRM_MODE_ATOMIC_ALLOW_MODESET : 0, .count_objs = no,
@@ -223,5 +229,18 @@ static int kms_commit(struct kms *k, int on, int wf, uint64_t stock, int x0, int
 	return r;
 #undef KADD
 #undef KOBJ
+}
+
+/*
+ * Output on again after a sleep, nothing shown (the buffer must hold the whole screen: a driver that does not
+ * know the panel content everywhere ignores the flag and draws the plane as a full GC16). Returns 1 = the output
+ * is on and the caller's update goes out as an ordinary commit, 0 = not possible here (first commit after start,
+ * older kernel: the caller's update is the enabling commit), -1 = error.
+ */
+static int kms_enable(struct kms *k)
+{
+	if (k->active) return 1;
+	if (!k->commits || !(k->stock_max & KMS_STOCK_KEEP)) return 0;
+	return kms_commit(k, 1, 0, KMS_STOCK_KEEP, 0, 0, k->mode.hdisplay - 1, k->mode.vdisplay - 1) < 0 ? -1 : 1;
 }
 #endif
