@@ -329,7 +329,29 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch, to be
   removed or kept when the cause is known).
 - Side findings: KOReader's sleep sequence costs four full flashes and 1.5–1.75 s of rails; one GC16 of the final
-  image would do. Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
+  image would do (done 2026-12-20: "Sleep screen as one update"). Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
+
+### Sleep screen as one update (2026-12-20, einkd)
+
+An app's sleep screen was drawn as the app sent it. KOReader sends a white full flash ("to eliminate ghosting"),
+the cover, and with its "extra redraws" setting (`screensaver_extra_flash_count` = 1 on the reader) black and the
+cover again: four full GC16s, display off 2.2 s after the key. einkd now treats the sleep screen as one update
+(not in sleep mode `app`, which keeps the app's own sequence):
+
+- `PREPARE_SLEEP` → `SLEEP_READY` (or the 2 s deadline): the app's updates are composed and held (`sleep_draw`);
+  at `SLEEP_READY` the final image of that area goes out once in the sleep-screen quality (GC16 with dither 4,
+  or flash + HD / REGAL).
+- After `SLEEP_READY` and while asleep every update is composed and held (before: GC16 requests went out). At
+  resume the held area is sent in its best mode, unless the panel already shows that image (compared with the
+  image sent in sleep-screen quality): KOReader's repeats end with the cover, so nothing is sent for them.
+- A resume before `SLEEP_READY`, or a requester that disappears, sends what was held.
+
+Measured on the reader (#191, KOReader in front, key script, two runs): one GC16 (`stock 0x4 dither 4`), complete
+1.27 / 1.18 s after the key (before: first GC16 at 1.1 s, display off at 2.2 s), display off directly after it;
+einkd's image during the sleep is the cover (94 grey levels, checked from a SIGUSR1 dump); the wake is unchanged
+(one GC16, 1.0 s). Not checked by eye yet (Niklas). The KOReader setting can stay: it costs nothing now.
+Test: `test_einkd.py` (two draws before `SLEEP_READY` = one update, repeats after it = none, also at resume;
+cancelled sleep sends the held draw).
 
 ### Battery temperature source (2026-12-20, #191)
 

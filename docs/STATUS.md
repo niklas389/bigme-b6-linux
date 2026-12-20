@@ -81,6 +81,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   tried by Niklas. `docs/power-mainline.md` "Power key presses in a row".
 - [x] **E-ink temperature = min(PMIC NTC, battery)** as stock (2026-12-20, #191): `docs/eink-engine.md` "Battery
   temperature source". On the reader: PMIC 28, battery 27.7 → 27, range 8 (PMIC alone: 9).
+- [x] **Sleep screen as one update** (2026-12-20, einkd): KOReader's four full flashes (2.2 s) are one GC16 of the cover
+  now (1.2 s from the key to display off); `docs/eink-engine.md` "Sleep screen as one update". To be looked at on the
+  panel by Niklas.
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

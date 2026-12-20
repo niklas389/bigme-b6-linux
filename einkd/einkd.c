@@ -792,6 +792,8 @@ struct srv {
 	int await;                 /* focused app without a first frame: the focus GC16 waits for it (-1 = none) */
 	struct rect sleep_held;    /* screen area drawn after SLEEP_READY and not sent (srv_request), sent on resume */
 	int sleep_held_mode;
+	struct rect sleep_draw;    /* screen area the app drew for its sleep screen (PREPARE_SLEEP .. SLEEP_READY): one update */
+	int sleep_draw_mode;
 	long long await_until;
 	struct client cl[MAXCL];
 	int stack[MAXCL], nstack;  /* app/launcher clients, focused = last */
@@ -954,26 +956,71 @@ static void rot_copy(struct srv *s, struct rect r)
 	}
 }
 
-/* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates. */
-static void srv_request(struct srv *s, int mode, struct rect r, long long now)
+/* A logical screen rect as the pipeline's (portrait) rect; a rotated screen is copied into the pipeline's image. */
+static struct rect srv_panel_rect(struct srv *s, struct rect r)
 {
-	/* the sleep screen is final once the app answered SLEEP_READY: later small updates (KOReader redraws a corner
-	 * indicator) are composed but held and sent on resume. On mainline an EXTREME there became the driver's 8-pass
-	 * Video job over the GC16 sleep screen and left it half drawn, partly negative (2026-12-13). GC16 goes out. */
-	if (s->p.sleeping && s->p.sleep_mode != SLEEPMODE_APP && s->sleep_phase == SLEEP_WAIT_APP)
-		mode = EINKD_GC16;              /* the app draws its sleep screen: sent in the sleep-screen quality */
-	if (s->sleep_phase == SLEEP_SETTLE && mode != EINKD_GC16) {
-		if (s->p.verbose) fprintf(stderr, "einkd: %s during sleep: held\n", einkd_mode_names[mode]);
-		s->sleep_held = rect_union(s->sleep_held, rect_clip(r, lscreen(s)));
-		s->sleep_held_mode = mode;
-		return;
-	}
 	r = rect_clip(r, lscreen(s));
 	if (s->rot && !rect_empty(r)) {
 		rot_copy(s, r);
 		r = rot_rect(s->rot, r, 0);
 	}
-	panel_request(&s->p, mode, r, now);
+	return r;
+}
+
+/* Does the panel show the pipeline's image in r already, in sleep-screen quality (this sleep's sleep_img)? */
+static int sleep_shown(const struct state *st, struct rect r)
+{
+	r = rect_clip(r, SCREEN);
+	if (rect_empty(r) || !rect_contains(st->sleep_rect, r)) return 0;
+	for (int y = r.y0; y <= r.y1; y++)
+		if (memcmp(st->screen + (size_t)y * EINKD_W + r.x0, sleep_img + (size_t)y * EINKD_W + r.x0,
+			   (size_t)(r.x1 - r.x0 + 1)))
+			return 0;
+	return 1;
+}
+
+/* Queue a screen rect for the panel: the pipeline gets it in portrait coordinates.
+ * Around a sleep (not in sleep mode "app", which sends the app's own sequence as it comes):
+ * - PREPARE_SLEEP .. SLEEP_READY: the app draws its sleep screen. Composed and held; sleep_settle sends the final
+ *   image once, in the sleep-screen quality. KOReader sends a white flash, the cover, and with its "extra
+ *   redraws" black and the cover again: four full GC16s, 2.2 s until the display was off (Niklas 2026-12-20).
+ * - after SLEEP_READY and while asleep: the sleep screen is final. Later updates are composed, held and sent on
+ *   resume (sleep_resume), unless the panel shows that image already (the extra redraws end with the cover).
+ *   On mainline an EXTREME there became the driver's 8-pass Video job over the GC16 sleep screen and left it
+ *   half drawn, partly negative (2026-12-13). */
+static void srv_request(struct srv *s, int mode, struct rect r, long long now)
+{
+	int own = s->p.sleep_mode == SLEEPMODE_APP;
+	if (s->sleep_phase == SLEEP_WAIT_APP && !own) {
+		if (s->p.verbose) fprintf(stderr, "einkd: %s for the sleep screen: held until SLEEP_READY\n", einkd_mode_names[mode]);
+		s->sleep_draw = rect_union(s->sleep_draw, rect_clip(r, lscreen(s)));
+		s->sleep_draw_mode = mode;
+		return;
+	}
+	if ((s->sleep_phase == SLEEP_SETTLE && (mode != EINKD_GC16 || !own)) || (s->asleep && !own)) {
+		if (s->p.verbose) fprintf(stderr, "einkd: %s during sleep: held\n", einkd_mode_names[mode]);
+		if (mode == EINKD_GC16 || rect_empty(s->sleep_held) || s->sleep_held_mode != EINKD_GC16)
+			s->sleep_held_mode = mode;          /* as the pipeline: the better quality stays */
+		s->sleep_held = rect_union(s->sleep_held, rect_clip(r, lscreen(s)));
+		return;
+	}
+	panel_request(&s->p, mode, srv_panel_rect(s, r), now);
+}
+
+/* Resume: what was held is sent now, unless the panel shows it (call before st->sleep_rect is reused). */
+static void sleep_resume(struct srv *s, long long now)
+{
+	struct rect h = rect_union(s->sleep_held, s->sleep_draw);
+	int mode = rect_empty(s->sleep_held) ? s->sleep_draw_mode : s->sleep_held_mode;
+	if (!rect_empty(s->sleep_held) && !rect_empty(s->sleep_draw) && s->sleep_draw_mode == EINKD_GC16) mode = EINKD_GC16;
+	s->sleep_held = s->sleep_draw = EMPTY;
+	if (rect_empty(h)) return;
+	h = srv_panel_rect(s, h);
+	if (sleep_shown(&s->p, h)) {
+		if (s->p.verbose) fprintf(stderr, "einkd: held update: the panel shows it already, not sent\n");
+		return;
+	}
+	panel_request(&s->p, mode, h, now);
 }
 
 /* Copy a surface rect (surface coordinates, clipped) into the screen; returns the screen rect. */
@@ -1620,6 +1667,11 @@ static void sleep_finish(struct srv *s, int status)
 static void sleep_settle(struct srv *s, long long now)
 {
 	s->p.noclean = 1;
+	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen: its final image, one update */
+		struct rect d = s->sleep_draw;
+		s->sleep_draw = EMPTY;
+		panel_request(&s->p, EINKD_GC16, srv_panel_rect(s, d), now);
+	}
 	flush_pending(&s->p, now);
 	s->sleep_phase = SLEEP_SETTLE;
 	long long t = s->p.last_flush + sleep_settle_ms;
@@ -1639,7 +1691,10 @@ static void remove_client(struct srv *s, int i, long long now)
 	c->fd = -1;
 	if (s->await == i) s->await = -1;
 	if (s->owner == i) s->owner = -1;
-	if (s->sleep_ctl == i) { s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; s->p.sleeping = 0; }
+	if (s->sleep_ctl == i) {                /* the requester is gone: no sleep, what was held goes out */
+		s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; s->p.sleeping = 0;
+		sleep_resume(s, now);
+	}
 	else if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) sleep_settle(s, now);
 	if (s->ovl == i) {
 		int was_open = s->ovl_open;
@@ -2076,11 +2131,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->last_input = now;
 		if (s->sleep_phase != SLEEP_NONE) sleep_finish(s, ECANCELED);
 		s->asleep = s->p.hold = s->p.noclean = s->p.sleeping = 0;
-		if (!rect_empty(s->sleep_held)) {
-			struct rect h = s->sleep_held;
-			s->sleep_held = EMPTY;
-			srv_request(s, s->sleep_held_mode, h, now);
-		}
+		sleep_resume(s, now);
 		for (int k = 0; k < MAXCL; k++)
 			if (s->cl[k].fd >= 0 && s->cl[k].hello && (s->cl[k].flags & EINKD_FL_SLEEP))
 				send_simple(&s->cl[k], EINKD_RESUMED);
@@ -2639,7 +2690,7 @@ int main(int argc, char **argv)
 	s.sleep_ctl = -1;
 	s.owner = -1;
 	s.await = -1;
-	s.sleep_held = EMPTY;
+	s.sleep_held = s.sleep_draw = EMPTY;
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";

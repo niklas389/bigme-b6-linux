@@ -430,7 +430,7 @@ def test_server(exe, ctl, tmp):
         a.damage(0, 0, W, 100, RF_FULL)
         a.sleep_ready(serial)
         assert srv.gc16().endswith("area=" + panel(0, BAR, W, 100))   # + comic's own redraw, then hold
-        a.fill(W - 60, 10, 40, 40, 0)                         # after SLEEP_READY: a small redraw is held
+        a.fill(W - 60, 10, 40, 40, 255)                       # after SLEEP_READY: a small redraw is held
         a.damage(W - 60, 10, 40, 40, RF_FAST)                 # (EXTREME there broke the sleep screen)
         th.join(10)
         assert res["r"].returncode == 0 and 0.5 < res["t"] < 3.0, res
@@ -459,6 +459,46 @@ def test_server(exe, ctl, tmp):
         a.quiet(0.3)
         srv.tap(500, 500)                                     # awake again: delivered
         assert (EV_ABS, PY, 500 - BAR) in a.input()
+        # An app's sleep screen is one update. KOReader draws a white flash, then the cover, and after SLEEP_READY
+        # its "extra redraws" (black, the cover again): four full GC16s, 2.2 s (2026-12-20). What comes before
+        # SLEEP_READY is held and its final image sent once; the repeats are held too, and nothing is sent for them
+        # at resume: the panel shows that image.
+        th = threading.Thread(target=sleep_cmd)
+        th.start()
+        serial, _ = struct.unpack("<II", a.expect(PREPARE_SLEEP))
+        a.fill(0, 0, W, 100, 255)
+        a.damage(0, 0, W, 100, RF_FULL)
+        srv.no_update(0.2)
+        a.fill(0, 0, W, 100, 64)
+        a.damage(0, 0, W, 100, RF_FULL)
+        srv.no_update(0.1)
+        a.sleep_ready(serial)
+        assert srv.gc16().endswith("area=" + panel(0, BAR, W, 100))
+        a.fill(0, 0, W, 100, 0)
+        a.damage(0, 0, W, 100, RF_FULL)
+        time.sleep(0.1)
+        a.fill(0, 0, W, 100, 64)
+        a.damage(0, 0, W, 100, RF_FULL)
+        th.join(10)
+        assert res["r"].returncode == 0 and res["t"] < 3.0, res
+        a.damage(0, 0, W, 100, RF_FULL)                       # asleep: the same again
+        srv.no_update(0.4)
+        assert einkctl("resume").stdout.strip() == "redraw"
+        a.expect(RESUMED)
+        srv.no_update(0.4)
+        # resume while the app still draws its sleep screen (cancelled): what it drew is sent then
+        th = threading.Thread(target=sleep_cmd)
+        th.start()
+        a.expect(PREPARE_SLEEP)
+        a.fill(0, 0, W, 100, 200)
+        a.damage(0, 0, W, 100, RF_PARTIAL)
+        srv.no_update(0.2)
+        einkctl("resume")
+        a.expect(RESUMED)
+        th.join(10)
+        assert res["r"].returncode != 0, res
+        ups = srv.drain(0.4)
+        assert len(ups) == 1 and ups[0].endswith("area=" + panel(0, BAR, W, 100)), ups
         # an app that does not answer: einkd goes on after 2 s
         t0 = time.time()
         th = threading.Thread(target=sleep_cmd)
