@@ -88,6 +88,9 @@ def main():
     assert "<0 0x00110c00 0 0x1400>, <0 0x10450000 0 0x100>, <0 0x10451000 0 0x8>" in node
     assert "<0 0x10471000 0 0x8>" in node and "GIC_SPI 207 IRQ_TYPE_LEVEL_HIGH" in node
     assert 'reg-names = "csram", "mbox0", "mbox0_ctrl", "mbox2_ctrl"' in node
+    # CPU capacities as the stock DT: the scheduler must know that cpu0-3 (2.2 GHz) are faster than cpu4-7 (1.6 GHz)
+    caps = re.findall(r"cpu(\d): cpu@[0-9a-f]+ \{[^}]*?capacity-dmips-mhz = <(\d+)>;", dts)
+    assert caps == [(str(i), "1024" if i < 4 else "801") for i in range(8)], caps
     print("b6_cpufreq self-test OK" + ("" if os.path.exists(IMAGE) else " (no work/boot/Image: table not compared)"))
 
 

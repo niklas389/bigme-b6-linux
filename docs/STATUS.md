@@ -55,7 +55,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots: B = #174 (active), A = #173.
+  slots: A = #175 (active; #174 + CPU capacities for the scheduler + USB name "Bigme B6"), B = #174.
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

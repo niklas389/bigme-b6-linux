@@ -671,6 +671,18 @@ Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb cou
     limits exist; `b6-pm up` starts it (`CPUFREQ`, `CPUFREQ_TOP` in `/etc/b6-pm.conf`).
   - Open: current measurement (idle, load), thermal limits, EEM.
 
+### Scheduler view of the two clusters (2026-12-20, #175)
+
+- Until #174 the DT had no `capacity-dmips-mhz`: `cpu_capacity` read 1024 for all eight cores, the scheduler
+  placed tasks without knowing that cpu0-3 reach 2.2 GHz and cpu4-7 1.6 GHz (certain, sysfs).
+- #175: the stock DT's values (cpu0-3 1024, cpu4-7 801). With the cpufreq policies the kernel scales them by the
+  maximum frequency: `cpu_capacity` 1024 / 582 (certain). A busy shell loop started on cpu4-7 ran on cpu0-3 two
+  seconds later in 6 of 6 tries.
+- Not done: an energy model (stock `dynamic-power-coefficient` 275 / 85), so no energy-aware placement. Both
+  clusters share VPROC, so the gain is expected to be small (guess); candidate after the awake-current work.
+- Scaling as before: schedutil on two policies, 16 OPPs each through the SSPM, normal mode capped at
+  1750/1050 MHz, cpuidle governor menu with core-off and cluster-off (99.6 % cluster-off at idle).
+
 ## Thermal limits (2026-12-12, kernels #118–#121)
 
 - Stock: thermal controller at 0x1100b000 (5 CPU sensors TS1-TS5 on two controllers: TS1-3 at offset 0, TS4/5 at
