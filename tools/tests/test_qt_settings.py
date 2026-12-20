@@ -68,6 +68,14 @@ def static():
         bars = re.findall(r'\\u([0-9a-f]{4})', icons.split("wifiBars:")[1].split("]")[0])
         assert bars == [table[n] for n in ("signal_wifi_0_bar", "network_wifi_1_bar", "network_wifi_2_bar",
                                           "network_wifi_3_bar", "signal_wifi_4_bar")], bars
+    # header actions: a constant list and fixed positions (a rebuilt row once put both buttons on one spot on the
+    # reader: the tap on the scan icon opened the advanced settings)
+    mq = rd(Q, "qml", "Main.qml")
+    acts = mq[mq.index("id: acts"):mq.index("Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Style.border")]
+    assert "x: index * Style.header" in acts and "Row {" not in acts and "page.item.actionEnabled(modelData.name)" in acts
+    wp = rd(Q, "qml", "WifiPage.qml")
+    al = re.search(r"readonly property var actions: (\[.*?\])\n", wp).group(1)
+    assert "Wifi." not in al and "function" not in al, al
     h = rd(Q, "helper", "b6-settings-helper.c")
     unit = rd(REPO, "debian", "overlay", "etc", "systemd", "system", "b6-settings-helper@.service")
     assert "B6_HELPER_ANY_PEER" not in unit and "Environment" not in unit
@@ -170,7 +178,10 @@ def setup():
     os.makedirs(T)
     write(os.path.join(T, "etc", "b6-power.conf"), "# power\nAUTO_SLEEP=10\nUSB_WAKE=yes\n")
     write(os.path.join(T, "hostbin", "b6-wifi"),
-          '#!/bin/sh\necho "args: $*" >> %s/wifi.log\necho "country: DE (automatic)"\n' % T, 0o755)
+          '#!/bin/sh\necho "args: $*" >> %s/wifi.log\n'
+          'if [ "$1" = powersave ]; then\n\t[ -z "$2" ] || echo "$2" > %s/ps\n'
+          '\tif [ "$(cat %s/ps 2>/dev/null)" = on ]; then echo "powersave: on (restart needed)"; else echo "powersave: off"; fi\n'
+          '\texit 0\nfi\necho "country: DE (automatic)"\n' % (T, T, T), 0o755)
     # fake apt-get: update and upgrade write status lines to fd 3 (APT::Status-Fd=3); --print-uris lists two
     # upgrades and a new package (one with an epoch); $T/apt.fail makes update fail; the upgrade takes
     # $T/apt.slow seconds per step and logs when it has finished ("apt done": also after the client has gone)
@@ -267,6 +278,10 @@ def helper_unit(exe):
         f = helper_req(exe, "country\tFR", "country", "country\tde", "country\tauto", "country\tXX;id")
         assert [s for s, _ in f] == ["OUT", "OK", "OUT", "OK", "ERR", "OUT", "OK", "ERR"], f
         assert rd(T, "wifi.log").split("\n")[:3] == ["args: country FR", "args: country", "args: country auto"]
+        f = helper_req(exe, "powersave\ton", "powersave", "powersave\toff", "powersave\tyes", "powersave\ton;id")
+        assert [s for s, _ in f] == ["OUT", "OK", "OUT", "OK", "OUT", "OK", "ERR", "ERR"], f
+        assert f[0][1] == "powersave: on (restart needed)\n" and f[4][1] == "powersave: off\n", f
+        assert rd(T, "wifi.log").split("\n")[3:6] == ["args: powersave on", "args: powersave", "args: powersave off"]
         # apt check: two commands, one final frame; phases and apt's status lines as STA; the stamp is touched
         f = helper_req(exe, "apt\tcheck", "apt\tinstall\tfoo")
         assert f[-1] == ("ERR", "not allowed") and [x for x in f if x[0] == "OK"] == [("OK", "0")], f
@@ -409,7 +424,7 @@ def app(exe):
         t = texts("wifi")
         assert "Connected: HomeNet, 192.168.1.5" in t and t.index("HomeNet") < t.index("Cafe") < t.index("Open"), t
         assert "connected" in t and "open" in t and not any("\\x00" in x for x in t), t
-        assert "Country: DE (auto)" in t, t
+        assert "Networks" in t and not any(x.startswith("Country") for x in t), t
         got = [g for g in wpa.got if g not in ("STATUS", "LIST_NETWORKS", "SCAN_RESULTS", "SCAN")]
         assert got == ["ADD_NETWORK", "SET_NETWORK 1 ssid 43616665", 'SET_NETWORK 1 psk "se cret!9"',
                        "SET_NETWORK 1 key_mgmt SAE WPA-PSK WPA-PSK-SHA256", "SET_NETWORK 1 ieee80211w 1",
@@ -417,14 +432,36 @@ def app(exe):
         assert "cret" not in out and "Connecting …" in texts("net"), texts("net")
         print("  WiFi: list (current first, hidden left out), new WPA2/WPA3 network: exact requests ok")
 
+        def fact(t, label):
+            return t[t.index(label) + 1]
+
+        # header actions: scan (refresh icon), three dots -> Advanced settings: country, power save (stored through
+        # the helper; the running WiFi session was started without it: restart)
+        calls()
+        n = len(wpa.got)
+        run_app("Top", ["obj:top-wifi", "wait1500", "obj:action-scan", "wait300", "texts:%s/scan.txt" % TT, "obj:action-more", "wait500",
+                        "texts:%s/adv.txt" % TT, "obj:power-save", "wait500", "texts:%s/adv2.txt" % TT,
+                        "shot:%s/adv.png" % TT, "obj:country", "wait500", "texts:%s/country.txt" % TT], sock=sock)
+        t = texts("adv")
+        assert t[1] == "Advanced settings" and fact(t, "Country") == "DE (auto)", t
+        assert "Power save" in t and "Experimental" in t and "Networks" not in t, t
+        assert "SCAN" in wpa.got[n:], wpa.got[n:]
+        assert "Networks" in texts("scan") and "Scanning …" in texts("scan"), texts("scan")   # the scan tap stays on the page
+        assert rd(T, "wifi.log").split("\n")[-4:-1] == ["args: country", "args: powersave", "args: powersave on"], rd(T, "wifi.log")
+        c = calls()
+        assert rd(T, "ps").strip() == "on" and [x for x in c if x.startswith("systemctl")] == ["systemctl restart b6-wifi.service"], c
+        assert texts("country")[1] == "WiFi country" and "Automatic (time zone)" in texts("country"), texts("country")
+        os.unlink(os.path.join(T, "ps"))
+        rules = rd(REPO, "debian", "overlay", "etc", "polkit-1", "rules.d", "50-b6.rules")
+        assert 'unit === "b6-wifi.service" && (verb === "start" || verb === "stop" || verb === "restart")' in rules
+        print("  WiFi header actions, Advanced settings: country, power save (helper, WiFi restart) ok")
+
         # Network page: details of the connected network and of one in range
         run_app("Top", ["obj:top-wifi", "wait1500", "obj:net-HomeNet", "wait800", "texts:%s/net-cur.txt" % TT,
                         "shot:%s/net-cur.png" % TT, "back", "obj:net-Cafe", "wait800", "texts:%s/net-cafe.txt" % TT,
                         "shot:%s/net-cafe.png" % TT], sock=sock)
         t = texts("net-cur")
 
-        def fact(t, label):
-            return t[t.index(label) + 1]
         assert t[2].startswith("Connected · secured"), t
         assert fact(t, "Signal") == "-65 dBm (70 %)" and fact(t, "Link speed") == "433 Mbit/s", t
         assert fact(t, "Channel") == "5 GHz · channel 60 · 5300 MHz · 80 MHz wide", t

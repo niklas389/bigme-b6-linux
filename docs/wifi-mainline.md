@@ -436,6 +436,9 @@ looked like is not recorded.
    usable in the gen4m mode since #179) does not change the outcome (5 sessions).
 6. Shared memory left over from the previous session: cleared at every start (#182): no effect, removed.
 
+**User switch:** `b6-wifi powersave on|off` (`POWER_SAVE` in `/etc/b6-wifi.conf`; bit 20 is set or cleared before every
+WiFi start), in Settings → WiFi → Advanced settings, marked experimental. Off by default until the cause is found.
+
 **Diagnostics kept:** debugfs `mt76/mt6765_beacons` (count of beacons of the joined BSS that reached the host and
 the arrival times of the last 64; a count that keeps rising = the bad state), `runtime-pm`, `regidx`/`regval`.
 

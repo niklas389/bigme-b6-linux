@@ -7,6 +7,8 @@
 //               connected (else removed after 25 s); afterwards ENABLE_NETWORK all
 //   forget      REMOVE_NETWORK + SAVE_CONFIG
 //   country     b6-wifi country [XX|auto] through the helper
+//   power save  b6-wifi powersave [on|off] through the helper; a WiFi restart (systemctl) when the running session
+//               was started without it
 //   details     one network's facts for its page. Connected: STATUS + SIGNAL_POLL (signal, link speed, channel and
 //               width, Wi-Fi generation, key management and cipher, access point and own MAC), the interface's
 //               addresses, the default route's gateway (/proc/net/route), DNS servers (systemd-resolved's
@@ -34,6 +36,7 @@ class Wifi : public QObject
     Q_PROPERTY(QVariantList networks READ networks NOTIFY changed)
     Q_PROPERTY(QString country READ country NOTIFY countryChanged)
     Q_PROPERTY(bool countryAuto READ countryAuto NOTIFY countryChanged)
+    Q_PROPERTY(bool powerSave READ powerSave NOTIFY powerSaveChanged)
 
 public:
     Wifi(Helper *helper, QObject *parent = nullptr);
@@ -49,6 +52,7 @@ public:
     QVariantList networks() const { return m_networks; }
     QString country() const { return m_country; }
     bool countryAuto() const { return m_countryAuto; }
+    bool powerSave() const { return m_powerSave; }
 
     Q_INVOKABLE void update();
     Q_INVOKABLE void setOn(bool on);
@@ -61,12 +65,15 @@ public:
     Q_INVOKABLE void clearMessage();
     Q_INVOKABLE void readCountry();
     Q_INVOKABLE void setCountry(const QString &code);       // "XX", "00" or "auto"
+    Q_INVOKABLE void readPowerSave();
+    Q_INVOKABLE void setPowerSave(bool on);                 // restarts WiFi when that is needed for it
     Q_INVOKABLE QVariantList countries() const;             // [[code, name], ...] from zone.tab/iso3166.tab
     Q_INVOKABLE static QString ssidText(const QString &escaped);   // wpa_supplicant's escaped SSID → text
 
 signals:
     void changed();
     void countryChanged();
+    void powerSaveChanged();
     void connected();                                      // a connection attempt succeeded (page goes back)
 
 private:
@@ -76,7 +83,7 @@ private:
 
     Helper *m_helper;
     QTimer m_poll;
-    bool m_active = false, m_on = false, m_up = false, m_wasUp = false, m_countryAuto = true;
+    bool m_active = false, m_on = false, m_up = false, m_wasUp = false, m_countryAuto = true, m_powerSave = false;
     int m_want = -1, m_pending = -1;
     bool m_pendingNew = false;
     qint64 m_pendingUntil = 0, m_scanUntil = 0;

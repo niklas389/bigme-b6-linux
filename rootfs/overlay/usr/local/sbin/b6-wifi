@@ -4,7 +4,7 @@
 # Mainline (b6-consys present, docs/wifi-mainline.md): "up" = b6-consys "wifi 1" (full CONNSYS start, mt76
 # probes wlan0), "down" = "wifi 0" (mt76 removed, CONNSYS powered off). Same fixed MAC as below.
 #
-# Usage: b6-wifi up | down | status | country [XX|auto] | wpa3
+# Usage: b6-wifi up | down | status | country [XX|auto] | powersave [on|off] | wpa3
 #   up      load wmt_drv, run MediaTek's wmt_loader (chip detect + init) and wmt_launcher (firmware
 #           patch download, stays running) in the Android chroot with the property shim, load the
 #           WiFi modules, power WiFi on (/dev/wmtWifi) and wait for wlan0. Order as Android's
@@ -18,6 +18,12 @@
 #           $CONFFILE and applies it at once; "country auto" = derived from the time zone (zone.tab:
 #           Europe/Berlin -> DE), the default. Applied at every "up". Needs /lib/firmware/regulatory.db
 #           (wireless-regdb); without it the kernel stays on the world domain 00.
+#   powersave  WiFi power save (mainline, experimental; docs/wifi-mainline.md "Power save"): the reader's radio
+#           sleeps between the access point's beacons. "powersave on|off" stores POWER_SAVE=yes|no in $CONFFILE.
+#           The driver reads its switch (quirk bit 20) when it registers: set or cleared before every WiFi
+#           start. A running session that has the bit follows at once (iw power_save); "off" always does.
+#           Prints "powersave: off", "powersave: on (active)" or "powersave: on (restart needed)" (WiFi is on,
+#           but was started without the bit: switch WiFi off and on). Default off.
 #   wpa3    saved networks and WPA3: counts (with WPA3, to upgrade, not upgradable), and the upgrade itself when
 #           wpa_supplicant does not run. A saved WPA2 network with a passphrase (psk="...") and no key_mgmt line
 #           (or one with WPA-PSK and without SAE) gets "key_mgmt=SAE WPA-PSK WPA-PSK-SHA256" and "ieee80211w=1"
@@ -28,7 +34,7 @@
 #           wpa_supplicant starts (it owns the file while it runs); WPA3_UPGRADE=no in $CONFFILE switches it off.
 # Test overrides: B6_ANDROID (chroot), B6_WPA_CONF (wpa_supplicant config), B6_WPA_CTRL (its control socket), B6_WIFI_TIMEOUT (s), B6_WIFI_MAC (file), B6_CONSYS (b6-consys dir),
 # B6_WIFI_CONF (config file), B6_LOCALTIME (/etc/localtime), B6_TZ (time zone file), B6_ZONETAB (zone.tab), B6_IW (iw
-# command), B6_RUN (/run).
+# command), B6_RUN (/run), B6_WIFI_QUIRKS (mt76's quirks parameter), B6_NET (/sys/class/net).
 R=${B6_ANDROID:-/opt/android}
 M=$R/vendor/lib/modules
 PROPS=$R/data/vendor/b6prop
@@ -42,6 +48,9 @@ LOCALTIME=${B6_LOCALTIME:-/etc/localtime}
 ZONETAB=${B6_ZONETAB:-/usr/share/zoneinfo/zone.tab}
 IW=${B6_IW:-iw}
 RUNDIR=${B6_RUN:-/run}
+QUIRKS=${B6_WIFI_QUIRKS:-/sys/module/mt7615_common/parameters/mt6765_quirks}
+NET=${B6_NET:-/sys/class/net}
+PS_BIT=1048576   # MT6765_PS, bit 20
 WPACONF=${B6_WPA_CONF:-/etc/wpa_supplicant/wpa_supplicant-wlan0.conf}
 WPACTRL=${B6_WPA_CTRL:-/run/wpa_supplicant/wlan0}
 
@@ -149,11 +158,43 @@ country_cmd() {   # [XX|auto]
 	echo "kernel: $($IW reg get 2>/dev/null | sed -n 's/^country \([^:]*\):.*/\1/p' | head -n 1)"
 }
 
+# power save: POWER_SAVE=yes in $CONFFILE; the driver's switch is bit 20 of its quirks parameter
+ps_conf() { [ "$(conf_get POWER_SAVE)" = yes ]; }
+ps_session() { q=$(cat "$QUIRKS" 2>/dev/null) && [ $((q & PS_BIT)) -ne 0 ]; }
+ps_quirk() {   # before a WiFi start: only bit 20 changes
+	q=$(cat "$QUIRKS" 2>/dev/null) || return 0
+	if ps_conf; then n=$((q | PS_BIT)); else n=$((q & ~PS_BIT)); fi
+	[ "$n" = "$q" ] || echo "$n" > "$QUIRKS" || log "cannot set the power save switch"
+}
+
+powersave_cmd() {   # [on|off]
+	case $1 in
+		on | off)
+			[ "$1" = on ] && v=yes || v=no
+			mkdir -p "$(dirname "$CONFFILE")"
+			if grep -q '^POWER_SAVE=' "$CONFFILE" 2>/dev/null; then
+				sed -i "s/^POWER_SAVE=.*/POWER_SAVE=$v/" "$CONFFILE"
+			else
+				echo "POWER_SAVE=$v" >> "$CONFFILE"
+			fi
+			if [ -e "$NET/wlan0" ] && { [ "$1" = off ] || ps_session; }; then
+				$IW dev wlan0 set power_save "$1" 2>/dev/null || log "cannot switch power save $1"
+			fi ;;
+		"") ;;
+		*) echo "b6-wifi: invalid power save setting: $1" >&2; exit 2 ;;
+	esac
+	if ! ps_conf; then echo "powersave: off"
+	elif [ -e "$NET/wlan0" ] && ! ps_session; then echo "powersave: on (restart needed)"
+	else echo "powersave: on (active)"
+	fi
+}
+
 up_mainline() {
 	# country before the WiFi start: a domain change while mt76 starts the firmware hung "iw reg set" and the
 	# driver for minutes (#95/#96, 2026-12-10); set now, the wiphy registers with it and mt76 passes it to the
 	# firmware once that runs
 	set_country
+	ps_quirk
 	if r=$(rfk); then
 		[ "$(cat "$r/soft")" = 0 ] || echo 0 > "$r/soft" || die "rfkill unblock failed"
 		# the kernel starts CONNSYS in the background; a failed start blocks the switch again
@@ -352,6 +393,7 @@ case ${1:-status} in
 	down) down ;;
 	status) status ;;
 	country) country_cmd "$2" ;;
+	powersave) powersave_cmd "$2" ;;
 	wpa3) wpa3_cmd ;;
-	*) echo "usage: b6-wifi up|down|status|country [XX|auto]|wpa3" >&2; exit 2 ;;
+	*) echo "usage: b6-wifi up|down|status|country [XX|auto]|powersave [on|off]|wpa3" >&2; exit 2 ;;
 esac

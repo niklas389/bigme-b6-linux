@@ -374,7 +374,7 @@ and Settings.
   systemd `Accept=yes`: one process per connection, peer checked again with SO_PEERCRED) does only `conf` (AUTO_SLEEP,
   USB_STAY_AWAKE, USB_WAKE, COVER_WAKE in `/etc/b6-power.conf`, CLOCK_FORMAT in `/etc/b6-time.conf`, fixed values),
   `wpa` (allowlisted wpa_supplicant requests; `GET_NETWORK … psk` refused; passphrase 8–63 printable ASCII, SSID as
-  hex), `country` (`b6-wifi country`), `apt check|upgrade` (frames OUT = output, STA = status line). Time zone, clock, network time and language go to
+  hex), `country` (`b6-wifi country`), `powersave` (`b6-wifi powersave [on|off]`), `apt check|upgrade` (frames OUT = output, STA = status line). Time zone, clock, network time and language go to
   systemd's timedated/localed, allowed for group b6 by polkit (`50-b6.rules`), as are restarts of b6-system,
   b6-launcher, b6-settings and systemd-timesyncd. einkd requests (keys, default mode, auto sleep) need no rights.
 - Found on the device: localed writes `/etc/default/locale` and `/etc/locale.conf`; timedated sets only the
@@ -382,6 +382,13 @@ and Settings.
 - WPA3 auto-upgrade of networks saved as WPA2 (requirement in `docs/settings-app.md`): not done. wpa_supplicant
   never shows whether a saved psk is the passphrase (SAE needs it) or the derived 64-hex key, so an automatic
   upgrade could break a working network; re-entering the network (Forget, Connect) stores it with SAE.
+- WiFi page layout (2026-12-20): the header carries icon buttons for the page: refresh = scan, three dots =
+  "Advanced settings" (opens the page directly: a one-entry menu would cost a tap and a panel update). That page
+  holds the country and the power-save switch ("Experimental", off by default; `b6-wifi powersave`; switching it
+  on restarts WiFi when the running session was started without it, `systemctl restart b6-wifi.service`, allowed
+  by polkit). The button list of a page is constant and the buttons have fixed positions: with a list that was
+  rebuilt on every state change, both buttons sat on one spot until the next layout pass and a tap on the scan
+  icon opened the advanced settings (seen on the reader, not on the host).
 - 69 MB RSS on the device. Test `tools/tests/test_qt_settings.py`: helper allowlists (conf, wpa, country, apt) and,
   offscreen with the real helper behind a socket, fake wpa_supplicant/systemctl/timedatectl/localectl and a host
   einkd: every page, a WPA2/WPA3 connect with the exact wpa requests, power settings, soft keys, display mode, time

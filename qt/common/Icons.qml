@@ -41,6 +41,7 @@ QtObject {
     readonly property string displaySettings: "\ueb97"
     readonly property string add: "\ue145"
     readonly property string remove: "\ue15b"
+    readonly property string more: "\ue5d4"          // more_vert
     // signal_wifi_0_bar, network_wifi_1/2/3_bar, signal_wifi_4_bar
     readonly property var wifiBars: ["\uf0b0", "\uebe4", "\uebd6", "\uebe1", "\uf065"]
 

@@ -1,9 +1,15 @@
-// WiFi: on/off, state, Scan, networks (paged), country.
+// WiFi: on/off, state, networks (paged). Header actions: scan (refresh icon), advanced settings (three dots).
 import QtQuick
 import B6Ui
 
 Item {
-    Component.onCompleted: { Wifi.active = true; Wifi.readCountry() }
+    readonly property var actions: [{ name: "scan", icon: Icons.refresh }, { name: "more", icon: Icons.more }]
+    function actionEnabled(name) { return name === "scan" ? Wifi.up && !Wifi.scanning : true }
+    function action(name) {
+        if (name === "scan") Wifi.scan()
+        else win.push("WifiAdvanced", qsTr("Advanced settings"))
+    }
+    Component.onCompleted: Wifi.active = true
     Component.onDestruction: Wifi.active = false
     Connections { target: win; function onShown() { Wifi.update() } }
 
@@ -17,21 +23,19 @@ Item {
         }
         Item { width: 1; height: 16 }
         Note { text: Wifi.state + (Wifi.message && !Wifi.connecting ? "\n" + Wifi.message : "") }
-        Item { width: 1; height: 16 }
         Item {
-            width: parent.width; height: Style.pill + 24
-            Btn {
-                x: Style.margin
-                objectName: "scan"
-                text: Wifi.scanning ? qsTr("Scanning …") : qsTr("Scan")
-                enabled: Wifi.up && !Wifi.scanning
-                onClicked: Wifi.scan()
+            width: parent.width; height: 88
+            Text {
+                x: Style.margin; anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                text: qsTr("Networks")
+                font.family: Style.font; font.pixelSize: Style.small; font.bold: true
             }
-            Btn {
+            Text {
+                visible: Wifi.scanning
                 anchors.right: parent.right; anchors.rightMargin: Style.margin
-                objectName: "country"
-                text: qsTr("Country: %1").arg(Wifi.country || "?") + (Wifi.countryAuto ? " " + qsTr("(auto)") : "")
-                onClicked: win.push("Country", qsTr("WiFi country"))
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                text: qsTr("Scanning …")
+                font.family: Style.font; font.pixelSize: Style.small; color: Style.gray
             }
         }
         Rectangle { width: parent.width; height: Style.line; color: "black" }

@@ -390,6 +390,30 @@ void Wifi::setCountry(const QString &code)
     readCountry();
 }
 
+// "powersave: off" / "powersave: on (active)" / "powersave: on (restart needed)"
+void Wifi::readPowerSave()
+{
+    QByteArray r;
+    m_helper->call({ QStringLiteral("powersave") }, &r);
+    m_powerSave = r.contains("powersave: on");
+    emit powerSaveChanged();
+}
+
+void Wifi::setPowerSave(bool on)
+{
+    QByteArray r;
+    m_helper->call({ QStringLiteral("powersave"), on ? QStringLiteral("on") : QStringLiteral("off") }, &r);
+    m_powerSave = r.contains("powersave: on");
+    emit powerSaveChanged();
+    // the driver takes the switch only when WiFi starts
+    if (r.contains("(restart needed)") && m_on && m_want < 0) {
+        QProcess::startDetached(env("B6_SYSTEMCTL", "systemctl"),
+                                { QStringLiteral("restart"), QStringLiteral("b6-wifi.service") });
+        m_message.clear();
+        emit changed();
+    }
+}
+
 QVariantList Wifi::countries() const
 {
     QVariantList out;

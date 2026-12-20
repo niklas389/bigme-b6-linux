@@ -58,6 +58,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   slots: A = #183 (active; energy-aware scheduling, WiFi beacon information as stock, WiFi diagnostics), B = #182 (test build: shared memory cleared at every WiFi start; replace with the next kernel).
 - [x] **Energy-aware scheduling** (2026-12-20, #183): energy model from `b6-cpufreq` (stock coefficients 275 / 85); light
   tasks go to cpu4-7 (94–96 % of samples), busy ones to cpu0-3; saving in mA not measured (`docs/power-mainline.md`).
+- [x] **Settings WiFi page** (2026-12-20): scan = refresh icon and three dots → Advanced settings in the header; country and a
+  power-save switch (experimental, off by default; `b6-wifi powersave`) on that page. Checked on the reader with the page script.
 - [ ] **WiFi power save** (2026-12-20, first step of the awake-current work): connected idle costs 81 mA. Test switch
   (quirk bit 20) works in 41 of 101 WiFi starts; in the others incoming frames arrive seconds late or never. Cause
   narrowed to the firmware coming up in one of two states per start (also without power save; marker: all beacons

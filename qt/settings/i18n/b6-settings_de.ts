@@ -821,6 +821,37 @@
     </message>
 </context>
 <context>
+    <name>WifiAdvancedPage</name>
+    <message>
+        <source>Country</source>
+        <translation>Land</translation>
+    </message>
+    <message>
+        <source>(auto)</source>
+        <translation>(auto)</translation>
+    </message>
+    <message>
+        <source>WiFi country</source>
+        <translation>WLAN-Land</translation>
+    </message>
+    <message>
+        <source>Sets the channels and the transmit power that are allowed where you are.</source>
+        <translation>Legt fest, welche Kanäle und welche Sendeleistung an Ihrem Ort erlaubt sind.</translation>
+    </message>
+    <message>
+        <source>Power save</source>
+        <translation>Energiesparen</translation>
+    </message>
+    <message>
+        <source>Experimental</source>
+        <translation>Experimentell</translation>
+    </message>
+    <message>
+        <source>The radio sleeps between the access point&apos;s beacons. With this firmware incoming data stalls for seconds in about half of the WiFi sessions; switching WiFi off and on starts a new one. Switching power save on restarts WiFi.</source>
+        <translation>Das Funkmodul schläft zwischen den Beacons des Zugangspunkts. Mit dieser Firmware stocken eingehende Daten in etwa der Hälfte der WLAN-Sitzungen für Sekunden; WLAN aus- und einschalten startet eine neue. Das Einschalten des Energiesparens startet WLAN neu.</translation>
+    </message>
+</context>
+<context>
     <name>WifiPage</name>
     <message>
         <source>WiFi</source>
@@ -831,20 +862,12 @@
         <translation>Suche …</translation>
     </message>
     <message>
-        <source>Scan</source>
-        <translation>Suchen</translation>
+        <source>Networks</source>
+        <translation>Netzwerke</translation>
     </message>
     <message>
-        <source>Country: %1</source>
-        <translation>Land: %1</translation>
-    </message>
-    <message>
-        <source>(auto)</source>
-        <translation>(auto)</translation>
-    </message>
-    <message>
-        <source>WiFi country</source>
-        <translation>WLAN-Land</translation>
+        <source>Advanced settings</source>
+        <translation>Erweiterte Einstellungen</translation>
     </message>
     <message>
         <source>connected</source>

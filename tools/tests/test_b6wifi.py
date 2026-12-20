@@ -110,6 +110,7 @@ def main():
     body = src[src.index("up() {"):]
     body = body[:body.index("\n}\n")]
     assert body.index('wait_for /sys/class/net/wlan0') < body.index("set_country") < body.index("setmac")
+    test_powersave(src)
     test_wpa3(src)
     print("b6-wifi self-test OK")
 
@@ -160,6 +161,53 @@ network={
 \tieee80211w=2
 }
 """
+
+
+def test_powersave(src):
+    """power save: POWER_SAVE in the config, bit 20 of the driver's quirks before a WiFi start, iw at run time"""
+    um = src[src.index("up_mainline() {"):]
+    um = um[:um.index("\n}\n")]
+    assert um.index("set_country") < um.index("ps_quirk") < um.index('echo 0 > "$r/soft"') and um.count("ps_quirk") == 1
+    assert "PS_BIT=1048576" in src and 1 << 20 == 1048576
+    with tempfile.TemporaryDirectory() as t:
+        conf, q, net, iwlog, iw = (os.path.join(t, n) for n in ("b6-wifi.conf", "quirks", "net", "iw.log", "iw"))
+        open(conf, "w").write("COUNTRY=DE\n")
+        open(q, "w").write("262379\n")
+        open(iw, "w").write('#!/bin/sh\necho "$*" >> %s\n' % iwlog)
+        os.chmod(iw, 0o755)
+        os.mkdir(net)
+        env = {**os.environ, "B6_WIFI_CONF": conf, "B6_IW": iw, "B6_RUN": t, "B6_WIFI_QUIRKS": q, "B6_NET": net,
+               "B6_CONSYS": "/nonexistent", "B6_ANDROID": "/nonexistent"}
+
+        def run(*a):
+            return subprocess.run(["sh", B6WIFI, *a], capture_output=True, text=True, env=env)
+        assert run("powersave").stdout == "powersave: off\n"
+        r = run("powersave", "on")                       # WiFi off: stored, taken at the next start
+        assert r.stdout == "powersave: on (active)\n" and open(conf).read() == "COUNTRY=DE\nPOWER_SAVE=yes\n", r
+        assert not os.path.exists(iwlog)
+        os.mkdir(os.path.join(net, "wlan0"))             # WiFi on, started without the bit
+        assert run("powersave").stdout == "powersave: on (restart needed)\n"
+        assert run("powersave", "on").stdout == "powersave: on (restart needed)\n" and not os.path.exists(iwlog)
+        open(q, "w").write("%d\n" % (262379 | 1 << 20))  # ... started with it: at once
+        assert run("powersave", "on").stdout == "powersave: on (active)\n"
+        assert open(iwlog).read() == "dev wlan0 set power_save on\n"
+        r = run("powersave", "off")
+        assert r.stdout == "powersave: off\n" and open(conf).read() == "COUNTRY=DE\nPOWER_SAVE=no\n", r
+        assert open(iwlog).read().splitlines()[-1] == "dev wlan0 set power_save off"
+        for bad in ("yes", "1", "on;id"):
+            r = run("powersave", bad)
+            assert r.returncode == 2 and open(conf).read() == "COUNTRY=DE\nPOWER_SAVE=no\n", (bad, r)
+        assert open(q).read() == "%d\n" % (262379 | 1 << 20)   # the command never writes the parameter
+        # ps_quirk (before a WiFi start): only bit 20 follows the config
+        fn = "\n".join(re.search(r"^%s\(\) \{.*?(?:\}$|^\})" % n, src, re.M | re.S).group(0)
+                       for n in ("conf_get", "ps_conf", "ps_session", "ps_quirk"))
+        sh = 'CONFFILE=%s; QUIRKS=%s; PS_BIT=1048576; log() { echo "$*"; }\n%s\nps_quirk\n' % (conf, q, fn)
+        for setting, before, after in (("no", 262379 | 1 << 20, 262379), ("no", 262379, 262379),
+                                       ("yes", 262379, 262379 | 1 << 20), ("yes", 3 | 1 << 20, 3 | 1 << 20)):
+            open(conf, "w").write("POWER_SAVE=%s\n" % setting)
+            open(q, "w").write("%d\n" % before)
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0 and int(open(q).read()) == after, (setting, before, r)
 
 
 def test_wpa3(src):

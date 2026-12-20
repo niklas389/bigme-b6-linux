@@ -1,6 +1,7 @@
 // Settings (docs/system-app.md "Settings"): a page stack. Header: Back arrow (below the top page) and the title;
 // the Back soft key does the same. Pages are files <Name>Page.qml, loaded with the stack entry's arg
-// (win.top.arg). The pages talk to S (settings.h), Wifi (wifi.h) and Frontlight (B6Ui).
+// (win.top.arg). A page may offer header actions: a constant property var actions = [{ name, icon }] with the
+// functions actionEnabled(name) and action(name), drawn as icon buttons right in the header. The pages talk to S (settings.h), Wifi (wifi.h) and Frontlight (B6Ui).
 import QtQuick
 import QtQuick.Window
 import B6Ui
@@ -55,11 +56,41 @@ Window {
             }
             Text {
                 x: back.visible ? Style.header : Style.margin
-                width: parent.width - x - Style.margin
+                width: parent.width - x - (acts.width ? acts.width + 16 : Style.margin)
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 text: win.top.title
                 font.family: Style.font; font.pixelSize: 44; font.bold: true
+            }
+            Item {
+                // The list is constant per page (name, icon); enabled state and the action are asked from the page.
+                // Fixed positions, no positioner: a rebuilt or not yet laid out row must never put two buttons on
+                // one spot (a tap on one would reach the other).
+                id: acts
+                readonly property var list: page.item && page.item.actions ? page.item.actions : []
+                anchors.right: parent.right; anchors.rightMargin: Style.margin - 28
+                width: list.length * Style.header; height: Style.header
+                Repeater {
+                    model: acts.list
+                    Item {
+                        required property var modelData
+                        required property int index
+                        readonly property bool on: page.item ? page.item.actionEnabled(modelData.name) : false
+                        objectName: "action-" + modelData.name
+                        x: index * Style.header
+                        width: Style.header; height: Style.header
+                        opacity: on ? 1 : 0.4
+                        Rectangle {
+                            anchors.centerIn: parent; width: 88; height: 88; radius: 44
+                            color: am.pressed && parent.on ? "black" : "white"
+                        }
+                        Icon {
+                            anchors.centerIn: parent; text: modelData.icon; size: 56
+                            color: am.pressed && parent.on ? "white" : "black"
+                        }
+                        MouseArea { id: am; anchors.fill: parent; onClicked: if (parent.on) page.item.action(modelData.name) }
+                    }
+                }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Style.border; color: "black" }
         }

@@ -9,6 +9,7 @@
  *                      ssid HEX | psk "8..63 printable ASCII" | key_mgmt (fixed choices) | ieee80211w 0|1|2.
  *                      The passphrase goes only to wpa_supplicant (no argv, no log; ui/wpa.h).
  *   country XX|auto    b6-wifi country (WiFi regulatory country)
+ *   powersave on|off   b6-wifi powersave (WiFi power save; without an argument: the setting)
  *   apt check|upgrade  check: apt-get update, then upgrade --print-uris with an empty archive directory: one line
  *                      per package an upgrade installs (file name with the new version, size; a simulated
  *                      upgrade for the same list takes 8.6 s on the B6, this 5.8 s);
@@ -310,6 +311,14 @@ static void do_country(const char *c)
 	run(argv, NULL);
 }
 
+static void do_powersave(const char *v)
+{
+	if (strcmp(v, "on") && strcmp(v, "off") && *v) { reply("ERR", "not allowed"); return; }
+	char *argv[] = { (char *)env_or("B6_WIFI_CMD", "/usr/local/sbin/b6-wifi"), "powersave", (char *)v, NULL };
+	if (!*v) argv[2] = NULL;                     /* query */
+	run(argv, NULL);
+}
+
 static void phase(const char *name)
 {
 	char l[64];
@@ -394,6 +403,7 @@ int main(void)
 		else if (!strcmp(f[0], "conf") && f[1] && f[2]) do_conf(f[1], f[2]);
 		else if (!strcmp(f[0], "wpa") && f[1]) do_wpa(f[1]);
 		else if (!strcmp(f[0], "country")) do_country(f[1] ? f[1] : "");
+		else if (!strcmp(f[0], "powersave")) do_powersave(f[1] ? f[1] : "");
 		else if (!strcmp(f[0], "apt") && f[1]) do_apt(f[1]);
 		else reply("ERR", "unknown request");
 		memset(line, 0, sizeof line);
