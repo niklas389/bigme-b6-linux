@@ -42,6 +42,12 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
+- **Plan (Niklas 2026-12-20):** 1. awake current, 2. finish the display work, 3. WiFi fully working; sleep-current
+  runs over night in between (the #174 run is not started yet); a full discharge 100 % → automatic power-off in
+  the next days. Later: SD card slot (stock DT: msdc1 enabled, 4 bit, card detect GPIO12), Bluetooth, audio
+  (microphone with a switch that blocks all access). Not wanted: USB host mode. GPS: treated as absent (the
+  CONNSYS chip could do it and the stock image declares it, as it declares telephony; no sign of an antenna).
+  Later: packages of our programs and the kernel from GitHub Actions through an APT repository.
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
   sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply

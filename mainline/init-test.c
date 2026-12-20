@@ -227,8 +227,8 @@ static int gadget(char *udc, size_t len)
 	wr(G "/idVendor", "0x1d6b");		/* Linux Foundation, multifunction composite gadget (test id) */
 	wr(G "/idProduct", "0x0104");
 	wr(G "/bcdUSB", "0x0200");
-	wr(G "/strings/0x409/manufacturer", "b6-linux");
-	wr(G "/strings/0x409/product", "B6 mainline test");
+	wr(G "/strings/0x409/manufacturer", "Bigme");
+	wr(G "/strings/0x409/product", "B6");
 	wr(G "/strings/0x409/serialnumber", "b6-mainline");
 	wr(G "/configs/c.1/strings/0x409/configuration", "acm");
 	symlink(G "/functions/acm.GS0", G "/configs/c.1/acm.GS0");
