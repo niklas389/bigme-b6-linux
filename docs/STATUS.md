@@ -42,7 +42,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
-- **Plan (Niklas 2026-12-20):** 1. awake current, 2. finish the display work, 3. WiFi fully working; sleep-current
+- **Plan (Niklas 2026-12-20):** 1. awake current, 2. finish the display work, 3. WiFi fully working (**closed by
+  Niklas 2026-12-20** after the power save fix, #190; leftovers in `docs/wifi-mainline.md` "Power save" "Open"); sleep-current
   runs over night in between (the #174 run is not started yet); a full discharge 100 % → automatic power-off in
   the next days. Later: SD card slot (stock DT: msdc1 enabled, 4 bit, card detect GPIO12), Bluetooth, audio
   (microphone with a switch that blocks all access). Not wanted: USB host mode. GPS: treated as absent (the
