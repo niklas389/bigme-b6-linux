@@ -525,27 +525,78 @@ Checked and not the cause (certain, register reads):
   SRCLKEN1). The preloader/LK sets them; mainline changes none.
 - Modem power domain: off (`PWR_STATUS` bit 0 clear, `MD1_PWR_CON` 0x112).
 
-### Search for the standby consumers (2026-12-19, #173, in progress)
+### Standby consumers found (2026-12-19/20, #173 → #174)
 
-Method: equal 5-minute sleeps in blocks of 6, one configuration per block, in turn (`abrun.sh` in
-`work/device/2026-12-19_nightsleep/`), current from the coulomb counter with the gauge sleep mode off.
+Method: equal 5-minute sleeps in blocks, one configuration per block, in turn (`abrun.sh`, `abrun2.sh` in
+`work/device/2026-12-19_nightsleep/`), current of each sleep from the coulomb counter with the gauge sleep mode
+off, USB unplugged, WiFi off, sleep screen.
 
 Test switches in `b6pm/suspend` (#173):
 
-| Switch | Effect during the sleep | Why |
-|---|---|---|
-| `pins keep` (existing) | I2C0/I2C1 pins 81–84 stay in I²C mode instead of GPIO output low | parked low, the lines draw current through their pull-ups if the pull-up rail stays on; stock parks them, but stock may switch the rail |
-| `low 72` | GPIO72 low: supply of the touch controller and the ICN6211 off | the supply is `regulator-always-on` in our DT, so it stays on in every sleep (certain: GPIO snapshot, DOUT bit set); the touch driver only holds the controller in reset |
-| `low 20` | GPIO20 low: LM3630A frontlight enable | the chip is only set to brightness 0 before a sleep; with the enable low it is shut down (it loses its registers: probe it again afterwards) |
+| Switch | Effect during the sleep |
+|---|---|
+| `pins keep` (existing) | I2C0/I2C1 pins 81–84 stay in I²C mode instead of GPIO output low |
+| `low 72` | GPIO72 low: supply of the touch controller and the ICN6211 off |
+| `low 20` | GPIO20 low: LM3630A frontlight enable |
 
-`low` accepts only these two pins and only drives an output that is high; never the EPD PMIC's pins. Function
-check (certain, `swtest-173.log`): both sleeps wake by the PCM timer, the ICN6211 init table reads back equal after
-the power cycle, the touch driver stays bound, the frontlight works after a re-probe.
+`low` accepts only these two pins and only drives an output that is high; never the EPD PMIC's pins. The read of
+`b6pm/suspend` shows GPIO DIR/DOUT/DIN as they were during the last sleep.
 
-The read of `b6pm/suspend` now shows GPIO DIR/DOUT/DIN as they were during the last sleep. Outputs high during a
-normal sleep: GPIO20 (frontlight enable), GPIO45 (TPS65185 WAKEUP: chip in standby), GPIO72, and the unclaimed
-GPIO28, 87, 98, 101, 102, 145, 172, 174 as LK left them (function on the B6 unknown; the stock overlay names 87,
-98, 101, 102 only in reference-board camera/fingerprint nodes).
+**Night run on #173** (2026-12-19 22:00 – 2026-12-20 09:00, 132 sleeps, blocks of 6, `abrun-173.log`; certain for
+the differences: the block means of each configuration stay within ±0.15 mA over the night, panel 23–27 °C):
+
+| Configuration | Sleeps | Mean | sd | vs normal |
+|---|---|---|---|---|
+| normal sleep | 36 | 9.76 mA | 0.21 | |
+| `pins keep` | 36 | 9.17 mA | 0.22 | −0.60 mA |
+| `low 72` (touch + ICN6211 supply off) | 30 | 6.95 mA | 0.18 | **−2.81 mA** |
+| `low 20` (frontlight chip shut down) | 30 | 9.40 mA | 0.18 | −0.37 mA |
+
+Causes and what stock does (stock Image disassembly, `work/re/kdis.py`):
+
+- **GPIO72 supply, 2.8 mA.** Our DT had the switch `regulator-always-on`; the touch driver's suspend (mode
+  power-off) writes hibernate, then asserts the reset and "disables" the supply without effect: the controller
+  sits powered in reset for the whole sleep (asserting the reset also ends the hibernate). Stock keeps GPIO72 high
+  in suspend too (strong evidence: `lcm_suspend` only selects `icn_en_pins_ol`, GPIO26; `vcc_en_pins_ol` is looked
+  up in the probe and used nowhere in `lcm_suspend`/`lcm_resume`/`lcm_init`), so its touch driver must leave the
+  controller in a low-power state; we switch the supply off instead (measured).
+- **LM3630A, 0.37 mA.** With the enable pin high and both strings off the chip is not shut down (the mainline
+  driver never sets its sleep bit either).
+- **I2C pin parking, 0.6 mA** with the GPIO72 supply on: the four lines are driven low against their pull-ups.
+  Stock parks them (hook `mt_i2c_pll_suspend`); whether the cost remains with the supply off is part of the #174
+  run.
+- **TPS65185.** Stock `papyrus_pm_sleep` (called from `tps65185_all_suspend`) selects `tps65185_vcom_pins_ol` and
+  `tps65185_wakeup_pins_ol`: WAKEUP low = the chip's SLEEP state for the whole suspend; `papyrus_pm_resume`
+  selects `wakeup_pins_oh` and `vcom_pins_oh` (certain: pin-state pointers at offsets 152–192 of the driver data,
+  names from `tps65185_get_config`). Ours left the chip in STANDBY (WAKEUP high, V3P3 switch on).
+
+**Changes in #174:**
+
+- DT: the GPIO72 regulator is no longer `always-on` (still `boot-on`, `startup-delay-us` 5 ms for the touch
+  reset). The touch driver holds it while the system is awake, the bridge while the CRTC is on; in a system sleep
+  both have released it.
+- Patch 0005 (lm3630a): suspend drives the enable pin low; resume raises it, runs the probe's chip setup and
+  writes the brightness of both banks (test `tools/tests/test_lm3630a_patch.py`).
+- `b6-epd-pmic`: system sleep as stock: VCOM_CTRL low, WAKEUP low (GPIO only, after the minimum off time, refused
+  with -EBUSY while the rails are on); resume raises WAKEUP and waits 3 ms. Nothing is restored: every power on
+  writes all registers. Module parameter `sleep_in_suspend` (default Y; N keeps STANDBY for comparisons).
+- Function check (certain, `chk174.log`, two 20-s sleeps through `b6-suspend`): during the sleep GPIO72, GPIO20
+  and GPIO45 are low (DOUT `10000002 00000000 00800000 …`; with `sleep_in_suspend=N` GPIO45 stays high); after the
+  wake the regulator has both users again, the ICN6211 init table reads back equal (24 registers, 0 differ), the
+  wake update's rails come up (PG after 7 polls, `rails 0xfa00`: no fault), the frontlight is back at its values;
+  touch, soft keys and frontlight work (Niklas).
+
+Still on during the sleep, not examined further:
+
+- MT6357 rails enabled while awake (register snapshot decoded with MediaTek's `upmu_hw.h`): VPROC, VCORE, VMODEM,
+  VS1, VSRAM_PROC, VSRAM_OTHERS, VIO18, VIO28, VEMC, VAUD28, VAUX18, VUSB33, VXO22, VRTC; their sleep modes equal
+  MediaTek's table (above). Off: all RF, CONNSYS, camera, SIM, SD card, vibrator rails. VMODEM stays on in
+  low-power mode as on stock although the modem domain is off.
+- GPIO outputs left high by LK and claimed by no driver: GPIO28, 87, 98, 101, 102, 145, 172, 174 (function on the
+  B6 unknown; the stock overlay names 87, 98, 101, 102 only in reference-board camera/fingerprint nodes; 28, 145,
+  172, 174 appear nowhere in the stock DT).
+- MT6371 sub-blocks (display bias, LDO, LED drivers): state not read (a full regmap dump would read the
+  charger's read-to-clear interrupt flags).
 
 Watchdog trap found on the way (certain for the cause, one observation for the hang): `wdt keep` switches the
 TOPRGU watchdog on for the sleep with the timeout user space set, and systemd sets 16 s (the init: 31 s). A
@@ -553,9 +604,6 @@ TOPRGU watchdog on for the sleep with the timeout user space set, and systemd se
 and stayed dark to the user (old image on the panel, no reaction) until the power key was held for 20 s
 (`wdt_status 0x2` in LK's RAM console at the next boot). So the watchdog is not a safety net for sleep trials:
 use `wdt stop` (default) and the long press.
-
-Not yet tested: TPS65185 standby (WAKEUP high, V3P3 switch on) against its sleep mode: only through
-`b6-epd-pmic`, after checking what the stock driver does at suspend.
 
 ## cpufreq and Vcore: study (2026-12-12)
 

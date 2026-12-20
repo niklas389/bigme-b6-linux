@@ -13,6 +13,11 @@
  *          power_state.
  *   panic / reboot notifiers and .shutdown: GPIO only (no I2C, safe in panic context): VCOM_CTRL low,
  *          PWRUP low, WAKEUP low (SLEEP: the chip sequences every rail down).
+ *   system sleep as stock (papyrus_pm_sleep / papyrus_pm_resume, disassembled): VCOM_CTRL low, WAKEUP low = the
+ *          chip's SLEEP state instead of STANDBY (its V3P3 switch opens, the registers fall back to their reset
+ *          values); WAKEUP high again at the resume. GPIO only. Nothing is restored: every power on writes all
+ *          registers. Refused (-EBUSY) while the rails are on. Parameter sleep_in_suspend=0 keeps STANDBY
+ *          (comparison measurements of the sleep current).
  * In-kernel interface (one power owner at a time):
  *   b6_epd_temperature() always; b6_epd_power_on(window ms, &temp) / b6_epd_power_off() / b6_epd_status() only with
  *   CONFIG_B6_EPD_PMIC_POWER (the e-ink engine, mtk_eink.c, calls them).
@@ -89,6 +94,7 @@ struct b6epd {
 	struct gpio_desc *wakeup, *vcom, *pwrup;
 	struct mutex lock;		/* I2C sequences, state */
 	bool on;
+	bool slept;			/* the suspend put the chip to SLEEP: the resume wakes it */
 	atomic_t tripped;		/* window timer or notifier dropped the rails */
 	struct notifier_block panic_nb, reboot_nb;
 #ifdef CONFIG_B6_EPD_PMIC_POWER
@@ -608,6 +614,49 @@ static void b6epd_shutdown(struct i2c_client *client)
 		drop_rails_gpio(e);
 }
 
+static bool sleep_in_suspend = true;
+module_param(sleep_in_suspend, bool, 0644);
+MODULE_PARM_DESC(sleep_in_suspend, "TPS65185 SLEEP (WAKEUP low) during system sleep, as stock; 0 = STANDBY");
+
+static int b6epd_suspend(struct device *dev)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+	int ret = 0;
+
+	mutex_lock(&e->lock);
+	if (e->on) {
+		ret = -EBUSY;		/* an update is being driven: no sleep with the rails on */
+	} else if (sleep_in_suspend && gpiod_get_value(e->wakeup)) {
+#ifdef CONFIG_B6_EPD_PMIC_POWER
+		s64 off_ms = ktime_ms_delta(ktime_get(), e->off_at);
+
+		if (off_ms >= 0 && off_ms < OFF_MIN_MS)	/* let the power-down finish in STANDBY */
+			msleep(OFF_MIN_MS - off_ms);
+#endif
+		gpiod_set_value(e->vcom, 0);
+		gpiod_set_value(e->wakeup, 0);
+		e->slept = true;
+	}
+	mutex_unlock(&e->lock);
+	return ret;
+}
+
+static int b6epd_resume(struct device *dev)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+
+	mutex_lock(&e->lock);
+	if (e->slept) {
+		e->slept = false;
+		gpiod_set_value(e->wakeup, 1);
+		usleep_range(3000, 4000);	/* WAKEUP rising edge to I2C ready: 1.8 ms */
+	}
+	mutex_unlock(&e->lock);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(b6epd_pm_ops, b6epd_suspend, b6epd_resume);
+
 static const struct of_device_id b6epd_of_match[] = {
 	{ .compatible = "bigme,b6-tps65185" },
 	{ }
@@ -619,6 +668,7 @@ static struct i2c_driver b6epd_driver = {
 		.name = "b6-epd-pmic",
 		.of_match_table = b6epd_of_match,
 		.dev_groups = b6epd_groups,
+		.pm = pm_sleep_ptr(&b6epd_pm_ops),
 	},
 	.probe = b6epd_probe,
 	.remove = b6epd_remove,

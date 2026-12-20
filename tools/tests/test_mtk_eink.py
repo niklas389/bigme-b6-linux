@@ -292,12 +292,16 @@ def check_pmic_panel():
     dts = open(DTS).read()
     assert re.search(r"eink-tcon \{\n\t\tcompatible = \"bigme,b6-eink-panel\";", dts)
     assert "clock-frequency = <45500000>" in dts and "hactive = <432>" in dts and "vactive = <1089>" in dts
-    # GPIO72 feeds the ICN6211 and the touch controller: on from boot, never switched off (stock), touch waits for it
+    # GPIO72 feeds the ICN6211 and the touch controller: on from boot (touch waits for it), held by its two users
+    # and off in a system sleep (not always-on: 2.8 mA of sleep current); the touch reset needs the startup delay
     reg = dts[dts.index("icn6211_vcc: regulator-icn6211-vcc {"):]
     reg = reg[:reg.index("};")]
-    assert "gpio = <&pio 72 GPIO_ACTIVE_HIGH>;" in reg and "regulator-boot-on;" in reg and "regulator-always-on;" in reg
+    assert "gpio = <&pio 72 GPIO_ACTIVE_HIGH>;" in reg and "regulator-boot-on;" in reg
+    assert "regulator-always-on;" not in reg and "startup-delay-us = <5000>;" in reg
     touch = dts[dts.index("touchscreen@38 {"):]
     assert "vcc-supply = <&icn6211_vcc>;" in touch[:touch.index("};")]
+    bridge = dts[dts.index("bridge@2c {"):]
+    assert "vdd1-supply = <&icn6211_vcc>;" in bridge[:bridge.index("chipone,init-table")]
     assert 'status = "disabled";\t/* TOUCH DIAGNOSTIC' not in dts   # the diagnostic image's change is not committed
 
 

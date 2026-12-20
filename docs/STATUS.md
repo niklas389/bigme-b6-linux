@@ -42,11 +42,14 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
-- [ ] **Standby current 9.7 mA** (2026-12-19, kernel #172/#173): the scattered sleep readings (0.9–15.8 mA) were
-  the MT6357 gauge's own sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA
-  ± 0.29 with the mode off). The real standby current is 9.7 mA (9 days); search for the consumers running
-  (`docs/power-mainline.md` "Search for the standby consumers": I2C pin parking, touch/ICN6211 supply, frontlight
-  enable; TPS65185 standby open). Kernel slots: A = #173, B = #172.
+- [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
+  sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
+  off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply
+  (GPIO72) left on in sleep costs 2.81 mA, the frontlight chip not shut down 0.37 mA, I2C pin parking 0.60 mA.
+  #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
+  stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
+  #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
+  slots: B = #174 (active), A = #173.
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

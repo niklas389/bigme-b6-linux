@@ -133,6 +133,26 @@ def main():
           and offl.index("rails_check_locked(e,") < offl.index("gpiod_set_value(e->vcom, 0)")
           and on2.index("rd(e, REG_INT2);") < on2.index("wr(e, REG_ENABLE, ENABLE_ON)")
           and "READ_ONCE(e->last_rails)" in func(code, "b6_epd_rails"))
+    # system sleep (2026-12-20, as stock papyrus_pm_sleep/resume): SLEEP by WAKEUP low, GPIO only, never with the
+    # rails on, after the power-down has finished; the resume only raises WAKEUP again and waits for the chip
+    sus = func(code, "b6epd_suspend")
+    res = func(code, "b6epd_resume")
+    check("suspend: refused with the rails on; VCOM_CTRL low, then WAKEUP low; GPIO only; power-down finished first",
+          sus.index("if (e->on)") < sus.index("-EBUSY") < sus.index("gpiod_set_value(e->vcom, 0)")
+          < sus.index("gpiod_set_value(e->wakeup, 0)") < sus.index("e->slept = true")
+          and sus.index("msleep(OFF_MIN_MS - off_ms)") < sus.index("gpiod_set_value(e->wakeup, 0)")
+          and "sleep_in_suspend && gpiod_get_value(e->wakeup)" in sus
+          and not re.search(r"\b(rd|wr|i2c_\w+)\(", sus) and ", 1)" not in sus
+          and "mutex_lock(&e->lock)" in sus and "mutex_unlock(&e->lock)" in sus)
+    check("resume: WAKEUP high only after our own SLEEP, 3 ms for the chip; no register access, no other pin",
+          res.index("if (e->slept)") < res.index("gpiod_set_value(e->wakeup, 1)") < res.index("usleep_range(3000")
+          and res.count("gpiod_set_value") == 1 and not re.search(r"\b(rd|wr|i2c_\w+)\(", res)
+          and "mutex_lock(&e->lock)" in res)
+    check("sleep ops registered; sleep_in_suspend defaults to on",
+          "DEFINE_SIMPLE_DEV_PM_OPS(b6epd_pm_ops, b6epd_suspend, b6epd_resume)" in code
+          and ".pm = pm_sleep_ptr(&b6epd_pm_ops)," in code
+          and "static bool sleep_in_suspend = true;" in code
+          and "module_param(sleep_in_suspend, bool, 0644);" in code)
     check("probe never powers on", "ENABLE_ON" not in probe and "gpiod_set_value(e->vcom, 1)" not in probe)
     check("panic and reboot notifiers registered", "atomic_notifier_chain_register(&panic_notifier_list" in probe
           and "register_reboot_notifier" in probe)

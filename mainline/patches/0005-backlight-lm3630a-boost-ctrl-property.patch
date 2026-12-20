@@ -29,3 +29,52 @@
  	/* set current A */
  	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, 0x1F);
  	/* set current B */
+@@ -596,6 +600,40 @@
+ 	}
+ }
+ 
++/*
++ * System sleep: the enable pin goes low (shutdown; with the pin high and both
++ * strings off the chip still draws about 0.4 mA). The registers are lost, so
++ * the resume sets the chip up again and writes the brightness of both banks.
++ */
++static int lm3630a_suspend(struct device *dev)
++{
++	struct lm3630a_chip *pchip = dev_get_drvdata(dev);
++
++	if (pchip->enable_gpio)
++		gpiod_set_value_cansleep(pchip->enable_gpio, 0);
++	return 0;
++}
++
++static int lm3630a_resume(struct device *dev)
++{
++	struct lm3630a_chip *pchip = dev_get_drvdata(dev);
++	int rval;
++
++	if (!pchip->enable_gpio)
++		return 0;
++	gpiod_set_value_cansleep(pchip->enable_gpio, 1);
++	rval = lm3630a_chip_init(pchip);
++	if (rval < 0)
++		return rval;
++	if (pchip->bleda)
++		backlight_update_status(pchip->bleda);
++	if (pchip->bledb)
++		backlight_update_status(pchip->bledb);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(lm3630a_pm_ops, lm3630a_suspend, lm3630a_resume);
++
+ static const struct i2c_device_id lm3630a_id[] = {
+ 	{ .name = LM3630A_NAME },
+ 	{ }
+@@ -614,6 +652,7 @@
+ 	.driver = {
+ 		   .name = LM3630A_NAME,
+ 		   .of_match_table = lm3630a_match_table,
++		   .pm = pm_sleep_ptr(&lm3630a_pm_ops),
+ 		   },
+ 	.probe = lm3630a_probe,
+ 	.remove = lm3630a_remove,

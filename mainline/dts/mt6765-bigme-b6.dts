@@ -321,9 +321,14 @@
 /*
  * Supply switch on GPIO72 (stock icn6211_vccen): feeds the ICN6211 **and the touch controller** (verified
  * 2026-12-08: with GPIO72 low the FT5452 does not answer on i2c0; switched on, it probes; work/device/touchdiag/).
- * Stock keeps it high all the time. Without boot-on the fixed regulator drove it low at registration, so touch
- * (probing at 0.35 s) never came up from M4-1 on, and a CRTC disable (einkd sleep) would have cut touch power.
- * Not a panel rail.
+ * Without boot-on the fixed regulator drove it low at registration, so touch (probing at 0.35 s) never came up
+ * from M4-1 on. Not a panel rail.
+ * Not always-on (since #174): its two users switch it. The touch driver holds it while the system is awake (a
+ * CRTC disable alone does not cut touch power) and releases it in its suspend, the bridge holds it while the CRTC
+ * is on. In a system sleep it is therefore off: 2.8 mA less than with the supply on and the touch controller
+ * held in reset (measured 2026-12-20, docs/power-mainline.md). Stock keeps it high, also in suspend (its
+ * lcm_suspend only drives icn_en low). startup-delay: the touch resume releases the reset 1-2 ms after the
+ * enable; the controller wants its reset held 5 ms on a valid supply.
  */
 / {
 	/*
@@ -351,7 +356,7 @@
 		gpio = <&pio 72 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 		regulator-boot-on;
-		regulator-always-on;
+		startup-delay-us = <5000>;
 	};
 
 	/*
