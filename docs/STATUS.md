@@ -76,7 +76,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   run), broadcast deauthentication with BIP untested (`docs/wifi-mainline.md` "Power save").
 - [x] **Power key presses in a row** (2026-12-20): `b6-power-key` ignored every press for 3 s after a screen-on, and
   presses during the sleep entry or the wake-up were lost. Now every press counts (phase files mark the wake press;
-  a press during the wake-up sleeps again); light off without a fade, WiFi stop in parallel with the sleep screen.
+  a press during the wake-up sleeps again); the light fades out and WiFi stops in parallel with the sleep screen.
   Checked on the reader with the key script (six presses in a row); the real key around a real sleep is still to be
   tried by Niklas. `docs/power-mainline.md` "Power key presses in a row".
 - [x] **E-ink temperature = min(PMIC NTC, battery)** as stock (2026-12-20, #191): `docs/eink-engine.md` "Battery

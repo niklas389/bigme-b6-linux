@@ -3,9 +3,10 @@
 # today b6-power-key, later elogind). docs/rootfs.md "Power".
 #
 # Usage: b6-suspend [now|auto|pre|post|watch|usb-online|usb-host]
-#   pre         "screen off": frontlight off first, without a fade (setting saved; the sleep screen's flashes are
-#               not lit: Niklas 2026-12-18, bright in the dark; at once: it is the key's first visible reaction),
-#               then einkd lets the focused app draw its sleep screen
+#   pre         "screen off": the frontlight fades out (setting saved; Niklas 2026-12-21: keep the fade) while
+#               einkd lets the focused app draw its sleep screen; the fade starts first and is over before the
+#               first frame is driven (the sleep screen's flashes are not lit: Niklas 2026-12-18, bright in the
+#               dark)
 #               and waits for the panel (einkctl sleep), display path off: fb0 blank 4
 #               (POWERDOWN) releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
 #               off ($RUN/b6-screen.off), so the saved frontlight setting survives.
@@ -183,8 +184,13 @@ pre() {
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
 		*) rm -f "$RUN/b6-suspend.light" ;;
 	esac
-	"$LIGHT" -t -i off > /dev/null 2>&1                     # -t: not kept for the next boot; -i: no fade
+	# The light fades out (b6light, about 0.3 s) while the sleep screen is prepared: the fade costs no time,
+	# and it is over before the first frame is driven (rails on + the app's drawing take longer), so the
+	# sleep screen's flash is not lit. -t: not kept for the next boot.
+	"$LIGHT" -t off > /dev/null 2>&1 &
+	fade=$!
 	"$EINKCTL" sleep > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
+	wait "$fade"                                            # never frozen mid-fade, never racing with "post"
 	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 4 > "$SYS/class/graphics/fb0/blank"   # stock kernel only
 	: > "$RUN/b6-screen.off"
 }

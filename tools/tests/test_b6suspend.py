@@ -50,8 +50,9 @@ class Fake:
             # remembers "off" like the real b6light (/run/b6light), so a second "pre" would save 0 0
             st = os.path.join(t, "light.state")
             f.write('#!/bin/sh\necho "$*" >> %s\n[ "$1" = -t ] && shift\ncase $1 in\n status) cat %s 2>/dev/null || echo "cold 40 warm 10" ;;\n'
-                    ' off) echo "cold 0 warm 0" > %s ;;\n set) echo "cold $2 warm $3" > %s ;;\nesac\nexit 0\n'
-                    % (self.calls, st, st, st))
+                    ' off) [ -e %s ] && { sleep 0.3; echo "fade done" >> %s; }; echo "cold 0 warm 0" > %s ;;\n'
+                    ' set) echo "cold $2 warm $3" > %s ;;\nesac\nexit 0\n'
+                    % (self.calls, st, os.path.join(t, "light.slow"), self.calls, st, st))
         os.chmod(self.light, 0o755)
         self.einkctl = os.path.join(t, "einkctl")
         with open(self.einkctl, "w") as f:
@@ -182,9 +183,10 @@ def main():
         log = f.text(f.log)
         assert log.count("sleeping again") == 2 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/graphics/fb0/blank")).strip() == "0"
-        # the light goes out before the sleep screen is drawn (its flashes are not lit)
-        assert f.text(f.calls).split("\n")[:5] == ["status", "-t -i off", "einkctl sleep", "einkctl resume",
-                                                  "-t set 40 10"], f.text(f.calls)
+        # the light fades out while the sleep screen is prepared (in parallel: either order in the call log)
+        calls = f.text(f.calls).split("\n")
+        assert calls[0] == "status" and sorted(calls[1:3]) == ["-t off", "einkctl sleep"] and \
+            calls[3:5] == ["einkctl resume", "-t set 40 10"], calls
         # woken by the key and its press not handled yet: stamped (uptime in 1/100 s) for b6-power-key; the phase
         # files are gone
         assert f.text(os.path.join(f.run, "b6-suspend.wakepress")).strip() == "100050"
@@ -203,7 +205,7 @@ def main():
         assert r.returncode == 0 and f.mems == ["mem"] * 2, (r, f.mems)
         calls = f.text(f.calls).split("\n")
         # the stop runs in the background while the sleep screen is drawn
-        assert sorted(calls[:4]) == ["-t -i off", "einkctl sleep", "rc b6-wifi stop", "status"], calls
+        assert sorted(calls[:4]) == ["-t off", "einkctl sleep", "rc b6-wifi stop", "status"], calls
         assert calls.index("rc b6-wifi stop") < calls.index("einkctl resume"), calls   # awaited before the suspend
         assert calls.count("rc b6-wifi stop") == 1 and "WiFi off for the sleep" in f.text(f.log)
         assert subprocess.run(["flock", "-n", os.path.join(f.run, "b6-suspend.lock"), "true"]).returncode == 0
@@ -422,6 +424,16 @@ def main():
         assert f.text(f.calls).split("\n")[-2:-1] == ["-t set 40 10"], f.text(f.calls)
         assert f.suspend("bogus").returncode == 2
 
+    # 5-fade. the fade runs beside the sleep-screen handshake and "pre" returns only when the light is off
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(os.path.join(t, "light.slow"), "w").close()
+        assert f.suspend("pre").returncode == 0
+        calls = f.text(f.calls).split("\n")
+        assert "-t off" in calls and "-i" not in " ".join(calls), calls              # faded, not switched
+        assert calls.index("einkctl sleep") < calls.index("fade done"), calls        # in parallel
+        assert f.text(os.path.join(t, "light.state")).strip() == "cold 0 warm 0"      # awaited
+
     # 5a. screen on, mainline e-ink driver: the light comes back when the first update after the resume is on
     #     the panel (b6eink/state: a new seq, not busy, nothing pending); bounded when no update comes;
     #     WAKE_LIGHT=with: at once
@@ -577,7 +589,7 @@ def main():
         th.join(5)
         calls = f.text(f.calls).split("\n")
         # the screen comes first on both edges: the battery log runs after it (2026-12-18)
-        assert calls.index("-t -i off") < calls.index("battlog asleep") < calls.index("einkctl resume") < \
+        assert calls.index("-t off") < calls.index("battlog asleep") < calls.index("einkctl resume") < \
             calls.index("battlog awake"), calls
 
     # 9. auto (idle timeout): sleeps; not on USB to a computer; not if the screen is already off
@@ -624,7 +636,8 @@ def main():
         assert "awake after 3 suspend(s)" in log and "179 mtk-pmic-keys" in log, log
         assert r.stderr == "", r.stderr      # no fb0 writes on mainline
         assert "suspending, battery 80% 4000mV cc -123456uAh" in log, log   # coulomb counter in the log
-        assert f.text(f.calls).split("\n")[:3] == ["status", "-t -i off", "einkctl sleep"], f.text(f.calls)
+        calls = f.text(f.calls).split("\n")
+        assert calls[0] == "status" and sorted(calls[1:3]) == ["-t off", "einkctl sleep"], calls
 
     # 10. b6-battlog: lines "epoch capacity status state", nothing without a valid capacity, trimmed
     with tempfile.TemporaryDirectory() as t:

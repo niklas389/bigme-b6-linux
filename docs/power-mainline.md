@@ -473,7 +473,10 @@ New rules (`b6-suspend`, `b6-power-key`; phase files in `/run`, self-test `test_
 | USB (computer), a screen toggle still running | waits for it (`b6-screen.lock`), then toggles |
 | any other time | acts at once: no time window |
 
-Also: the light goes out without a fade (`b6light -t -i off`: the key's first visible reaction, was 0.35 s);
+Also: the light's fade (0.35 s) no longer delays the sleep screen: it runs beside einkd's sleep handshake and is
+awaited before `pre` returns (2026-12-21; for one day the light went out without a fade, Niklas: keep the fade).
+Measured with KOReader in front (`work/device/2026-12-21_fade/`): light at 0 0.36 s after the key, EPD rails on at
+0.78 s, sleep screen complete at 1.15 s (as without the fade): the flash is not lit;
 the WiFi stop (1.1 s) runs in the background while the sleep screen is drawn and is awaited before the first
 suspend.
 
