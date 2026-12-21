@@ -622,7 +622,8 @@ def main():
         f = Fake(t)
         stub = os.path.join(t, "stub")
         open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-host ] && exec %s usb-host\necho "$*" >> %s/stub.log\n'
-                              % (SUSPEND, t))
+                              '[ "$1" = pre ] && : > %s/b6-screen.off\n[ "$1" = post ] && rm -f %s/b6-screen.off\nexit 0\n'
+                              % (SUSPEND, t, f.run, f.run))
         os.chmod(stub, 0o755)
         env = f.env(B6_SUSPEND=stub)
         key = lambda: subprocess.run(SH + [POWERKEY], env=env, capture_output=True, text=True, timeout=10)
@@ -648,22 +649,33 @@ def main():
         f.w("class/power_supply/chg/online", "1\n")
         key()                                                   # USB: screen off + unplug watcher
         assert f.text(stublog) == "now\npre\nwatch\n", f.text(stublog)
-        open(os.path.join(f.run, "b6-screen.off"), "w").close()  # (the stub does not create it)
         key()                                                   # USB, screen off: screen on
         assert f.text(stublog) == "now\npre\nwatch\npost\n", f.text(stublog)
-        os.remove(os.path.join(f.run, "b6-screen.off"))
-        # USB: a second press while the screen still goes off waits and then switches it on (one toggle at a time)
+        assert not os.path.exists(os.path.join(f.run, "b6-screen.off"))
+        # USB, presses back to back while the screen still goes off: they do not queue up. Each flips the wish,
+        # the running toggle works towards the last one: 2 presses = off, then on; 3 = off only; 4 = off, on
         open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-host ] && exec %s usb-host\necho "$*" >> %s/stub.log\n'
-                              '[ "$1" = pre ] && { sleep 0.5; : > %s/b6-screen.off; }\nexit 0\n' % (SUSPEND, t, f.run))
-        open(stublog, "w").close()
-        p1 = subprocess.Popen(SH + [POWERKEY], env=env)
+                              '[ "$1" = pre ] && { sleep 0.6; : > %s/b6-screen.off; }\n'
+                              '[ "$1" = post ] && { sleep 0.2; rm -f %s/b6-screen.off; }\nexit 0\n'
+                              % (SUSPEND, t, f.run, f.run))
         import time
-        time.sleep(0.15)
-        p2 = subprocess.Popen(SH + [POWERKEY], env=env)
-        assert p1.wait(10) == 0 and p2.wait(10) == 0
-        assert sorted(f.text(stublog).split()) == ["post", "pre", "watch"] and \
-            f.text(stublog).index("pre") < f.text(stublog).index("post"), f.text(stublog)
-        os.remove(os.path.join(f.run, "b6-screen.off"))
+        for presses, want in ((2, "pre\npost\n"), (3, "pre\nwatch\n"), (4, "pre\npost\n")):
+            open(stublog, "w").close()
+            ps = []
+            for k in range(presses):
+                ps.append(subprocess.Popen(SH + [POWERKEY], env=env))
+                time.sleep(0.12)
+            assert all(p.wait(10) == 0 for p in ps)
+            assert f.text(stublog) == want, (presses, f.text(stublog))
+            assert not os.path.exists(os.path.join(f.run, "b6-screen.want"))
+            if os.path.exists(os.path.join(f.run, "b6-screen.off")):
+                os.remove(os.path.join(f.run, "b6-screen.off"))
+        assert "press during a screen toggle" in f.text(f.log)
+        # a step that does not change the screen's state ends the runner (no endless loop)
+        open(stub, "w").write('#!/bin/sh\n[ "$1" = usb-host ] && exec %s usb-host\necho "$*" >> %s/stub.log\nexit 0\n'
+                              % (SUSPEND, t))
+        open(stublog, "w").close()
+        assert key().returncode == 0 and f.text(stublog) == "pre\npre\npre\n", f.text(stublog)
         open(stublog, "w").write("now\npre\nwatch\npost\n")
         f.w("class/power_supply/chg/online", "0\n")
         holder = subprocess.Popen(["flock", os.path.join(f.run, "b6-suspend.lock"), "sleep", "3"])

@@ -9,7 +9,9 @@
 #     press takes that back
 #   - USB connected to a computer (b6-suspend usb-host) and USB_STAY_AWAKE=yes: stay awake, toggle the
 #     screen instead (off: frontlight and display off, b6-suspend watch sends the device to sleep once
-#     USB is unplugged; on: restore). One toggle at a time: a press during one waits for it.
+#     USB is unplugged; on: restore). Presses back to back do not queue up (2026-12-21: every press ran
+#     its own off or on, one after the other): each press flips what is wanted (b6-screen.want), the one
+#     runner works towards the latest wish and skips what was taken back meanwhile.
 #   - otherwise: b6-suspend now
 # No time window after a wake: every press counts as soon as the screen is on (Niklas 2026-12-20: on, off, on
 # was not instant).
@@ -55,15 +57,45 @@ if ! flock -n "$RUN/b6-suspend.lock" true; then
 	exit 0
 fi
 if [ "$USB_STAY_AWAKE" = yes ] && "$SUSPEND" usb-host; then
+	cur() { if [ -e "$RUN/b6-screen.off" ]; then echo off; else echo on; fi; }
+	exec 6> "$RUN/b6-screen.want.lock"
+	flock 6
+	w=$(cat "$RUN/b6-screen.want" 2>/dev/null)
+	[ -n "$w" ] || w=$(cur)
+	if [ "$w" = on ]; then w=off; else w=on; fi
+	echo "$w" > "$RUN/b6-screen.want"
+	exec 6>&-
 	exec 7> "$RUN/b6-screen.lock"
-	flock 7                                        # a toggle that still runs: wait, then do the opposite
-	if [ -e "$RUN/b6-screen.off" ]; then
-		log "USB (computer): screen on"
-		exec "$SUSPEND" post
+	if ! flock -n 7; then                          # a toggle runs: it reads the wish when it is done
+		log "USB (computer): press during a screen toggle, screen $w wanted"
+		exit 0
 	fi
-	log "USB (computer): screen off, staying awake until USB is unplugged"
-	"$SUSPEND" pre
-	exec 7>&-
-	exec "$SUSPEND" watch
+	n=0
+	while :; do
+		exec 6> "$RUN/b6-screen.want.lock"
+		flock 6
+		w=$(cat "$RUN/b6-screen.want" 2>/dev/null)
+		c=$(cur)
+		# done (or a step that changed nothing, three times: give up); the wish is cleared and the runner's
+		# lock released before a waiting press can write the next one
+		if [ -z "$w" ] || [ "$w" = "$c" ] || [ $n -ge 3 ]; then
+			rm -f "$RUN/b6-screen.want"
+			exec 7>&-
+			exec 6>&-
+			break
+		fi
+		exec 6>&-
+		n=$((n + 1))
+		if [ "$w" = on ]; then
+			log "USB (computer): screen on"
+			"$SUSPEND" post
+		else
+			log "USB (computer): screen off, staying awake until USB is unplugged"
+			"$SUSPEND" pre
+		fi
+		[ "$(cur)" = "$c" ] || n=0
+	done
+	[ "$(cur)" = off ] && exec "$SUSPEND" watch
+	exit 0
 fi
 exec "$SUSPEND" now

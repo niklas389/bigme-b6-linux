@@ -493,6 +493,32 @@ it is connected (`sleep_draws`); 2 × 28 cycles clean afterwards. The bottom-bar
 reproduced. So of the three cases, the washed-out one and this one are probably content (einkd's fade laid over
 an app's picture looks washed out); the inverted cover remains the only case that points to the drive.
 
+## Updates that drive (almost) nothing are not streamed (#218, 2026-12-21)
+
+Found with the trace (exact count `px` = pixels with a drive value in at least one frame, `box`, `idx`): of 67
+updates of a test sequence (KOReader start, sleep, wake, home, Settings, home) 26 drove 4–12 pixels and
+nothing else, 2.9 of 10.2 s of rails. They are follow-up passes of DU jobs (pass 3/4, 4/4; launcher, Settings):
+the stock dither decides the few grey pixels on thin lines (status bar separator) anew in every pass, so the
+same pixels go white → black → white (index 0x1e, 0x3c0 in turn). Truly empty updates are rare (2 of 64).
+
+Rule (`eink_gen_job`, before any power on): not streamed when no pixel is driven, or when it is a follow-up
+pass (pass > 1 of a stock job) that drives at most `SMALL_PX_MAX` 32 pixels. A job's first pass is always
+streamed (a cursor is a first pass). The engine's bookkeeping treats a skipped update as shown; a prepared
+one is never chained. Log "nothing to drive, skipped" / "a few pixels of a follow-up pass, skipped".
+Switch for comparisons: `/sys/module/mediatek_drm/parameters/skip_empty` (N = stream everything, as stock).
+Measured, same sequence: 23 of 62 updates skipped, rails 7.3 s instead of 10.2 s, 0 failed (#218).
+Left as it is: KOReader's HD pass after its full refresh (a first pass, 29 frames for 4 px in one run,
+thousands in another).
+
+## Output chain kept on while the rails go down (#212, 2026-12-21)
+
+`eink_drain` (first step of a commit that switches the output off) now waits until the rails have been off
+for `RAILS_DOWN_MS` 120 ms before the panel, ICN6211 and DSI go off; the scanout shows the idle frame
+meanwhile. Before: 0.5 ms after the power-off command, while the TPS65185 runs its power-down strobes and
+100 ms discharge; stock keeps the bridge powered then. Costs 120 ms of display path at a sleep screen (the idle
+output-off comes 2 s after the last update and never waits). Measured: "rails off 124560 us before it".
+Whether it is related to the inverted sleep cover is not known.
+
 ## Sleep-screen options (2026-12-21, Niklas)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's

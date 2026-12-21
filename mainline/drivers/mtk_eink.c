@@ -40,6 +40,9 @@
 #include <linux/firmware.h>
 #include <linux/kthread.h>
 #include <linux/ktime.h>
+#include <linux/bitmap.h>
+#include <linux/delay.h>
+#include <linux/module.h>
 #include <linux/power_supply.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -113,6 +116,8 @@
 #define STOCK_GC16	0x04ULL		/* the flash stage of a STOCK_FLASH request */
 #define STOCK_DITHER_MAX 8
 #define DRAIN_MAX	10
+#define SMALL_PX_MAX	32		/* a follow-up pass that drives no more pixels is not streamed (eink_gen_job) */
+#define RAILS_DOWN_MS	120		/* output chain stays on this long after the rails were switched off */
 #define COPY_BAND	32		/* screen rows per pass of eink_copy */
 
 enum { WF_AUTO, WF_GC16, WF_DU, WF_INIT, WF_GL16, WF_GLR16, WF_A2, WF_N };
@@ -150,12 +155,14 @@ enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
  */
 #define TRACE_N		512
 #define TRACE_FRAMES	112
-#define TRACE_STEP	53		/* every 53rd pixel clock of a frame is sampled */
+#define TRACE_STEP	7		/* every 7th pixel clock of a frame is sampled */
 struct eink_trace {
-	u32 seq, rails, pstat, stock, vbl_en;
+	u32 seq, rails, pstat, stock, vbl_en, driven;
+	struct eink_rect drv, area;
+	u16 drv_idx;
 	s64 t_us, en_us, first_us, last_us, done_us, off_us, iv_min, iv_max;
 	int n, latched, chain, r;
-	u8 black[TRACE_FRAMES], white[TRACE_FRAMES];	/* percent of the sampled pixels */
+	u16 black[TRACE_FRAMES], white[TRACE_FRAMES];	/* of 10000 sampled pixels */
 };
 
 struct eink_job {
@@ -166,6 +173,10 @@ struct eink_job {
 	const u16 *idx;			/* per-pixel index the frames are generated from */
 	struct eink_rect area;
 	bool forced, indexed;
+	bool empty;			/* no frame drives any pixel: not streamed (eink_job_driven) */
+	u32 driven;			/* pixels with a drive value in at least one frame */
+	struct eink_rect drv;		/* their bounding box, and the index of the last one */
+	u16 drv_idx;
 	u32 stock;			/* "eink stock" request of a stock pass, 0 = waveform path */
 	int built;			/* built table kind (eink_stock.h), -1 = file block `slot` */
 	struct eink_stock_job sj;	/* stock pass: the job as it was after this pass */
@@ -281,7 +292,7 @@ struct mtk_eink {
 	u32 tr_w;
 	ktime_t t_enable, t_stream, t_off, t_drain0, t_drain;
 	bool tr_off;
-	u8 tr_black[TRACE_FRAMES], tr_white[TRACE_FRAMES];
+	u16 tr_black[TRACE_FRAMES], tr_white[TRACE_FRAMES];
 
 	/* reports, rep_lock */
 	struct mutex rep_lock;
@@ -706,6 +717,18 @@ static void eink_drain(void *ctx)
 	if (n)
 		drm_info(e->drm, "b6eink: %d update chain(s) finished in %lld ms before the output goes off\n", n,
 			 ktime_ms_delta(ktime_get(), t0));
+	/*
+	 * The output chain (panel, ICN6211, DSI) goes off right after this. Stock keeps the bridge powered while
+	 * the TPS65185 powers down (docs/eink-driver.md "Power off"); here a sleep screen's rails were switched
+	 * off 0.5 ms before the chain (trace 2026-12-21). Now the scanout (idle frame) runs on until the rails
+	 * have been off for RAILS_DOWN_MS: the power-down strobes and most of the discharge.
+	 */
+	if (e->t_off) {
+		s64 d = ktime_ms_delta(ktime_get(), e->t_off);
+
+		if (d >= 0 && d < RAILS_DOWN_MS)
+			msleep(RAILS_DOWN_MS - d);
+	}
 	e->t_drain = ktime_get();
 }
 
@@ -1061,8 +1084,8 @@ static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 				nb += (v & 3) == 1;
 				nw += (v & 3) == 2;
 			}
-		e->tr_black[f] = nb * 100 / tot;
-		e->tr_white[f] = nw * 100 / tot;
+		e->tr_black[f] = nb ? max(nb * 10000 / tot, 1u) : 0;	/* 1 = some, under 0.01 % */
+		e->tr_white[f] = nw ? max(nw * 10000 / tot, 1u) : 0;
 	}
 	spin_lock_irqsave(&e->irq_lock, flags);
 	e->filled[f % RING] = f;
@@ -1346,6 +1369,46 @@ refused:					/* nothing was driven, the area was not shown */
 }
 
 /* all frames of job j into its frame set (from e->idx: the index of the job taken last), hashed */
+/*
+ * A job whose frames drive no pixel (trace 2026-12-21: KOReader's pass after a full refresh, launcher redraws of
+ * unchanged content; stock streams them all the same): every frame is tab[idx & 1023] & 3 per pixel
+ * inside the aligned area (eink_frame_rows; plus the row below it, whose first pixels a full-width line's pad
+ * clocks read), so it is empty when no index in there has a drive value in any of its tables.
+ * Such a job is not streamed: no rails, no 0.1-0.4 s of waiting for the next update. Returns the number of
+ * pixels that are driven in at least one frame (trace "px").
+ */
+static bool skip_empty = true;		/* N = stream empty updates too, as stock (comparisons) */
+module_param(skip_empty, bool, 0644);
+
+static u32 eink_job_driven(struct eink_job *j)
+{
+	struct eink_rect a = eink_align(j->area);
+	DECLARE_BITMAP(nz, EINK_TAB);		/* indices with a drive value in any frame */
+	u32 px = 0;
+
+	bitmap_zero(nz, EINK_TAB);
+	for (int f = 0; f < j->n; f++)
+		for (int v = 0; v < EINK_TAB; v++)
+			if (j->tabs[(size_t)f * EINK_TAB + v] & 3)
+				__set_bit(v, nz);
+	j->drv = (struct eink_rect){ EINK_LW, EINK_LH, -1, -1 };
+	j->drv_idx = 0;
+	for (int y = a.t; y <= min(a.b + 1, EINK_LH - 1); y++)
+		for (int x = a.l; x <= a.r; x++) {
+			u16 v = j->idx[(size_t)y * EINK_LW + x] & (EINK_TAB - 1);
+
+			if (!test_bit(v, nz))
+				continue;
+			px++;
+			j->drv_idx = v;			/* trace: where, and one of the transitions */
+			j->drv.l = min(j->drv.l, x);
+			j->drv.r = max(j->drv.r, x);
+			j->drv.t = min(j->drv.t, y);
+			j->drv.b = max(j->drv.b, y);
+		}
+	return px;
+}
+
 static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
 {
 	ktime_t t0 = ktime_get();
@@ -1364,6 +1427,16 @@ static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
 			fnv = eink_fnv64_add(fnv, e->frames[j->set][f], EINK_FRAME_SIZE);
 		j->fnv = fnv;
 	}
+	j->driven = eink_job_driven(j);
+	/*
+	 * Also not streamed: a follow-up pass of a stock job (pass 2..n) that drives at most SMALL_PX_MAX
+	 * pixels. The stock dither decides the few grey pixels of a page of text and lines anew in every pass
+	 * (trace 2026-12-21: 4-12 px on the status bar's line flipped white <-> black by each later pass; 26 of
+	 * 67 updates, 2.9 of 10.2 s of rails, drove nothing else). A job's first pass is always streamed, so a
+	 * small change of its own (a cursor) is drawn.
+	 */
+	j->empty = READ_ONCE(skip_empty) &&
+		   (!j->driven || (j->driven <= SMALL_PX_MAX && j->stock && j->sj.pass > 1));
 	return 0;
 }
 
@@ -1422,14 +1495,16 @@ static int eink_job_power_on(struct mtk_eink *e, struct eink_job *j)
  * Report job j (r: its result; streamed: its frames went out, the irq fields describe it). An indexed job that was
  * not shown leaves its area unknown (next update over it is GC16); a shown one makes the panel content known.
  */
-static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool streamed)
+enum { REP_NOT, REP_STREAMED, REP_SKIPPED };
+
+static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, int streamed)
 {
 	int latched = 0, underruns = 0, st = S_IDLE;
 	s64 iv_min = 0, iv_max = 0;
 	unsigned long flags;
-	bool ok;
+	bool ok, skipped = streamed == REP_SKIPPED;
 
-	if (streamed) {
+	if (streamed == REP_STREAMED) {
 		spin_lock_irqsave(&e->irq_lock, flags);
 		latched = e->latched;
 		underruns = e->underruns;
@@ -1440,7 +1515,7 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 		e->latched = 0;
 		spin_unlock_irqrestore(&e->irq_lock, flags);
 	}
-	ok = streamed && !r;
+	ok = (streamed == REP_STREAMED && !r) || skipped;	/* skipped: nothing to drive, the panel shows it */
 	if (j->indexed) {
 		mutex_lock(&e->img_lock);
 		if (j->stock && ok)
@@ -1457,7 +1532,7 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 		}
 		mutex_unlock(&e->img_lock);
 	}
-	if (streamed && r && !j->why[0]) {
+	if (streamed == REP_STREAMED && r && !j->why[0]) {
 		if (r == -ETIMEDOUT)
 			snprintf(j->why, sizeof(j->why), "engine watchdog (no vblank for %d ms)", WDOG_MS);
 		else
@@ -1465,7 +1540,7 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 	}
 
 	mutex_lock(&e->rep_lock);
-	if (streamed && e->tr) {
+	if (streamed == REP_STREAMED && e->tr) {
 		struct eink_trace *t = &e->tr[e->tr_w++ % TRACE_N];
 		ktime_t s = e->t_stream;
 		u64 vbl;
@@ -1480,6 +1555,10 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 		t->rails = j->rails;
 		t->pstat = j->pstat;
 		t->stock = j->stock;
+		t->driven = j->driven;
+		t->drv = j->drv;
+		t->drv_idx = j->drv_idx;
+		t->area = j->area;
 		t->vbl_en = (u32)vbl;
 		t->t_us = ktime_to_us(s);
 		t->en_us = ktime_us_delta(s, e->t_enable);
@@ -1505,15 +1584,15 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 		  j->temp_bat == BAT_NONE ? -1 : j->temp_bat, j->n, j->fnv, j->idx_us, j->gen_us,
 		  j->copy_in, j->copy_max, j->window, e->power_ons, e->power_offs, j->pstat, j->rails, j->chain, j->on_us,
 		  latched, underruns, state_name[st], iv_min, iv_max, j->why[0] ? j->why : "-",
-		  ok && latched == j->n + 1 ? "ok" : "fail");
+		  skipped ? (j->driven ? "ok (a few pixels of a follow-up pass, not streamed)" : "ok (nothing to drive, not streamed)") : ok && latched == j->n + 1 ? "ok" : "fail");
 	if (e->busy > 0)
 		e->busy--;
 	mutex_unlock(&e->rep_lock);
 	drm_info(e->drm, "b6eink: update %u: %s 0x%x dither %d pass %d/%d area %d,%d-%d,%d range %d, %d frames%s, %s%s%s%s\n",
 		 j->seq, j->stock ? "stock" : wf_names[j->wf].name, j->sj.mode, j->sj.dither, j->sj.pass, j->sj.passes,
 		 j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
-		 j->chain ? " (chained)" : "", ok ? "ok" : "fail", j->why[0] ? ": " : "", j->why,
-		 streamed && (j->rails & 1) ? ", rails fault" : "");
+		 j->chain ? " (chained)" : "", skipped ? (j->driven ? "a few pixels of a follow-up pass, skipped" : "nothing to drive, skipped") : ok ? "ok" : "fail",
+		 j->why[0] ? ": " : "", j->why, streamed == REP_STREAMED && (j->rails & 1) ? ", rails fault" : "");
 }
 
 /* ------------------------------------------------------------------ E4: next update prepared while streaming */
@@ -1644,10 +1723,14 @@ static void eink_update(struct mtk_eink *e)
 		return;
 	if (!r)
 		r = eink_gen_job(e, j);
+	if (!r && j->empty) {			/* the worker comes back for a stock job's next pass */
+		eink_report(e, j, 0, REP_SKIPPED);
+		return;
+	}
 	if (!r)
 		r = eink_job_power_on(e, j);
 	if (r) {
-		eink_report(e, j, r, false);
+		eink_report(e, j, r, REP_NOT);
 		return;
 	}
 	for (;;) {
@@ -1665,7 +1748,7 @@ static void eink_update(struct mtk_eink *e)
 					      &nr) : 0;
 		nx = &e->job[!cur];
 		chained = false;
-		if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {
+		if (ok && next == 1 && !nr && !nx->empty && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {
 			nx->window = min_t(u32, (u32)nx->n * FRAME_US / 1000 + WINDOW_MARGIN_MS, WINDOW_MAX_MS);
 			chained = !eink_power_extend(e, nx->window);
 		}
@@ -1673,18 +1756,18 @@ static void eink_update(struct mtk_eink *e)
 			eink_power_off(e);		/* directly after the idle frame, or at once on abort */
 		j->pstat = eink_power_status();
 		j->rails = eink_power_rails();
-		eink_report(e, j, r, true);
+		eink_report(e, j, r, REP_STREAMED);
 		if (next == 2)
 			next = prep_finish(e, &nr);
 		if (!next)
 			return;
 		if (!ok) {				/* its index assumed the failed update's target */
 			prep_requeue(e, nx);
-			eink_report(e, nx, -ECANCELED, false);
+			eink_report(e, nx, -ECANCELED, REP_NOT);
 			return;
 		}
 		if (nr) {
-			eink_report(e, nx, nr, false);
+			eink_report(e, nx, nr, REP_NOT);
 			return;
 		}
 		cur = !cur;
@@ -1694,9 +1777,13 @@ static void eink_update(struct mtk_eink *e)
 			continue;
 		}
 		chain = 0;
+		if (j->empty) {				/* prepared meanwhile, nothing to drive: rails are off */
+			eink_report(e, j, 0, REP_SKIPPED);
+			return;
+		}
 		r = eink_job_power_on(e, j);
 		if (r) {
-			eink_report(e, j, r, false);
+			eink_report(e, j, r, REP_NOT);
 			return;
 		}
 	}
@@ -1737,12 +1824,12 @@ static ssize_t eink_last_read(struct file *file, char __user *ubuf, size_t len, 
  * One line per streamed update, oldest first. Times in us from the stream's start unless named: at = start on
  * the kernel clock; en = start after the output's enable, vbl = vblanks since that enable at the report;
  * first/last = first and last drive frame latched; done = idle frame scanned; off = rails off (-1: kept for a
- * chained update). drive = per frame the sampled percent of pixels driven to black / to white.
+ * chained update). drive = per frame the sampled pixels driven to black / to white, of 10000.
  */
 static ssize_t eink_trace_read(struct file *file, char __user *ubuf, size_t len, loff_t *pos)
 {
 	struct mtk_eink *e = file->private_data;
-	size_t sz = TRACE_N * (256 + 6 * TRACE_FRAMES), n = 0;
+	size_t sz = TRACE_N * (384 + 12 * TRACE_FRAMES), n = 0;
 	char *b = kvmalloc(sz, GFP_KERNEL);
 	ssize_t r;
 
@@ -1753,8 +1840,9 @@ static ssize_t eink_trace_read(struct file *file, char __user *ubuf, size_t len,
 		const struct eink_trace *t = &e->tr[k % TRACE_N];
 
 		n += scnprintf(b + n, sz - n,
-			       "seq %u at %lld en %lld vbl %u stock 0x%x chain %d frames %d latched %d r %d first %lld last %lld done %lld off %lld interval %lld %lld rails 0x%x status 0x%x drive",
-			       t->seq, t->t_us, t->en_us, t->vbl_en, t->stock, t->chain, t->n, t->latched, t->r,
+			       "seq %u at %lld en %lld vbl %u stock 0x%x chain %d frames %d area %d,%d-%d,%d px %u box %d,%d-%d,%d idx 0x%x latched %d r %d first %lld last %lld done %lld off %lld interval %lld %lld rails 0x%x status 0x%x drive",
+			       t->seq, t->t_us, t->en_us, t->vbl_en, t->stock, t->chain, t->n, t->area.l, t->area.t, t->area.r,
+			       t->area.b, t->driven, t->drv.l, t->drv.t, t->drv.r, t->drv.b, t->drv_idx, t->latched, t->r,
 			       t->first_us, t->last_us, t->done_us, t->off_us, t->iv_min, t->iv_max, t->rails,
 			       t->pstat);
 		for (int f = 0; f < t->n; f++)

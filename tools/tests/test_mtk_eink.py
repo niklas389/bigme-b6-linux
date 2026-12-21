@@ -120,6 +120,21 @@ def check_engine():
     fill = code[code.index("static void eink_fill("):code.index("static int eink_stream(")]
     assert "e->frames[set][f]" in fill and "tr_black[f]" in fill and "e->buf[f % RING][" not in fill
     assert "e->t_enable = ktime_get()" in code and "drain waited" in code
+    # empty updates are not streamed: decided from the tables and the index as the frame generator uses them
+    # (tab[idx & 1023] & 3), before any power on; a prepared empty update is never chained
+    emp = code[code.index("static u32 eink_job_driven("):code.index("static int eink_gen_job(")]
+    assert "& (EINK_TAB - 1);" in emp and "test_bit(v, nz)" in emp and "j->tabs[(size_t)f * EINK_TAB + v] & 3" in emp
+    # ... and a follow-up pass that would drive only a few pixels (the dither's re-decided greys); never a
+    # job's first pass
+    assert "(!j->driven || (j->driven <= SMALL_PX_MAX && j->stock && j->sj.pass > 1))" in code
+    assert "#define SMALL_PX_MAX\t32" in code
+    assert "eink_align(j->area)" in emp and "min(a.b + 1, EINK_LH - 1)" in emp
+    upd = code[code.index("static void eink_update(struct mtk_eink *e)\n{"):code.index("static int eink_worker(")]
+    assert upd.index("j->empty") < upd.index("eink_job_power_on(e, j)") and "!nx->empty && chain < CHAIN_MAX" in upd
+    assert upd.count("REP_SKIPPED") == 2 and "module_param(skip_empty, bool, 0644)" in code
+    # the output chain stays on RAILS_DOWN_MS after the rails were switched off (stock: bridge powered meanwhile)
+    drain = code[code.index("static void eink_drain(void *ctx)"):code.index("static void eink_disable(void *ctx)")]
+    assert "RAILS_DOWN_MS - d" in drain and "#define RAILS_DOWN_MS\t120" in code
     # panel temperature = min(PMIC NTC, battery) as stock: both range decisions use it, after the 0..50 C check of
     # the PMIC reading; the two functions are compiled for the host and run (battery_temp_model)
     assert len(re.findall(r"eink_panel_temp\(e, ", code)) == 2 and "pmic %d battery %d" in code
@@ -169,7 +184,7 @@ def check_engine():
     up = body(code, "eink_update")
     assert up.index("eink_take(") < up.index("eink_gen_job(") < up.index("eink_job_power_on(") < up.index("eink_stream(")
     assert re.search(r"if \(!chained\)\n\t+eink_power_off\(e\);", up)
-    assert up.index("eink_stream(") < up.index("if (!chained)") < up.index("eink_report(e, j, r, true)")
+    assert up.index("eink_stream(") < up.index("if (!chained)") < up.index("eink_report(e, j, r, REP_STREAMED)")
     # first update INIT full at range 13; failed/refused updates make the area unknown -> GC16
     tk = body(code, "eink_take")
     assert re.search(r"if \(!e->known\) \{[^}]*j->wf = WF_INIT;", tk) and re.search(r"#define INIT_RANGE\s+13\b", code)
@@ -250,7 +265,7 @@ def check_engine():
     # E4 chain: only after a successful stream, next job ready within CHAIN_WAIT_MS, at most CHAIN_MAX, not while
     # draining or with unknown panel content; the PMIC re-arms the window (checks PG / on-time) or rails off
     assert re.search(r"#define CHAIN_MAX\s+32\b", code) and re.search(r"#define CHAIN_WAIT_MS\s+12\b", code)
-    assert "if (ok && next == 1 && !nr && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {" in up
+    assert "if (ok && next == 1 && !nr && !nx->empty && chain < CHAIN_MAX && !READ_ONCE(e->draining)) {" in up
     assert "chained = !eink_power_extend(e, nx->window);" in up
     assert "may_chain = e->known && !e->unk_valid && !READ_ONCE(e->draining);" in up
     # between the passes of one stock job (Video: 8) the next pass gets ~2 frame periods (safety doc: 1-2 frames)
@@ -265,7 +280,7 @@ def check_engine():
     assert "request_firmware_into_buf(&fw, EINK_DITHER2_NAME, e->drm->dev, map, EINK_DITHER2_MAP)" in dl
     assert "firmware_request_nowarn" not in dl and "request_firmware(" not in dl
     assert re.search(r"if \(!ok\) \{[^}]*prep_requeue\(e, nx\);", up)        # next was indexed on a failed target
-    assert re.search(r"chain = 0;\n\t+r = eink_job_power_on\(e, j\);", up)   # not chained: a fresh power on
+    assert re.search(r"chain = 0;\n\t+if \(j->empty\) \{[^}]*\}\n\t+r = eink_job_power_on\(e, j\);", up)   # not chained: a fresh power on
     ex = body(code, "eink_power_extend")
     assert "return b6_epd_power_extend(window_ms);" in ex
     # one generation caller at a time: prep only while the worker streams (prep_open before, prep_close after)
