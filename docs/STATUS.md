@@ -93,6 +93,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   bit 22), the update follows with its own mode and dither (before: every wake was a plain whole-plane GC16);
   `docs/eink-engine.md` "First update after an enable". The A2 rules (partial A2, dither history, anti-flicker) were
   already in the kernel's stock engine: seen live on #192 (`requeued` GU16); the docs called them open by mistake.
+- [x] **einkd's own sleep screen** (2026-12-21, Niklas: as PocketBook): an app without a sleep screen (launcher, Qt apps)
+  gets the screen blurred and faded with a small sleeping reader at the bottom right; one GC16 off, one on.
+  `docs/eink-engine.md` "einkd's own sleep screen". Works on the reader (dump); to be looked at on the panel by Niklas.
 - [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
   really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").

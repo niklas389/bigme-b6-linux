@@ -20,6 +20,9 @@ def units():
 
 def main():
     build = open(os.path.join(DEB, "build.sh")).read()
+    # the picture of einkd's own sleep screen is generated into the image; the option is documented
+    assert 'tools/b6_sleep_image.py" -o "$STAGE/usr/share/b6/sleep.pam"' in build
+    assert "#EINKD_SLEEP_SCREEN=dim" in open(os.path.join(DEB, "overlay", "etc", "default", "einkd")).read()
     inst = open(os.path.join(DEB, "install.sh")).read()
     # Qt (docs/system-app.md): runtime packages from qt/sdk.sh, plugin into Debian's Qt plugin dir, owned by root
     assert '$("$REPO/qt/sdk.sh" arm64 --print-runtime)' in build

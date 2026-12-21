@@ -77,6 +77,9 @@ if [ -f "$CTAB" ]; then
 else
 	echo "no colour table (work/super/system missing): einkd runs without colour enhance" >&2
 fi
+# Picture of einkd's own sleep screen (own drawing, generated)
+mkdir -p "$STAGE/usr/share/b6"
+python3 "$REPO/tools/b6_sleep_image.py" -o "$STAGE/usr/share/b6/sleep.pam"
 # UI fonts: Tabler Icons (ui/fetch-fonts.sh), Noto Sans from KOReader (link), DejaVu from the package
 TABLER=${TABLER:-$REPO/work/src/fonts/x/usr/share/fonts/tabler}
 if [ -f "$TABLER/tabler-icons-200.ttf" ]; then

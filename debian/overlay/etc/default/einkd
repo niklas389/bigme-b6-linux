@@ -5,3 +5,7 @@ EINKD_OPTS="-b 64"
 # (GC16 flash, then a pass in that mode), app (as the app sends it). Only the start value: a mode chosen in
 # Settings -> Display and light (einkctl sleep-mode, stored in einkd's policy file) wins.
 #EINKD_SLEEP_MODE=gc16
+# Sleep screen when the app in front draws none (launcher, Settings, KOReader without a screensaver): dim
+# (default: the screen lightly blurred and faded, a small picture at the bottom right, /usr/share/b6/sleep.pam)
+# or keep (the screen stays as it is; then nothing shows that the reader sleeps).
+#EINKD_SLEEP_SCREEN=dim

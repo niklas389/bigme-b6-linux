@@ -79,7 +79,7 @@ class Server:
                         EINKD_LIGHT_CMD="echo light >> " + self.actions,
                         EINKD_POWER_CONF=os.path.join(tmp, "b6-power.conf"),   # absent: no auto sleep
                         EINKD_AUTOSLEEP_CMD="echo autosleep >> " + self.actions, EINKD_IDLE_UNIT_MS="400",
-                        **(env or {}))
+                        **{"EINKD_SLEEP_SCREEN": "keep", **(env or {})})   # own sleep screen: test_sleep_screen
         for f in (self.af, self.ca):
             with open(f, "w") as fh:
                 fh.write("0\n")
@@ -1290,6 +1290,140 @@ def test_sleep_mode(exe, ctl, tmp):
     print("  sleep-screen mode: query, set, stored, stored wins over EINKD_SLEEP_MODE ok")
 
 
+def test_sleep_screen(exe, ctl, tmp):
+    """einkd's own sleep screen (EINKD_SLEEP_SCREEN, default dim): for a focused app that draws none, the screen
+    lightly blurred and faded with the picture of tools/b6_sleep_image.py at the bottom right, one GC16; on
+    resume the composed screen again, one GC16, and "redraw" for b6-suspend. An app that draws its own sleep
+    screen keeps it."""
+    d = os.path.join(tmp, "sleepscreen")
+    os.makedirs(d)
+    pam = os.path.join(d, "sleep.pam")
+    subprocess.run([sys.executable, os.path.join(SRC, "..", "tools", "b6_sleep_image.py"), "-o", pam], check=True)
+    head, pic = open(pam, "rb").read().split(b"ENDHDR\n", 1)
+    pw, ph = (int(head.split(k)[1].split()[0]) for k in (b"WIDTH", b"HEIGHT"))
+    margin = 56
+
+    def einkctl(srv, *args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def px(scr, x, y):
+        return scr[y * W + x]
+
+    srv = Server(exe, d, env={"EINKD_SLEEP_SCREEN": "dim", "EINKD_SLEEP_IMAGE": pam})
+    try:
+        srv.drain()
+        a = Client(srv.sock, LAUNCHER, 0, "launcher")                 # no FL_SLEEP: never asked for a sleep screen
+        a.fill(0, 0, a.w, a.h, 255)
+        a.fill(200, 300, 400, 300, 0)                                 # a black block
+        a.damage(0, 0, a.w, a.h, RF_FULL)
+        srv.drain()
+        before = srv.screen()
+        bx, by = a.x + 400, a.y + 450                                 # the block's centre on the screen
+        assert px(before, bx, by) == 0 and px(before, 100, a.y + 100) == 255
+        r = einkctl(srv, "sleep")
+        assert r.returncode == 0, r
+        def one_sleep_update(ups):
+            """one GC16 of the whole screen (the fake backend has no own-dither GC16: flash + HD pass there)"""
+            assert ups and "mode=0x4 " in ups[0] and ups[0].endswith(FULL), ups
+            assert len(ups) == 1 or (len(ups) == 2 and "mode=0xb1 " in ups[1] and ups[1].endswith(FULL)), ups
+        def until(c, want):
+            """the next message of type want; others before it (VISIBLE, PROFILE) are dropped"""
+            t, body = c.recv()
+            while t != want:
+                assert t != 0, "connection closed"
+                t, body = c.recv()
+            return body
+        one_sleep_update(srv.drain(0.4))
+        dim = srv.screen()
+        assert px(dim, bx, by) == 128, px(dim, bx, by)                # faded: half the contrast
+        assert px(dim, 100, a.y + 100) == 255                         # white stays white
+        edge = [px(dim, a.x + 200 + k, by) for k in range(-8, 9)]     # blurred: a ramp over the block's edge
+        assert edge[0] == 255 and edge[-1] == 128 and edge == sorted(edge, reverse=True) and len(set(edge)) >= 5, edge
+        # the picture: bottom right, blended by its alpha (corner pixels of the card are transparent)
+        x0, y0 = W - margin - pw, H - margin - ph
+        for (x, y) in ((pw // 2, 3), (pw // 2, ph // 2), (98, 128), (216, 20)):
+            g, al = pic[(y * pw + x) * 2], pic[(y * pw + x) * 2 + 1]
+            assert al == 255 and px(dim, x0 + x, y0 + y) == g, (x, y, g, al, px(dim, x0 + x, y0 + y))
+        assert pic[1] == 0 and px(dim, x0, y0) == 255                 # transparent corner: the (white) screen
+        assert 0 in dim[(y0 + 20) * W + x0:(y0 + 20) * W + x0 + pw] + dim[(y0 + 34) * W + x0:(y0 + 34) * W + x0 + pw]
+        a.fill(0, 0, 50, 50, 0)                                       # asleep: an update is held
+        a.damage(0, 0, 50, 50, RF_FAST)
+        srv.no_update(0.3)
+        assert einkctl(srv, "resume").stdout.strip() == "redraw"      # an update follows: the light waits for it
+        ups = srv.drain(0.4)
+        assert len(ups) == 1 and "mode=0x4 " in ups[0] and ups[0].endswith(FULL), ups
+        after = srv.screen()
+        assert px(after, a.x + 10, a.y + 10) == 0 and px(after, bx, by) == 0      # the screen as the apps have it now
+        assert after[(a.y + 60) * W:] == before[(a.y + 60) * W:]
+        # a sleep cancelled right away: the screen comes back too
+        assert einkctl(srv, "sleep").returncode == 0
+        assert srv.screen() != after
+        assert einkctl(srv, "resume").stdout.strip() == "redraw"
+        srv.drain(0.4)
+        assert srv.screen() == after
+        # an app with FL_SLEEP that draws nothing for the sleep (KOReader without a screensaver): einkd's screen
+        b = Client(srv.sock, APP, FL_SLEEP, "app")
+        b.fill(0, 0, b.w, b.h, 255)
+        b.fill(100, 100, 300, 300, 0)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        srv.drain()
+        shown = srv.screen()
+        res = {}
+        th = threading.Thread(target=lambda: res.setdefault("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.sleep_ready(serial)
+        th.join(10)
+        assert res["r"].returncode == 0, res
+        one_sleep_update(srv.drain(0.4))
+        assert px(srv.screen(), b.x + 250, b.y + 250) == 128
+        assert einkctl(srv, "resume").stdout.strip() == "redraw"
+        until(b, RESUMED)
+        srv.drain(0.4)
+        assert srv.screen() == shown
+        # the app draws its own sleep screen: kept as it is
+        th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.fill(0, 0, b.w, b.h, 0x80)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        b.sleep_ready(serial)
+        th.join(10)
+        srv.drain(0.4)
+        own = srv.screen()
+        assert px(own, b.x + 250, b.y + 250) == 0x80 and px(own, W - margin - pw // 2, H - margin - ph // 2) == 0x80
+        assert einkctl(srv, "resume").stdout.strip() == "redraw"
+        until(b, RESUMED)
+        srv.drain(0.4)
+    finally:
+        srv.stop()
+    # no picture file: blurred and faded only; EINKD_SLEEP_SCREEN=keep: nothing is drawn, no update on resume
+    d2 = os.path.join(tmp, "sleepscreen2")
+    os.makedirs(d2)
+    for mode in ("dim", "keep"):
+        srv = Server(exe, d2, env={"EINKD_SLEEP_SCREEN": mode, "EINKD_SLEEP_IMAGE": os.path.join(d2, "none.pam")})
+        try:
+            srv.drain()
+            a = Client(srv.sock, LAUNCHER, 0, "launcher")
+            a.fill(0, 0, a.w, a.h, 0)
+            a.damage(0, 0, a.w, a.h, RF_FULL)
+            srv.drain()
+            before = srv.screen()
+            assert einkctl(srv, "sleep").returncode == 0
+            ups = srv.drain(0.4)
+            if mode == "dim":
+                assert ups and "mode=0x4 " in ups[0] and px(srv.screen(), W - 100, H - 100) == 128, ups
+                assert einkctl(srv, "resume").stdout.strip() == "redraw"
+                assert len(srv.drain(0.4)) == 1 and srv.screen() == before
+            else:
+                assert ups == [] and srv.screen() == before
+                assert einkctl(srv, "resume").stdout.strip() == ""
+                srv.no_update(0.3)
+        finally:
+            srv.stop()
+    print("  own sleep screen: dimmed screen + picture as one GC16, restored on resume, app's own screen kept ok")
+
+
 def test_rotation(exe, ctl, tmp):
     """Q6 rotation (CTL_ROTATE, einkctl rotate): clients get a new CONFIGURE in the landscape size + ORIENT;
     einkd composes in screen coordinates and sends the portrait panel (pixel mapping per rotation); touch in
@@ -1422,7 +1556,7 @@ def test_kms_static():
         send.index("if (!hw->k.active || stock)")
     wake = d[d.index("static void hw_wake"):d.index("static int hw_open")]
     assert wake.index("if (!hw->kms || hw->k.active) return;") < wake.index("kms_fill(") < wake.index("kms_enable(")
-    assert "s->wake_on = s->sleep_app;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }" in d
+    assert "s->wake_on = s->sleep_app || own;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }" in d
     assert "s.p.self_clean = hw.kms && !hw.k.P.stock;" in d
     assert "kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p)" in send
     sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]
@@ -1498,6 +1632,7 @@ def main():
         test_power_fallback(exe, ctl, t)
         test_rotation(exe, ctl, t)
         test_sleep_mode(exe, ctl, t)
+        test_sleep_screen(exe, ctl, t)
         test_first_frame(exe, t)
         test_shot(exe, t)
         test_term(exe, term, t)

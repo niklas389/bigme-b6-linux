@@ -826,6 +826,8 @@ struct srv {
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
+	int sleep_dim;             /* no sleep screen from the app: einkd shows its own (EINKD_SLEEP_SCREEN, default dim) */
+	int sleep_own;             /* this sleep shows einkd's own sleep screen: the screen is composed again on resume */
 	int wake_on;               /* resume: an app repaints now, switch the output on while it does (main loop) */
 	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
 	uint32_t sleep_serial;
@@ -1136,6 +1138,100 @@ static void compose_all(struct srv *s, long long now)
 	}
 	if (s->fb_open) fb_draw(s);
 	srv_request(s, EINKD_GC16, lscreen(s), now);
+}
+
+/* einkd's own sleep screen, for a focused app that draws none (launcher, Qt apps, KOReader without a
+ * screensaver): the screen as it is, lightly blurred and faded, with a small picture at the bottom right
+ * (Niklas 2026-12-21, as PocketBook does it). It tells a sleeping reader from one that is on, and what is on the
+ * page stays recognisable. The picture is a PAM file (GRAYSCALE_ALPHA; tools/b6_sleep_image.py), optional. */
+#define SLEEP_BLUR      2       /* box radius, pixels */
+#define SLEEP_BLUR_RUNS 2       /* box blurs in a row (2 = a triangle filter) */
+#define SLEEP_FADE      50      /* per cent of the contrast that stays: black becomes mid grey */
+#define SLEEP_PIC_MARGIN 56
+#define SLEEP_PIC_MAX   600
+static uint8_t sleep_before[EINKD_W * EINKD_H];   /* the screen at CTL_SLEEP: did the app draw a sleep screen? */
+static uint8_t sleep_tmp[EINKD_W * EINKD_H];
+static struct { int w, h; uint8_t *ga; } sleep_pic;
+
+static void sleep_pic_load(const char *path)
+{
+	static const char want[] = "DEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n";
+	char hdr[128];
+	int w = 0, h = 0, n = 0;
+	FILE *f = fopen(path, "rb");
+	if (!f) return;
+	if (fscanf(f, "P7\nWIDTH %d\nHEIGHT %d\n%n", &w, &h, &n) == 2 && n > 0 && w > 0 && h > 0 &&
+	    w <= SLEEP_PIC_MAX && h <= SLEEP_PIC_MAX && fread(hdr, 1, sizeof want - 1, f) == sizeof want - 1 &&
+	    !memcmp(hdr, want, sizeof want - 1)) {
+		uint8_t *ga = malloc((size_t)w * h * 2);
+		if (ga && fread(ga, 2, (size_t)w * h, f) == (size_t)w * h) {
+			sleep_pic.w = w; sleep_pic.h = h; sleep_pic.ga = ga;
+		} else free(ga);
+	}
+	if (!sleep_pic.ga) fprintf(stderr, "einkd: %s: not a GRAYSCALE_ALPHA PAM up to %d x %d, no sleep picture\n",
+				   path, SLEEP_PIC_MAX, SLEEP_PIC_MAX);
+	fclose(f);
+}
+
+/* One box blur of radius SLEEP_BLUR along x (step 1) or y (step = stride), edges clamped. */
+static void sleep_box(uint8_t *dst, const uint8_t *src, int n, int lines, long step, long line_step)
+{
+	for (int l = 0; l < lines; l++) {
+		const uint8_t *a = src + l * line_step;
+		uint8_t *d = dst + l * line_step;
+		int sum = 0;
+		for (int k = -SLEEP_BLUR; k <= SLEEP_BLUR; k++) sum += a[(long)(k < 0 ? 0 : k >= n ? n - 1 : k) * step];
+		for (int i = 0; i < n; i++) {
+			d[(long)i * step] = (uint8_t)(sum / (2 * SLEEP_BLUR + 1));
+			int out = i - SLEEP_BLUR, in = i + SLEEP_BLUR + 1;
+			sum += a[(long)(in >= n ? n - 1 : in) * step] - a[(long)(out < 0 ? 0 : out) * step];
+		}
+	}
+}
+
+/* Did the focused app change its part of the screen since CTL_SLEEP (= it drew a sleep screen)? */
+static int sleep_app_drew(struct srv *s)
+{
+	int f = focused(s);
+	struct rect r = rect_clip(f >= 0 ? cl_rect(s, &s->cl[f]) : lscreen(s), lscreen(s));
+	for (int y = r.y0; y <= r.y1 && !rect_empty(r); y++)
+		if (memcmp(s->scr + (size_t)y * s->lw + r.x0, sleep_before + (size_t)y * s->lw + r.x0, (size_t)(r.x1 - r.x0 + 1)))
+			return 1;
+	return 0;
+}
+
+static void sleep_own_screen(struct srv *s)
+{
+	int w = s->lw, h = s->lh;
+	for (int k = 0; k < SLEEP_BLUR_RUNS; k++) {
+		sleep_box(sleep_tmp, s->scr, w, h, 1, w);
+		sleep_box(s->scr, sleep_tmp, h, w, w, 1);
+	}
+	for (size_t i = 0; i < (size_t)w * h; i++) s->scr[i] = (uint8_t)(255 - (255 - s->scr[i]) * SLEEP_FADE / 100);
+	if (sleep_pic.ga && sleep_pic.w + 2 * SLEEP_PIC_MARGIN <= w && sleep_pic.h + 2 * SLEEP_PIC_MARGIN <= h) {
+		int x0 = w - SLEEP_PIC_MARGIN - sleep_pic.w, y0 = h - SLEEP_PIC_MARGIN - sleep_pic.h;
+		for (int y = 0; y < sleep_pic.h; y++) {
+			const uint8_t *p = sleep_pic.ga + (size_t)y * sleep_pic.w * 2;
+			uint8_t *d = s->scr + (size_t)(y0 + y) * w + x0;
+			for (int x = 0; x < sleep_pic.w; x++, p += 2) d[x] = (uint8_t)((p[0] * p[1] + d[x] * (255 - p[1]) + 127) / 255);
+		}
+	}
+	s->sleep_draw = lscreen(s);
+	s->sleep_own = 1;
+}
+
+/* End of a sleep (or of its preparation): einkd's own sleep screen is replaced by the composed screen, an app's
+ * held updates are sent. Returns 1 when a full update of the screen follows from here. */
+static int sleep_wake(struct srv *s, long long now)
+{
+	if (!s->sleep_own) {
+		sleep_resume(s, now);
+		return 0;
+	}
+	s->sleep_own = 0;
+	s->sleep_held = s->sleep_draw = EMPTY;
+	compose_all(s, now);
+	return 1;
 }
 
 /* Recompose one screen rect from the visible surfaces (overlay open/close). */
@@ -1668,7 +1764,8 @@ static void sleep_finish(struct srv *s, int status)
 static void sleep_settle(struct srv *s, long long now)
 {
 	s->p.noclean = 1;
-	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen: its final image, one update */
+	if (s->sleep_dim && !s->fb_open && !sleep_app_drew(s)) sleep_own_screen(s);
+	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen (or einkd's own): its final image, one update */
 		struct rect d = s->sleep_draw;
 		s->sleep_draw = EMPTY;
 		panel_request(&s->p, EINKD_GC16, srv_panel_rect(s, d), now);
@@ -1694,7 +1791,7 @@ static void remove_client(struct srv *s, int i, long long now)
 	if (s->owner == i) s->owner = -1;
 	if (s->sleep_ctl == i) {                /* the requester is gone: no sleep, what was held goes out */
 		s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; s->p.sleeping = 0;
-		sleep_resume(s, now);
+		sleep_wake(s, now);
 	}
 	else if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) sleep_settle(s, now);
 	if (s->ovl == i) {
@@ -2083,6 +2180,8 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		flush_pending(&s->p, now);      /* what is queued is not sleep screen yet */
 		s->p.sleeping = 1;
 		s->p.sleep_rect = EMPTY;
+		s->sleep_own = 0;
+		memcpy(sleep_before, s->scr, (size_t)s->lw * s->lh);
 		s->sleep_ctl = i;
 		s->sleep_serial++;
 		int f = focused(s);
@@ -2132,14 +2231,15 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->last_input = now;
 		if (s->sleep_phase != SLEEP_NONE) sleep_finish(s, ECANCELED);
 		s->asleep = s->p.hold = s->p.noclean = s->p.sleeping = 0;
-		sleep_resume(s, now);
+		int own = sleep_wake(s, now);
 		for (int k = 0; k < MAXCL; k++)
 			if (s->cl[k].fd >= 0 && s->cl[k].hello && (s->cl[k].flags & EINKD_FL_SLEEP))
 				send_simple(&s->cl[k], EINKD_RESUMED);
-		/* "redraw": an app drew this sleep's screen and repaints now, so an update follows (b6-suspend
-		 * waits for it before the frontlight comes back; without one it would wait for nothing) */
-		ctl_reply(c, 0, s->sleep_app ? "redraw" : NULL);
-		s->wake_on = s->sleep_app;
+		/* "redraw": an app drew this sleep's screen and repaints now, or einkd's own sleep screen is replaced
+		 * by the screen: an update follows (b6-suspend waits for it before the frontlight comes back; without
+		 * one it would wait for nothing) */
+		ctl_reply(c, 0, s->sleep_app || own ? "redraw" : NULL);
+		s->wake_on = s->sleep_app || own;
 		s->sleep_app = 0;
 		return;
 	case EINKD_CTL_LAUNCH:
@@ -2708,6 +2808,10 @@ int main(int argc, char **argv)
 	s.sleep_held = s.sleep_draw = EMPTY;
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
+	s.sleep_dim = !(getenv("EINKD_SLEEP_SCREEN") && !strcmp(getenv("EINKD_SLEEP_SCREEN"), "keep"));
+	if (s.sleep_dim)
+		sleep_pic_load(getenv("EINKD_SLEEP_IMAGE") && *getenv("EINKD_SLEEP_IMAGE") ? getenv("EINKD_SLEEP_IMAGE")
+											   : "/usr/share/b6/sleep.pam");
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;
 	for (int k = 0; k < SLOTS; k++) s.cur[k].id = s.sent[k].id = -1, s.zone[k] = -1;
