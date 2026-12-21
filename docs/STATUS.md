@@ -113,6 +113,10 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   a reboot on battery at a middle charge (needs the reader off USB); the empty end (full discharge run).
   **Decision open (Niklas):** charge as stock (4.40 V / 150 mA) for about 11 % more capacity
   (`docs/battery-gauge.md` "Full point").
+- [ ] **One early-boot crash to watch** (2026-12-21, second boot of #194): `systemd-tmpfiles-setup-dev-early`
+  ended with SIGSEGV 3.8 s after the kernel start (before `b6-pm` runs; system "degraded", nothing else
+  affected, a restart of the unit succeeded). The only such line in the journal of all boots; no kernel message
+  with it; cause unknown (`work/device/2026-12-21_gauge/tmpfiles-segv.txt`). Act if it happens again.
 - [x] `fastboot boot` (RAM boot) supported by LK → **no**: LK panics `boot image decapsulate fail` (2026-12-06)
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)
