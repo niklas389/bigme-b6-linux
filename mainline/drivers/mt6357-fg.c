@@ -75,7 +75,7 @@
 #define LATCH_POLLS		1000
 #define POLL_MS			30000
 #define LOW_POLLS		3
-#define FULL_SOC_DEFAULT	9600	/* 0.01 %: table SOC where the charger terminates (the DT value) */
+#define FULL_SOC_DEFAULT	9500	/* 0.01 %: table SOC where the charger terminates (the DT value) */
 #define FULL_SOC_MIN		5000
 #define RESTORE_TOL		1500	/* 0.01 %: a stored SOC further from the voltage's SOC than this is not used */
 /* charging temperature window, 0.1 C (stock DT "mediatek,charger": min/max_charge_temp and their resume values) */

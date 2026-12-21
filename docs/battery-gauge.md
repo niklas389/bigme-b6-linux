@@ -210,9 +210,11 @@ USB gadget stays configured throughout; 95.0 refused. State restore with a real 
 
 Gaps:
 
-- **Full point with the stock profile: estimate 96 %** (`bigme,charge-full-percent`), from the 89 % measured at
-  4.35 V / 250 mA and the profile; to be measured after the first complete charge (counted from the 89 % anchor
-  and from a rested voltage after it).
+- **Full point with the stock profile: 95 %** (`bigme,charge-full-percent`, #199): the first complete charge
+  (`198-charge-to-full.log`) ended at 94.94 %, counted from the 89 % anchor (charger "full" at 4.395 V with the
+  gauge reading 132–139 mA). Strong evidence, ± 2 %: it inherits the anchor's error. A charge then holds about
+  2054 mAh of the profile's 2162 mAh (1924 mAh before). Still to do: the check against a rested voltage after a
+  night on battery.
 - The temperature window is checked at the 30 s poll, which is frozen while the system sleeps: a reader asleep
   on a wall charger is not watched. Stock keeps the system awake while charging. Not solved.
 - Stock's IR compensation (`ircmp_resistor` 25 mΩ, `ircmp_vclamp` 32 mV), safety timer (12 h) and charger

@@ -56,9 +56,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work). **Measured 2026-12-21
   (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
-  charging profile (estimate 96 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
+  charging profile (95 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
   9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): B = #198 (active), A = #197.
+  slots (2026-12-21): A = #199 (active), B = #198.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -114,8 +114,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   **Stock charging profile** (Niklas 2026-12-21, #195–#198): the gauge driver programs the charger with
   4.40 V / 150 mA from the battery node and stops charging below 0 °C / from 50 °C as stock (mainline charged at
   any temperature; patch 0033 `charge_behaviour`, battery `health`). Checked on the reader with the test
-  attribute `chg_temp_test`. Open: the full point with this profile (estimate 96 %, to be measured after a
-  complete charge); no temperature check while the system sleeps on a charger
+  attribute `chg_temp_test`. Full point with this profile: 95 % (#199, counted over the first complete charge:
+  about 2054 mAh per charge, 1924 before). Open: the check of that against a rested voltage; no temperature
+  check while the system sleeps on a charger
   (`docs/battery-gauge.md` "Stock charging profile").
 - [ ] **One early-boot crash to watch** (2026-12-21, second boot of #194): `systemd-tmpfiles-setup-dev-early`
   ended with SIGSEGV 3.8 s after the kernel start (before `b6-pm` runs; system "degraded", nothing else

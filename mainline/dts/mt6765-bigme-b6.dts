@@ -628,10 +628,10 @@
 		/*
 		 * Where the MT6371 ends a charge, in per cent of the battery profile's capacity (its 100 % is a rested
 		 * 4.39 V). Displayed 100 % = this. With the boot loader's settings (4.35 V, 250 mA) 89 %, measured
-		 * 2026-12-21; with the stock profile the driver now programs (4.40 V, 150 mA; b6-battery.dtsi) an
-		 * estimate until it is measured (docs/battery-gauge.md "Stock charging profile").
+		 * 2026-12-21; with the stock profile the driver now programs (4.40 V, 150 mA; b6-battery.dtsi) 95 %,
+		 * counted from that 89 % over one charge (docs/battery-gauge.md "Stock charging profile").
 		 */
-		bigme,charge-full-percent = <96>;
+		bigme,charge-full-percent = <95>;
 	};
 };
 
