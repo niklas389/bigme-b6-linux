@@ -56,7 +56,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): A = #191, B = #192 (active).
+  slots (2026-12-21): A = #193 (active), B = #192.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -77,8 +77,13 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **Power key presses in a row** (2026-12-20): `b6-power-key` ignored every press for 3 s after a screen-on, and
   presses during the sleep entry or the wake-up were lost. Now every press counts (phase files mark the wake press;
   a press during the wake-up sleeps again); the light fades out and WiFi stops in parallel with the sleep screen.
-  Checked on the reader with the key script (six presses in a row); the real key around a real sleep is still to be
-  tried by Niklas. `docs/power-mainline.md` "Power key presses in a row".
+  Checked on the reader with the key script (six presses in a row). `docs/power-mainline.md` "Power key presses in a row".
+- [ ] **Reader asleep again right after a wake** (Niklas 2026-12-21, real key): the wake press was taken as a
+  request to sleep. Cause (strong evidence, journal): a press during the kernel's suspend entry did not stop the
+  sleep and its mark cancelled the wake press's mark. #193: the power key is a wakeup event on every edge (patch
+  0032); presses before the screen is on after a wake are ignored; the light returns after the first update, not
+  after the HD pass. **Open: Niklas's check with the real key.** `docs/power-mainline.md` "Reader asleep again
+  right after a wake".
 - [x] **E-ink temperature = min(PMIC NTC, battery)** as stock (2026-12-20, #191): `docs/eink-engine.md` "Battery
   temperature source". On the reader: PMIC 28, battery 27.7 → 27, range 8 (PMIC alone: 9).
 - [x] **Sleep screen as one update** (2026-12-20, einkd): KOReader's four full flashes (2.2 s) are one GC16 of the cover

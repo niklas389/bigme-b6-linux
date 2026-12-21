@@ -371,20 +371,54 @@ def main():
         log = f.text(f.log)
         assert r.returncode == 0 and "power key while suspending: staying awake" in log and "aborted" not in log, log
         assert "einkctl resume" in f.text(f.calls)
-    # 3e. a press while the reader is still waking up (b6-suspend.again): asleep again after the screen is back
+    # 3d2. the key aborts the suspend at the press (kernel patch 0032), b6-power-key's cancel comes at the
+    #      release: the loop waits for it instead of trying again; awake well inside a second
+    with tempfile.TemporaryDirectory() as t:
+        import time
+        f = Fake(t)
+        wc, st = os.path.join(f.sys, "power/wakeup_count"), os.path.join(f.sys, "power/state")
+        os.remove(wc); os.mkfifo(wc); os.remove(st); os.mkdir(st)      # "echo mem" fails
+
+        def serve():
+            with open(wc, "w") as fh:
+                fh.write("7\n")
+            while not os.path.exists(os.path.join(f.run, "b6-suspend.asleep")):
+                time.sleep(0.01)
+            with open(wc) as fh:
+                fh.read()
+            time.sleep(0.2)
+            open(os.path.join(f.run, "b6-suspend.cancel"), "w").close()
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        t0 = time.time()
+        r = f.suspend()
+        dt = time.time() - t0
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and "cancelled" in log and "aborted" not in log and dt < 1.0, (dt, log)
+        assert "einkctl resume" in f.text(f.calls)
+    # 3e. phases of the wake-up: b6-suspend.waking until the screen is on (einkctl resume runs inside it),
+    #     b6-suspend.woke after it (the battery log runs inside it); a press in the second phase
+    #     (b6-suspend.again): asleep again when the script is done
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
-        open(f.einkctl, "w").write('#!/bin/sh\necho "einkctl $*" >> %s\nif [ "$1" = resume ] && [ ! -e %s/once ]; then\n'
-                                   '  : > %s/once; [ -e %s/b6-suspend.waking ] && : > %s/b6-suspend.again\nfi\nexit 0\n'
-                                   % (f.calls, t, t, f.run, f.run))
+        R = lambda n: os.path.join(f.run, "b6-suspend." + n)
+        open(f.einkctl, "w").write('#!/bin/sh\necho "einkctl $*" >> %s\nif [ "$1" = resume ]; then\n'
+                                   '  [ -e %s ] && [ ! -e %s ] && echo "resume in waking" >> %s\nfi\nexit 0\n'
+                                   % (f.calls, R("waking"), R("woke"), f.calls))
+        bl = os.path.join(t, "battlog")
+        open(bl, "w").write('#!/bin/sh\nif [ "$1" = awake ] && [ ! -e %s/once ]; then\n  : > %s/once\n'
+                            '  [ -e %s ] && [ ! -e %s ] && : > %s\nfi\nexit 0\n' % (t, t, R("woke"), R("waking"), R("again")))
+        os.chmod(bl, 0o755)
         th = f.wakes([KEY, KEY])
-        r = f.suspend()
+        r = subprocess.run(SH + [SUSPEND], env=f.env(B6_BATTLOG=bl), capture_output=True, text=True, timeout=30)
         th.join(5)
         log = f.text(f.log)
         assert r.returncode == 0 and f.mems == ["mem", "mem"], (r, f.mems, log)
         assert "power key while waking up: sleeping again" in log and log.count("awake after 1 suspend(s)") == 2, log
-        assert f.text(f.calls).split("\n").count("einkctl sleep") == 2
-        assert not any(os.path.exists(os.path.join(f.run, "b6-suspend." + n)) for n in ("again", "waking", "cancel"))
+        calls = f.text(f.calls).split("\n")
+        assert calls.count("einkctl sleep") == 2 and calls.count("resume in waking") == 2, calls
+        assert not any(os.path.exists(R(n)) for n in ("again", "waking", "woke", "cancel"))
 
     # 4. every attempt aborted (wakeup_count not writable): give up after ABORT_TIMEOUT, display
     #    restored; active wakeup sources logged; USB plugged in during the aborts ends the loop
@@ -458,6 +492,21 @@ def main():
         dt = time.time() - t0
         assert 0.65 < dt < 1.4, dt
         assert f.text(f.calls).split("\n")[-3:-1] == ["einkctl resume", "-t set 40 10"], f.text(f.calls)
+        # a chain (KOReader: GC16, then the HD pass): the light is back when the first update is done
+        # (b6eink/last reports it), not when the queue is empty; the state's seq says nothing here (the
+        # chained update is numbered while the first still runs: light before the GC16 was over, 2026-12-21)
+        last = "kernel/debug/b6eink/last"
+        assert f.suspend("pre").returncode == 0
+        f.w(state, "seq 8 busy 0 pending 0 known 1 enabled 1\n")
+        f.w(last, "seq 8 commits 1\nwaveform stock slot 0 built 0\n")
+        threading.Timer(0.2, f.w, (state, "seq 10 busy 2 pending 0 known 1 enabled 1\n")).start()
+        threading.Timer(0.7, f.w, (last, "seq 9 commits 1\nwaveform stock slot 0 built 0\n")).start()
+        t0 = time.time()
+        assert f.suspend("post").returncode == 0
+        dt = time.time() - t0
+        assert 0.65 < dt < 1.3, dt
+        f.w(state, "seq 10 busy 0 pending 0 known 1 enabled 1\n")
+        os.remove(os.path.join(f.sys, last))
         # no update at all: the light still comes back, after at most ~1.5 s
         assert f.suspend("pre").returncode == 0
         t0 = time.time()
@@ -557,8 +606,13 @@ def main():
             key()
             assert os.path.exists(os.path.join(f.run, "b6-suspend.cancel")), "no cancel while running"
             assert f.text(stublog) == "now\npre\nwatch\npost\n"
-            # ... while it is waking up: sleep again afterwards; a second press takes that back
+            # ... while it is waking up and the screen is not on yet: ignored (not a request to sleep)
             os.remove(R("cancel")); open(R("waking"), "w").close()
+            key()
+            assert not os.path.exists(R("again")) and not os.path.exists(R("cancel"))
+            assert "press while waking up: ignored" in f.text(f.log), f.text(f.log)
+            # ... the screen is on, the script still finishes: sleep again afterwards; a second press takes that back
+            os.remove(R("waking")); open(R("woke"), "w").close()
             key()
             assert os.path.exists(R("again")) and not os.path.exists(R("cancel"))
             key()

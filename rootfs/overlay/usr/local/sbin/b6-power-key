@@ -4,13 +4,15 @@
 #   - the press that woke the reader (b6-suspend marks it: handled while b6-suspend.asleep exists, or within
 #     1.5 s of the stamp b6-suspend.wakepress): nothing
 #   - while b6-suspend is going to sleep: cancel it (it checks again right before the kernel sleeps)
-#   - while b6-suspend is still waking up (screen, WiFi): go to sleep again when it is done; a second press
-#     takes that back
+#   - while b6-suspend is waking up and the screen is not on yet: nothing (2026-12-21)
+#   - while it finishes after the screen is on (WiFi, logs): go to sleep again when it is done; a second
+#     press takes that back
 #   - USB connected to a computer (b6-suspend usb-host) and USB_STAY_AWAKE=yes: stay awake, toggle the
 #     screen instead (off: frontlight and display off, b6-suspend watch sends the device to sleep once
 #     USB is unplugged; on: restore). One toggle at a time: a press during one waits for it.
 #   - otherwise: b6-suspend now
-# No time window after a wake: every press counts at once (Niklas 2026-12-20: on, off, on was not instant).
+# No time window after a wake: every press counts as soon as the screen is on (Niklas 2026-12-20: on, off, on
+# was not instant).
 # Test overrides as b6-suspend, plus B6_SUSPEND.
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
@@ -36,12 +38,15 @@ if [ -r "$RUN/b6-suspend.wakepress" ]; then        # woken by the key, the press
 fi
 if ! flock -n "$RUN/b6-suspend.lock" true; then
 	if [ -e "$RUN/b6-suspend.waking" ]; then
+		# the screen is not on yet: a press now is impatience, not a request to sleep (2026-12-21)
+		log "press while waking up: ignored"
+	elif [ -e "$RUN/b6-suspend.woke" ]; then
 		if [ -e "$RUN/b6-suspend.again" ]; then
 			rm -f "$RUN/b6-suspend.again"
-			log "second press while waking up: staying awake"
+			log "second press right after the wake-up: staying awake"
 		else
 			: > "$RUN/b6-suspend.again"
-			log "press while waking up: sleep again"
+			log "press right after the wake-up: sleep again"
 		fi
 	else
 		touch "$RUN/b6-suspend.cancel"

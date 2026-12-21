@@ -31,8 +31,11 @@
 #                                     counts as a wanted wake
 #                 b6-suspend.wakepress  uptime (1/100 s) of a power-key wake whose press has not arrived
 #                                     yet: b6-power-key swallows one press within 1.5 s
-#                 b6-suspend.waking   from the wake until this script ends: a press then leaves
-#                                     b6-suspend.again and the reader goes to sleep again after "post"
+#                 b6-suspend.waking   from the wake until the screen is on ("post" done): a press then is
+#                                     ignored (2026-12-21: the wake press and impatient second presses
+#                                     must never send the reader back to sleep)
+#                 b6-suspend.woke     from then until this script ends: a press leaves b6-suspend.again
+#                                     and the reader goes to sleep again; a second press takes that back
 #               SYSTEM_SLEEP=no: nothing, "now" and "auto" only log and exit (screen stays on).
 #               Wake reason: Android's /sys/kernel/wakeup_reasons on the stock kernel; on mainline (none) the
 #               interrupts whose count rose during the sleep ("179 mtk-pmic-keys"; /proc/interrupts, the
@@ -195,12 +198,16 @@ pre() {
 	: > "$RUN/b6-screen.off"
 }
 
-# Wait until an update newer than seq $1 is on the panel and nothing is queued (at most 1.5 s).
+# Wait until the first update after seq $1 is on the panel (at most 1.5 s): b6eink/last, the report of the
+# update that finished last, is no longer the one of seq $2; or the queue is empty. (The state's seq counts
+# prepared updates: a chained one is numbered while the first still runs.) The first update is the flashing
+# one; passes that follow it (KOReader: the HD pass, 0.4 s) are lit.
 eink_wait() {
 	n=0
 	while [ $n -lt 30 ]; do
 		[ -r "$EINKSTATE" ] && read -r _ s _ b _ p _ < "$EINKSTATE" || return 0
 		[ "$s" != "$1" ] && [ "$b" = 0 ] && [ "$p" = 0 ] && return 0
+		if [ -n "$2" ] && read -r _ ls _ < "${EINKSTATE%state}last" && [ "$ls" != "$2" ]; then return 0; fi
 		sleep 0.05
 		n=$((n + 1))
 	done
@@ -209,9 +216,13 @@ eink_wait() {
 post() {
 	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 0 > "$SYS/class/graphics/fb0/blank"
 	seq=
-	[ "$WAKE_LIGHT" = after ] && [ -r "$RUN/b6-suspend.light" ] && [ -r "$EINKSTATE" ] && read -r _ seq _ < "$EINKSTATE"
+	lseq=
+	if [ "$WAKE_LIGHT" = after ] && [ -r "$RUN/b6-suspend.light" ] && [ -r "$EINKSTATE" ]; then
+		read -r _ seq _ < "$EINKSTATE"
+		[ -r "${EINKSTATE%state}last" ] && read -r w lseq _ < "${EINKSTATE%state}last" && [ "$w" != seq ] && lseq=
+	fi
 	r=$("$EINKCTL" resume 2> /dev/null)                     # "redraw": the app repaints, an update follows
-	[ -n "$seq" ] && [ "$r" = redraw ] && eink_wait "$seq"
+	[ -n "$seq" ] && [ "$r" = redraw ] && eink_wait "$seq" "$lseq"
 	if [ -r "$RUN/b6-suspend.light" ]; then
 		read -r _ cold _ warm < "$RUN/b6-suspend.light"     # "cold N warm M" from b6light status
 		"$LIGHT" -t set "$cold" "$warm" > /dev/null 2>&1    # one fade for both channels
@@ -309,18 +320,26 @@ sleep_loop() {
 		: > "$RUN/b6-suspend.asleep"
 		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
 			rm -f "$RUN/b6-suspend.asleep"
+			act=$(active_sources)
+			# The power key aborts a suspend at the press (kernel patch 0032); b6-power-key runs at the release
+			# and leaves b6-suspend.cancel (or .pressed, when it came first): wait for it, at most 1 s.
+			i=0
+			while [ $i -lt 20 ] && [ ! -e "$RUN/b6-suspend.pressed" ] && [ ! -e "$RUN/b6-suspend.cancel" ]; do
+				sleep 0.05
+				i=$((i + 1))
+			done
 			if [ -e "$RUN/b6-suspend.pressed" ]; then
 				rm -f "$RUN/b6-suspend.pressed"
 				log "power key while suspending: staying awake"
 				return 0
 			fi
+			[ -e "$RUN/b6-suspend.cancel" ] && break
 			aborts=$((aborts + 1))
-			log "suspend aborted by a wakeup event ($aborts), active: $(active_sources)"
+			log "suspend aborted by a wakeup event ($aborts), active: $act"
 			if [ $(($(cut -d. -f1 "$UPTIME") - start)) -ge "$ABORT_TIMEOUT" ]; then
 				log "giving up after $aborts aborts in ${ABORT_TIMEOUT} s"
 				return 1
 			fi
-			sleep 1
 			continue
 		fi
 		aborts=0
@@ -379,7 +398,7 @@ case ${1:-now} in
 	now)
 		exec 9> "$RUN/b6-suspend.lock"
 		flock -n 9 || { log "already running"; exit 0; }
-		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.again" "$RUN/b6-suspend.waking" "$RUN/b6-suspend.asleep" \
+		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.again" "$RUN/b6-suspend.waking" "$RUN/b6-suspend.woke" "$RUN/b6-suspend.asleep" \
 			"$RUN/b6-suspend.pressed" "$RUN/b6-suspend.wakepress"
 		{ [ "$USB_STAY_AWAKE" = yes ] && usb_host; } || wifi_off_start
 		pre                                      # the sleep screen first, then the bookkeeping
@@ -388,12 +407,14 @@ case ${1:-now} in
 		battlog asleep
 		sleep_loop
 		rc=$?
-		: > "$RUN/b6-suspend.waking"             # a press from here on: sleep again when this is done
+		: > "$RUN/b6-suspend.waking"             # a press until the screen is on: ignored
 		post                                     # the screen first
+		: > "$RUN/b6-suspend.woke"               # a press from here on: sleep again when this is done
+		rm -f "$RUN/b6-suspend.waking"
 		wifi_restore
 		battlog awake
 		awake_log
-		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.waking"
+		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.woke"
 		if [ -e "$RUN/b6-suspend.again" ]; then
 			rm -f "$RUN/b6-suspend.again"
 			log "power key while waking up: sleeping again"

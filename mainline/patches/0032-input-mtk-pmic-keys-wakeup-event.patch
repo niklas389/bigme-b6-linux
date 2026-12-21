@@ -1,0 +1,69 @@
+Input: mtk-pmic-keys: a wakeup key is a wakeup event at any time
+
+The key interrupts woke the system only once they were armed for the sleep (enable_irq_wake in the suspend
+callback). A press while a suspend was on its way (tasks freezing, devices suspending: about 0.3 s on the
+Bigme B6) was an ordinary interrupt: the reader slept anyway, and user space got the press either before the
+freeze or after the next wake (journal 2026-12-21, strong evidence: the mark of such a press cancelled the mark of the
+real wake press, which was then taken as a request to sleep again).
+
+Now a wakeup key reports a wakeup event on every edge: active while it is held (at most 5 s, in case a
+release is lost) and for 300 ms after the release, so that a suspend in progress is aborted and none starts
+before user space has seen the press.
+
+--- a/drivers/input/keyboard/mtk-pmic-keys.c
++++ b/drivers/input/keyboard/mtk-pmic-keys.c
+@@ -19,6 +19,7 @@
+ #include <linux/of_device.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/regmap.h>
+ 
+ #define MTK_PMIC_RST_DU_MASK	GENMASK(9, 8)
+@@ -204,6 +205,9 @@
+ 	regmap_update_bits(keys->regmap, regs->pmic_rst_reg, mask, value);
+ }
+ 
++#define MTK_PMIC_KEY_HELD_MS		5000
++#define MTK_PMIC_KEY_RELEASED_MS	300
++
+ static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
+ {
+ 	struct mtk_pmic_keys_info *info = data;
+@@ -215,6 +219,20 @@
+ 
+ 	pressed = !key_deb;
+ 
++	/*
++	 * A wakeup key is a wakeup event at any time, not only while its interrupts are armed for the system
++	 * sleep: a suspend that is on its way (tasks freezing, devices suspending) is aborted, and none starts
++	 * before user space had time to act on the release. Bounded, in case a release interrupt is lost.
++	 */
++	if (info->wakeup) {
++		if (pressed) {
++			pm_wakeup_event(info->keys->dev, MTK_PMIC_KEY_HELD_MS);
++		} else {
++			pm_relax(info->keys->dev);
++			pm_wakeup_event(info->keys->dev, MTK_PMIC_KEY_RELEASED_MS);
++		}
++	}
++
+ 	input_report_key(info->keys->input_dev, info->keycode, pressed);
+ 	input_sync(info->keys->input_dev);
+ 
+@@ -390,8 +408,14 @@
+ 			return error;
+ 		}
+ 
+-		if (of_property_read_bool(child, "wakeup-source"))
++		if (of_property_read_bool(child, "wakeup-source")) {
+ 			keys->keys[index].wakeup = true;
++			if (!device_can_wakeup(keys->dev)) {
++				error = devm_device_init_wakeup(keys->dev);
++				if (error)
++					return error;
++			}
++		}
+ 
+ 		error = mtk_pmic_key_setup(keys, &keys->keys[index]);
+ 		if (error)

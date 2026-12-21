@@ -469,7 +469,8 @@ New rules (`b6-suspend`, `b6-power-key`; phase files in `/run`, self-test `test_
 | while the reader sleeps or enters the suspend (`b6-suspend.asleep`) | it is the wake press: awake, nothing else (`b6-suspend.pressed`) |
 | ≤ 1.5 s after a power-key wake whose press was not handled yet (`b6-suspend.wakepress`, 1/100 s) | swallowed once |
 | while the sleep screen is drawn or WiFi stops | cancel: checked again right before the kernel is asked to sleep |
-| while the reader wakes up (`b6-suspend.waking`) | sleeps again when the wake is finished; a second press takes that back |
+| while the reader wakes up and the screen is not on yet (`b6-suspend.waking`) | ignored (2026-12-21, below) |
+| after the screen is on, while the script finishes (`b6-suspend.woke`: WiFi, logs) | sleeps again when it is done; a second press takes that back |
 | USB (computer), a screen toggle still running | waits for it (`b6-screen.lock`), then toggles |
 | any other time | acts at once: no time window |
 
@@ -492,10 +493,49 @@ Measured on the reader (#190, USB connected, KOReader in front, key script start
 | Real sleep: suspend exit → redraw in the kernel → GC16 complete | 0.38 s → 1.13 s |
 | Six presses in a row, three of them 0.4 s apart and one 0.2 s after a screen-on | all acted, in order (pass) |
 
-Not checked: the real key around a real sleep (wake press swallowed, second press sleeps again): needs the
-reader off USB and a hand on the key. Left: the screen-off time is KOReader's four full flashes (next change:
+Not checked then: the real key around a real sleep; Niklas's try on 2026-12-21 found a fault ("Reader asleep
+again right after a wake" below). Left: the screen-off time is KOReader's four full flashes (next change:
 one GC16); with the launcher in front nothing is drawn at screen off or on (no sleep screen of its own), only the
 light changes; `b6keys` acts on the release of a short press (a hold is the power menu).
+
+### Reader asleep again right after a wake (2026-12-21, #193, `work/device/2026-12-21_wake-again/`)
+
+Niklas, real key off USB: some wakes ended with the reader going back to sleep as soon as the light was on; and
+the wake is slower with KOReader in front.
+
+**Asleep again.** Journal of two cases: `b6-power-key` logged "press while waking up: sleep again" 80 ms and
+108 ms after the kernel's `PM: suspend exit`, too early for a second press by hand: it was the wake press itself,
+not swallowed. Cause (strong evidence: fits both timelines and the script logic; not reproduced, it needs a hand
+on the key): a press while the kernel was already entering the suspend (tasks freezing, devices suspending,
+about 0.3 s) did not stop it, because the key interrupts counted as wake events only once armed for the sleep.
+The reader slept anyway; that press left `b6-suspend.pressed` (or its script was frozen and ran after the wake),
+and at the next wake this mark removed the stamp for the real wake press, which then counted as "press during
+the wake-up: sleep again". The second case followed from the first: the reader went to sleep unexpectedly,
+Niklas pressed during that entry. Changes:
+
+- Kernel patch 0032 (`mtk-pmic-keys`, test `tools/tests/test_pmic_keys_wakeup_patch.py`): a wakeup key reports
+  a wakeup event on every edge (active while held, at most 5 s, and 300 ms after the release; wakeup source
+  `mt6357-keys`). A suspend on its way is aborted at the press, and `wakeup_count` blocks until user space had
+  time to see it.
+- `b6-suspend`: after an aborted suspend it waits up to 1 s (50 ms steps) for the key script's mark and wakes
+  at once (before: retried after 1 s).
+- Rule change: a press while the reader wakes up and the screen is not on yet is ignored (was: sleep again). A
+  press then is the wake press or impatience, not a request to sleep; "sleep again" is kept for the short time
+  after the screen is on while the script still finishes.
+
+**Wake time with KOReader** (real sleep, timer wake, 19 °C, kernel clock from `PM: suspend exit`): output
+enabled +0.04 s, bridge ready +0.18 s, KOReader's repaint in the kernel about +0.48 s, rails on +0.70 s, GC16
+complete +1.19 s (39 frames at 19 °C; 29 frames = 0.34 s at 25 °C and above), HD pass complete +1.77 s. Since #192
+the light waited for the whole chain (GC16 + HD pass, 0.4–0.6 s more than before #192). Now `WAKE_LIGHT=after`
+waits for the first finished update only (`b6eink/last` names another seq): the HD pass does not flash. The
+state's `seq` cannot be used for this: a chained update is numbered while the first still runs (a first try with
+it switched the light on 0.1 s before the GC16 was complete). Left: 0.3 s between "bridge ready" and the
+repaint are KOReader's (closing its screensaver, repainting the page); einkd could show the image from before
+the sleep itself and let the app's repaint follow (not built). With the launcher in front no update is needed:
+light back about 0.4 s after the kernel.
+
+Checked on #193: wakeup source present, a real sleep with a timer wake (KOReader in front) passes, light on
+0.05 s after the GC16. Not checked: the real key (press during the sleep entry, wake press, second press).
 
 ### Night sleep 2026-12-19 (#171, `work/device/2026-12-19_nightsleep/`): scattered readings = the gauge's sleep mode
 
