@@ -107,15 +107,13 @@ def check_engine():
         assert bad not in code.lower(), bad
     assert set(re.findall(r"b6_epd_\w+", code)) == {"b6_epd_temperature", "b6_epd_power_on", "b6_epd_power_off",
                                                    "b6_epd_status", "b6_epd_power_extend", "b6_epd_rails"}
-    # rail status of the drive in the report and the log; test switch for the tables of a colder range: off at boot,
-    # at most 2 steps and COLDER_MAX C above the range used, both range decisions go through it
+    # rail status of the drive in the report and the log; the range of an update is always the range of the
+    # temperature read (the test switch "colder" for the tables of a colder range is gone since 2026-12-21,
+    # docs/eink-engine.md "Test switch b6eink/colder"); both range decisions go through eink_range
     assert "j->rails = eink_power_rails();" in code and "rails 0x%x" in code and '", rails fault"' in code
-    rng = body(code, "eink_range")
-    assert "READ_ONCE(e->colder)" in rng and "temp - e->wf.temps[ti] <= COLDER_MAX" in rng
-    assert int(re.search(r"#define COLDER_MAX\s+(\d+)", code).group(1)) <= 4
-    assert "if (v > 2)\n\t\treturn -EINVAL;" in body(code, "eink_colder_write")
+    assert "return eink_temp_range(&e->wf, temp);" in body(code, "eink_range")
     assert len(re.findall(r"eink_temp_range\(", code)) == 1 and len(re.findall(r"eink_range\(e, ", code)) == 2
-    assert "e->colder =" not in code.replace("WRITE_ONCE(e->colder, v)", "")
+    assert "e->colder" not in code and '"colder"' not in code and "COLDER_MAX" not in code
     # panel temperature = min(PMIC NTC, battery) as stock: both range decisions use it, after the 0..50 C check of
     # the PMIC reading; the two functions are compiled for the host and run (battery_temp_model)
     assert len(re.findall(r"eink_panel_temp\(e, ", code)) == 2 and "pmic %d battery %d" in code

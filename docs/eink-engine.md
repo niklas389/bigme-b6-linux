@@ -331,8 +331,8 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   fine." So no grey errors at these temperatures with the present driver (strong evidence: one evening, normal
   use, not a scripted comparison); the negative of 2026-12-19 stays a single, unexplained observation.
 - Kept from the investigation: `b6_epd_rails()` / "rails 0x…" in `b6eink/last` and ", rails fault" in the update
-  line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch, to be
-  removed or kept when the cause is known).
+  line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch): **removed
+  2026-12-21** (#209, Niklas), see "Test switch b6eink/colder" below.
 - Side findings: KOReader's sleep sequence costs four full flashes and 1.5–1.75 s of rails; one GC16 of the final
   image would do (done 2026-12-20: "Sleep screen as one update"). Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
 
@@ -441,3 +441,29 @@ range by one near 24/25 °C, where the tables change from 34 to 29 frames; not c
 2. Frame deadlines in a kernel thread under load (one frame per 12.13 ms vblank); measured in E2.
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. ~~Battery temperature on mainline (fuel gauge)~~ — done in #191 (2026-12-20).
+
+## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
+
+Purpose: drive a warm panel with the longer tables of a colder temperature range, to test those tables without
+cooling the reader (investigation of the negative sleep screen at 22–24 °C, 2026-12-19; closed as not
+reproduced). Result of its use: forced range-7 tables at 27–28 °C gave slightly wrong greys, as expected from
+tables 3–4 °C off; the long tables are right at their own temperature. Removed because it has no use in normal
+operation and drives the panel with tables that do not match its temperature (Niklas 2026-12-21).
+
+To bring it back (about 30 lines in `mainline/drivers/mtk_eink.c`; full text in git before the removal commit,
+`git log -S"eink_colder_write" -- mainline/drivers/mtk_eink.c`):
+- `int colder;` in `struct mtk_eink` (0 at boot);
+- `eink_range()`, through which both range decisions go:
+  ```c
+  #define COLDER_MAX	4	/* at most this many degrees C above the range used */
+  int ti = eink_temp_range(&e->wf, temp);
+
+  for (int k = READ_ONCE(e->colder); k > 0 && ti > 0 && temp - e->wf.temps[ti] <= COLDER_MAX; k--)
+  	ti--;			/* range ti - 1 ends at temps[ti] */
+  return ti;
+  ```
+- a write-only debugfs file `b6eink/colder` accepting 0–2 (`kstrtouint_from_user`, `-EINVAL` above 2,
+  `WRITE_ONCE(e->colder, v)`), and `colder %d` in the first line of `b6eink/state`;
+- the checks in `tools/tests/test_mtk_eink.py` (switch off at boot, at most 2 steps, `COLDER_MAX` ≤ 4).
+Use: `echo 2 > /sys/kernel/debug/b6eink/colder`, watch `b6eink/last` ("range"), `echo 0` to end; the rail check
+(`rails 0x…` in `b6eink/last`) stays in the driver.

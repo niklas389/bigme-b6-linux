@@ -30,7 +30,6 @@
  * debugfs b6eink/: last (report of the last update), state, hash (0/1: FNV of every update's frames; off by
  * default: 10 ms per frame, 290 ms of every GC16, trace 2026-12-18; b6e2 switches it on), pause
  * ("depth N": scanout pause depth 1-3; "deep_rails 0/1": rails after a pause deeper than 1, locked by default),
- * colder (0-2, 0 at boot: tables of a range that many steps colder, a test switch; eink_range),
  * fault (CONFIG_DRM_MEDIATEK_EINK_FAULTS only: "skip_copy K", "stall_ms N", "none").
  */
 #include <linux/atomic.h>
@@ -265,7 +264,6 @@ struct mtk_eink {
 	u32 seq;
 	int busy;			/* jobs taken and not reported yet */
 	bool hash;
-	int colder;			/* debugfs: tables of a range 0..2 colder (tests of the long tables) */
 	unsigned int kept;		/* commits with STOCK_KEEP that showed nothing (state) */
 	struct power_supply *bat;	/* "battery" (fuel gauge), looked up at the first use that finds it */
 	int bat_temp;			/* its last temperature in 0.1 C, BAT_NONE = no usable reading */
@@ -280,18 +278,13 @@ static struct mtk_eink *the_eink;
 
 /* *temp: the temperature read by the power on (stub: unchanged) */
 /*
- * Temperature range of an update. debugfs colder = 1 or 2 (tests; 0 at boot): the tables of a range that many
- * steps colder, which are longer, as long as the panel is at most COLDER_MAX C above the range used (stock itself
- * drives with a reading up to 10 s old across a range boundary).
+ * Temperature range of an update: always the range of the temperature read. (Up to #208 a debugfs test switch
+ * "colder" could select the tables of a range 1 or 2 steps colder; removed 2026-12-21, how to bring it back:
+ * docs/eink-engine.md "Test switch b6eink/colder".)
  */
-#define COLDER_MAX	4
 static int eink_range(struct mtk_eink *e, int temp)
 {
-	int ti = eink_temp_range(&e->wf, temp);
-
-	for (int k = READ_ONCE(e->colder); k > 0 && ti > 0 && temp - e->wf.temps[ti] <= COLDER_MAX; k--)
-		ti--;			/* range ti - 1 ends at temps[ti] */
-	return ti;
+	return eink_temp_range(&e->wf, temp);
 }
 
 /*
@@ -1667,11 +1660,11 @@ static ssize_t eink_state_read(struct file *file, char __user *ubuf, size_t len,
 	int n;
 
 	mutex_lock(&e->rep_lock);
-	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s colder %d kept %u\n"
+	n = scnprintf(b, sizeof(b), "seq %u busy %d pending %d known %d enabled %d hash %d faults %d power %s kept %u\n"
 		      "scanout %s pauses %d resumes %d pause_fails %d\n",
 		      e->seq, e->busy, READ_ONCE(e->pend), READ_ONCE(e->known), READ_ONCE(e->enabled),
 		      READ_ONCE(e->hash), IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS),
-		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub", READ_ONCE(e->colder), READ_ONCE(e->kept),
+		      IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "on" : "stub", READ_ONCE(e->kept),
 		      mtk_crtc_eink_paused(e->crtc) ? "paused" : "running", e->pauses, e->resumes, e->pause_fails);
 	mutex_unlock(&e->rep_lock);
 	return simple_read_from_buffer(ubuf, len, pos, b, n);
@@ -1737,27 +1730,6 @@ static const struct file_operations eink_hash_fops = {
 	.owner = THIS_MODULE,
 	.open = simple_open,
 	.write = eink_hash_write,
-};
-
-/* "0".."2": updates use the tables of a range that many steps colder (eink_range; shown in state) */
-static ssize_t eink_colder_write(struct file *file, const char __user *ubuf, size_t len, loff_t *pos)
-{
-	struct mtk_eink *e = file->private_data;
-	unsigned int v;
-	int r = kstrtouint_from_user(ubuf, len, 10, &v);
-
-	if (r)
-		return r;
-	if (v > 2)
-		return -EINVAL;
-	WRITE_ONCE(e->colder, v);
-	return len;
-}
-
-static const struct file_operations eink_colder_fops = {
-	.owner = THIS_MODULE,
-	.open = simple_open,
-	.write = eink_colder_write,
 };
 
 /* pause_depth: "1".."3"; deep_rails: "0"/"1" (rails allowed after a pause deeper than 1) */
@@ -1953,7 +1925,6 @@ int mtk_eink_init(struct drm_device *drm)
 	debugfs_create_file("last", 0400, e->dir, e, &eink_last_fops);
 	debugfs_create_file("state", 0400, e->dir, e, &eink_state_fops);
 	debugfs_create_file("hash", 0200, e->dir, e, &eink_hash_fops);
-	debugfs_create_file("colder", 0200, e->dir, e, &eink_colder_fops);
 	debugfs_create_file("pause", 0600, e->dir, e, &eink_pause_fops);
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)
 	debugfs_create_file("fault", 0200, e->dir, e, &eink_fault_fops);

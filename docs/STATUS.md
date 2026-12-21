@@ -58,7 +58,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
   charging profile (95 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
   9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): A = #207 (trial kernel of step c), B = #208 (active; = #206).
+  slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -106,12 +106,17 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **einkd's own sleep screen** (2026-12-21, Niklas: as PocketBook): an app without a sleep screen (launcher, Qt apps)
   gets the screen blurred and faded with a small sleeping reader at the bottom right; one GC16 off, one on.
   `docs/eink-engine.md` "einkd's own sleep screen". Niklas 2026-12-21: looks good; the picture's white card
-  removed at his request (the reader and the letters lie directly on the faded screen).
+  removed at his request (the reader and the letters lie directly on the faded screen). One observation to
+  watch (Niklas 2026-12-21): the first sleep after the new picture was installed showed a white screen with the
+  picture, the second the faded screen. That sleep came 20 s after einkd and the UI had been restarted for the
+  install; not reproduced (einkd's image right in three sleeps, with the output off and on before the sleep;
+  `work/device/2026-12-21_idleoff/sleep-hash.log`). Cause not known.
 - [x] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause not found. **Not seen again**: panel at
   20 °C on #171 (2026-12-19) and at 15–23 °C on #192/#193 (2026-12-21, normal use): "all images looked fine"
-  (Niklas). Closed as not reproduced (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C"); still to
-  decide: the test switch `b6eink/colder`.
+  (Niklas). Closed as not reproduced (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C"); the test
+  switch `b6eink/colder` is removed (#209, Niklas 2026-12-21; documented in `docs/eink-engine.md` "Test switch
+  b6eink/colder").
 - [x] **Battery percentage fell at a reboot** (100 % → 87 %, 2026-12-21): two causes. The driver called the
   charger's "full" 100 % of the battery profile, but the charger stops at 89 % of it (4.35 V / 250 mA; the
   profile's 100 % is a rested 4.39 V, stock charges to 4.40 V / 150 mA); and every boot started again from the
