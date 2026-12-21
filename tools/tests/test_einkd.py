@@ -1470,7 +1470,26 @@ def test_sleep_screen(exe, ctl, tmp):
         b.damage(0, 0, b.w, b.h, RF_FULL)
         assert srv.drain(0.4)
         assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app"
+        # an app that has drawn a sleep screen of its own never gets einkd's over it: a sleep it draws nothing
+        # for (presses back to back: its cover from the sleep before is still up) leaves the screen as it is
+        b.fill(0, 0, b.w, b.h, 0x80)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        srv.drain()
+        cover = srv.screen()
+        th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.sleep_ready(serial)
+        th.join(10)
+        assert srv.drain(0.4) == [] and srv.screen() == cover
+        einkctl(srv, "resume")
+        until(b, RESUMED)
+        srv.drain(0.4)
         # blur strength: 0 = faded only (a sharp edge), 4 = a wide ramp; screen=keep: no own sleep screen
+        # (a new connection: an app that draws no sleep screens)
+        b.close()
+        b = Client(srv.sock, APP, FL_SLEEP, "app")
+        b.fill(0, 0, b.w, b.h, 255)
         b.fill(100, 100, 300, 300, 0)
         b.damage(0, 0, b.w, b.h, RF_FULL)
         srv.drain()

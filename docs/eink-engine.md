@@ -484,6 +484,15 @@ transition, both looked right). So the engine sent the same complete sequence in
 when the update started. Note: the sleep screen (stock 0x210404) is a per-pixel 16-grey sequence without a
 common flash; its result depends on the panel showing what the driver assumes.
 
+The third case was image content, not the drive (Niklas: KOReader's bottom bar on the sleep screen, "as if
+drawn over it"). Reproduced in part with `navbar.sh` (scripted sleeps, einkd's image shot during each): after a
+sleep cancelled within 0.1 s, the next sleep showed einkd's own blurred and faded screen over KOReader's cover
+(3 of 8; KOReader still had its cover up and drew the same again, so "the app drew nothing" by comparing the
+screen was wrong). Fixed in einkd: an app that has drawn a sleep screen once gets no own screen from einkd while
+it is connected (`sleep_draws`); 2 × 28 cycles clean afterwards. The bottom-bar picture itself was not
+reproduced. So of the three cases, the washed-out one and this one are probably content (einkd's fade laid over
+an app's picture looks washed out); the inverted cover remains the only case that points to the drive.
+
 ## Sleep-screen options (2026-12-21, Niklas)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's

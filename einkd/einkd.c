@@ -758,6 +758,7 @@ enum { OWNER_NONE = -1, OWNER_CLOSE = -2, OWNER_BAR = -3, OWNER_EDGE = -4, OWNER
 struct client {
 	int fd;                    /* -1 = free */
 	int role, hello;
+	int sleep_draws;           /* this app has drawn a sleep screen of its own: never einkd's over it (sleep_settle) */
 	uint32_t flags, id;
 	char name[32];
 	int x, y, w, h;
@@ -1814,7 +1815,13 @@ static void sleep_finish(struct srv *s, int status)
 static void sleep_settle(struct srv *s, long long now)
 {
 	s->p.noclean = 1;
-	if (s->sleep_dim && !s->fb_open && !sleep_app_drew(s)) sleep_own_screen(s);
+	/* einkd's own sleep screen only for an app that draws none. "Drew none" was the screen compared with the one
+	 * at CTL_SLEEP alone; after presses back to back (2026-12-21) KOReader still showed its cover from the sleep
+	 * before, drew the same again, and einkd blurred and faded the cover. An app that has drawn a sleep screen
+	 * once keeps doing it: no own screen for it while it is connected. */
+	int f = focused(s), drew = sleep_app_drew(s);
+	if (drew && s->sleep_app && f >= 0) s->cl[f].sleep_draws = 1;
+	if (s->sleep_dim && !s->fb_open && !drew && !(s->sleep_app && f >= 0 && s->cl[f].sleep_draws)) sleep_own_screen(s);
 	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen (or einkd's own): its final image, one update */
 		struct rect d = s->sleep_draw;
 		s->sleep_draw = EMPTY;
