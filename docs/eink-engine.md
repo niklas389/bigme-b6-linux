@@ -585,9 +585,9 @@ plain round-stroke digits of its own. 12/24 h from `/etc/b6-time.conf`.
 
 Checked on the reader (#218, on a computer's USB port, "charging", `work/device/2026-12-21_clock/`): sleep
 screen with the clock as one GC16; minute updates `stock 0x21 dither 4`, 11398 pixels driven, 0.5–2.8 s after
-the minute (the watch loop's 2 s period). **Not checked on the reader:** the RTC-alarm path across a system
-sleep (self-test only; `rtc0` has `wakealarm` and is a wakeup source) and its cost per wake; to be measured
-with the long runs.
+the minute (the watch loop's 2 s period). The RTC-alarm path across a system sleep: Niklas 2026-12-22, on battery, "Clock works on battery too" (seen
+on the panel; no log taken). **Not measured:** the cost per wake; with the long runs. Not checked on the
+reader: the clock taken off when USB power goes ("charging").
 
 ## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
 

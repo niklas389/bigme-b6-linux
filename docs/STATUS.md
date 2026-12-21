@@ -114,9 +114,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   up on USB; einkd's own sleep screen is decided per sleep (takes over when KOReader is set to "Leave screen
   as is"); launcher dock grey #d0: no dither band beside the All apps tile under Magazine
   (`docs/eink-engine.md` "Grey areas under Magazine"; to be confirmed on the panel by Niklas); clock on the
-  sleep screen (Off / While charging / Always; `docs/eink-engine.md` "Clock on the sleep screen"): runs with
-  the screen off on USB, the RTC-alarm path across a system sleep is not checked on the reader yet, cost
-  unmeasured. **Open fault
+  sleep screen (Off / While charging / Always; `docs/eink-engine.md` "Clock on the sleep screen"): works with
+  the screen off on USB and across system sleeps on battery (Niklas 2026-12-22); cost per wake unmeasured. **Open fault
   (2026-12-21):** twice the panel showed an update that stopped part way (sleep cover inverted; KOReader home
   washed out) while the driver reported "ok"; cause not found; kernel #211 records every update in
   `b6eink/trace` for the next occurrence (`docs/eink-engine.md` "Update trace"). One
