@@ -73,8 +73,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   the last update and touch (`EINKD_IDLE_OFF_MS`), on again at a touch (in parallel with the app) or with the
   next update. 16 mA less at idle (61 instead of 77 mA with light and WiFi on; `docs/power-mainline.md`
   "Display output off at idle"). Bridge enable shortened for it (#206: 10 ms instead of 100 ms wait when the
-  supply stayed on, read-back checked, board timing as fallback): about 85 ms less. Open: Niklas's impression
-  with #206 (launcher icon was cut short before); step c (sleep while a page is shown).
+  supply stayed on, read-back checked, board timing as fallback): about 85 ms less; Niklas on #206: no difference felt to
+  before the output off. Open: step c (sleep while a page is shown).
 - [x] **WiFi power save** (2026-12-20, #187–#190, first step of the awake-current work): works, on by default.
   Cause of the lost frames: mt76's write of the RX routing register raced with the firmware's and took the
   management frames away from it in about 6 of 10 WiFi starts (no beacon sync). With the firmware seeing them it

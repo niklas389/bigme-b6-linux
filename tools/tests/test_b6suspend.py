@@ -365,7 +365,20 @@ def main():
             want = "enabled" if setting == "yes" else "disabled"
             assert f.text(os.path.join(f.sys, "bus/i2c/devices/3-0034/power/wakeup")).strip() == want
             assert f.text(os.path.join(f.sys, "bus/platform/devices/cover-switch/power/wakeup")).strip() == want
-            assert f.text(os.path.join(f.sys, "bus/i2c/devices/0-0038/power/wakeup")).strip() != want  # untouched
+            # the touch controller wakes only with TOUCH_WAKE=yes (not set here): always switched off
+            assert f.text(os.path.join(f.sys, "bus/i2c/devices/0-0038/power/wakeup")).strip() == "disabled"
+
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t)
+        open(f.conf, "w").write('WAKE_ON="mtk-pmic-keys"\nUSB_STAY_AWAKE=yes\nTOUCH_WAKE=yes\n')
+        os.makedirs(os.path.join(f.sys, "bus/i2c/devices/0-0038/power"))
+        f.w("bus/i2c/devices/0-0038/power/wakeup", "disabled\n")
+        f.w("bus/i2c/devices/0-0038/name", "ft5426\n")
+        th = f.wakes([KEY])
+        r = f.suspend()
+        th.join(5)
+        assert r.returncode == 0, f.text(f.log)
+        assert f.text(os.path.join(f.sys, "bus/i2c/devices/0-0038/power/wakeup")).strip() == "enabled"
 
     # 3. cancel file created during the first sleep ends the loop after that wake
     with tempfile.TemporaryDirectory() as t:

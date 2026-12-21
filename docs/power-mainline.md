@@ -761,6 +761,8 @@ registers back equal, every update "ok"; the init step took 150 / 100 / 79 / 66 
 - a failed write or a register that differs after a short wait: enable pin low and high again, the whole init
   with the board's timing.
 Checked on #206: boot 90 ms, then 10 ms, after a 20 s sleep 90 ms, then 10 ms; 0 registers differ throughout.
+Niklas 2026-12-21 on #206: launcher icon update complete again, KOReader good, nothing else feels different
+from before the output off.
 Confidence: strong evidence for this chip at 27 °C; not tried cold or hot (the fallback covers a slow chip
 that fails the read-back, not one that reads back right and is not ready otherwise).
 
