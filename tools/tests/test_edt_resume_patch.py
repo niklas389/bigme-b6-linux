@@ -41,8 +41,23 @@ def check_edt(code):
 
 
 def check_icn(code):
-    f = code[code.index("static void chipone_apply_init_table("):code.index("static void chipone_atomic_enable(")]
-    assert "msleep(90);" in f                    # the board's timing stays
+    f = code[code.index("static int chipone_init_table_once("):code.index("static void chipone_atomic_enable(")]
+    # the board's timing is the default; a shorter wait (parameter, never longer than the board's) is only kept
+    # when every write worked and every register read back equal, else the init runs again as the board does it
+    # (2026-12-21 trial, #205: 90, 40, 20, 10, 5, 0 ms, 11-13 warm enables each, all read back equal.)
+    # Short only for a warm enable: supply on before the enable, no system sleep (boot time minus monotonic
+    # time unchanged) since an init that passed; else the board's timing.
+    assert "#define INIT_WAIT_BOARD_MS\t90" in code and "static unsigned int init_wait_ms = 10;" in code
+    assert "bool warm = icn->warm_valid && icn->supply_was_on && off_ms == icn->warm_off_ms;" in f
+    assert "wait_ms = warm ? min(READ_ONCE(init_wait_ms), INIT_WAIT_BOARD_MS) : INIT_WAIT_BOARD_MS;" in f
+    assert "s64 off_ms = ktime_ms_delta(ktime_get_boottime(), ktime_get());" in f
+    assert "if (bad && wait_ms < INIT_WAIT_BOARD_MS) {" in f and "icn->warm_valid = !bad;" in f
+    pre = code[code.index("static void chipone_atomic_pre_enable("):]
+    assert pre.index("icn->supply_was_on = icn->vdd1 && regulator_is_enabled(icn->vdd1) > 0;") < pre.index("regulator_enable(icn->vdd1)")
+    a = f[f.index("static void chipone_apply_init_table("):]
+    assert a.index("gpiod_set_value(icn->enable_gpio, 0);") < a.index("gpiod_set_value(icn->enable_gpio, 1);") < \
+        a.index("chipone_init_table_once(icn, INIT_WAIT_BOARD_MS);")
+    assert "if (ret) {\n\t\t\tdiffer++;" in f     # a failed write counts
     assert f.count("dev_info(") == 1 and "registers, %d differ on read-back" in f
     assert re.search(r'else if \(val != icn->init_table\[i \+ 1\]\)\n\t+dev_warn\(icn->dev, "init-table 0x%02x = 0x%02x \(table 0x%02x\) DIFFERS', f)
     assert "if (ret || val != icn->init_table[i + 1])\n\t\t\tdiffer++;" in f

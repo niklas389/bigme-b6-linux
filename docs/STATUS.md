@@ -58,7 +58,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
   charging profile (95 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
   9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): A = #203, B = #204 (active).
+  slots (2026-12-21): A = #205, B = #206 (active).
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -72,8 +72,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **Display output off at idle** (2026-12-21, awake-current step b): einkd switches the output off 2 s after
   the last update and touch (`EINKD_IDLE_OFF_MS`), on again at a touch (in parallel with the app) or with the
   next update. 16 mA less at idle (61 instead of 77 mA with light and WiFi on; `docs/power-mainline.md`
-  "Display output off at idle"). Open: Niklas's impression of the first reaction after a pause; step c (sleep
-  while a page is shown).
+  "Display output off at idle"). Bridge enable shortened for it (#206: 10 ms instead of 100 ms wait when the
+  supply stayed on, read-back checked, board timing as fallback): about 85 ms less. Open: Niklas's impression
+  with #206 (launcher icon was cut short before); step c (sleep while a page is shown).
 - [x] **WiFi power save** (2026-12-20, #187–#190, first step of the awake-current work): works, on by default.
   Cause of the lost frames: mt76's write of the RX routing register raced with the firmware's and took the
   management frames away from it in about 6 of 10 WiFi starts (no beacon sync). With the firmware seeing them it

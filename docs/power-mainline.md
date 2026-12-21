@@ -740,7 +740,29 @@ save, 100 s per phase, coulomb counter, A/B/A/B; certain as a measurement, ±2 m
 
 **16 mA saved** (the budget above said 20.5 mA with nothing drawn; here the clock and the launcher drew 6–14
 update passes per phase). Costs (einkd `-v`, on USB): switching off 25 ms; an update without a touch before it:
-commit 0.24 s instead of 0.04 s. Not yet checked: the delay of the first reaction after a touch (Niklas).
+commit 0.24 s instead of 0.04 s.
+
+Stock comparison: Bigme's kernel has no such step. It stops the scanout between updates and leaves the bridge on
+(idle snapshot on V1: enable pin high, display clocks on; certain for that snapshot). The 2 s are our choice.
+
+First reaction after a pause (Niklas: "a bit slower"; einkd `-v`, `taps-v.log`): KOReader page turns 15–90 ms
+more (it draws on release, the enable runs meanwhile); the launcher draws the pressed icon at touch-down, so
+that update waited 0.16–0.20 s and the app's full-screen update 20 ms later cut it short (Niklas: icon
+partially drawn).
+
+**Shorter bridge enable (#206, patch 0011).** The enable was 100 ms of waiting (board timing) + 24 writes +
+10 ms + 24 read-backs. Trial #205 (`icnwait.log`, module parameter `init_wait_ms`, 11–13 enables per value with
+the supply on throughout): wait 90 / 40 / 20 / 10 / 5 / 0 ms after pre_enable's 10 ms: every enable read all 24
+registers back equal, every update "ok"; the init step took 150 / 100 / 79 / 66 / 61 / 56 ms. Now:
+- warm enable (supply on before the enable: the touch controller holds it; no system sleep since an init that
+  passed, seen as boot time minus monotonic time unchanged): 10 ms (`/sys/module/chipone_icn6211/parameters/
+  init_wait_ms`), init step 44–69 ms instead of 136–150 ms;
+- first enable after boot and after every system sleep: the board's 100 ms;
+- a failed write or a register that differs after a short wait: enable pin low and high again, the whole init
+  with the board's timing.
+Checked on #206: boot 90 ms, then 10 ms, after a 20 s sleep 90 ms, then 10 ms; 0 registers differ throughout.
+Confidence: strong evidence for this chip at 27 °C; not tried cold or hot (the fallback covers a slow chip
+that fails the read-back, not one that reads back right and is not ready otherwise).
 
 ## cpufreq and Vcore: study (2026-12-12)
 
