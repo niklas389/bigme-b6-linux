@@ -766,6 +766,28 @@ from before the output off.
 Confidence: strong evidence for this chip at 27 °C; not tried cold or hot (the fallback covers a slow chip
 that fails the read-back, not one that reads back right and is not ready otherwise).
 
+### Sleep while a page is shown: measured, not built (2026-12-21, step c, `touchsleep.log`)
+
+Idea: system sleep a few seconds after the last input with the page left on the panel, touch as wake source.
+Trial kernel #207 (touch node `wakeup-source`: the edt-ft5x06 driver then stays on in a sleep; `TOUCH_WAKE` in
+`b6-suspend`; both removed again). Battery, 180 s sleeps, coulomb counter between b6-suspend's own readings
+(includes about 1 s awake at each end), one run each:
+
+| Sleep | Current |
+|---|---|
+| normal (touch supply off), before / after | 6.9 mA / 6.9 mA |
+| touch controller on, I2C pins parked | 11.2 mA |
+| touch controller on, pins kept | 11.4 mA |
+
+The touch controller costs about 4.4 mA asleep (certain as a measurement); pin parking makes no difference.
+Estimate for reading with WiFi off: about 16 mA average instead of 35 mA (a page every 40 s, 6 s awake per
+page; a guess), for 0.3–0.5 s more per page turn (estimate), WiFi unusable meanwhile, frontlight and clock
+needing extra work. Not checked: whether a tap that wakes is delivered.
+
+**Decision (Niklas 2026-12-21): not built.** The goal is the lowest consumption that keeps interaction and use
+(downloads) fast; a delay on every page turn is not worth it. The awake state stays: display output off at
+idle, WiFi power save.
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware

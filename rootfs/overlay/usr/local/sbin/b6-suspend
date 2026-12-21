@@ -73,7 +73,6 @@ WAKE_ON="mtk-pmic-keys"
 COVER_WAKE=yes
 USB_WAKE=yes
 USB_WAKE_WAIT=5
-TOUCH_WAKE=no		# yes: the touch controller stays on and a touch wakes (trials for the reading sleep; costs power)
 USB_STAY_AWAKE=yes
 ABORT_TIMEOUT=60
 WIFI_SLEEP=off
@@ -155,10 +154,7 @@ wake_dev() {
 
 wake_setup() {
 	for d in "$SYS"/bus/i2c/devices/*; do
-		case "$(cat "$d/name" 2>/dev/null)" in
-		mt6370) wake_dev "$d" "$USB_WAKE" ;;
-		ft5*) wake_dev "$d" "$TOUCH_WAKE" ;;	# DT wakeup-source: enabled by the kernel unless switched off here
-		esac
+		[ "$(cat "$d/name" 2>/dev/null)" = mt6370 ] && wake_dev "$d" "$USB_WAKE"
 	done
 	wake_dev "$SYS/bus/platform/devices/cover-switch" "$COVER_WAKE"
 }

@@ -249,8 +249,6 @@
 		interrupts-extended = <&pio 0 IRQ_TYPE_LEVEL_LOW>;
 		reset-gpios = <&pio 90 GPIO_ACTIVE_LOW>;
 		vcc-supply = <&icn6211_vcc>;	/* GPIO72 switch: probe waits for it (verified) */
-		/* may wake: the driver then stays on in a sleep; b6-suspend switches it off (TOUCH_WAKE=no) */
-		wakeup-source;
 		touchscreen-size-x = <1072>;
 		touchscreen-size-y = <1520>;
 		/* raw axes are reversed: soft keys (bottom) report y = 0, left-to-right taps decreasing x (M3e-1) */
