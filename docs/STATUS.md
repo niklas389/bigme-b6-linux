@@ -69,6 +69,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   tasks go to cpu4-7 (94–96 % of samples), busy ones to cpu0-3; saving in mA not measured (`docs/power-mainline.md`).
 - [x] **Settings WiFi page** (2026-12-20): scan = refresh icon and three dots → Advanced settings in the header; country and a
   power-save switch (`b6-wifi powersave`, on by default since #190) on that page. Checked on the reader with the page script.
+- [x] **Display output off at idle** (2026-12-21, awake-current step b): einkd switches the output off 2 s after
+  the last update and touch (`EINKD_IDLE_OFF_MS`), on again at a touch (in parallel with the app) or with the
+  next update. 16 mA less at idle (61 instead of 77 mA with light and WiFi on; `docs/power-mainline.md`
+  "Display output off at idle"). Open: Niklas's impression of the first reaction after a pause; step c (sleep
+  while a page is shown).
 - [x] **WiFi power save** (2026-12-20, #187–#190, first step of the awake-current work): works, on by default.
   Cause of the lost frames: mt76's write of the RX routing register raced with the firmware's and took the
   management frames away from it in about 6 of 10 WiFi starts (no beacon sync). With the firmware seeing them it

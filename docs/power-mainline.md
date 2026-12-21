@@ -719,6 +719,29 @@ Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb cou
 - Cost of switching the display path off between updates, from the wake trace above: the bridge enable takes
   0.17–0.19 s (stock's 100 ms wait, 24 writes and read-backs at 100 kHz).
 
+### Display output off at idle (2026-12-21, awake current step b, `work/device/2026-12-21_idleoff/`)
+
+einkd switches the display output off (CRTC off: ICN6211, DSI, mm path; the same commit as before a sleep)
+`EINKD_IDLE_OFF_MS` = 2 s after the last update and the last touch, never while a finger is down. On again:
+- at a touch: the enabling commit ("eink stock" bit 22, shows nothing) runs in a thread while the app reacts;
+  the app's update waits in the kernel for the rest of it;
+- with an update that comes without a touch (clock, an app's own redraw): that update enables the output first.
+
+No panel risk added: the rails are off between updates anyway and go on only with running scanout (kernel rule);
+the driver keeps its knowledge of the panel image across the off.
+
+Measured (#204, battery, launcher in front and untouched, light cold 128 / warm 102, WiFi connected with power
+save, 100 s per phase, coulomb counter, A/B/A/B; certain as a measurement, ±2 mA):
+
+| einkd | Current |
+|---|---|
+| output off at idle | 60.8 mA, 61.6 mA |
+| output always on (scanout pause only) | 76.4 mA, 78.1 mA |
+
+**16 mA saved** (the budget above said 20.5 mA with nothing drawn; here the clock and the launcher drew 6–14
+update passes per phase). Costs (einkd `-v`, on USB): switching off 25 ms; an update without a touch before it:
+commit 0.24 s instead of 0.04 s. Not yet checked: the delay of the first reaction after a touch (Niklas).
+
 ## cpufreq and Vcore: study (2026-12-12)
 
 - **Vcore: done.** Mainline #116 runs VCORE at 700 mV (= V1) since `b6pm/dvfsrc` "start" (DVFSRC + SPM firmware
