@@ -113,9 +113,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   10.2 s); the output chain stays on 120 ms after the rails; power-key presses back to back no longer queue
   up on USB; einkd's own sleep screen is decided per sleep (takes over when KOReader is set to "Leave screen
   as is"); launcher dock grey #d0: no dither band beside the All apps tile under Magazine
-  (`docs/eink-engine.md` "Grey areas under Magazine"; to be confirmed on the panel by Niklas); clock on the
+  (`docs/eink-engine.md` "Grey areas under Magazine"; confirmed by Niklas 2026-12-22); clock on the
   sleep screen (Off / While charging / Always; `docs/eink-engine.md` "Clock on the sleep screen"): works with
-  the screen off on USB and across system sleeps on battery (Niklas 2026-12-22); cost per wake unmeasured. **Open fault
+  the screen off on USB and across system sleeps on battery (Niklas 2026-12-22); cost per wake unmeasured. 2026-12-22 (#219): the gauge keeps 100 % shown until 1 % below full after
+  unplugging (`docs/battery-gauge.md`); sleep-screen option `cover=frost` (an app's sleep screen frosted; look to
+  be judged by Niklas). **Open fault
   (2026-12-21):** twice the panel showed an update that stopped part way (sleep cover inverted; KOReader home
   washed out) while the driver reported "ok"; cause not found; kernel #211 records every update in
   `b6eink/trace` for the next occurrence (`docs/eink-engine.md` "Update trace"). One

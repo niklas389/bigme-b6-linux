@@ -302,3 +302,12 @@ Gaps:
 - The wall-charger currents and the awake-while-charging rule on a wall charger are not yet run on the reader
   (only a computer port was at hand): to do with Niklas.
 - Someone writing `charge_behaviour` by hand is overruled at the next poll.
+
+## 100 % held after "Full" (2026-12-22, #219)
+
+A battery that rests full on the charger (charging stopped until 2 % below the full point) is shown as 100 %
+whatever the counter says; unplugged, the display fell to the counter's value at once (99 %, Niklas: "feels
+like something is wrong"). Now 100 % stays shown until the SOC is 1 % of the full point below it
+(`FULL_HOLD`, `fg_full_holds`), then the display continues at 99 %. Not kept across a reboot. Static test in
+`tools/tests/test_mt6357_fg.py`; not yet seen on the reader (needs an unplug after a rest). Open: whether the
+system runs from the battery while it rests on the charger (then a long stay cycles it between 98 and 100 %).

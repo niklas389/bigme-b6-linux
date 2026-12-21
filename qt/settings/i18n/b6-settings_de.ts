@@ -252,6 +252,18 @@
         <translation>Für Apps mit eigenem Ruhebildschirm: Zuerst erscheint die Seite von vor dem Ruhezustand, dann aktualisiert die App selbst.</translation>
     </message>
     <message>
+        <source>Apps with their own sleep screen</source>
+        <translation>Apps mit eigenem Ruhebildschirm</translation>
+    </message>
+    <message>
+        <source>Blur and fade it too</source>
+        <translation>Auch weichzeichnen und aufhellen</translation>
+    </message>
+    <message>
+        <source>For example a book cover: shown frosted, with the picture of the sleeping reader.</source>
+        <translation>Zum Beispiel ein Buchcover: wie hinter Milchglas, mit dem Bild des schlafenden Readers.</translation>
+    </message>
+    <message>
         <source>Clock on the sleep screen</source>
         <translation>Uhr auf dem Ruhebildschirm</translation>
     </message>

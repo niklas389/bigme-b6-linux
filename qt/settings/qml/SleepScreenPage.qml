@@ -12,7 +12,9 @@ Column {
     property string blur: S.sleepScreenOption("blur")
     property bool page: S.sleepScreenOption("wake") === "page"
     property string clock: S.sleepScreenOption("clock")
+    property bool frost: S.sleepScreenOption("cover") === "frost"
     function read() {
+        d.frost = S.sleepScreenOption("cover") === "frost"
         d.clock = S.sleepScreenOption("clock")
         d.sleepMode = S.sleepMode()
         d.dim = S.sleepScreenOption("screen") === "dim"
@@ -53,6 +55,14 @@ Column {
         model: [[qsTr("No blur"), "0"], [qsTr("Light"), "1"], [qsTr("Medium"), "2"], [qsTr("Strong"), "4"]]
         current: d.blur === "3" ? "4" : d.blur
         onPicked: (v) => { S.setSleepScreenOption("blur", v); d.read() }
+    }
+    Heading { text: qsTr("Apps with their own sleep screen") }
+    SwitchRow {
+        objectName: "switch-cover-frost"
+        label: qsTr("Blur and fade it too")
+        sub: qsTr("For example a book cover: shown frosted, with the picture of the sleeping reader.")
+        checked: d.frost
+        onToggled: (on) => { S.setSleepScreenOption("cover", on ? "frost" : "keep"); d.read() }
     }
     Heading { text: qsTr("After waking") }
     SwitchRow {

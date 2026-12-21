@@ -147,6 +147,11 @@ def main():
     assert 8000 <= full <= 9900 and 500 <= tol <= 2000
     assert "return clamp(DIV_ROUND_CLOSEST(soc * 100, full_soc), 0, 100);" in code
     assert "fg_set_start(fg, fg->full_soc, car);" in up and "cap = fg_cap_of(fg->soc, fg->full_soc);" in up
+    # 100 % of a full battery stays shown until the SOC is 1 % of the full point below it (unplugged: no 99 at once)
+    assert "#define FULL_HOLD\t\t1\t" in code
+    assert "return hold && soc * 100 >= full_soc * (100 - FULL_HOLD);" in code
+    assert ("fg->full_hold = st == POWER_SUPPLY_STATUS_FULL || fg_full_holds(fg->full_hold, fg->soc, fg->full_soc);\n"
+            "\tif (fg->full_hold)\n\t\tcap = 100;\n\telse if (st == POWER_SUPPLY_STATUS_CHARGING)") in up
     assert "fg_set_start(fg, 10000, car)" not in code and "DIV_ROUND_CLOSEST(fg->soc, 100)" not in code
     assert 'device_property_read_u32(dev, "bigme,charge-full-percent", &full)' in code
     assert "POWER_SUPPLY_PROP_CHARGE_FULL," in src

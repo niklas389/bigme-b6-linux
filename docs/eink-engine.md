@@ -494,7 +494,7 @@ KOReader was switched to "Leave screen as is" (Niklas, same evening), so it is n
 drew its sleep screen when the screen differs from the one at `CTL_SLEEP`, or when it sent damage while it
 prepared; and it still shows one when the screen equals the last sleep screen it drew (`sleep_last`, the case
 above). Else einkd's own screen. Checked on the reader with KOReader set to "Leave screen as is" (Niklas's
-setting): einkd's own screen; the 8 cancel cycles of `navbar.sh` clean. Known limit: when the next sleep starts
+setting; confirmed by Niklas 2026-12-22): einkd's own screen; the 8 cancel cycles of `navbar.sh` clean. Known limit: when the next sleep starts
 within about 0.3 s of a wake, KOReader's late wake redraw falls into the prepare window and counts as its sleep
 screen: the page then stays unblurred for that sleep (6 of 20 scripted cycles at gaps of 0.05–0.3 s; the power
 key no longer queues presses, so this needs a script). The bottom-bar picture itself was not
@@ -539,7 +539,7 @@ are driven. Stock behaviour of the mode pipeline (any true grey next to a change
 our UI: flat greys must be a value whose error is not diffused under the profile they are shown with
 (`e = (v - (v & 0xf0)) >> 3`: low nibble 0–7 after the image settings). The dock is now #d0 (225 under
 Magazine: flat level 14): model 116 flips / 814 re-drives (the antialiased corners), on the reader the page
-switch drives 180443 instead of 184062 pixels. Tap injection for such tests: `tap.pl` in that directory
+switch drives 180443 instead of 184062 pixels; Niklas 2026-12-22: the band is gone. Tap injection for such tests: `tap.pl` in that directory
 (writes to the touch panel's event node; the input core drops a coordinate equal to the last one).
 
 ## Sleep-screen options (2026-12-21, Niklas)
@@ -550,6 +550,9 @@ policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only t
   also KOReader with "Leave screen as is"), or nothing.
 - `blur=0..4`: box radius 0 / 1 / 2 / 4 / 7 px, two runs (0 = faded only; 2 = default, as before). Settings
   offers 0, 1, 2, 4.
+- `cover=keep|frost` (2026-12-22, Niklas's idea, to be judged on the panel): frost = einkd's blur, fade and
+  picture also over a sleep screen the app drew (a book cover shown frosted), also when the cover of the sleep
+  before is still up; wake=page works as without it. Default keep.
 - `wake=app|page`: page = after a sleep whose screen an app drew (KOReader's cover), einkd copies the screen
   from before the sleep (`sleep_before`) back and sends it as one HD update (as a page turn, no flash); the held
   sleep-screen updates are dropped; the app's own redraw follows. Default app (as before).
@@ -575,6 +578,9 @@ setting and draws; `b6-suspend` decides and drives (`rootfs/overlay/usr/local/sb
 - wake: the area is recomposed from the surfaces and sent with the held updates (Qt apps repaint nothing on
   RESUMED); nothing extra for einkd's own sleep screen and wake=page (whole screen follows).
 - off: none of this runs: no extra einkctl call, no alarm (tests in `test_b6suspend.py` compare the calls).
+
+The clock is independent of `screen=dim|keep`: with the screen left as it is, the clock is still drawn
+(Niklas noted this 2026-12-22; whether it should follow that switch is open). Position confirmed by Niklas.
 
 Look (Niklas: no background, no border, system font): black digits with a 6 px white rim, upper middle (12 %
 from the top), 150 px high. The digits come from `b6-clockfont` (`qt/clockfont`, Qt offscreen, run at boot by

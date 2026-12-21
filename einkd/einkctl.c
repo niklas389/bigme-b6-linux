@@ -274,6 +274,7 @@ usage:
 		"       einkctl rotate [0|1|2|3|portrait|left|upside-down|right]\n"
 		"       einkctl sleep-mode [gc16|hd|regal|app]   (how the sleep screen is drawn)\n"
 		"       einkctl sleep-screen [screen=dim|keep] [blur=0..4] [wake=app|page] [clock=off|charging|always]\n"
+		"                            [cover=keep|frost]\n"
 		"       einkctl sleep clock | sleep-clock [off]   (clock on the sleep screen: b6-suspend)\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"

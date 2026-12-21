@@ -97,6 +97,10 @@
 /* after a change of the charger's voltage or termination current its "full" may still be the old one */
 #define CHG_SETTLE_MS		30000
 #define CHG_SETTLE_POLL_MS	2000
+#define FULL_HOLD		1	/* %: after "Full" 100 % stays shown until the battery is this far below the
+					 * full point. A resting battery may be up to CHG_RECHARGE below it: unplugged,
+					 * the display fell to 99 % at once (Niklas 2026-12-22: "feels like something is
+					 * wrong") */
 #define CHG_RECHARGE		200	/* 0.01 %: a resting (full) battery is charged again this far below full */
 /* charge currents by charger type (stock DT "mediatek,charger", MediaTek's switch-charging table) */
 #define CHG_IN_DCP_UA		1800000		/* ac_charger_input_current */
@@ -125,6 +129,7 @@ struct mt6357_fg {
 	int health;			/* POWER_SUPPLY_HEALTH_GOOD / COLD / OVERHEAT: charging temperature window */
 	int chg_temp_test;		/* test: temperature for the window rule (0.1 C), CHG_TEMP_TEST_OFF */
 	bool chg_settling;		/* charger settings just written: "full" not trusted yet */
+	bool full_hold;			/* 100 % shown since the battery was full: kept until FULL_HOLD below it */
 	bool chg_rest;			/* charge complete: no charging until CHG_RECHARGE below full or unplugged */
 	int last_raw;			/* the charger's own status at the last poll */
 	unsigned long chg_wrote_at;
@@ -274,6 +279,12 @@ static int fg_ocv_soc(struct mt6357_fg *fg, int uv, int ua, int dc)
 static int fg_cap_of(int soc, int full_soc)
 {
 	return clamp(DIV_ROUND_CLOSEST(soc * 100, full_soc), 0, 100);
+}
+
+/* Does the 100 % of a full battery stay shown? Until the SOC is FULL_HOLD % of the full point below it. */
+static bool fg_full_holds(bool hold, int soc, int full_soc)
+{
+	return hold && soc * 100 >= full_soc * (100 - FULL_HOLD);
 }
 
 /* May a SOC stored by user space replace the computed one? Not when the voltage says something else. */
@@ -441,7 +452,8 @@ static void fg_update(struct mt6357_fg *fg)
 	if (raw == POWER_SUPPLY_STATUS_FULL && fg->last_raw != POWER_SUPPLY_STATUS_FULL)
 		fg_set_start(fg, fg->full_soc, car);	/* charge full: counter start moves to the full point */
 	cap = fg_cap_of(fg->soc, fg->full_soc);
-	if (st == POWER_SUPPLY_STATUS_FULL)
+	fg->full_hold = st == POWER_SUPPLY_STATUS_FULL || fg_full_holds(fg->full_hold, fg->soc, fg->full_soc);
+	if (fg->full_hold)
 		cap = 100;
 	else if (st == POWER_SUPPLY_STATUS_CHARGING)
 		cap = max(cap, fg->cap);		/* no fall while charging */

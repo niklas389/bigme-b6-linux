@@ -835,6 +835,8 @@ struct srv {
 	int sleep_blur;            /* own sleep screen: blur strength 0..4 (CTL_SLEEP_SCREEN; 2 = default) */
 	int sleep_page;            /* after an app's sleep screen: show the screen from before the sleep at once */
 	int sleep_opt_stored;      /* the options were set with CTL_SLEEP_SCREEN: kept in the policy file */
+	int sleep_frost;           /* cover=frost: einkd's blur, fade and picture also over an app's own sleep screen */
+	int sleep_frosted;         /* this sleep: einkd's screen lies over an app's own (wake=page still applies) */
 	int sleep_clock;           /* clock=off|charging|always (0..2): the setting b6-suspend reads; einkd only keeps it */
 	int clock_want;            /* this sleep was asked for with the clock (CTL_SLEEP arg 1) */
 	int clock_shown;           /* the clock is on the sleep screen; clock_min = the minute it shows (h * 60 + m) */
@@ -1489,6 +1491,14 @@ static int sleep_wake(struct srv *s, long long now)
 		s->sleep_held = rect_union(s->sleep_held, ck);
 	}
 	s->clock_want = 0;
+	if (s->sleep_own && s->sleep_frosted && s->sleep_page && s->sleep_app) {   /* wake=page, as without the frost */
+		s->sleep_own = s->sleep_frosted = 0;
+		memcpy(s->scr, sleep_before, (size_t)s->lw * s->lh);
+		s->sleep_held = s->sleep_draw = EMPTY;
+		srv_request(s, EINKD_HD, lscreen(s), now);
+		return 0;
+	}
+	s->sleep_frosted = 0;
 	if (!s->sleep_own) {
 		if (s->sleep_page && s->sleep_app && sleep_app_drew(s)) {
 			/* wake=page: the screen from before the sleep goes back on the panel now, as a page turn is
@@ -1550,11 +1560,11 @@ static int prof_add(struct srv *s, const char *name)
 	return k;
 }
 
-/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always" (any subset). 0 = all taken, -1 = a bad
+/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always" cover=keep|frost (any subset). 0 = all taken, -1 = a bad
  * word (nothing changed). */
 static int sleep_opts_set(struct srv *s, const char *text)
 {
-	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page, ck = s->sleep_clock;
+	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page, ck = s->sleep_clock, frost = s->sleep_frost;
 	char buf[96], *save = NULL;
 	snprintf(buf, sizeof buf, "%s", text);
 	for (char *w = strtok_r(buf, " \t\n", &save); w; w = strtok_r(NULL, " \t\n", &save)) {
@@ -1562,21 +1572,23 @@ static int sleep_opts_set(struct srv *s, const char *text)
 		else if (!strcmp(w, "screen=keep")) dim = 0;
 		else if (!strcmp(w, "wake=app")) page = 0;
 		else if (!strcmp(w, "wake=page")) page = 1;
+		else if (!strcmp(w, "cover=keep")) frost = 0;
+		else if (!strcmp(w, "cover=frost")) frost = 1;
 		else if (!strcmp(w, "clock=off")) ck = 0;
 		else if (!strcmp(w, "clock=charging")) ck = 1;
 		else if (!strcmp(w, "clock=always")) ck = 2;
 		else if (!strncmp(w, "blur=", 5) && w[5] >= '0' && w[5] <= '4' && !w[6]) blur = w[5] - '0';
 		else return -1;
 	}
-	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page; s->sleep_clock = ck;
+	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page; s->sleep_clock = ck; s->sleep_frost = frost;
 	return 0;
 }
 
 static void sleep_opts_text(const struct srv *s, char *out, size_t n)
 {
 	static const char *const ck[3] = { "off", "charging", "always" };
-	snprintf(out, n, "screen=%s blur=%d wake=%s clock=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
-		 s->sleep_page ? "page" : "app", ck[s->sleep_clock]);
+	snprintf(out, n, "screen=%s blur=%d wake=%s clock=%s cover=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
+		 s->sleep_page ? "page" : "app", ck[s->sleep_clock], s->sleep_frost ? "frost" : "keep");
 }
 
 /* State file: "NAME<TAB>PRESET[<TAB>custom policy]" per app (PRESET "-" = none). Without it, the
@@ -2087,7 +2099,13 @@ static void sleep_settle(struct srv *s, long long now)
 		memcpy(sleep_last, s->scr, all);
 		sleep_last_id = s->cl[f].id;
 	}
-	if (s->sleep_dim && !s->fb_open && !drew && !s->sleep_app_dmg && !still) sleep_own_screen(s);
+	int app_screen = drew || s->sleep_app_dmg || still;
+	s->sleep_frosted = 0;
+	if (s->sleep_dim && !s->fb_open && !app_screen) sleep_own_screen(s);
+	else if (s->sleep_frost && !s->fb_open && app_screen) {   /* cover=frost: the app's picture, frosted (Niklas 2026-12-22) */
+		sleep_own_screen(s);
+		s->sleep_frosted = 1;
+	}
 	if (s->clock_want && !s->fb_open) {     /* the clock: part of the sleep screen's one update */
 		s->clock_shown = 0;
 		s->clock_ticks = 0;
@@ -2578,7 +2596,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	case EINKD_CTL_SLEEP_SCREEN:
 		if (ctext && *ctext) {
 			if (sleep_opts_set(s, ctext) < 0) {
-				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always");
+				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always cover=keep|frost");
 				return;
 			}
 			s->sleep_opt_stored = 1;
