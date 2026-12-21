@@ -129,3 +129,19 @@ vendor partition (`work/super/vendor`: `lib/modules`, `firmware`, `etc/init/*.rc
 | Modem, GPS, FM, cameras | not present on the B6 (Niklas); drivers/nodes are platform leftovers, to be dropped in a mainline port | certain |
 | NFC, fingerprint | only in the shared MTK config/DT, no hardware expected | guess |
 | GPU | PowerVR GE8320, Android (bionic) drivers only → software rendering | certain |
+
+## ICN6211 datasheet (Chipone "ICN6211 Specification V0.4", read 2026-12-21; the PDF stays out of git)
+
+- No register map and no status register in the document: only how registers are accessed (I²C; DSI generic
+  write 0x23/0x29, generic read 0x24). Whether the chip passes data cannot be read from it (certain for this
+  document; undocumented registers unknown).
+- No frame memory: the RGB timing (HSYNC/VSYNC) is rebuilt from the DSI sync packets, so the RGB output follows
+  the DSI stream directly and stops with it.
+- EN low = chip reset. Reset time min 10 ms; enable time from EN or ULPS max 1 ms; disable time to standby
+  0.1 ms. The driver's 10 ms after EN high and the 10 ms warm wait before the init table (patch 0011) are inside
+  these figures; the board's 100 ms is not required by the datasheet.
+- Limits: pixel clock 20/25–154 MHz (B6: 43.4 MHz), DSI HS clock 40–500 MHz (B6: about 260 MHz), supply
+  1.65–3.66 V, I²C up to 400 kHz.
+- BIST mode: a configuration register makes the chip output five built-in full-screen patterns in turn (white,
+  black, red, green, blue; interval about 2 ms by default). On this board that would be drive data on the panel:
+  never write registers outside the stock table (`docs/safety.md`).
