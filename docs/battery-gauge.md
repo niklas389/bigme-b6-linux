@@ -213,9 +213,10 @@ USB gadget stays configured throughout; 95.0 refused. State restore with a real 
 Niklas 2026-12-21: keep the reader awake while charging so that the temperature protection keeps working; charge
 at stock speed.
 
-The temperature window above is checked at the 30 s poll, which is frozen while the system sleeps. (Stock:
-MediaTek's charger thread is run every 10 s by an alarm that wakes the system; from memory of `mtk_charger.c`,
-not re-read. The earlier note "stock keeps the system awake" was imprecise.) Three rules now:
+The temperature window above is checked at the 30 s poll, which is frozen while the system sleeps. (Stock, certain,
+read in Motorola's MT6765 4.19 tree `work/src/moto/kernel-mtk-mt6765`, `drivers/power/supply/mediatek/charger/
+mtk_charger.c`: the charger thread is run every `CHARGING_INTERVAL` 10 s by a boot-time alarm that wakes the
+system and holds a wakelock only for the run. The earlier note "stock keeps the system awake" was imprecise.) Three rules now:
 
 1. **No charging during a system sleep** (kernel, certain by construction): `mt6357-fg`'s suspend callback sets
    the charger to `inhibit-charge`, the resume allows it again (unless the temperature rule or rule 3 says no)
@@ -225,13 +226,13 @@ not re-read. The earlier note "stock keeps the system awake" was imprecise.) Thr
    sleep) until the battery is full, USB power is gone or the power key cancels (seen within 0.2 s), then
    sleeps. After every wake with USB power it gives the charger `CHARGE_SETTLE` (3 s) to start. A computer with
    `USB_STAY_AWAKE=yes` keeps the reader awake anyway.
-3. **A full battery rests after a sleep**: allowing charging again makes the MT6371 start a new charge even on a
-   full battery (seen: 190–230 mA at 4.396 V for more than 40 s after a 20 s sleep; its own recharge threshold
-   only works while it stays in its "done" state). So a battery that was full when the system went to sleep
-   stays at `inhibit-charge` (status "Not charging") until the SOC is 3 % below the full point (`CHG_RECHARGE`)
-   or the charger is unplugged. A reader left asleep on a charger therefore sleeps, loses about 2 mA (two 20 s
-   sleeps: 11 µAh each, weak evidence), and is charged again at the first timed wake (every 90 minutes) after
-   it has dropped 3 %, staying awake for that charge.
+3. **A full battery rests** (#204; #201 only after a sleep): allowing charging again makes the MT6371 start a
+   new charge even on a full battery (seen: 190–230 mA at 4.396 V for more than 40 s after a 20 s sleep; its
+   own recharge threshold only works while it stays in its "done" state). So from the poll that sees the
+   charger's "full", the charger stays at `inhibit-charge` until the SOC is 2 % below the full point
+   (`CHG_RECHARGE`) or the charger is unplugged; the battery status reads "Full" meanwhile (capacity 100).
+   The charger keeps supplying the system (see "Living off the charger"). After the rest a charge runs with
+   the reader awake.
 
 Charge currents by charger type (stock DT node "mediatek,charger", the kernel's; LK's node has other numbers;
 table as MediaTek's switch-charging algorithm, from memory):
@@ -252,6 +253,41 @@ Checked on the reader (#200/#201, computer port, `work/device/2026-12-21_gauge/c
 - #201: battery full before the sleep: three sleeps in a row, "Not charging" after each wake, no waiting;
   SOC set 2.5 % below full: still resting; 3.5 % below: "charging allowed at 25.7 C, 91.45 %", 181 mA.
 - Input limit 500000 / charge current 900000 on the computer port.
+
+#202–#204 (the rest at "full"): #202 took the boot loader's stale "done" for the full point 30 s after the boot
+(the battery was above the charger's recharge threshold, so it never left "done"; `202-boot.log`). Since #203
+a new CV / termination current switches the charger off and on once (2 s apart since #204), which starts a
+charge by the new settings: "charging allowed" 3 s after the kernel start, full at 558 s, "charging stopped at
+27.3 C, 95.00 %: full, resting" (`204-boot.log`, `204-restmeas.log`). Temperature rule: back below 47 C as
+stock (`temperature < max_charge_temp_minus_x_degree`; #201 had ≤ 47 C).
+
+### Living off the charger (2026-12-21, #204, computer port, `204-restmeas.log`, `204-loadtest.log`)
+
+Question (Niklas): does a full, resting reader on a charger lose charge, and can it live off the charger?
+
+| State (full, charging stopped, USB power) | Battery current (gauge) |
+|---|---|
+| asleep, 303 s through `b6-suspend now` | −89 µAh = about 1 mA (upper bound: includes 2–3 s awake at each end); on battery: 5.7 mA |
+| awake, light on (128/102), 60 s windows | −27 mA, −27 mA |
+| awake, light off | −20 mA |
+| awake, 4 cores busy 40 s | −31 mA (idle before/after −28 / −27); charger input 0 → 150 mA |
+
+- The charger does supply the system while charging is stopped (certain: the load of four busy cores went to
+  the charger input, not to the battery).
+- A fixed load of about 20 mA plus the frontlight (7–8 mA at this level) is fed by the battery whatever the
+  charger does, only while the system is awake (certain as a measurement; which consumers: not known. Guess:
+  parts wired to the battery node, for example the frontlight boost and the WiFi front end).
+- So: asleep on a charger the battery is close to idle: 2 % takes about 40 h or more, then one short charge.
+  Awake on a charger (computer with `USB_STAY_AWAKE`, or screen on) 2 % takes about 1.5–2 h.
+- Zero battery current is not reachable in software: the only way to cover a battery-side load from the charger
+  is to keep charging enabled without termination (float at 4.40 V), which ages the cell more than these
+  2 % cycles. Not done.
+
+**Awake while charging or a wake every 10 s** (Niklas's second question): kept awake. The stock way (alarm
+every 10 s, above) would mean about 8600 suspend/resume cycles per day on a charger, each about 1 s awake, each
+through the SPM sleep entry; the energy saved comes from the charger, not the battery; charging itself would
+have to continue during the sleep, unwatched between the wakes. The cost of staying awake: on a 0.5 A computer
+port the system's share (30–50 mA with the screen off) slows the charge slightly. Once full, the reader sleeps.
 
 Gaps:
 

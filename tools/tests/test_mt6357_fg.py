@@ -179,24 +179,39 @@ def main():
     assert "if (dc < CHG_TEMP_MIN)\n\t\treturn POWER_SUPPLY_HEALTH_COLD;" in hl
     assert "if (dc >= CHG_TEMP_MAX)\n\t\treturn POWER_SUPPLY_HEALTH_OVERHEAT;" in hl
     assert "health == POWER_SUPPLY_HEALTH_COLD && dc < CHG_TEMP_MIN_RESUME" in hl
-    assert "health == POWER_SUPPLY_HEALTH_OVERHEAT && dc > CHG_TEMP_MAX_RESUME" in hl
+    assert "health == POWER_SUPPLY_HEALTH_OVERHEAT && dc >= CHG_TEMP_MAX_RESUME" in hl   # back below 47 C, as stock
 
     def health(h, dc):
         if dc < 0:
             return "cold"
         if dc >= 500:
             return "hot"
-        if (h == "cold" and dc < 60) or (h == "hot" and dc > 470):
+        if (h == "cold" and dc < 60) or (h == "hot" and dc >= 470):
             return h
         return "good"
     seq, h = [], "good"
-    for dc in (250, 0, -1, 30, 59, 60, 499, 500, 480, 471, 470, 250):
+    for dc in (250, 0, -1, 30, 59, 60, 499, 500, 480, 470, 469, 250):
         h = health(h, dc)
         seq.append(h)
     assert seq == ["good", "good", "cold", "cold", "cold", "good", "good", "hot", "hot", "hot", "good", "good"], seq
+    # MediaTek's rule itself, when the source is there (tools/vendor_src.sh tree, sparse path added by hand)
+    mtk = os.path.join(REPO, "work", "src", "moto", "kernel-mtk-mt6765", "drivers", "power", "supply", "mediatek",
+                       "charger", "mtk_charger.c")
+    if os.path.exists(mtk):
+        ms = re.sub(r"\s+", " ", open(mtk).read())
+        for frag in ("if (temperature < thermal->min_charge_temp) {", "temperature >= thermal->min_charge_temp_plus_x_degree",
+                     "if (temperature >= thermal->max_charge_temp) {",
+                     "temperature < thermal->max_charge_temp_minus_x_degree"):
+            assert frag in ms, frag
     pol = code[code.index("static bool fg_chg_policy"):code.index("static void fg_set_start")]
     assert "if (!fg->chg)\n\t\treturn false;" in pol and "if (have_temp)\n\t\thealth = fg_chg_health(health, dc);" in pol
     assert "POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE" in pol and "POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE" in pol
+    # new voltage / termination current: the charger is switched off and on (next poll) so that a "done" of the
+    # old settings cannot stay and be taken for the full point (#202)
+    w = pol[pol.index("if (wrote) {"):pol.index("online = fg_chg_currents(fg);")]
+    assert "v.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;" in w and "return true;" in w
+    assert "if (fg->chg_settling || soon)\n\t\tmod_delayed_work(system_freezable_wq, &fg->work, msecs_to_jiffies(CHG_SETTLE_POLL_MS));" in up
+    assert up.count("soon = true;") == 2            # after the restart write (#203: 30 s late) and at a new rest
     assert "POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT" in pol
     cs = code[code.index("static bool fg_chg_set"):code.index("static bool fg_chg_policy")]
     assert "if (*want <= 0 ||" in cs and "v.intval == *want" in cs
@@ -211,8 +226,8 @@ def main():
         up.index("soc = clamp(fg->soc_start") < up.index("fg_chg_policy(fg, dc, have_temp, soc)")
     # a "full" read right after a change of the charger's voltage or termination current is not the full point
     # (#196/#197: the boot loader's full was taken as ours): ignored until the charger has left it, 30 s at most
-    assert "if (st != POWER_SUPPLY_STATUS_FULL ||" in up and "else\n\t\t\tst = POWER_SUPPLY_STATUS_CHARGING;" in up
-    assert up.index("fg->chg_settling = true;") < up.index("st = fg_status(fg);") < up.index("if (fg->chg_settling) {") \
+    assert "if (raw != POWER_SUPPLY_STATUS_FULL ||" in up and "else\n\t\t\traw = POWER_SUPPLY_STATUS_CHARGING;" in up
+    assert up.index("fg->chg_settling = true;") < up.index("raw = fg_status_raw(fg);") < up.index("if (fg->chg_settling) {") \
         < up.index("fg_set_start(fg, fg->full_soc, car);")
     assert D["CHG_SETTLE_MS"] >= 10000 and D["CHG_SETTLE_POLL_MS"] <= 5000
     assert "POWER_SUPPLY_PROP_HEALTH" in src
@@ -250,11 +265,34 @@ def main():
     assert "mod_delayed_work(system_freezable_wq" in res
     # a battery that was full before the sleep rests (allowing charging again restarts a charge): until it is
     # CHG_RECHARGE below the full point or unplugged
-    assert "if (fg->last_status == POWER_SUPPLY_STATUS_FULL)\n\t\tfg->chg_rest = true;" in sus
+    assert "if (fg->last_status == POWER_SUPPLY_STATUS_FULL)\n\t\tWRITE_ONCE(fg->chg_rest, true);" in sus
     assert "return rest && online && soc >= full_soc - CHG_RECHARGE;" in code and 100 <= D["CHG_RECHARGE"] <= 500
-    assert "fg->chg_rest = fg_chg_rests(fg->chg_rest, online, soc, READ_ONCE(fg->full_soc));" in pol
+    assert "WRITE_ONCE(fg->chg_rest, fg_chg_rests(fg->chg_rest, online, soc, READ_ONCE(fg->full_soc)));" in pol
     assert "want = health == POWER_SUPPLY_HEALTH_GOOD && !fg->chg_rest ?" in pol
-    assert code.count("fg->chg_rest = true;") == 1          # only the suspend callback starts a rest
+    # a full battery rests whenever the charger reports full; the status reads Full meanwhile; the full point
+    # is anchored on the charger's own "full" only (a rest that ends must not leave the SOC below it for good)
+    assert "if (raw == POWER_SUPPLY_STATUS_FULL && !fg->chg_rest) {\n\t\tWRITE_ONCE(fg->chg_rest, true);" in up
+    assert "return rest && raw == POWER_SUPPLY_STATUS_NOT_CHARGING ? POWER_SUPPLY_STATUS_FULL : raw;" in code
+    assert "if (raw == POWER_SUPPLY_STATUS_FULL && fg->last_raw != POWER_SUPPLY_STATUS_FULL)\n\t\tfg_set_start(fg, fg->full_soc, car);" in up
+    assert "fg->last_raw = raw;" in up and "fg->last_raw = -1;" in pr0
+    assert up.index("raw = POWER_SUPPLY_STATUS_CHARGING;") < up.index("WRITE_ONCE(fg->chg_rest, true);")   # not a stale full
+
+    def model(events, full=9500):
+        """(charger status, soc, online) per poll -> (shown status, behaviour wanted at the next poll)"""
+        rest, out = False, []
+        for raw, soc, online in events:
+            rest = rest and online and soc >= full - D["CHG_RECHARGE"]          # policy, start of the poll
+            want = "inhibit" if rest else "auto"
+            if raw == "Full" and not rest:
+                rest = True
+            out.append(("Full" if rest and raw == "Not charging" else raw, want))
+        return out
+    got = model([("Charging", 9400, 1), ("Full", 9500, 1), ("Not charging", 9500, 1), ("Not charging", 9310, 1),
+                 ("Not charging", 9299, 1), ("Charging", 9350, 1), ("Full", 9500, 1), ("Not charging", 9500, 1),
+                 ("Discharging", 9490, 0), ("Charging", 9480, 1)])
+    assert got == [("Charging", "auto"), ("Full", "auto"), ("Full", "inhibit"), ("Full", "inhibit"),
+                   ("Not charging", "auto"), ("Charging", "auto"), ("Full", "auto"), ("Full", "inhibit"),
+                   ("Discharging", "auto"), ("Charging", "auto")], got
     assert ".pm = pm_sleep_ptr(&mt6357_fg_pm)," in code
 
     # the latch/conversion arithmetic, mirrored in Python
