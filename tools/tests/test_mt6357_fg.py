@@ -13,7 +13,10 @@
 4. Stock charging profile: the generator takes battery_cv / ieoc from the stock DT (refused when out of range);
    the driver gives the charger only clamped values, through the charger's power-supply properties (no register of
    its own), stops charging outside 0..50 C with the stock hysteresis (rule mirrored in Python), and its test
-   temperature never reaches the reported temperature; kernel patch 0033 maps charge_behaviour to CHG_EN."""
+   temperature never reaches the reported temperature; kernel patch 0033 maps charge_behaviour to CHG_EN;
+   charging is stopped in the suspend callback and allowed again at the resume only when the temperature rule
+   agrees; input limit and charge current by charger type with the stock DT's numbers (the kernel node's, not
+   LK's)."""
 import os
 import re
 import subprocess
@@ -73,11 +76,20 @@ def main():
     assert "charge-full-design-microamp-hours = <2200000>" in out          # 25 C table: 22000 x 0.1 mAh
     # charging profile: only from the stock DT, and only plausible values
     assert "constant-charge-voltage-max-microvolt" not in out and "charge-term-current-microamp" not in out
-    stock = '        battery_cv = <0x432380>;\n        dual_polling_ieoc = <0x6DDD0>;\n        ieoc = <0x249F0>;\n'
+    stock = ('        battery_cv = <0x432380>;\n        dual_polling_ieoc = <0x6DDD0>;\n        ieoc = <0x249F0>;\n'
+             '    lk_charger {\n        compatible = "mediatek,lk_charger";\n        ac_charger_current = <0x1E8480>;\n    };\n'
+             '    charger {\n        compatible = "mediatek,charger";\n        ac_charger_current = <0x16E360>;\n    };\n')
     out2 = g.convert(synthetic() + stock)
     check_dt(out2, 3)
     assert "constant-charge-voltage-max-microvolt = <4400000>;" in out2
     assert "charge-term-current-microamp = <150000>;" in out2            # not dual_polling_ieoc (450 mA)
+    assert "constant-charge-current-max-microamp = <1500000>;" in out2   # the kernel's node, not LK's 2 A
+    try:                                                                 # 2 A is above 0.75 C of the 2200 mAh profile
+        g.convert(synthetic() + '    charger {\n        compatible = "mediatek,charger";\n'
+                  '        ac_charger_current = <0x1E8480>;\n    };\n')
+        raise SystemExit("accepted 2 A")
+    except AssertionError:
+        pass
     for bad in ("battery_cv = <0x4630C0>;", "battery_cv = <4420000>;", "ieoc = <50000>;"):   # 4.6 V, above the profile, 50 mA
         try:
             g.convert(synthetic() + "        %s\n" % bad)
@@ -124,7 +136,7 @@ def main():
     assert "fg_read(fg, NULL, &car)" in cc and "div_s64(car, 1000)" in cc and "fg->soc" not in cc
     assert "POWER_SUPPLY_PROP_CHARGE_COUNTER," in src
     # suspend: the poll reads the charger over I2C, so it must be frozen with the tasks (#113 "Transfer while suspended")
-    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 6
+    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 7
     assert "if (!READ_ONCE(fg->ready))" in code and "return -ENODATA;" in code
     up = code[code.index("static void fg_update"):code.index("static void fg_work")]
     assert "if (cap == 0 && fg->low < LOW_POLLS)\n\t\tcap = 1;" in up
@@ -195,7 +207,8 @@ def main():
     # the test temperature is for the window rule only: fg_temp (reported temperature, e-ink driver) never sees it
     ft = code[code.index("static int fg_temp"):code.index("static int fg_status")]
     assert "chg_temp_test" not in ft and code.count("fg->chg_temp_test") == 4
-    assert "have_temp = !fg_temp(fg, &dc);\n\tif (fg_chg_policy(fg, dc, have_temp)) {" in up
+    assert "if (fg_chg_policy(fg, dc, have_temp, soc)) {" in up and up.index("have_temp = !fg_temp(fg, &dc);") < \
+        up.index("soc = clamp(fg->soc_start") < up.index("fg_chg_policy(fg, dc, have_temp, soc)")
     # a "full" read right after a change of the charger's voltage or termination current is not the full point
     # (#196/#197: the boot loader's full was taken as ours): ignored until the charger has left it, 30 s at most
     assert "if (st != POWER_SUPPLY_STATUS_FULL ||" in up and "else\n\t\t\tst = POWER_SUPPLY_STATUS_CHARGING;" in up
@@ -210,6 +223,39 @@ def main():
     assert not any("regmap_write(" in l or "regmap_update_bits(" in l for l in added)      # only the CHG_EN field
     bat = open(os.path.join(REPO, "mainline", "dts", "b6-battery.dtsi")).read()
     assert "constant-charge-voltage-max-microvolt = <4400000>;" in bat and "charge-term-current-microamp = <150000>;" in bat
+    assert "constant-charge-current-max-microamp = <1500000>;" in bat
+    # charge currents by charger type: the stock kernel node's numbers
+    assert (D["CHG_IN_DCP_UA"], D["CHG_IN_CDP_UA"], D["CHG_IN_USB_UA"], D["CHG_ICHG_MAX_UA"], D["CHG_ICHG_USB_UA"]) == \
+        (1800000, 1500000, 500000, 1500000, 900000)
+    if os.path.exists(real):
+        kn = g.node(open(real).read(), "mediatek,charger")
+        for name, val in (("ac_charger_input_current", 1800000), ("ac_charger_current", 1500000),
+                          ("charging_host_charger_current", 1500000), ("usb_charger_current", 500000)):
+            assert int(re.search(r"(?<![\w-])%s = <(0x[0-9A-Fa-f]+)>;" % name, kn).group(1), 16) == val, name
+    cur = code[code.index("static bool fg_chg_currents"):code.index("static bool fg_chg_rests")]
+    assert "int in = CHG_IN_USB_UA, ichg = CHG_ICHG_USB_UA, type = POWER_SUPPLY_USB_TYPE_UNKNOWN;" in cur
+    assert "online = !power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_ONLINE, &v) && v.intval;" in cur
+    assert "if (online && !power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_USB_TYPE, &v))" in cur   # nothing attached: USB values
+    assert "fg->chg_fast_ua > 0 && (type == POWER_SUPPLY_USB_TYPE_DCP || type == POWER_SUPPLY_USB_TYPE_CDP)" in cur
+    assert "in = type == POWER_SUPPLY_USB_TYPE_DCP ? CHG_IN_DCP_UA : CHG_IN_CDP_UA;" in cur
+    assert cur.index("POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT") < cur.index("POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT")
+    assert "fg->chg_fast_ua = min(fg->info->constant_charge_current_max_ua, CHG_ICHG_MAX_UA);" in pr0
+    assert "online = fg_chg_currents(fg);" in pol
+    # no charging while the system sleeps
+    sus = code[code.index("static int mt6357_fg_suspend"):code.index("static int mt6357_fg_resume")]
+    res = code[code.index("static int mt6357_fg_resume"):code.index("static DEFINE_SIMPLE_DEV_PM_OPS")]
+    assert ".intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE" in sus and "POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR" in sus
+    assert "return 0;" in sus and "return -" not in sus                      # never refuses the sleep
+    assert "READ_ONCE(fg->health) == POWER_SUPPLY_HEALTH_GOOD && !fg->chg_rest &&" in res
+    assert "mod_delayed_work(system_freezable_wq" in res
+    # a battery that was full before the sleep rests (allowing charging again restarts a charge): until it is
+    # CHG_RECHARGE below the full point or unplugged
+    assert "if (fg->last_status == POWER_SUPPLY_STATUS_FULL)\n\t\tfg->chg_rest = true;" in sus
+    assert "return rest && online && soc >= full_soc - CHG_RECHARGE;" in code and 100 <= D["CHG_RECHARGE"] <= 500
+    assert "fg->chg_rest = fg_chg_rests(fg->chg_rest, online, soc, READ_ONCE(fg->full_soc));" in pol
+    assert "want = health == POWER_SUPPLY_HEALTH_GOOD && !fg->chg_rest ?" in pol
+    assert code.count("fg->chg_rest = true;") == 1          # only the suspend callback starts a rest
+    assert ".pm = pm_sleep_ptr(&mt6357_fg_pm)," in code
 
     # the latch/conversion arithmetic, mirrored in Python
     def car_nuah(hi, lo):

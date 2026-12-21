@@ -13,7 +13,8 @@ TEMPERATURE_Tn. Output:
   resistance-temp-table  <celsius percent-of-factory>, temperatures descending
   constant-charge-voltage-max-microvolt  the stock charger algorithm's `battery_cv` (node "mediatek,charger")
   charge-term-current-microamp           `ieoc` of the stock MT6370 charger node
-  (both only when the stock DT has them; mt6357-fg programs the charger with them)
+  constant-charge-current-max-microamp   `ac_charger_current` of the node "mediatek,charger" (wall charger)
+  (each only when the stock DT has it; mt6357-fg programs the charger with them)
 Tables with identical rows (the stock profile repeats t1 = t2, t3 = t4) are kept: the core picks the table of the
 closest temperature.
 """
@@ -21,8 +22,8 @@ import re
 import sys
 
 
-def node(dts):
-    i = dts.index('compatible = "mediatek,mt6357-gauge";')
+def node(dts, compatible="mediatek,mt6357-gauge"):
+    i = dts.index('compatible = "%s";' % compatible)
     start = dts.rindex("{", 0, i)
     depth, j = 0, start
     while True:
@@ -113,10 +114,18 @@ def convert(dts):
     top = max(ocv_table(rows)[1][0][0] for _, rows in prof)
     cv = stock_cell(dts, "battery_cv", 4000000, top + 20000)
     ieoc = stock_cell(dts, "ieoc", 100000, 500000)
+    # wall-charger current of the kernel's charger algorithm (the LK node has its own, larger value): at most 0.75 C
+    fast = None
+    if 'compatible = "mediatek,charger";' in dts:
+        fast = stock_cell(node(dts, "mediatek,charger"), "ac_charger_current", 500000, q25 * 75)
+    extra = []
     if cv:
-        lines.insert(8, "\t\tconstant-charge-voltage-max-microvolt = <%d>;\t/* stock battery_cv */" % cv)
+        extra.append("\t\tconstant-charge-voltage-max-microvolt = <%d>;\t/* stock battery_cv */" % cv)
+    if fast:
+        extra.append("\t\tconstant-charge-current-max-microamp = <%d>;\t/* stock ac_charger_current */" % fast)
     if ieoc:
-        lines.insert(9 if cv else 8, "\t\tcharge-term-current-microamp = <%d>;\t/* stock MT6370 ieoc */" % ieoc)
+        extra.append("\t\tcharge-term-current-microamp = <%d>;\t/* stock MT6370 ieoc */" % ieoc)
+    lines[8:8] = extra
     for i, (t, rows) in enumerate(prof):
         q, pts = ocv_table(rows)
         lines.append("\t\t/* %d C: Qmax %d mAh, OCV %.4f..%.4f V */" % (t, q // 10, pts[0][0] / 1e6, pts[-1][0] / 1e6))

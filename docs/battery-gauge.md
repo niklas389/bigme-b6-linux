@@ -208,6 +208,51 @@ Overheat), 48.0 → still stopped, 47.0 → charging; −0.1 → stopped (Cold),
 USB gadget stays configured throughout; 95.0 refused. State restore with a real difference: "restored 91.75 %
 (the voltage said 95.00 %)".
 
+### Awake while charging, charge currents (2026-12-21, kernel #201)
+
+Niklas 2026-12-21: keep the reader awake while charging so that the temperature protection keeps working; charge
+at stock speed.
+
+The temperature window above is checked at the 30 s poll, which is frozen while the system sleeps. (Stock:
+MediaTek's charger thread is run every 10 s by an alarm that wakes the system; from memory of `mtk_charger.c`,
+not re-read. The earlier note "stock keeps the system awake" was imprecise.) Three rules now:
+
+1. **No charging during a system sleep** (kernel, certain by construction): `mt6357-fg`'s suspend callback sets
+   the charger to `inhibit-charge`, the resume allows it again (unless the temperature rule or rule 3 says no)
+   and runs the poll at once. Whatever user space does, the battery is never charged unwatched.
+2. **No sleep while the charger charges** (`b6-suspend now`, any charger, not a setting): with battery status
+   "Charging" and USB power the loop waits with the screen off (sleep screen shown, light off, WiFi off as for a
+   sleep) until the battery is full, USB power is gone or the power key cancels (seen within 0.2 s), then
+   sleeps. After every wake with USB power it gives the charger `CHARGE_SETTLE` (3 s) to start. A computer with
+   `USB_STAY_AWAKE=yes` keeps the reader awake anyway.
+3. **A full battery rests after a sleep**: allowing charging again makes the MT6371 start a new charge even on a
+   full battery (seen: 190–230 mA at 4.396 V for more than 40 s after a 20 s sleep; its own recharge threshold
+   only works while it stays in its "done" state). So a battery that was full when the system went to sleep
+   stays at `inhibit-charge` (status "Not charging") until the SOC is 3 % below the full point (`CHG_RECHARGE`)
+   or the charger is unplugged. A reader left asleep on a charger therefore sleeps, loses about 2 mA (two 20 s
+   sleeps: 11 µAh each, weak evidence), and is charged again at the first timed wake (every 90 minutes) after
+   it has dropped 3 %, staying awake for that charge.
+
+Charge currents by charger type (stock DT node "mediatek,charger", the kernel's; LK's node has other numbers;
+table as MediaTek's switch-charging algorithm, from memory):
+
+| Charger (BC1.2) | Stock input / charge | Now |
+|---|---|---|
+| Wall charger (DCP) | 1.8 A / 1.5 A | 1.8 A / 1.5 A (`constant-charge-current-max-microamp` in the battery node, capped at 0.75 C by the generator) |
+| Charging port (CDP) | 1.5 A / 1.5 A | 1.5 A / 1.5 A |
+| Computer (SDP), unknown, none | 0.5 A / 0.5 A | 0.5 A / 0.9 A (the charger driver's minimum; the input limit rules: about 0.36 A into the battery seen) |
+
+Set at every poll and 0.5 s after a charger event; back to the USB values on unplug, so the next plug starts at
+0.5 A. The input-voltage regulation (MIVR 4.4 V, left by the boot loader) holds a weak adapter's voltage.
+
+Checked on the reader (#200/#201, computer port, `work/device/2026-12-21_gauge/chgsleep*.log`, `201-rest.log`):
+- #200, real sleeps through `b6-suspend now` with a 20 s timer: `charge_behaviour` inhibit during the sleep, auto
+  after it, "charging: staying awake with the screen off until the battery is full" 3 s after the timed wake,
+  ended by the cancel file; no I2C or driver errors.
+- #201: battery full before the sleep: three sleeps in a row, "Not charging" after each wake, no waiting;
+  SOC set 2.5 % below full: still resting; 3.5 % below: "charging allowed at 25.7 C, 91.45 %", 181 mA.
+- Input limit 500000 / charge current 900000 on the computer port.
+
 Gaps:
 
 - **Full point with the stock profile: 95 %** (`bigme,charge-full-percent`, #199): the first complete charge
@@ -215,10 +260,9 @@ Gaps:
   gauge reading 132–139 mA). Strong evidence, ± 2 %: it inherits the anchor's error. A charge then holds about
   2054 mAh of the profile's 2162 mAh (1924 mAh before). Still to do: the check against a rested voltage after a
   night on battery.
-- The temperature window is checked at the 30 s poll, which is frozen while the system sleeps: a reader asleep
-  on a wall charger is not watched. Stock keeps the system awake while charging. Not solved.
 - Stock's IR compensation (`ircmp_resistor` 25 mΩ, `ircmp_vclamp` 32 mV), safety timer (12 h) and charger
   watchdog are not set; what the chip runs with for those was not read.
-- Wall charger: mainline charges with 900 mA behind whatever input limit the driver sets; stock's 1.5 A is not
-  replicated (slower, not unsafe).
+- Stock's non-standard adapters (1.5 A) are an SDP for the mainline charger driver: 0.5 A input.
+- The wall-charger currents and the awake-while-charging rule on a wall charger are not yet run on the reader
+  (only a computer port was at hand): to do with Niklas.
 - Someone writing `charge_behaviour` by hand is overruled at the next poll.

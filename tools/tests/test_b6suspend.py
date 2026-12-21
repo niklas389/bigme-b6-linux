@@ -5,7 +5,8 @@
 suspend "returns" with. b6light is a stub that logs its calls. Checks: re-suspend after
 unwanted wakes, stop on the power key, USB to a computer keeps it awake (a wall charger, DCP, does
 not), cancel file, abort limit, display and frontlight restored, battery history hooks, "auto" (idle
-timeout), USB_WAKE (plug ends a sleep, unplug or a charger event does not), COVER_WAKE (and the kernel
+timeout), USB_WAKE (plug ends a sleep, unplug or a charger event does not), no sleep while the charger charges
+(any charger: waits with the screen off until full, unplugged or the power key), COVER_WAKE (and the kernel
 wake sources power/wakeup), policy script (debounce, USB, cancel while running); mainline wake reason from interrupt counts;
 b6-battlog."""
 import os
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 
 SBIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rootfs", "overlay", "usr",
                     "local", "sbin")
@@ -283,6 +285,64 @@ def main():
         th.join(5)
         log = f.text(f.log)
         assert r.returncode == 0 and f.mems == ["mem"] * 2 and log.count("sleeping again") == 1, (f.mems, log)
+
+    # 2d2. no sleep while the charger charges (any charger; the charging temperature rule needs the system awake):
+    #      wall charger, charging: screen off, no suspend; full -> suspend; a timed wake at which the charger
+    #      charges again -> held again, then the next suspend; the power key (cancel file) ends the wait at once
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        f.w("class/power_supply/chg/usb_type", "Unknown SDP [DCP] CDP\n")
+        f.w("class/power_supply/battery/status", "Charging\n")
+        th = f.wakes([RTC, KEY], on_mem=lambda i: i or f.w("class/power_supply/battery/status", "Charging\n"))
+        p = subprocess.Popen(SH + [SUSPEND], env=f.env(CHARGE_SETTLE="0.1", CHARGE_POLL="0.01"))
+        time.sleep(1.0)
+        assert f.mems == [] and "charging: staying awake with the screen off" in f.text(f.log), f.text(f.log)
+        assert "einkctl sleep" in f.text(f.calls) and os.path.exists(os.path.join(f.run, "b6-screen.off"))
+        f.w("class/power_supply/battery/status", "Full\n")             # full: the first suspend
+        for _ in range(50):
+            if len(f.mems) == 1 and f.text(f.log).count("charging: staying awake") == 2:
+                break
+            time.sleep(0.1)
+        log = f.text(f.log)
+        assert len(f.mems) == 1 and log.count("charging: staying awake") == 2 and "charging ended (Full)" in log, log
+        f.w("class/power_supply/battery/status", "Full\n")             # topped up: the second suspend, key wake
+        assert p.wait(10) == 0
+        th.join(5)
+        log = f.text(f.log)
+        assert f.mems == ["mem"] * 2 and log.count("charging ended (Full)") == 2 and "sleeping again" in log, log
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        f.w("class/power_supply/chg/usb_type", "Unknown SDP [DCP] CDP\n")
+        f.w("class/power_supply/battery/status", "Charging\n")
+        p = subprocess.Popen(SH + [SUSPEND], env=f.env(CHARGE_POLL="0.05"))
+        time.sleep(0.8)
+        t0 = time.time()
+        open(os.path.join(f.run, "b6-suspend.cancel"), "w").close()   # b6-power-key's "press while going to sleep"
+        assert p.wait(10) == 0 and time.time() - t0 < 1.0, time.time() - t0
+        log = f.text(f.log)
+        assert f.mems == [] and "cancelled" in log and "einkctl resume" in f.text(f.calls), log
+    # unplugged while it waits: sleeps; "Not charging" (temperature stop) and USB off with a stale status: no wait
+    with tempfile.TemporaryDirectory() as t:
+        f = Fake(t, usb=True)
+        f.w("class/power_supply/chg/usb_type", "Unknown SDP [DCP] CDP\n")
+        f.w("class/power_supply/battery/status", "Charging\n")
+        th = f.wakes([KEY])
+        p = subprocess.Popen(SH + [SUSPEND], env=f.env(CHARGE_POLL="0.01"))
+        time.sleep(0.8)
+        assert f.mems == []
+        f.w("class/power_supply/chg/online", "0\n")
+        assert p.wait(10) == 0
+        th.join(5)
+        assert f.mems == ["mem"], f.text(f.log)
+    for usb, status in ((True, "Not charging\n"), (False, "Charging\n")):
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t, usb=usb)
+            f.w("class/power_supply/chg/usb_type", "Unknown SDP [DCP] CDP\n")
+            f.w("class/power_supply/battery/status", status)
+            th = f.wakes([KEY])
+            r = f.suspend()
+            th.join(5)
+            assert r.returncode == 0 and f.mems == ["mem"] and "charging:" not in f.text(f.log), f.text(f.log)
 
     # 2e. cover: opening wakes with COVER_WAKE=yes (mainline name "cover", V1 "hall"), not with COVER_WAKE=no;
     #     kernel wake sources follow USB_WAKE / COVER_WAKE (power/wakeup of the MT6371 and the cover switch)

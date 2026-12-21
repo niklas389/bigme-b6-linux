@@ -58,7 +58,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
   charging profile (95 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
   9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): A = #199 (active), B = #198.
+  slots (2026-12-21): A = #201 (active), B = #200.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -115,8 +115,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   4.40 V / 150 mA from the battery node and stops charging below 0 °C / from 50 °C as stock (mainline charged at
   any temperature; patch 0033 `charge_behaviour`, battery `health`). Checked on the reader with the test
   attribute `chg_temp_test`. Full point with this profile: 95 % (#199, counted over the first complete charge:
-  about 2054 mAh per charge, 1924 before). Open: the check of that against a rested voltage; no temperature
-  check while the system sleeps on a charger
+  about 2054 mAh per charge, 1924 before). **Awake while charging** (Niklas 2026-12-21, #201): the driver stops
+  charging for every system sleep, `b6-suspend` does not sleep while the charger charges (screen off, awake
+  until full), a battery that was full before a sleep rests until it is 3 % down; **stock charge currents**
+  for wall chargers (1.8 A in / 1.5 A) and charging ports. Checked on the computer port; open: a run on a wall
+  charger (currents, waiting, heat) with Niklas; the check of the full point against a rested voltage
   (`docs/battery-gauge.md` "Stock charging profile").
 - [ ] **One early-boot crash to watch** (2026-12-21, second boot of #194): `systemd-tmpfiles-setup-dev-early`
   ended with SIGSEGV 3.8 s after the kernel start (before `b6-pm` runs; system "degraded", nothing else

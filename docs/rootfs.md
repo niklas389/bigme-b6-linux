@@ -205,7 +205,7 @@ reads it from the current root) → the image must not be shared.
     `einkctl resume`, frontlight restored: on mainline after the wake update, `WAKE_LIGHT`,
     `docs/power-mainline.md` "Sleep and wake speed"), `now` = pre + suspend loop + post. Loop: `wakeup_count` handshake, `echo mem`; a
     wake whose `last_resume_reason` matches none of `WAKE_ON` (charger alarm, RTC) sleeps again, unless
-    USB is connected to a computer (`usb-host`: charger type SDP/CDP, not a DCP wall charger; since
+    USB is connected to a computer (`usb-host`: charger type SDP/CDP, not a DCP wall charger; on any charger no sleep while it charges, since 2026-12-21: `docs/battery-gauge.md` "Awake while charging"; since
     2026-12-07) and `USB_STAY_AWAKE=yes` (checked before every attempt); attempts aborted by wakeup events are retried for `ABORT_TIMEOUT` s (default 60; after unplugging USB the charger drivers block suspend for 10–20+ s), the active wakeup sources are logged.
     `pre`/`post` match elogind's system-sleep hook arguments.
   - `b6-power-key` (policy, temporary): run by `b6keys -s` on a short press (< 1 s). Cancels a sleep in

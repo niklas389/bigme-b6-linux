@@ -19,6 +19,12 @@
 #               mainline, "hall" on V1) and on plugging in USB power (USB_WAKE=yes: USB was off before the
 #               sleep and is on within USB_WAKE_WAIT s of a charger wake, computer or wall charger); stop when USB power is connected and USB_STAY_AWAKE=yes
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
+#               While the charger charges (any charger; battery status "Charging") the system does not sleep:
+#               the screen is off and the loop waits until the battery is full or USB power is gone, then
+#               sleeps (Niklas 2026-12-21). Reason: the battery's charging temperature rule (mt6357-fg) runs
+#               only while the system is awake, and the driver stops charging for the time of a sleep. After
+#               every wake with USB power the loop gives the charger CHARGE_SETTLE s (3) to start again, so a
+#               reader asleep on a charger is topped up at its timed wakes. Not a setting.
 #               Kernel wake sources follow the settings (mainline power/wakeup of the MT6371 and the cover
 #               switch): a disabled one does not wake at all. Only one instance runs; touching $RUN/b6-suspend.cancel
 #               ends the loop (checked again right before the kernel is asked to sleep).
@@ -47,7 +53,8 @@
 #   usb-online  exit 0 if USB power is connected
 #   usb-host    exit 0 if USB is connected to a computer: USB power and charger type SDP/CDP (BC1.2).
 #               A wall charger (DCP) is not; an unknown type counts as a computer (as before).
-#               USB_STAY_AWAKE applies only to a computer (Niklas 2026-12-07: sleep on a charger).
+#               USB_STAY_AWAKE applies only to a computer (Niklas 2026-12-07: sleep on a charger; since
+#               2026-12-21 only once the battery is full, see "now").
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,
 # B6_UPTIME, B6_RC (rc-service), B6_BATTLOG (battery history: "asleep" before, "awake" after a sleep),
@@ -93,6 +100,11 @@ usb_host() {
 	done
 	case $t in *"[DCP]"*) return 1 ;; esac
 	return 0
+}
+
+# The charger charges the battery now (the gauge's status is the charger's)
+charging() {
+	usb_online && [ "$(cat "$SYS/class/power_supply/battery/status" 2>/dev/null)" = Charging ]
 }
 
 battlog() {
@@ -306,11 +318,31 @@ awake_log() {
 sleep_loop() {
 	aborts=0
 	n=0
+	held=
 	start=$(cut -d. -f1 "$UPTIME")
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
 		if [ "$USB_STAY_AWAKE" = yes ] && usb_host; then
 			log "USB connected to a computer: staying awake after $n suspend(s), battery $(battery)"
 			return 0
+		fi
+		# No sleep while the charger charges (see "now" above). After a wake the driver has just allowed
+		# charging again: the charger needs a moment before it reports it.
+		if usb_online; then
+			[ $n -gt 0 ] && [ -z "$held" ] && sleep "${CHARGE_SETTLE:-3}"
+			held=
+			if charging; then
+				log "charging: staying awake with the screen off until the battery is full, battery $(battery)"
+				i=0                                  # the power key (cancel file) is seen within 0.2 s,
+				while [ ! -e "$RUN/b6-suspend.cancel" ]; do   # the charger is asked every 25th round
+					[ $((i % 25)) = 0 ] && ! charging && break
+					sleep "${CHARGE_POLL:-0.2}"
+					i=$((i + 1))
+				done
+				[ -e "$RUN/b6-suspend.cancel" ] && break
+				log "charging ended ($(cat "$SYS/class/power_supply/battery/status" 2>/dev/null)), battery $(battery)"
+				held=1
+				continue
+			fi
 		fi
 		wifi_off
 		irq_snapshot

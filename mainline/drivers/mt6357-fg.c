@@ -39,8 +39,17 @@
  *   charging temperature window of the stock charger algorithm (DT node "mediatek,charger": min_charge_temp 0,
  *   max_charge_temp 50, back at 6 / 47 C): outside it the charger's charge_behaviour is inhibit-charge
  *   (CHG_EN, mainline/patches/0033), health reads Cold / Overheat. No temperature reading: no stop.
- *   Not while the system sleeps (the poll is frozen). Test attribute chg_temp_test (0.1 C, "off"): a
- *   temperature for this rule only; the reported temperature (also the e-ink driver's) stays the real one.
+ *   Test attribute chg_temp_test (0.1 C, "off"): a temperature for this rule only; the reported temperature
+ *   (also the e-ink driver's) stays the real one.
+ *   The rule needs the poll, which is frozen while the system sleeps: charging is stopped for the time of a
+ *   system sleep (suspend callback) and allowed again at the resume. User space (b6-suspend) does not sleep
+ *   while the charger charges. Allowing it again starts a new charge even on a full battery (the charger's own
+ *   recharge threshold only works while it stays in its "done" state), so a battery that was full when the
+ *   system went to sleep rests: charging stays stopped until the SOC is CHG_RECHARGE below the full point or
+ *   the charger is unplugged.
+ *   Charge currents by charger type, as the stock algorithm's table: wall charger (DCP) 1.8 A input / the
+ *   battery node's constant-charge-current-max-microamp (stock ac_charger_current 1.5 A), charging port (CDP)
+ *   1.5 A / the same, everything else 0.5 A input / 0.9 A (mt6370-charger's minimum; stock 0.5 A).
  * Battery temperature: MT6357 AUXADC NTC channel, 10 kOhm NTC (MediaTek table) on a 16.9 kOhm pull-up to 1.8 V
  * (stock RBAT_PULL_UP_R / RBAT_PULL_UP_VOLT).
  * Status: from the supplier (MT6370 charger, DT power-supplies).
@@ -87,6 +96,13 @@
 /* after a change of the charger's voltage or termination current its "full" may still be the old one */
 #define CHG_SETTLE_MS		30000
 #define CHG_SETTLE_POLL_MS	2000
+#define CHG_RECHARGE		300	/* 0.01 %: a full battery that has slept is charged again this far below full */
+/* charge currents by charger type (stock DT "mediatek,charger", MediaTek's switch-charging table) */
+#define CHG_IN_DCP_UA		1800000		/* ac_charger_input_current */
+#define CHG_IN_CDP_UA		1500000		/* charging_host_charger_current */
+#define CHG_IN_USB_UA		500000		/* usb_charger_current */
+#define CHG_ICHG_USB_UA		900000		/* mt6370-charger's minimum (stock 500 mA): the input limit rules */
+#define CHG_ICHG_MAX_UA		1500000		/* ac_charger_current, charging_host_charger_current */
 /* what the charger may be given, whatever the DT says */
 #define CHG_CV_MIN_UV		4000000
 #define CHG_CV_MAX_UV		4400000
@@ -104,9 +120,11 @@ struct mt6357_fg {
 	struct power_supply *psy;
 	struct power_supply *chg;	/* the charger (supplier), NULL: no charging profile */
 	int chg_cv_uv, chg_ieoc_ua;	/* profile for the charger, 0 = leave */
+	int chg_fast_ua;		/* charge current on a wall charger or charging port, 0 = as on USB */
 	int health;			/* POWER_SUPPLY_HEALTH_GOOD / COLD / OVERHEAT: charging temperature window */
 	int chg_temp_test;		/* test: temperature for the window rule (0.1 C), CHG_TEMP_TEST_OFF */
 	bool chg_settling;		/* charger settings just written: "full" not trusted yet */
+	bool chg_rest;			/* full before a system sleep: no charging until CHG_RECHARGE below full */
 	unsigned long chg_wrote_at;
 	struct power_supply_battery_info *info;
 	struct iio_channel *vbat, *temp;
@@ -289,38 +307,66 @@ static bool fg_chg_set(struct mt6357_fg *fg, enum power_supply_property p, int *
 	return true;
 }
 
+/* Input limit and charge current for the charger type that is attached now. True when one is attached. */
+static bool fg_chg_currents(struct mt6357_fg *fg)
+{
+	int in = CHG_IN_USB_UA, ichg = CHG_ICHG_USB_UA, type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	union power_supply_propval v;
+	bool online;
+
+	online = !power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_ONLINE, &v) && v.intval;
+	if (online && !power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_USB_TYPE, &v))
+		type = v.intval;
+	if (fg->chg_fast_ua > 0 && (type == POWER_SUPPLY_USB_TYPE_DCP || type == POWER_SUPPLY_USB_TYPE_CDP)) {
+		in = type == POWER_SUPPLY_USB_TYPE_DCP ? CHG_IN_DCP_UA : CHG_IN_CDP_UA;
+		ichg = fg->chg_fast_ua;
+	}
+	fg_chg_set(fg, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &in, "input limit (uA)");
+	fg_chg_set(fg, POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT, &ichg, "charge current (uA)");
+	return online;
+}
+
+/* Does a battery that was full before a system sleep still rest? Not once it needs a recharge or is unplugged. */
+static bool fg_chg_rests(bool rest, bool online, int soc, int full_soc)
+{
+	return rest && online && soc >= full_soc - CHG_RECHARGE;
+}
+
 /*
  * The stock charging profile on the charger: voltage, termination current, temperature window.
  * True when the voltage or the termination current was written: the charger's "full" of this moment is then
  * still the one of the old settings.
  */
-static bool fg_chg_policy(struct mt6357_fg *fg, int dc, bool have_temp)
+static bool fg_chg_policy(struct mt6357_fg *fg, int dc, bool have_temp, int soc)
 {
 	int health = fg->health, test = READ_ONCE(fg->chg_temp_test), want;
 	union power_supply_propval v;
-	bool wrote;
+	bool wrote, online;
 
 	if (!fg->chg)
 		return false;
 	wrote = fg_chg_set(fg, POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE, &fg->chg_cv_uv, "voltage (uV)");
 	wrote |= fg_chg_set(fg, POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, &fg->chg_ieoc_ua, "termination current (uA)");
+	online = fg_chg_currents(fg);
+	fg->chg_rest = fg_chg_rests(fg->chg_rest, online, soc, READ_ONCE(fg->full_soc));
 	if (test != CHG_TEMP_TEST_OFF) {
 		dc = test;
 		have_temp = true;
 	}
 	if (have_temp)
 		health = fg_chg_health(health, dc);
-	want = health == POWER_SUPPLY_HEALTH_GOOD ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
-						    POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+	want = health == POWER_SUPPLY_HEALTH_GOOD && !fg->chg_rest ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+								      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
 	if (!power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v) && v.intval != want) {
 		v.intval = want;
 		if (power_supply_set_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v))
 			dev_warn(fg->dev, "charger: charge_behaviour not set\n");
 		else
-			dev_info(fg->dev, "charging %s at %s%d.%d C%s\n",
+			dev_info(fg->dev, "charging %s at %s%d.%d C%s, %d.%02d %%%s\n",
 				 want == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO ? "allowed" : "stopped",
 				 dc < 0 ? "-" : "", abs(dc) / 10, abs(dc) % 10,
-				 test != CHG_TEMP_TEST_OFF ? " (test value)" : "");
+				 test != CHG_TEMP_TEST_OFF ? " (test value)" : "", soc / 100, soc % 100,
+				 fg->chg_rest ? ": full, resting" : "");
 	}
 	WRITE_ONCE(fg->health, health);
 	return wrote;
@@ -335,14 +381,17 @@ static void fg_set_start(struct mt6357_fg *fg, int soc, s64 car)
 
 static void fg_update(struct mt6357_fg *fg)
 {
-	int ua, uv, dc = 250, st, cap;
+	int ua, uv, dc = 250, st, cap, soc;
 	s64 car;
 	bool changed, have_temp;
 
 	if (fg_read(fg, &ua, &car) || fg_vbat_uv(fg, &uv))
 		return;
 	have_temp = !fg_temp(fg, &dc);
-	if (fg_chg_policy(fg, dc, have_temp)) {
+	mutex_lock(&fg->lock);
+	soc = clamp(fg->soc_start + (int)div_s64((car - fg->car_start_nuah) * 10, fg->design_uah), 0, 10000);
+	mutex_unlock(&fg->lock);
+	if (fg_chg_policy(fg, dc, have_temp, soc)) {
 		fg->chg_settling = true;
 		fg->chg_wrote_at = jiffies;
 	}
@@ -585,6 +634,8 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 		fg->chg_cv_uv = fg->info->constant_charge_voltage_max_uv;
 	if (fg->info->charge_term_current_ua >= CHG_IEOC_MIN_UA && fg->info->charge_term_current_ua <= CHG_IEOC_MAX_UA)
 		fg->chg_ieoc_ua = fg->info->charge_term_current_ua;
+	if (fg->info->constant_charge_current_max_ua > CHG_ICHG_USB_UA)
+		fg->chg_fast_ua = min(fg->info->constant_charge_current_max_ua, CHG_ICHG_MAX_UA);
 
 	fg->full_soc = FULL_SOC_DEFAULT;
 	if (!device_property_read_u32(dev, "bigme,charge-full-percent", &full) && full * 100 >= FULL_SOC_MIN &&
@@ -731,6 +782,40 @@ static struct attribute *mt6357_fg_attrs[] = {
 };
 ATTRIBUTE_GROUPS(mt6357_fg);
 
+/*
+ * Nobody watches the battery temperature while the system sleeps (the poll is frozen), so the charger does not
+ * charge then. The resume allows it again unless the temperature rule had stopped it or the battery rests
+ * (full before the sleep); the poll follows at once.
+ */
+static int mt6357_fg_suspend(struct device *dev)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	union power_supply_propval v = { .intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE };
+
+	if (!fg->chg || !READ_ONCE(fg->ready))
+		return 0;
+	if (fg->last_status == POWER_SUPPLY_STATUS_FULL)
+		fg->chg_rest = true;		/* ended by the poll: recharge threshold or unplugged */
+	if (power_supply_set_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v))
+		dev_warn(dev, "charging not stopped for the sleep\n");
+	return 0;
+}
+
+static int mt6357_fg_resume(struct device *dev)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	union power_supply_propval v = { .intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO };
+
+	if (!fg->chg || !READ_ONCE(fg->ready))
+		return 0;
+	if (READ_ONCE(fg->health) == POWER_SUPPLY_HEALTH_GOOD && !fg->chg_rest &&
+	    power_supply_set_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v))
+		dev_warn(dev, "charging not allowed again after the sleep\n");
+	mod_delayed_work(system_freezable_wq, &fg->work, 0);
+	return 0;
+}
+static DEFINE_SIMPLE_DEV_PM_OPS(mt6357_fg_pm, mt6357_fg_suspend, mt6357_fg_resume);
+
 static const struct of_device_id mt6357_fg_of_match[] = {
 	{ .compatible = "bigme,b6-mt6357-fuel-gauge" },
 	{ }
@@ -743,6 +828,7 @@ static struct platform_driver mt6357_fg_driver = {
 		.name = "mt6357-fg",
 		.of_match_table = mt6357_fg_of_match,
 		.dev_groups = mt6357_fg_groups,
+		.pm = pm_sleep_ptr(&mt6357_fg_pm),
 	},
 };
 module_platform_driver(mt6357_fg_driver);
