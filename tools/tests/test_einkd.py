@@ -986,6 +986,49 @@ def test_first_frame(exe, tmp):
         srv.stop()
 
 
+def test_idle_output(exe, tmp):
+    """Display output off at idle (EINKD_IDLE_OFF_MS, awake current step b): off that long after the last update
+    and the last touch, never while a finger is down; on again with the next update (before it) or at a touch
+    (before the app has drawn anything)."""
+    d = os.path.join(tmp, "idleout")
+    os.makedirs(d)
+    srv = Server(exe, d, env={"EINKD_IDLE_OFF_MS": "500"})
+    try:
+        a = Client(srv.sock, APP, 0, "app")
+        lines = srv.drain(0.3)
+        assert lines[0] == "output on" and len(lines) > 1 and "output off" not in lines, lines   # off at the start, as KMS
+        t0 = time.time()
+        assert srv.update(2.0) == "output off"
+        assert 0.1 < time.time() - t0 < 1.0, time.time() - t0
+        srv.no_update(0.8)                                         # once
+        a.fill(0, 0, 50, 50, 0)                                    # an update: on first, then the update
+        a.damage(0, 0, 50, 50, RF_FAST)
+        assert srv.update() == "output on"
+        assert "update buf=" in srv.update()
+        srv.drain(0.2)
+        assert srv.update(2.0) == "output off"
+        srv.tap(100, 300)                                          # a touch: on at once, nothing drawn
+        assert srv.update(0.3) == "output on"
+        srv.no_update(0.25)
+        assert srv.update(1.0) == "output off"                     # ... and off again 0.5 s after it
+        # a finger that stays down keeps the output on
+        srv.events((EV_ABS, TRACK, 7), (EV_ABS, PX, 100), (EV_ABS, PY, 300), (EV_KEY, BTN_TOUCH, 1), (EV_SYN, 0, 0))
+        assert srv.update(0.3) == "output on"
+        srv.no_update(1.2)
+        srv.events((EV_ABS, TRACK, -1), (EV_KEY, BTN_TOUCH, 0), (EV_SYN, 0, 0))
+        t0 = time.time()
+        assert srv.update(1.5) == "output off"
+        assert time.time() - t0 > 0.3
+    finally:
+        srv.stop()
+    srv = Server(exe, d, env={"EINKD_IDLE_OFF_MS": "0"})           # 0 = never
+    try:
+        a = Client(srv.sock, APP, 0, "app")
+        assert "output off" not in srv.drain(1.0)
+    finally:
+        srv.stop()
+
+
 def test_idle(exe, ctl, tmp):
     """Auto sleep: AUTO_SLEEP from the power config (a "minute" is 400 ms here), the command runs after
     that long without input, touch resets the timer, CTL_IDLE queries and sets (0 = off)."""
@@ -1555,12 +1598,25 @@ def test_kms_static():
     assert send.index("kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);") < send.index("kms_enable(&hw->k)") < \
         send.index("if (!hw->k.active || stock)")
     wake = d[d.index("static void hw_wake"):d.index("static int hw_open")]
-    assert wake.index("if (!hw->kms || hw->k.active) return;") < wake.index("kms_fill(") < wake.index("kms_enable(")
+    # the enabling commit runs in a thread (0.2 s for the bridge, beside the app's drawing); every other use
+    # of the KMS state waits for it first
+    assert wake.index("if (!hw->kms || hw->waking || hw->k.active) return;") < wake.index("kms_fill(") < \
+        wake.index("pthread_create(&hw->wake_th, NULL, hw_wake_run, hw)")
+    assert "hw->wake_err = kms_enable(&hw->k) < 0 ? errno : 0;" in d
+    assert send.index("hw_join(hw);") < send.index("if (!hw->k.active) {")
+    off = d[d.index("static int hw_off"):d.index("static int hw_send")]
+    assert off.index("hw_join(hw);") < off.index("return kms_commit(&hw->k, 0, 0, 0, 0, 0, 0, 0);")
+    assert d.count("kms_commit(&hw->k, 0,") == 1 and "kms_commit(&hw.k" not in d
+    assert "hw_join(&hw);\n\tflush_pending(&s.p, now_ms());" in d
     assert "s->wake_on = s->sleep_app || own;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }" in d
+    # idle: output off IDLE_OFF_MS after the last update and touch (not in -F unless asked), on at a touch
+    assert 'idle_off_ms = getenv("EINKD_IDLE_OFF_MS") ? atoll(getenv("EINKD_IDLE_OFF_MS")) : fake ? 0 : IDLE_OFF_MS;' in d
+    assert "rect_empty(s.p.pend) && s.await < 0 && !s.pw_wait && !count_fingers(s.sent)" in d
+    assert "s->last_touch = now;\n\tif (!s->asleep) s->wake_on = 1;" in d
     assert "s.p.self_clean = hw.kms && !hw.k.P.stock;" in d
     assert "kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p)" in send
     sleep = d[d.index("s.asleep = s.p.hold = 1;\n\t\t\tif (hw.kms"):]
-    assert sleep.index("kms_commit(&hw.k, 0,") < sleep.index("sleep_finish(&s, 0)")
+    assert sleep.index("hw_off(&hw)") < sleep.index("sleep_finish(&s, 0)")
     assert ': fake || hw.kms ? NULL : "/sys/kernel/debug/eink_debug/anti_flicker"' in d   # no stock debugfs
 
 
@@ -1629,6 +1685,7 @@ def main():
         test_keys(exe, ctl, t)
         test_keyzone(exe, t)
         test_idle(exe, ctl, t)
+        test_idle_output(exe, t)
         test_power_fallback(exe, ctl, t)
         test_rotation(exe, ctl, t)
         test_sleep_mode(exe, ctl, t)

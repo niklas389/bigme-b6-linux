@@ -8,7 +8,7 @@ CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 mkdir -p "$OUT"
 for p in einkd einkctl einkterm; do
-  "$CC" -static -O2 -Wall -Wextra -Werror -o "$OUT/$p" "$HERE/$p.c" -lm
+  "$CC" -static -O2 -Wall -Wextra -Werror -o "$OUT/$p" "$HERE/$p.c" -lm -pthread
   "$STRIP" "$OUT/$p"
 done
 ls -l "$OUT"/einkd "$OUT"/einkctl "$OUT"/einkterm

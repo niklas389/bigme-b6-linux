@@ -9,3 +9,6 @@ EINKD_OPTS="-b 64"
 # (default: the screen lightly blurred and faded, a small picture at the bottom right, /usr/share/b6/sleep.pam)
 # or keep (the screen stays as it is; then nothing shows that the reader sleeps).
 #EINKD_SLEEP_SCREEN=dim
+# Display output (bridge, display path: about 20 mA) off this many ms after the last update and the last touch;
+# on again at a touch or with the next update (0.2 s). 0 = never off while awake.
+#EINKD_IDLE_OFF_MS=2000

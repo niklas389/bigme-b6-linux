@@ -57,6 +57,7 @@
 #include <math.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -745,6 +746,8 @@ static void state_init(struct state *st, uint8_t *screen, uint8_t *b0, uint8_t *
                                 * CRTC-disable drain ran with the output already off); it now finishes the
                                 * queue first (mtk_crtc_eink_drain), so this only catches an app drawing twice */
 static long long sleep_settle_ms = SLEEP_SETTLE_MS;   /* EINKD_SLEEP_SETTLE_MS (tests) */
+#define IDLE_OFF_MS 2000
+static long long idle_off_ms;      /* EINKD_IDLE_OFF_MS: output off this long after the last update / touch; 0 = never */
 #define AUTO_N 4               /* AUTO: a damage after this many earlier ones ... */
 #define AUTO_WINDOW_MS 1000    /* ... within this time is sent in EXTREME (A2) */
 #define EDGE_PX 40             /* overlay gesture: swipe down starting this close to the top edge ... */
@@ -829,6 +832,7 @@ struct srv {
 	int sleep_dim;             /* no sleep screen from the app: einkd shows its own (EINKD_SLEEP_SCREEN, default dim) */
 	int sleep_own;             /* this sleep shows einkd's own sleep screen: the screen is composed again on resume */
 	int wake_on;               /* resume: an app repaints now, switch the output on while it does (main loop) */
+	long long last_touch;      /* last touch frame (idle output off) */
 	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
 	uint32_t sleep_serial;
 	long long sleep_deadline;
@@ -2409,6 +2413,8 @@ static int idle_load(const char *path)
 static void process_frame(struct srv *s, long long now)
 {
 	s->last_input = now;
+	s->last_touch = now;
+	if (!s->asleep) s->wake_on = 1;    /* output off at idle: on again while the app reacts */
 	struct timeval t = s->frame_n ? s->frame[s->frame_n - 1].time : (struct timeval){ 0, 0 };
 	int before = count_fingers(s->sent);
 	/* 1. apply the driver's MT protocol B state; soft-key zone (mainline): a finger that goes down below
@@ -2604,12 +2610,54 @@ struct hw {
 	const uint8_t *screen;
 	int kms;                   /* mainline e-ink driver (einkd_kms.h); else the stock driver */
 	struct kms k;
+	pthread_t wake_th;         /* the enabling commit runs beside the main loop (bridge: about 0.2 s) */
+	int waking, wake_err;      /* thread started and not joined: k belongs to it */
+	int fake_off;              /* -F with EINKD_IDLE_OFF_MS: the output state the test sees */
 };
+
+/* Wait for a running enabling commit: after this the main loop owns hw->k again. */
+static void hw_join(struct hw *hw)
+{
+	if (!hw->waking) return;
+	pthread_join(hw->wake_th, NULL);
+	hw->waking = 0;
+	if (hw->wake_err) fprintf(stderr, "einkd: display on: %s\n", strerror(hw->wake_err));
+}
+
+static void *hw_wake_run(void *p)
+{
+	struct hw *hw = p;
+	hw->wake_err = kms_enable(&hw->k) < 0 ? errno : 0;
+	return NULL;
+}
+
+static int hw_is_on(struct hw *hw)
+{
+	if (hw->fake) return !hw->fake_off;
+	return hw->kms && (hw->waking || hw->k.active);
+}
+
+/*
+ * Output off while nothing is shown anew (idle, EINKD_IDLE_OFF_MS; also the sleep path): the bridge and the
+ * display path cost about 20 mA with the scanout paused (docs/power-mainline.md "Awake budget"). The driver
+ * finishes its queue first; the panel keeps its image and the driver its knowledge of it.
+ */
+static int hw_off(struct hw *hw)
+{
+	hw_join(hw);
+	if (hw->fake) {
+		if (!hw->fake_off) { hw->fake_off = 1; printf("output off\n"); fflush(stdout); }
+		return 0;
+	}
+	if (!hw->kms || !hw->k.active) return 0;
+	return kms_commit(&hw->k, 0, 0, 0, 0, 0, 0, 0);
+}
 
 static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct rect p)
 {
 	struct hw *hw = ctx;
 	if (hw->fake) {
+		if (hw->fake_off) { hw->fake_off = 0; printf("output on\n"); }
 		if (hw->dump) {
 			FILE *f = fopen(hw->dump, "wb");
 			if (f) { fwrite(hw->screen, 1, (size_t)EINKD_W * EINKD_H, f); fclose(f); }
@@ -2627,6 +2675,7 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		if (stock && (fl & CODE_FLASH)) stock |= 1ull << 20;
 		if (stock && (fl & CODE_OWN_DITHER)) stock |= 1ull << 21;
 		struct rect c = to_screen(p);
+		hw_join(hw);
 		if (!hw->k.active) {           /* after a sleep: output on first (nothing shown), then this update as it is */
 			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
 			if (kms_enable(&hw->k) < 0) return -1;
@@ -2647,13 +2696,21 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 	return ioctl(hw->disp, DISP_IOCTL_EINK_UPDATE, &cfg);
 }
 
-/* Resume with a repaint announced: the output goes on (bridge, about 0.2 s; nothing shown) while the app draws.
- * Kernels without KMS_STOCK_KEEP: nothing, the update's own commit enables the output. */
+/* A repaint is likely (resume with an app that redraws, a touch): the output goes on (bridge, about 0.2 s;
+ * nothing shown) in a thread, while the app reacts and draws; the update's commit then waits for the rest in
+ * the kernel. Kernels without KMS_STOCK_KEEP and the first commit after the start: nothing, the update's own
+ * commit enables the output. */
 static void hw_wake(struct hw *hw)
 {
-	if (!hw->kms || hw->k.active) return;
+	if (hw->fake) {
+		if (hw->fake_off) { hw->fake_off = 0; printf("output on\n"); fflush(stdout); }
+		return;
+	}
+	if (!hw->kms || hw->waking || hw->k.active) return;
+	if (!hw->k.commits || !(hw->k.stock_max & KMS_STOCK_KEEP)) return;
 	kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
-	if (kms_enable(&hw->k) < 0) fprintf(stderr, "einkd: display on: %s\n", strerror(errno));
+	if (!pthread_create(&hw->wake_th, NULL, hw_wake_run, hw)) hw->waking = 1;
+	else if (kms_enable(&hw->k) < 0) fprintf(stderr, "einkd: display on: %s\n", strerror(errno));
 }
 
 static int hw_open(struct hw *hw, int fake)
@@ -2806,6 +2863,8 @@ int main(int argc, char **argv)
 	s.owner = -1;
 	s.await = -1;
 	s.sleep_held = s.sleep_draw = EMPTY;
+	idle_off_ms = getenv("EINKD_IDLE_OFF_MS") ? atoll(getenv("EINKD_IDLE_OFF_MS")) : fake ? 0 : IDLE_OFF_MS;
+	hw.fake_off = fake && idle_off_ms > 0;     /* as KMS: the output is off until the first update */
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
 	s.sleep_dim = !(getenv("EINKD_SLEEP_SCREEN") && !strcmp(getenv("EINKD_SLEEP_SCREEN"), "keep"));
@@ -2859,9 +2918,9 @@ int main(int argc, char **argv)
 			s.sleep_deadline = s.p.last_flush + sleep_settle_ms;   /* the app drew again */
 		if (s.sleep_phase == SLEEP_SETTLE && rect_empty(s.p.pend) && now >= s.sleep_deadline) {
 			s.asleep = s.p.hold = 1;
-			if (hw.kms && hw.k.active) {   /* CRTC off: the driver shows what is queued, then rails off */
+			if (hw.kms && hw_is_on(&hw)) { /* CRTC off: the driver shows what is queued, then rails off */
 				long long t0 = now_ms();
-				if (kms_commit(&hw.k, 0, 0, 0, 0, 0, 0, 0) < 0)
+				if (hw_off(&hw) < 0)
 					fprintf(stderr, "einkd: display off: %s\n", strerror(errno));
 				else if (s.p.verbose)
 					fprintf(stderr, "einkd: display off after %lld ms\n", now_ms() - t0);
@@ -2891,6 +2950,17 @@ int main(int argc, char **argv)
 				due = now + s.idle_min * s.idle_unit;
 			}
 			if (due < next) next = due;
+		}
+		if (idle_off_ms > 0 && !s.asleep && s.sleep_phase == SLEEP_NONE && hw_is_on(&hw) &&
+		    rect_empty(s.p.pend) && s.await < 0 && !s.pw_wait && !count_fingers(s.sent)) {
+			long long due = (s.p.last_flush > s.last_touch ? s.p.last_flush : s.last_touch) + idle_off_ms;
+			if (now >= due) {
+				long long t0 = now_ms();
+				if (hw_off(&hw) < 0) fprintf(stderr, "einkd: idle output off: %s\n", strerror(errno));
+				else if (s.p.verbose) fprintf(stderr, "einkd: idle output off (%lld ms)\n", now_ms() - t0);
+			} else if (due < next) {
+				next = due;
+			}
 		}
 		int timeout = next == LLONG_MAX ? -1 : (int)(next - now < 0 ? 0 : next - now);
 
@@ -2940,6 +3010,7 @@ int main(int argc, char **argv)
 		close(s.cl[i].fd);
 		if (s.cl[i].shm[0]) unlink(s.cl[i].shm);
 	}
+	hw_join(&hw);
 	flush_pending(&s.p, now_ms());              /* nothing while asleep (hold) */
 	unlink(path);
 	fprintf(stderr, "einkd: stopped\n");
