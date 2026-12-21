@@ -202,6 +202,15 @@ int main(int argc, char **argv)
 		}
 		return ctl(EINKD_CTL_SLEEP_MODE, m, 1, 2000);
 	}
+	if (!strcmp(cmd, "sleep-screen")) {            /* options as words; none = query */
+		char text[96] = "";
+		for (int k = 2; k < argc; k++) {
+			if (strlen(text) + strlen(argv[k]) + 2 > sizeof text) goto usage;
+			if (*text) strcat(text, " ");
+			strcat(text, argv[k]);
+		}
+		return ctl_full(EINKD_CTL_SLEEP_SCREEN, 0, *text ? text : NULL, 1, 2000);
+	}
 	if (!strcmp(cmd, "rotate") && argc <= 3) {
 		static const char *const names[4] = { "portrait", "left", "upside-down", "right" };
 		long r = EINKD_PROFILE_BACK;
@@ -259,6 +268,7 @@ usage:
 		"       einkctl idle [MINUTES]   (auto sleep; 0 = off)\n"
 		"       einkctl rotate [0|1|2|3|portrait|left|upside-down|right]\n"
 		"       einkctl sleep-mode [gc16|hd|regal|app]   (how the sleep screen is drawn)\n"
+		"       einkctl sleep-screen [screen=dim|keep] [blur=0..4] [wake=app|page]\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

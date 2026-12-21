@@ -831,6 +831,9 @@ struct srv {
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
 	int sleep_dim;             /* no sleep screen from the app: einkd shows its own (EINKD_SLEEP_SCREEN, default dim) */
 	int sleep_own;             /* this sleep shows einkd's own sleep screen: the screen is composed again on resume */
+	int sleep_blur;            /* own sleep screen: blur strength 0..4 (CTL_SLEEP_SCREEN; 2 = default) */
+	int sleep_page;            /* after an app's sleep screen: show the screen from before the sleep at once */
+	int sleep_opt_stored;      /* the options were set with CTL_SLEEP_SCREEN: kept in the policy file */
 	int wake_on;               /* resume: an app repaints now, switch the output on while it does (main loop) */
 	long long last_touch;      /* last touch frame (idle output off) */
 	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
@@ -1148,7 +1151,8 @@ static void compose_all(struct srv *s, long long now)
  * screensaver): the screen as it is, lightly blurred and faded, with a small picture at the bottom right
  * (Niklas 2026-12-21, as PocketBook does it). It tells a sleeping reader from one that is on, and what is on the
  * page stays recognisable. The picture is a PAM file (GRAYSCALE_ALPHA; tools/b6_sleep_image.py), optional. */
-#define SLEEP_BLUR      2       /* box radius, pixels */
+#define SLEEP_BLUR_DEFAULT 2    /* strength 0..4 -> box radius in pixels (0 = no blur, faded only) */
+static const int sleep_blur_radius[5] = { 0, 1, 2, 4, 7 };
 #define SLEEP_BLUR_RUNS 2       /* box blurs in a row (2 = a triangle filter) */
 #define SLEEP_FADE      50      /* per cent of the contrast that stays: black becomes mid grey */
 #define SLEEP_PIC_MARGIN 56
@@ -1177,17 +1181,17 @@ static void sleep_pic_load(const char *path)
 	fclose(f);
 }
 
-/* One box blur of radius SLEEP_BLUR along x (step 1) or y (step = stride), edges clamped. */
-static void sleep_box(uint8_t *dst, const uint8_t *src, int n, int lines, long step, long line_step)
+/* One box blur of radius R along x (step 1) or y (step = stride), edges clamped. */
+static void sleep_box(uint8_t *dst, const uint8_t *src, int n, int lines, long step, long line_step, int R)
 {
 	for (int l = 0; l < lines; l++) {
 		const uint8_t *a = src + l * line_step;
 		uint8_t *d = dst + l * line_step;
 		int sum = 0;
-		for (int k = -SLEEP_BLUR; k <= SLEEP_BLUR; k++) sum += a[(long)(k < 0 ? 0 : k >= n ? n - 1 : k) * step];
+		for (int k = -R; k <= R; k++) sum += a[(long)(k < 0 ? 0 : k >= n ? n - 1 : k) * step];
 		for (int i = 0; i < n; i++) {
-			d[(long)i * step] = (uint8_t)(sum / (2 * SLEEP_BLUR + 1));
-			int out = i - SLEEP_BLUR, in = i + SLEEP_BLUR + 1;
+			d[(long)i * step] = (uint8_t)(sum / (2 * R + 1));
+			int out = i - R, in = i + R + 1;
 			sum += a[(long)(in >= n ? n - 1 : in) * step] - a[(long)(out < 0 ? 0 : out) * step];
 		}
 	}
@@ -1206,10 +1210,10 @@ static int sleep_app_drew(struct srv *s)
 
 static void sleep_own_screen(struct srv *s)
 {
-	int w = s->lw, h = s->lh;
-	for (int k = 0; k < SLEEP_BLUR_RUNS; k++) {
-		sleep_box(sleep_tmp, s->scr, w, h, 1, w);
-		sleep_box(s->scr, sleep_tmp, h, w, w, 1);
+	int w = s->lw, h = s->lh, R = sleep_blur_radius[s->sleep_blur];
+	for (int k = 0; k < SLEEP_BLUR_RUNS && R > 0; k++) {
+		sleep_box(sleep_tmp, s->scr, w, h, 1, w, R);
+		sleep_box(s->scr, sleep_tmp, h, w, w, 1, R);
 	}
 	for (size_t i = 0; i < (size_t)w * h; i++) s->scr[i] = (uint8_t)(255 - (255 - s->scr[i]) * SLEEP_FADE / 100);
 	if (sleep_pic.ga && sleep_pic.w + 2 * SLEEP_PIC_MARGIN <= w && sleep_pic.h + 2 * SLEEP_PIC_MARGIN <= h) {
@@ -1229,6 +1233,14 @@ static void sleep_own_screen(struct srv *s)
 static int sleep_wake(struct srv *s, long long now)
 {
 	if (!s->sleep_own) {
+		if (s->sleep_page && s->sleep_app && sleep_app_drew(s)) {
+			/* wake=page: the screen from before the sleep goes back on the panel now, as a page turn is
+			 * drawn (no flash); the app's own redraw follows when it has woken up (about 1 s later) */
+			memcpy(s->scr, sleep_before, (size_t)s->lw * s->lh);
+			s->sleep_held = s->sleep_draw = EMPTY;
+			srv_request(s, EINKD_HD, lscreen(s), now);
+			return 0;
+		}
 		sleep_resume(s, now);
 		return 0;
 	}
@@ -1281,6 +1293,31 @@ static int prof_add(struct srv *s, const char *name)
 	return k;
 }
 
+/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page" (any subset). 0 = all taken, -1 = a bad
+ * word (nothing changed). */
+static int sleep_opts_set(struct srv *s, const char *text)
+{
+	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page;
+	char buf[96], *save = NULL;
+	snprintf(buf, sizeof buf, "%s", text);
+	for (char *w = strtok_r(buf, " \t\n", &save); w; w = strtok_r(NULL, " \t\n", &save)) {
+		if (!strcmp(w, "screen=dim")) dim = 1;
+		else if (!strcmp(w, "screen=keep")) dim = 0;
+		else if (!strcmp(w, "wake=app")) page = 0;
+		else if (!strcmp(w, "wake=page")) page = 1;
+		else if (!strncmp(w, "blur=", 5) && w[5] >= '0' && w[5] <= '4' && !w[6]) blur = w[5] - '0';
+		else return -1;
+	}
+	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page;
+	return 0;
+}
+
+static void sleep_opts_text(const struct srv *s, char *out, size_t n)
+{
+	snprintf(out, n, "screen=%s blur=%d wake=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
+		 s->sleep_page ? "page" : "app");
+}
+
 /* State file: "NAME<TAB>PRESET[<TAB>custom policy]" per app (PRESET "-" = none). Without it, the
  * file "profiles" next to it (format until 2026-12-07: "PROFILE<TAB>NAME") is read. */
 static void prof_load(struct srv *s)
@@ -1308,6 +1345,10 @@ static void prof_load(struct srv *s)
 		if (!legacy && !strcmp(name, "!sleep")) {      /* sleep-screen mode (CTL_SLEEP_MODE) */
 			int m = einkd_lookup(sleep_mode_names, 4, pr);
 			if (m >= 0) { s->p.sleep_mode = m; s->sleep_stored = 1; }
+			continue;
+		}
+		if (!legacy && !strcmp(name, "!sleepscreen")) {   /* sleep-screen options (CTL_SLEEP_SCREEN) */
+			if (!sleep_opts_set(s, pr)) s->sleep_opt_stored = 1;
 			continue;
 		}
 		if (!legacy && !strcmp(name, "!rotation")) {   /* system rotation (CTL_ROTATE) */
@@ -1351,6 +1392,11 @@ static void prof_write(struct srv *s)
 	if (s->def_stored) fprintf(f, "*\t%s\n", einkd_profile_names[s->def_profile]);   /* default for other apps */
 	if (s->rot) fprintf(f, "!rotation\t%d\n", s->rot);
 	if (s->sleep_stored) fprintf(f, "!sleep\t%s\n", sleep_mode_names[s->p.sleep_mode]);
+	if (s->sleep_opt_stored) {
+		char o[64];
+		sleep_opts_text(s, o, sizeof o);
+		fprintf(f, "!sleepscreen\t%s\n", o);
+	}
 	for (int j = 0; j < s->nsaved; j++) {
 		const char *pr = s->saved[j].prof >= 0 ? einkd_profile_names[s->saved[j].prof] : "-";
 		if (s->saved[j].has_custom) {
@@ -2222,6 +2268,19 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		}
 		ctl_reply(c, 0, sleep_mode_names[s->p.sleep_mode]);
 		return;
+	case EINKD_CTL_SLEEP_SCREEN:
+		if (ctext && *ctext) {
+			if (sleep_opts_set(s, ctext) < 0) {
+				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page");
+				return;
+			}
+			s->sleep_opt_stored = 1;
+			prof_write(s);
+		}
+		sleep_opts_text(s, text, sizeof text);
+		if (ctext && *ctext) fprintf(stderr, "einkd: sleep screen %s\n", text);
+		ctl_reply(c, 0, text);
+		return;
 	case EINKD_CTL_IDLE:
 		if (q->arg != EINKD_PROFILE_BACK) {
 			if (q->arg > 1440) { ctl_reply(c, EINVAL, "0..1440 minutes"); return; }
@@ -2854,6 +2913,8 @@ int main(int argc, char **argv)
 	s.last_input = now_ms();
 	s.keys_path = env_or("EINKD_KEYS", "/etc/b6-keys.conf");
 	keys_load(&s);
+	s.sleep_dim = 1;
+	s.sleep_blur = SLEEP_BLUR_DEFAULT;
 	prof_load(&s);
 	if (s.rot_saved) {                 /* stored rotation; the screen is white until the first compose */
 		rot_set(&s, s.rot_saved);
@@ -2867,9 +2928,10 @@ int main(int argc, char **argv)
 	hw.fake_off = fake && idle_off_ms > 0;     /* as KMS: the output is off until the first update */
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
-	s.sleep_dim = !(getenv("EINKD_SLEEP_SCREEN") && !strcmp(getenv("EINKD_SLEEP_SCREEN"), "keep"));
-	if (s.sleep_dim)
-		sleep_pic_load(getenv("EINKD_SLEEP_IMAGE") && *getenv("EINKD_SLEEP_IMAGE") ? getenv("EINKD_SLEEP_IMAGE")
+	/* start value only: options stored by CTL_SLEEP_SCREEN (prof_load) win */
+	if (!s.sleep_opt_stored)
+		s.sleep_dim = !(getenv("EINKD_SLEEP_SCREEN") && !strcmp(getenv("EINKD_SLEEP_SCREEN"), "keep"));
+	sleep_pic_load(getenv("EINKD_SLEEP_IMAGE") && *getenv("EINKD_SLEEP_IMAGE") ? getenv("EINKD_SLEEP_IMAGE")
 											   : "/usr/share/b6/sleep.pam");
 	s.shm_dir = getenv("EINKD_SHM_DIR") && *getenv("EINKD_SHM_DIR") ? getenv("EINKD_SHM_DIR") : "/dev/shm";
 	for (int i = 0; i < MAXCL; i++) s.cl[i].fd = -1;

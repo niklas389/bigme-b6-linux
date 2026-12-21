@@ -106,8 +106,10 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **einkd's own sleep screen** (2026-12-21, Niklas: as PocketBook): an app without a sleep screen (launcher, Qt apps)
   gets the screen blurred and faded with a small sleeping reader at the bottom right; one GC16 off, one on.
   `docs/eink-engine.md` "einkd's own sleep screen". Niklas 2026-12-21: looks good; the picture's white card
-  removed at his request (the reader and the letters lie directly on the faded screen). One observation to
-  watch (Niklas 2026-12-21): the first sleep after the new picture was installed showed a white screen with the
+  removed at his request (the reader and the letters lie directly on the faded screen). Options (2026-12-21): own sleep screen on/off, blur
+  strength, "show the last page at once after waking" (off by default) in Settings → Display and light →
+  Sleep screen (`docs/eink-engine.md` "Sleep-screen options"); to be looked at on the panel by Niklas. One
+  observation to watch (Niklas 2026-12-21): the first sleep after the new picture was installed showed a white screen with the
   picture, the second the faded screen. That sleep came 20 s after einkd and the UI had been restarted for the
   install; not reproduced (einkd's image right in three sleeps, with the output off and on before the sleep;
   `work/device/2026-12-21_idleoff/sleep-hash.log`). Cause not known.

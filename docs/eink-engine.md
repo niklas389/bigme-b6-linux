@@ -446,6 +446,21 @@ range by one near 24/25 °C, where the tables change from 34 to 29 frames; not c
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. ~~Battery temperature on mainline (fuel gauge)~~ — done in #191 (2026-12-20).
 
+## Sleep-screen options (2026-12-21, Niklas)
+
+`EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's
+policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only the start value):
+- `screen=dim|keep`: einkd's own sleep screen for apps that draw none (blurred, faded, picture), or nothing.
+- `blur=0..4`: box radius 0 / 1 / 2 / 4 / 7 px, two runs (0 = faded only; 2 = default, as before). Settings
+  offers 0, 1, 2, 4.
+- `wake=app|page`: page = after a sleep whose screen an app drew (KOReader's cover), einkd copies the screen
+  from before the sleep (`sleep_before`) back and sends it as one HD update (as a page turn, no flash); the held
+  sleep-screen updates are dropped; the app's own redraw follows. Default app (as before).
+  Checked on the reader (#209, KOReader, `einkctl sleep` / `resume` without a system sleep,
+  `work/device/2026-12-21_idleoff/wakepage.log`): app = GC16 + HD from KOReader; page = HD (the page), then
+  KOReader's GC16 + HD chained. The page was complete 0.15 s earlier than KOReader's first update in that
+  test; KOReader answers faster there than after a real sleep (about 1 s), which is not measured yet.
+
 ## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
 
 Purpose: drive a warm panel with the longer tables of a colder temperature range, to test those tables without

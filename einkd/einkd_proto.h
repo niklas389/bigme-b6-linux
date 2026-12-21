@@ -120,6 +120,12 @@ enum einkd_ctl_op {
 	                                GC16 in 16 greys), 2 hd, 3 regal (flash, then a pass in that mode); stored
 	                                in the policy file (then it wins over EINKD_SLEEP_MODE); arg
 	                                EINKD_PROFILE_BACK = query. Reply text: the mode's name */
+	EINKD_CTL_SLEEP_SCREEN = 17, /* sleep-screen options, text = "key=value ..." (none = query): screen=dim|keep
+	                                (einkd's own sleep screen when the app draws none: the screen blurred and
+	                                faded with the picture, or left as it is), blur=0..4 (0 = faded only,
+	                                2 = default), wake=app|page (page: after a sleep whose screen an app drew,
+	                                einkd shows the screen from before the sleep at once; the app's redraw
+	                                follows). Stored in the policy file. Reply text: all three */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };

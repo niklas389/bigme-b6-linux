@@ -134,6 +134,22 @@ void Settings::setSleepMode(const QString &name)
     if (i >= 0) ctl(EINKD_CTL_SLEEP_MODE, i);
 }
 
+QString Settings::sleepScreenOption(const QString &key)
+{
+    QByteArray r;
+    if (ctl(EINKD_CTL_SLEEP_SCREEN, 0, QByteArray(), &r) != 0) return QString();
+    for (const QString &w : QString::fromUtf8(r).split(QLatin1Char(' '), Qt::SkipEmptyParts))
+        if (w.startsWith(key + QLatin1Char('='))) return w.mid(key.size() + 1);
+    return QString();
+}
+
+void Settings::setSleepScreenOption(const QString &key, const QString &value)
+{
+    static const QRegularExpression ok(QStringLiteral("^[a-z0-9]+$"));
+    if (ok.match(key).hasMatch() && ok.match(value).hasMatch())
+        ctl(EINKD_CTL_SLEEP_SCREEN, 0, (key + QLatin1Char('=') + value).toUtf8());
+}
+
 QStringList Settings::keys()
 {
     QStringList k(5);

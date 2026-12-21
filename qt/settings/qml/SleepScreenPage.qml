@@ -1,0 +1,62 @@
+// Sleep screen: how it is drawn (einkd CTL_SLEEP_MODE) and einkd's options for it (CTL_SLEEP_SCREEN): its own
+// sleep screen for apps that draw none (the screen blurred and faded with a small picture) and how strong the
+// blur is; whether the page from before the sleep is shown at once after a wake.
+import QtQuick
+import B6Ui
+
+Column {
+    id: d
+    property string sleepMode: S.sleepMode()
+    property bool dim: S.sleepScreenOption("screen") === "dim"
+    property string blur: S.sleepScreenOption("blur")
+    property bool page: S.sleepScreenOption("wake") === "page"
+    function read() {
+        d.sleepMode = S.sleepMode()
+        d.dim = S.sleepScreenOption("screen") === "dim"
+        d.blur = S.sleepScreenOption("blur")
+        d.page = S.sleepScreenOption("wake") === "page"
+    }
+    Connections { target: win; function onShown() { d.read() } }
+
+    Heading { text: qsTr("Quality") }
+    Pills {
+        x: Style.margin
+        pillWidth: (d.width - 2 * Style.margin - 36) / 4
+        // einkd's names: gc16 = one full refresh in 16 greys; hd / regal = a flash, then a pass in the mode of
+        // the Magazine / Comic preset; app = as the app sends it (the behaviour before 2026-12-18)
+        model: [[qsTr("16 greys"), "gc16"], [qsTr("Magazine"), "hd"], [qsTr("Comic"), "regal"], [qsTr("As the app"), "app"]]
+        current: d.sleepMode
+        onPicked: (v) => { S.setSleepMode(v); d.read() }
+    }
+    Item { width: 1; height: 24 }
+    Note {
+        small: true
+        text: qsTr("How the sleep screen is drawn. 16 greys: one full refresh with all grey levels. Magazine, Comic: a full refresh, then a pass in that mode. As the app: in the display mode of the app that shows it.")
+    }
+    Heading { text: qsTr("Apps without their own sleep screen") }
+    SwitchRow {
+        objectName: "switch-sleep-dim"
+        label: qsTr("Blur and fade the screen")
+        sub: qsTr("With a small picture of a sleeping reader. Off: the screen stays as it is.")
+        checked: d.dim
+        onToggled: (on) => { S.setSleepScreenOption("screen", on ? "dim" : "keep"); d.read() }
+    }
+    Item { width: 1; height: 20; visible: d.dim }
+    Pills {
+        x: Style.margin
+        visible: d.dim
+        pillWidth: (d.width - 2 * Style.margin - 36) / 4
+        // einkd's blur strength 0..4: 0 = faded only, 2 = the default
+        model: [[qsTr("No blur"), "0"], [qsTr("Light"), "1"], [qsTr("Medium"), "2"], [qsTr("Strong"), "4"]]
+        current: d.blur === "3" ? "4" : d.blur
+        onPicked: (v) => { S.setSleepScreenOption("blur", v); d.read() }
+    }
+    Heading { text: qsTr("After waking") }
+    SwitchRow {
+        objectName: "switch-wake-page"
+        label: qsTr("Show the last page at once")
+        sub: qsTr("For apps with their own sleep screen: the page from before the sleep appears first, the app's own refresh follows.")
+        checked: d.page
+        onToggled: (on) => { S.setSleepScreenOption("wake", on ? "page" : "app"); d.read() }
+    }
+}

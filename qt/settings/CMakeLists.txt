@@ -3,7 +3,7 @@ qt_add_executable(b6-settings main.cpp settings.cpp settings.h wifi.cpp wifi.h h
 target_include_directories(b6-settings PRIVATE ${CMAKE_SOURCE_DIR}/../einkd)
 qt_add_qml_module(b6-settings URI B6Settings VERSION 1.0
     QML_FILES qml/Main.qml qml/NavRow.qml qml/SwitchRow.qml qml/Btn.qml qml/Note.qml qml/Heading.qml qml/PagedList.qml
-              qml/TopPage.qml qml/WifiPage.qml qml/NetworkPage.qml qml/CountryPage.qml qml/WifiAdvancedPage.qml qml/DisplayPage.qml
+              qml/TopPage.qml qml/WifiPage.qml qml/NetworkPage.qml qml/CountryPage.qml qml/WifiAdvancedPage.qml qml/DisplayPage.qml qml/SleepScreenPage.qml
               qml/PowerPage.qml qml/KeysPage.qml qml/KeyChoicePage.qml qml/Actions.js qml/TimePage.qml
               qml/ZonePage.qml qml/ClockPage.qml qml/LanguagePage.qml qml/InfoPage.qml qml/InfoRow.qml
               qml/UpdatePage.qml)

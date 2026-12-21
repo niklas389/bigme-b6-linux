@@ -45,6 +45,9 @@ public:
     Q_INVOKABLE void setProfile(const QString &name);
     Q_INVOKABLE QString sleepMode();                     // sleep screen: gc16, hd, regal, app (CTL_SLEEP_MODE)
     Q_INVOKABLE void setSleepMode(const QString &name);
+    // sleep-screen options (CTL_SLEEP_SCREEN): key screen (dim, keep), blur (0..4), wake (app, page)
+    Q_INVOKABLE QString sleepScreenOption(const QString &key);
+    Q_INVOKABLE void setSleepScreenOption(const QString &key, const QString &value);
     Q_INVOKABLE QStringList keys();                      // 5 actions
     Q_INVOKABLE void setKey(int key, const QString &action);   // key 1..5
     Q_INVOKABLE QStringList apps() const;                // app names (/usr/share/b6/apps), for app:NAME

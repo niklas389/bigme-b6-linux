@@ -7,7 +7,8 @@ EINKD_OPTS="-b 64"
 #EINKD_SLEEP_MODE=gc16
 # Sleep screen when the app in front draws none (launcher, Settings, KOReader without a screensaver): dim
 # (default: the screen lightly blurred and faded, a small picture at the bottom right, /usr/share/b6/sleep.pam)
-# or keep (the screen stays as it is; then nothing shows that the reader sleeps).
+# or keep (the screen stays as it is; then nothing shows that the reader sleeps). Only the start value: Settings
+# -> Display and light -> Sleep screen (einkctl sleep-screen screen=dim|keep blur=0..4 wake=app|page) wins.
 #EINKD_SLEEP_SCREEN=dim
 # Display output (bridge, display path: about 20 mA) off this many ms after the last update and the last touch;
 # on again at a touch or with the next update (0.2 s). 0 = never off while awake.

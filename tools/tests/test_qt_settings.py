@@ -492,15 +492,24 @@ def app(exe):
                 sock=sock)
         assert "2=ko:toc" in rd(T, "b6-keys.conf"), rd(T, "b6-keys.conf")
         assert "Contents" in texts("keys"), texts("keys")
-        # Display: default mode Comic; sleep screen "As the app" (einkd stores it)
-        run_app("Display", ["obj:pill-comic", "obj:pill-app", "wait300", "shot:%s/display.png" % TT,
+        # Display: default mode Comic; the sleep screen has its own page
+        run_app("Display", ["obj:pill-comic", "wait300", "shot:%s/display.png" % TT, "obj:nav-sleep-screen",
                             "texts:%s/display.txt" % TT], sock=sock)
         r = subprocess.run([os.path.join(T, "einkctl"), "profile"], env=ein.env, capture_output=True, text=True)
         assert "comic" in r.stdout, r.stdout
+        t = texts("display")
+        assert "Sleep screen" in t and "16 greys" in t and "As the app" in t and "After waking" in t, t
+        # Sleep screen: quality "As the app"; own sleep screen on (the test server starts with "keep": the blur
+        # choice appears with it), blur Strong, last page at once (einkd stores them)
+        run_app("SleepScreen", ["obj:pill-app", "obj:switch-sleep-dim", "wait300", "obj:pill-4",
+                                "obj:switch-wake-page", "wait300", "shot:%s/sleepscreen.png" % TT,
+                                "texts:%s/sleepscreen.txt" % TT], sock=sock)
         r = subprocess.run([os.path.join(T, "einkctl"), "sleep-mode"], env=ein.env, capture_output=True, text=True)
         assert r.stdout.strip() == "app", r.stdout
-        t = texts("display")
-        assert "Sleep screen" in t and "16 greys" in t and "As the app" in t, t
+        r = subprocess.run([os.path.join(T, "einkctl"), "sleep-screen"], env=ein.env, capture_output=True, text=True)
+        assert r.stdout.strip() == "screen=dim blur=4 wake=page", r.stdout
+        t = texts("sleepscreen")
+        assert "Blur and fade the screen" in t and "Show the last page at once" in t and "Strong" in t, t
         print("  soft keys and display mode through einkd ok")
 
         # Date and time: zone Europe/Paris, network time off; language German

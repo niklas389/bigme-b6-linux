@@ -1438,6 +1438,73 @@ def test_sleep_screen(exe, ctl, tmp):
         assert einkctl(srv, "resume").stdout.strip() == "redraw"
         until(b, RESUMED)
         srv.drain(0.4)
+        # options (CTL_SLEEP_SCREEN): query, set, stored; a bad word changes nothing
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen", "blur=9").returncode != 0
+        assert einkctl(srv, "sleep-screen", "wake=page", "blur=x").returncode != 0
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen", "wake=page").stdout.strip() == "screen=dim blur=2 wake=page"
+        assert "!sleepscreen\tscreen=dim blur=2 wake=page\n" in open(srv.state).read()
+        # wake=page: after the app's own sleep screen, einkd puts the screen from before the sleep back at once,
+        # drawn as a page (HD, no flash); the app's redraw comes later
+        b.fill(0, 0, b.w, b.h, 255)
+        b.fill(100, 100, 300, 300, 0)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        srv.drain()
+        assert srv.screen() == shown
+        th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.fill(0, 0, b.w, b.h, 0x80)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        b.sleep_ready(serial)
+        th.join(10)
+        srv.drain(0.4)
+        assert px(srv.screen(), b.x + 250, b.y + 250) == 0x80
+        assert einkctl(srv, "resume").stdout.strip() == "redraw"
+        ups = srv.drain(0.4)
+        assert len(ups) == 1 and "mode=0x4 " not in ups[0] and ups[0].endswith(FULL), ups
+        assert srv.screen() == shown, "the page from before the sleep"
+        until(b, RESUMED)
+        b.fill(0, 0, b.w, b.h, 255)                               # the app redraws: as always
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        assert srv.drain(0.4)
+        assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app"
+        # blur strength: 0 = faded only (a sharp edge), 4 = a wide ramp; screen=keep: no own sleep screen
+        b.fill(100, 100, 300, 300, 0)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        srv.drain()
+        ramps = {}
+        for blur in (0, 2, 4):
+            assert einkctl(srv, "sleep-screen", "blur=%d" % blur).stdout.strip() == "screen=dim blur=%d wake=app" % blur
+            th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+            th.start()
+            serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+            b.sleep_ready(serial)
+            th.join(10)
+            srv.drain(0.4)
+            row = [px(srv.screen(), b.x + x, b.y + 250) for x in range(60, 140)]   # across the square's left edge
+            assert row[0] == 255 and row[-1] == 128 and row == sorted(row, reverse=True), (blur, row)
+            ramps[blur] = len(set(row))
+            assert einkctl(srv, "resume").stdout.strip() == "redraw"
+            until(b, RESUMED)
+            srv.drain(0.4)
+        assert ramps[0] == 2 and ramps[0] < ramps[2] < ramps[4], ramps
+        assert einkctl(srv, "sleep-screen", "screen=keep", "blur=2").stdout.strip() == "screen=keep blur=2 wake=app"
+        th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.sleep_ready(serial)
+        th.join(10)
+        assert srv.drain(0.4) == []
+        einkctl(srv, "resume")
+        until(b, RESUMED)
+    finally:
+        srv.stop()
+    # stored options win over EINKD_SLEEP_SCREEN at the next start
+    srv = Server(exe, d, env={"EINKD_SLEEP_SCREEN": "dim", "EINKD_SLEEP_IMAGE": pam})
+    try:
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=keep blur=2 wake=app"
     finally:
         srv.stop()
     # no picture file: blurred and faded only; EINKD_SLEEP_SCREEN=keep: nothing is drawn, no update on resume

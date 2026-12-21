@@ -184,6 +184,21 @@
         <source>Sleep screen</source>
         <translation>Ruhebildschirm</translation>
     </message>
+</context>
+<context>
+    <name>SleepScreenPage</name>
+    <message>
+        <source>Quality</source>
+        <translation>Qualität</translation>
+    </message>
+    <message>
+        <source>Magazine</source>
+        <translation>Magazin</translation>
+    </message>
+    <message>
+        <source>Comic</source>
+        <translation>Comic</translation>
+    </message>
     <message>
         <source>16 greys</source>
         <translation>16 Graustufen</translation>
@@ -195,6 +210,46 @@
     <message>
         <source>How the sleep screen is drawn. 16 greys: one full refresh with all grey levels. Magazine, Comic: a full refresh, then a pass in that mode. As the app: in the display mode of the app that shows it.</source>
         <translation>So wird der Ruhebildschirm gezeichnet. 16 Graustufen: eine volle Aktualisierung mit allen Graustufen. Magazin, Comic: eine volle Aktualisierung, dann ein Durchgang in diesem Modus. Wie die App: im Anzeigemodus der App, die ihn zeigt.</translation>
+    </message>
+    <message>
+        <source>Apps without their own sleep screen</source>
+        <translation>Apps ohne eigenen Ruhebildschirm</translation>
+    </message>
+    <message>
+        <source>Blur and fade the screen</source>
+        <translation>Bildschirm weichzeichnen und aufhellen</translation>
+    </message>
+    <message>
+        <source>With a small picture of a sleeping reader. Off: the screen stays as it is.</source>
+        <translation>Mit einem kleinen Bild eines schlafenden Readers. Aus: Der Bildschirm bleibt, wie er ist.</translation>
+    </message>
+    <message>
+        <source>No blur</source>
+        <translation>Ohne</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Leicht</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Mittel</translation>
+    </message>
+    <message>
+        <source>Strong</source>
+        <translation>Stark</translation>
+    </message>
+    <message>
+        <source>After waking</source>
+        <translation>Nach dem Aufwachen</translation>
+    </message>
+    <message>
+        <source>Show the last page at once</source>
+        <translation>Letzte Seite sofort anzeigen</translation>
+    </message>
+    <message>
+        <source>For apps with their own sleep screen: the page from before the sleep appears first, the app&apos;s own refresh follows.</source>
+        <translation>Für Apps mit eigenem Ruhebildschirm: Zuerst erscheint die Seite von vor dem Ruhezustand, dann aktualisiert die App selbst.</translation>
     </message>
 </context>
 <context>
