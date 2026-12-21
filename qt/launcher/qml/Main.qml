@@ -338,7 +338,11 @@ Window {
         }
     }
 
-    Rectangle {   // floating dock: light grey (#cc: ~12 % dots under Default's 1-bit dither 3, lighter than #dc vanishes), rounded, inset from the edges
+    // Floating dock: light grey, rounded, inset from the edges. #d0: under Default's 1-bit dither 3 about 10 % dots
+    // (lighter than #dc vanishes); under Magazine (colour enhance 80: 208 -> 225, HD's dither 4 to 16 levels) a
+    // flat level 14 with no error to diffuse. #cc became 222 there, a 13/14 dither pattern that shifted beside a
+    // tile that changed: those pixels were driven and flickered during the page switch (photos 2026-12-21).
+    Rectangle {
         id: dock
         anchors {
             left: parent.left; right: parent.right; bottom: parent.bottom
@@ -346,7 +350,7 @@ Window {
         }
         height: 176
         radius: 32
-        color: "#cccccc"
+        color: "#d0d0d0"
         Row {
             id: dockRow
             anchors.fill: parent

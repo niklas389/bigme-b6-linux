@@ -1470,8 +1470,8 @@ def test_sleep_screen(exe, ctl, tmp):
         b.damage(0, 0, b.w, b.h, RF_FULL)
         assert srv.drain(0.4)
         assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app"
-        # an app that has drawn a sleep screen of its own never gets einkd's over it: a sleep it draws nothing
-        # for (presses back to back: its cover from the sleep before is still up) leaves the screen as it is
+        # an app whose own sleep screen from the sleep before is still up (presses back to back) and that draws
+        # nothing for this sleep: the screen stays as it is, einkd's own is not laid over it
         b.fill(0, 0, b.w, b.h, 0x80)
         b.damage(0, 0, b.w, b.h, RF_FULL)
         srv.drain()
@@ -1482,6 +1482,22 @@ def test_sleep_screen(exe, ctl, tmp):
         b.sleep_ready(serial)
         th.join(10)
         assert srv.drain(0.4) == [] and srv.screen() == cover
+        einkctl(srv, "resume")
+        until(b, RESUMED)
+        srv.drain(0.4)
+        # ... but when it shows a page again and draws nothing for the sleep ("Leave screen as is" switched on in
+        # the app meanwhile), einkd's own sleep screen takes over
+        b.fill(0, 0, b.w, b.h, 255)
+        b.fill(100, 100, 300, 300, 0)
+        b.damage(0, 0, b.w, b.h, RF_FULL)
+        srv.drain()
+        th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
+        th.start()
+        serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
+        b.sleep_ready(serial)
+        th.join(10)
+        one_sleep_update(srv.drain(0.4))
+        assert px(srv.screen(), b.x + 250, b.y + 250) == 128
         einkctl(srv, "resume")
         until(b, RESUMED)
         srv.drain(0.4)

@@ -489,7 +489,15 @@ drawn over it"). Reproduced in part with `navbar.sh` (scripted sleeps, einkd's i
 sleep cancelled within 0.1 s, the next sleep showed einkd's own blurred and faded screen over KOReader's cover
 (3 of 8; KOReader still had its cover up and drew the same again, so "the app drew nothing" by comparing the
 screen was wrong). Fixed in einkd: an app that has drawn a sleep screen once gets no own screen from einkd while
-it is connected (`sleep_draws`); 2 × 28 cycles clean afterwards. The bottom-bar picture itself was not
+it is connected (`sleep_draws`); 2 × 28 cycles clean afterwards. That rule kept einkd's own screen away after
+KOReader was switched to "Leave screen as is" (Niklas, same evening), so it is now decided per sleep: the app
+drew its sleep screen when the screen differs from the one at `CTL_SLEEP`, or when it sent damage while it
+prepared; and it still shows one when the screen equals the last sleep screen it drew (`sleep_last`, the case
+above). Else einkd's own screen. Checked on the reader with KOReader set to "Leave screen as is" (Niklas's
+setting): einkd's own screen; the 8 cancel cycles of `navbar.sh` clean. Known limit: when the next sleep starts
+within about 0.3 s of a wake, KOReader's late wake redraw falls into the prepare window and counts as its sleep
+screen: the page then stays unblurred for that sleep (6 of 20 scripted cycles at gaps of 0.05–0.3 s; the power
+key no longer queues presses, so this needs a script). The bottom-bar picture itself was not
 reproduced. So of the three cases, the washed-out one and this one are probably content (einkd's fade laid over
 an app's picture looks washed out); the inverted cover remains the only case that points to the drive.
 
@@ -519,11 +527,27 @@ meanwhile. Before: 0.5 ms after the power-off command, while the TPS65185 runs i
 output-off comes 2 s after the last update and never waits). Measured: "rails off 124560 us before it".
 Whether it is related to the inverted sleep cover is not known.
 
+## Grey areas under Magazine: dither pattern shifts beside a change (2026-12-21)
+
+Niklas's photos (`work/device/2026-12-21_hdband/`): while the launcher switched between Home and All apps
+under Magazine, a ragged band flickered along two edges of the dock tile that changes (white ↔ black). Cause
+(strong evidence: `tools/eink_stock.py` `dither4` + `hd_index` on einkd's two screen images give the band, 3440
+pixels that flip between levels 13 and 14 and 3729 neighbour re-drives outside the changed pixels): the dock
+grey #cc becomes 222 through Magazine's colour enhance 80, which HD's dither 4 (Atkinson to 16 levels) renders
+as a 13/14 pattern; the tile's change alters the diffused error, the pattern beside it shifts, and those pixels
+are driven. Stock behaviour of the mode pipeline (any true grey next to a change), not a drive fault. Rule for
+our UI: flat greys must be a value whose error is not diffused under the profile they are shown with
+(`e = (v - (v & 0xf0)) >> 3`: low nibble 0–7 after the image settings). The dock is now #d0 (225 under
+Magazine: flat level 14): model 116 flips / 814 re-drives (the antialiased corners), on the reader the page
+switch drives 180443 instead of 184062 pixels. Tap injection for such tests: `tap.pl` in that directory
+(writes to the touch panel's event node; the input core drops a coordinate equal to the last one).
+
 ## Sleep-screen options (2026-12-21, Niklas)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's
 policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only the start value):
-- `screen=dim|keep`: einkd's own sleep screen for apps that draw none (blurred, faded, picture), or nothing.
+- `screen=dim|keep`: einkd's own sleep screen for apps that draw none for this sleep (blurred, faded, picture;
+  also KOReader with "Leave screen as is"), or nothing.
 - `blur=0..4`: box radius 0 / 1 / 2 / 4 / 7 px, two runs (0 = faded only; 2 = default, as before). Settings
   offers 0, 1, 2, 4.
 - `wake=app|page`: page = after a sleep whose screen an app drew (KOReader's cover), einkd copies the screen

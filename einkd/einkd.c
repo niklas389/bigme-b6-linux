@@ -758,7 +758,6 @@ enum { OWNER_NONE = -1, OWNER_CLOSE = -2, OWNER_BAR = -3, OWNER_EDGE = -4, OWNER
 struct client {
 	int fd;                    /* -1 = free */
 	int role, hello;
-	int sleep_draws;           /* this app has drawn a sleep screen of its own: never einkd's over it (sleep_settle) */
 	uint32_t flags, id;
 	char name[32];
 	int x, y, w, h;
@@ -829,6 +828,7 @@ struct srv {
 	long long last_input, idle_unit;   /* idle_unit: ms per minute (60000; EINKD_IDLE_UNIT_MS in tests) */
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
+	int sleep_app_dmg;         /* the app in front sent damage while it prepared this sleep (PREPARE_SLEEP .. SLEEP_READY) */
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
 	int sleep_dim;             /* no sleep screen from the app: einkd shows its own (EINKD_SLEEP_SCREEN, default dim) */
 	int sleep_own;             /* this sleep shows einkd's own sleep screen: the screen is composed again on resume */
@@ -1159,6 +1159,8 @@ static const int sleep_blur_radius[5] = { 0, 1, 2, 4, 7 };
 #define SLEEP_PIC_MARGIN 56
 #define SLEEP_PIC_MAX   600
 static uint8_t sleep_before[EINKD_W * EINKD_H];   /* the screen at CTL_SLEEP: did the app draw a sleep screen? */
+static uint8_t sleep_last[EINKD_W * EINKD_H];     /* the last sleep screen an app drew (sleep_settle), of client ... */
+static uint32_t sleep_last_id;                    /* ... id; 0 = none */
 static uint8_t sleep_tmp[EINKD_W * EINKD_H];
 static struct { int w, h; uint8_t *ga; } sleep_pic;
 
@@ -1815,13 +1817,19 @@ static void sleep_finish(struct srv *s, int status)
 static void sleep_settle(struct srv *s, long long now)
 {
 	s->p.noclean = 1;
-	/* einkd's own sleep screen only for an app that draws none. "Drew none" was the screen compared with the one
-	 * at CTL_SLEEP alone; after presses back to back (2026-12-21) KOReader still showed its cover from the sleep
-	 * before, drew the same again, and einkd blurred and faded the cover. An app that has drawn a sleep screen
-	 * once keeps doing it: no own screen for it while it is connected. */
+	/* einkd's own sleep screen only when the app in front draws none for this sleep ("Leave screen as is" in
+	 * KOReader: Niklas 2026-12-21). It drew one when the screen differs from the one at CTL_SLEEP, or when it
+	 * sent damage while it prepared (the same picture again). And it still shows one when the screen is the last
+	 * sleep screen it drew: after presses back to back KOReader's cover from the sleep before was still up, it
+	 * drew nothing, and einkd blurred and faded the cover (2026-12-21). */
 	int f = focused(s), drew = sleep_app_drew(s);
-	if (drew && s->sleep_app && f >= 0) s->cl[f].sleep_draws = 1;
-	if (s->sleep_dim && !s->fb_open && !drew && !(s->sleep_app && f >= 0 && s->cl[f].sleep_draws)) sleep_own_screen(s);
+	size_t all = (size_t)s->lw * s->lh;
+	int still = s->sleep_app && f >= 0 && sleep_last_id && sleep_last_id == s->cl[f].id && !memcmp(s->scr, sleep_last, all);
+	if (drew && s->sleep_app && f >= 0) {
+		memcpy(sleep_last, s->scr, all);
+		sleep_last_id = s->cl[f].id;
+	}
+	if (s->sleep_dim && !s->fb_open && !drew && !s->sleep_app_dmg && !still) sleep_own_screen(s);
 	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen (or einkd's own): its final image, one update */
 		struct rect d = s->sleep_draw;
 		s->sleep_draw = EMPTY;
@@ -2033,6 +2041,7 @@ static void on_damage(struct srv *s, int i, const struct einkd_damage *d, long l
 		struct rect cr = rect_clip(r, (struct rect){ 0, 0, c->w - 1, c->h - 1 });
 		if (!rect_empty(cr) && rect_contains(orr, surf_to_screen(s, c, cr))) return;
 	}
+	if (s->sleep_phase == SLEEP_WAIT_APP && i == focused(s)) s->sleep_app_dmg = 1;
 	struct rect sr = blit(s, c, r);
 	if (rect_empty(sr)) return;
 	if (!rect_empty(orr)) {
@@ -2238,6 +2247,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->p.sleeping = 1;
 		s->p.sleep_rect = EMPTY;
 		s->sleep_own = 0;
+		s->sleep_app_dmg = 0;
 		memcpy(sleep_before, s->scr, (size_t)s->lw * s->lh);
 		s->sleep_ctl = i;
 		s->sleep_serial++;

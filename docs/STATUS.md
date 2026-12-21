@@ -111,7 +111,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   Sleep screen (`docs/eink-engine.md` "Sleep-screen options"); to be looked at on the panel by Niklas. 2026-12-21 (#218): follow-up passes
   that drive only a few pixels are skipped (23 of 62 updates in a test sequence, rails 7.3 s instead of
   10.2 s); the output chain stays on 120 ms after the rails; power-key presses back to back no longer queue
-  up on USB. **Open fault
+  up on USB; einkd's own sleep screen is decided per sleep (takes over when KOReader is set to "Leave screen
+  as is"); launcher dock grey #d0: no dither band beside the All apps tile under Magazine
+  (`docs/eink-engine.md` "Grey areas under Magazine"; to be confirmed on the panel by Niklas). **Open fault
   (2026-12-21):** twice the panel showed an update that stopped part way (sleep cover inverted; KOReader home
   washed out) while the driver reported "ok"; cause not found; kernel #211 records every update in
   `b6eink/trace` for the next occurrence (`docs/eink-engine.md` "Update trace"). One
