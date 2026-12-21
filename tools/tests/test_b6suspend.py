@@ -588,6 +588,13 @@ def main():
         t0 = time.time()
         assert f.suspend("post").returncode == 0
         assert time.time() - t0 < 1.0 and f.text(f.calls).split("\n")[-2] == "einkctl resume", f.text(f.calls)
+        # a level saved by a screen-off that was not undone (presses back to back) survives a pre that finds
+        # the light off, and the next post restores it
+        open(os.path.join(f.run, "b6-suspend.light"), "w").write("cold 40 warm 10\n")
+        assert f.suspend("pre").returncode == 0
+        assert f.text(os.path.join(f.run, "b6-suspend.light")).strip() == "cold 40 warm 10"
+        assert f.suspend("post").returncode == 0
+        assert "-t set 40 10" in f.text(f.calls).split("\n")[-3:], f.text(f.calls)
 
     # 5b. watch: screen off on USB, then unplugged -> suspend; wake by key restores screen and light
     with tempfile.TemporaryDirectory() as t:

@@ -475,6 +475,15 @@ discharge) runs after that with the bridge unpowered. Stock stops the scanout fi
 powered (`docs/eink-driver.md` "Power off"). Whether that difference matters is open. Chained launcher updates
 that drive nothing (all frames 0/0) were seen: 0.13 s of rails each, a possible saving.
 
+Third case (20:11, `f3-*` in the same directory): power key pressed back to back, USB unplugged in between,
+one real sleep of 8 s. The sleep screen before it (update 246, the last of 8 chained updates, rails on for
+3.4 s) looked incomplete. Trace: 30 of 30 latched, intervals 11.8–12.4 ms, rails good, rails off 5.9 ms after
+the idle frame, and its drive profile equal frame by frame to updates 234 and 238 (the same page → cover
+transition, both looked right). So the engine sent the same complete sequence in the good and in the bad case
+(certain); the difference is behind it (bridge, panel, rails between the checks) or in what the panel showed
+when the update started. Note: the sleep screen (stock 0x210404) is a per-pixel 16-grey sequence without a
+common flash; its result depends on the panel showing what the driver assumes.
+
 ## Sleep-screen options (2026-12-21, Niklas)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's

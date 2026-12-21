@@ -196,7 +196,9 @@ pre() {
 	[ -e "$RUN/b6-screen.off" ] && return 0
 	st=$("$LIGHT" status 2>/dev/null)
 	case $st in
-		"cold 0 warm 0"*) rm -f "$RUN/b6-suspend.light" ;;      # off already: nothing to restore
+		# off already: nothing to restore. A level still saved belongs to a screen-off that was not undone
+		# (presses back to back, 2026-12-21: the light stayed off after the wake): it is kept.
+		"cold 0 warm 0"*) : ;;
 		cold*) echo "$st" > "$RUN/b6-suspend.light" ;;
 		*) rm -f "$RUN/b6-suspend.light" ;;
 	esac
