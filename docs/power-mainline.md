@@ -727,6 +727,9 @@ einkd switches the display output off (CRTC off: ICN6211, DSI, mm path; the same
   the app's update waits in the kernel for the rest of it;
 - with an update that comes without a touch (clock, an app's own redraw): that update enables the output first.
 
+A wake without a touch (resume with an app that redraws) counts as activity too: the first version switched the
+output off again at once and the redraw enabled it a second time (found and fixed 2026-12-21).
+
 No panel risk added: the rails are off between updates anyway and go on only with running scanout (kernel rule);
 the driver keeps its knowledge of the panel image across the off.
 

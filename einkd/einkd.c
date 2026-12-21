@@ -2908,8 +2908,9 @@ int main(int argc, char **argv)
 	sigdelset(&sigs_poll, SIGTERM); sigdelset(&sigs_poll, SIGINT); sigdelset(&sigs_poll, SIGUSR1);
 	while (!stop) {
 		if (shot) { shot = 0; write_shot(s.p.screen); }
-		if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }
-		long long now = now_ms(), next = tick(&s.p, now);
+		long long now = now_ms();
+		if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); s.last_touch = now; }   /* a redraw is coming: no idle off yet */
+		long long next = tick(&s.p, now);
 		if (s.sleep_phase == SLEEP_WAIT_APP && now >= s.sleep_deadline) {
 			fprintf(stderr, "einkd: no SLEEP_READY from the focused app, going on\n");
 			sleep_settle(&s, now);

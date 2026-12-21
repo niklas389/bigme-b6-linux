@@ -323,8 +323,12 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   `t14-cold-20C.txt`): KOReader's home (GC16 + HD) correct, sleep cover (four chained GC16) correct, rails
   clean; the home cover after the wake (waveform path, no dither) "slightly off". So the long tables work at
   their own temperature and the errors of the forced-table tests were the 3–4 °C mismatch (strong evidence).
-  The negative of 01:50 has not been reproduced (one observation). Open, smaller: the first update after a wake
-  draws greys through the waveform path without the profile's dither; visible on covers when the panel is cool.
+  The negative of 01:50 has not been reproduced (one observation). The first update after a wake
+  drew greys through the waveform path without the profile's dither (visible on covers when the panel was
+  cool): **gone since #192** (einkd enables the output with a commit that shows nothing, the update follows with
+  its own mode and dither). Checked 2026-12-21 on #209 (`work/device/2026-12-21_idleoff/kowake2.log`,
+  `kofresh.log`): after a wake KOReader's redraw is "stock 0x4 dither 4" + "stock 0x21 dither 4", einkd's own
+  restore "stock 0x4 dither 4". Still the waveform path: only the very first commit after einkd's start.
 - Cool again (2026-12-21 about 01:30–02:10, #192/#193, temperature = min(NTC, battery) as stock, einkd's
   commit that shows nothing after a wake): panel 15–23 °C (ranges 4–7; around 02:05 15–16 °C, battery 17.6 °C),
   73 updates in those ranges, no kernel errors, rails clean. Niklas: "Nothing looked wrong, all images looked

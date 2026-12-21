@@ -1608,7 +1608,7 @@ def test_kms_static():
     assert off.index("hw_join(hw);") < off.index("return kms_commit(&hw->k, 0, 0, 0, 0, 0, 0, 0);")
     assert d.count("kms_commit(&hw->k, 0,") == 1 and "kms_commit(&hw.k" not in d
     assert "hw_join(&hw);\n\tflush_pending(&s.p, now_ms());" in d
-    assert "s->wake_on = s->sleep_app || own;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); }" in d
+    assert "s->wake_on = s->sleep_app || own;" in d and "if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); s.last_touch = now; }" in d   # no idle off before the redraw
     # idle: output off IDLE_OFF_MS after the last update and touch (not in -F unless asked), on at a touch
     assert 'idle_off_ms = getenv("EINKD_IDLE_OFF_MS") ? atoll(getenv("EINKD_IDLE_OFF_MS")) : fake ? 0 : IDLE_OFF_MS;' in d
     assert "rect_empty(s.p.pend) && s.await < 0 && !s.pw_wait && !count_fingers(s.sent)" in d
