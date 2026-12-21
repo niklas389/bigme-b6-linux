@@ -20,10 +20,11 @@
  *   start: SOC from the open-circuit voltage at probe (battery voltage minus I x R), counter value noted;
  *   then soc = start + (car - car_start) / capacity, clamped to 0..100 %: the SOC of the battery profile's
  *   tables, whose 100 % is a rested 4.39 V (the stock firmware charges to 4.40 V);
- *   the charger stops earlier (4.35 V, 250 mA: 89 % of the tables, measured, "bigme,charge-full-percent", attribute
- *   full_soc), so the displayed capacity is soc / full_soc: 100 % = what a charge reaches, 0 % = empty. When
- *   the charger reports full the counter start moves to full_soc. (Before 2026-12-21 that moment was 100 % of
- *   the tables: the percentage fell by 12 at the next boot, and the reader would have been empty at "10 %".)
+ *   the charger stops earlier (with the boot loader's 4.35 V / 250 mA at 89 % of the tables, measured; with
+ *   the stock 4.40 V / 150 mA below: see "bigme,charge-full-percent" in the DT; attribute full_soc), so the
+ *   displayed capacity is soc / full_soc: 100 % = what a charge reaches, 0 % = empty. When the charger reports
+ *   full the counter start moves to full_soc. (Before 2026-12-21 that moment was 100 % of the tables: the
+ *   percentage fell by 12 at the next boot, and the reader would have been empty at "10 %".)
  *   Displayed capacity moves in whole percent and only in the direction of the current (no rise while
  *   discharging, no fall while charging), 100 % while the charger reports full;
  *   below voltage-min-design for 3 polls in a row while discharging: capacity 0 (user space shuts down).
@@ -31,6 +32,15 @@
  *   (under load, a few percent off, worse on the flat part of the curve). User space keeps it: attribute soc
  *   (0.01 %, table scale; b6-gauge saves it to a file and writes it back at boot). A written value is taken only
  *   when it is within RESTORE_TOL of the driver's own SOC: charged or discharged while off, the voltage wins.
+ * Charging profile (stock; mainline's mt6370-charger sets none of it, the boot loader leaves 4.35 V / 250 mA):
+ *   the charger (the supplier) gets the battery node's constant-charge-voltage-max-microvolt and
+ *   charge-term-current-microamp (stock battery_cv 4.40 V, ieoc 150 mA), written when its read-back differs
+ *   (checked at every poll: the boot loader and a charger reset bring the defaults back);
+ *   charging temperature window of the stock charger algorithm (DT node "mediatek,charger": min_charge_temp 0,
+ *   max_charge_temp 50, back at 6 / 47 C): outside it the charger's charge_behaviour is inhibit-charge
+ *   (CHG_EN, mainline/patches/0033), health reads Cold / Overheat. No temperature reading: no stop.
+ *   Not while the system sleeps (the poll is frozen). Test attribute chg_temp_test (0.1 C, "off"): a
+ *   temperature for this rule only; the reported temperature (also the e-ink driver's) stays the real one.
  * Battery temperature: MT6357 AUXADC NTC channel, 10 kOhm NTC (MediaTek table) on a 16.9 kOhm pull-up to 1.8 V
  * (stock RBAT_PULL_UP_R / RBAT_PULL_UP_VOLT).
  * Status: from the supplier (MT6370 charger, DT power-supplies).
@@ -65,9 +75,23 @@
 #define LATCH_POLLS		1000
 #define POLL_MS			30000
 #define LOW_POLLS		3
-#define FULL_SOC_DEFAULT	8900	/* 0.01 %: table SOC where the charger terminates (CV 4.35 V, IEOC 250 mA) */
+#define FULL_SOC_DEFAULT	9600	/* 0.01 %: table SOC where the charger terminates (the DT value) */
 #define FULL_SOC_MIN		5000
 #define RESTORE_TOL		1500	/* 0.01 %: a stored SOC further from the voltage's SOC than this is not used */
+/* charging temperature window, 0.1 C (stock DT "mediatek,charger": min/max_charge_temp and their resume values) */
+#define CHG_TEMP_MIN		0
+#define CHG_TEMP_MIN_RESUME	60
+#define CHG_TEMP_MAX		500
+#define CHG_TEMP_MAX_RESUME	470
+#define CHG_TEMP_TEST_OFF	INT_MIN
+/* after a change of the charger's voltage or termination current its "full" may still be the old one */
+#define CHG_SETTLE_MS		30000
+#define CHG_SETTLE_POLL_MS	2000
+/* what the charger may be given, whatever the DT says */
+#define CHG_CV_MIN_UV		4000000
+#define CHG_CV_MAX_UV		4400000
+#define CHG_IEOC_MIN_UA		100000
+#define CHG_IEOC_MAX_UA		500000
 #define NTC_PULLUP_OHM		16900
 #define NTC_PULLUP_MV		1800
 /* AUXADC raw -> mV (MediaTek reg_to_mv: full range 1800 mV, BATADC divided by 3, 15 bit; BAT_TEMP 12 bit) */
@@ -78,6 +102,12 @@ struct mt6357_fg {
 	struct device *dev;
 	struct regmap *regmap;
 	struct power_supply *psy;
+	struct power_supply *chg;	/* the charger (supplier), NULL: no charging profile */
+	int chg_cv_uv, chg_ieoc_ua;	/* profile for the charger, 0 = leave */
+	int health;			/* POWER_SUPPLY_HEALTH_GOOD / COLD / OVERHEAT: charging temperature window */
+	int chg_temp_test;		/* test: temperature for the window rule (0.1 C), CHG_TEMP_TEST_OFF */
+	bool chg_settling;		/* charger settings just written: "full" not trusted yet */
+	unsigned long chg_wrote_at;
 	struct power_supply_battery_info *info;
 	struct iio_channel *vbat, *temp;
 	struct delayed_work work;
@@ -220,6 +250,82 @@ static bool fg_restore_ok(int stored, int soc)
 	return stored >= 0 && stored <= 10000 && abs(stored - soc) <= RESTORE_TOL;
 }
 
+/* Charging temperature window with hysteresis: the health for a temperature (0.1 C), given the health so far. */
+static int fg_chg_health(int health, int dc)
+{
+	if (dc < CHG_TEMP_MIN)
+		return POWER_SUPPLY_HEALTH_COLD;
+	if (dc >= CHG_TEMP_MAX)
+		return POWER_SUPPLY_HEALTH_OVERHEAT;
+	if (health == POWER_SUPPLY_HEALTH_COLD && dc < CHG_TEMP_MIN_RESUME)
+		return health;
+	if (health == POWER_SUPPLY_HEALTH_OVERHEAT && dc > CHG_TEMP_MAX_RESUME)
+		return health;
+	return POWER_SUPPLY_HEALTH_GOOD;
+}
+
+/*
+ * One charger setting: written when the read-back differs. A value the charger rounds is taken as it stands.
+ * True when the charger was written.
+ */
+static bool fg_chg_set(struct mt6357_fg *fg, enum power_supply_property p, int *want, const char *what)
+{
+	union power_supply_propval v;
+	int was, r;
+
+	if (*want <= 0 || power_supply_get_property(fg->chg, p, &v) || v.intval == *want)
+		return false;
+	was = v.intval;
+	v.intval = *want;
+	r = power_supply_set_property(fg->chg, p, &v);
+	if (!r)
+		r = power_supply_get_property(fg->chg, p, &v);
+	if (r) {
+		dev_warn(fg->dev, "charger %s %d: error %d\n", what, *want, r);
+		return true;
+	}
+	dev_info(fg->dev, "charger %s %d -> %d\n", what, was, v.intval);
+	*want = v.intval;
+	return true;
+}
+
+/*
+ * The stock charging profile on the charger: voltage, termination current, temperature window.
+ * True when the voltage or the termination current was written: the charger's "full" of this moment is then
+ * still the one of the old settings.
+ */
+static bool fg_chg_policy(struct mt6357_fg *fg, int dc, bool have_temp)
+{
+	int health = fg->health, test = READ_ONCE(fg->chg_temp_test), want;
+	union power_supply_propval v;
+	bool wrote;
+
+	if (!fg->chg)
+		return false;
+	wrote = fg_chg_set(fg, POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE, &fg->chg_cv_uv, "voltage (uV)");
+	wrote |= fg_chg_set(fg, POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, &fg->chg_ieoc_ua, "termination current (uA)");
+	if (test != CHG_TEMP_TEST_OFF) {
+		dc = test;
+		have_temp = true;
+	}
+	if (have_temp)
+		health = fg_chg_health(health, dc);
+	want = health == POWER_SUPPLY_HEALTH_GOOD ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+						    POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+	if (!power_supply_get_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v) && v.intval != want) {
+		v.intval = want;
+		if (power_supply_set_property(fg->chg, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &v))
+			dev_warn(fg->dev, "charger: charge_behaviour not set\n");
+		else
+			dev_info(fg->dev, "charging %s at %s%d.%d C%s\n",
+				 want == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO ? "allowed" : "stopped",
+				 dc < 0 ? "-" : "", abs(dc) / 10, abs(dc) % 10,
+				 test != CHG_TEMP_TEST_OFF ? " (test value)" : "");
+	}
+	WRITE_ONCE(fg->health, health);
+	return wrote;
+}
+
 static void fg_set_start(struct mt6357_fg *fg, int soc, s64 car)
 {
 	fg->soc_start = soc;
@@ -231,12 +337,24 @@ static void fg_update(struct mt6357_fg *fg)
 {
 	int ua, uv, dc = 250, st, cap;
 	s64 car;
-	bool changed;
+	bool changed, have_temp;
 
 	if (fg_read(fg, &ua, &car) || fg_vbat_uv(fg, &uv))
 		return;
-	fg_temp(fg, &dc);
+	have_temp = !fg_temp(fg, &dc);
+	if (fg_chg_policy(fg, dc, have_temp)) {
+		fg->chg_settling = true;
+		fg->chg_wrote_at = jiffies;
+	}
 	st = fg_status(fg);
+	if (fg->chg_settling) {
+		/* full by the settings just replaced is not the full point: wait until the charger has left it */
+		if (st != POWER_SUPPLY_STATUS_FULL ||
+		    time_after(jiffies, fg->chg_wrote_at + msecs_to_jiffies(CHG_SETTLE_MS)))
+			fg->chg_settling = false;
+		else
+			st = POWER_SUPPLY_STATUS_CHARGING;
+	}
 
 	mutex_lock(&fg->lock);
 	fg->soc = fg->soc_start + (int)div_s64((car - fg->car_start_nuah) * 10, fg->design_uah);
@@ -265,6 +383,8 @@ static void fg_update(struct mt6357_fg *fg)
 	mutex_unlock(&fg->lock);
 	if (changed)
 		power_supply_changed(fg->psy);
+	if (fg->chg_settling)
+		mod_delayed_work(system_freezable_wq, &fg->work, msecs_to_jiffies(CHG_SETTLE_POLL_MS));
 }
 
 static void fg_work(struct work_struct *w)
@@ -290,7 +410,7 @@ static const enum power_supply_property fg_props[] = {
 	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CHARGE_NOW, POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
-	POWER_SUPPLY_PROP_TEMP,
+	POWER_SUPPLY_PROP_TEMP, POWER_SUPPLY_PROP_HEALTH,
 };
 
 static int fg_get(struct power_supply *psy, enum power_supply_property p, union power_supply_propval *v)
@@ -354,6 +474,9 @@ static int fg_get(struct power_supply *psy, enum power_supply_property p, union 
 	}
 	case POWER_SUPPLY_PROP_TEMP:
 		r = fg_temp(fg, &v->intval);
+		break;
+	case POWER_SUPPLY_PROP_HEALTH:			/* Cold / Overheat: charging stopped by the temperature */
+		v->intval = READ_ONCE(fg->health);
 		break;
 	default:
 		r = -EINVAL;
@@ -449,6 +572,20 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 	if (r)
 		return dev_err_probe(dev, r, "first reading\n");
 	fg_temp(fg, &dc);
+	/* the charger and its profile; without them the gauge works as before */
+	fg->health = POWER_SUPPLY_HEALTH_GOOD;
+	fg->chg_temp_test = CHG_TEMP_TEST_OFF;
+	fg->chg = devm_power_supply_get_by_reference(dev, "power-supplies");
+	if (IS_ERR_OR_NULL(fg->chg)) {
+		dev_warn(dev, "no charger: charging profile not applied\n");
+		fg->chg = NULL;
+	}
+	if (fg->info->constant_charge_voltage_max_uv >= CHG_CV_MIN_UV &&
+	    fg->info->constant_charge_voltage_max_uv <= CHG_CV_MAX_UV)
+		fg->chg_cv_uv = fg->info->constant_charge_voltage_max_uv;
+	if (fg->info->charge_term_current_ua >= CHG_IEOC_MIN_UA && fg->info->charge_term_current_ua <= CHG_IEOC_MAX_UA)
+		fg->chg_ieoc_ua = fg->info->charge_term_current_ua;
+
 	fg->full_soc = FULL_SOC_DEFAULT;
 	if (!device_property_read_u32(dev, "bigme,charge-full-percent", &full) && full * 100 >= FULL_SOC_MIN &&
 	    full <= 100)
@@ -559,7 +696,34 @@ static ssize_t full_soc_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_ADMIN_RW(full_soc);
 
+/* test: a temperature (0.1 C) for the charging window rule only; "off" = the measured one */
+static ssize_t chg_temp_test_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	int v = READ_ONCE(fg->chg_temp_test);
+
+	return v == CHG_TEMP_TEST_OFF ? sysfs_emit(buf, "off\n") : sysfs_emit(buf, "%d\n", v);
+}
+
+static ssize_t chg_temp_test_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	int v = CHG_TEMP_TEST_OFF, r = 0;
+
+	if (!sysfs_streq(buf, "off"))
+		r = kstrtoint(buf, 10, &v);
+	if (r)
+		return r;
+	if (v != CHG_TEMP_TEST_OFF && (v < -400 || v > 900))
+		return -ERANGE;
+	WRITE_ONCE(fg->chg_temp_test, v);
+	mod_delayed_work(system_freezable_wq, &fg->work, 0);
+	return n;
+}
+static DEVICE_ATTR_ADMIN_RW(chg_temp_test);
+
 static struct attribute *mt6357_fg_attrs[] = {
+	&dev_attr_chg_temp_test.attr,
 	&dev_attr_son_slp.attr,
 	&dev_attr_soc.attr,
 	&dev_attr_full_soc.attr,

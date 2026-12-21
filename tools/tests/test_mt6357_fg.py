@@ -9,7 +9,11 @@
    scaled to the charger's full point (DT "bigme,charge-full-percent", the same value as the driver's default);
    attribute "soc" for the state across boots (tools/tests/test_b6_gauge.py): a written value is taken only near
    the driver's own, and it writes no PMIC register.
-3. DT: gauge node, AUXADC node, generated battery include."""
+3. DT: gauge node, AUXADC node, generated battery include.
+4. Stock charging profile: the generator takes battery_cv / ieoc from the stock DT (refused when out of range);
+   the driver gives the charger only clamped values, through the charger's power-supply properties (no register of
+   its own), stops charging outside 0..50 C with the stock hysteresis (rule mirrored in Python), and its test
+   temperature never reaches the reported temperature; kernel patch 0033 maps charge_behaviour to CHG_EN."""
 import os
 import re
 import subprocess
@@ -67,6 +71,19 @@ def main():
     temps = check_dt(out, 3)
     assert temps == ["50", "25", "(-10)"], temps
     assert "charge-full-design-microamp-hours = <2200000>" in out          # 25 C table: 22000 x 0.1 mAh
+    # charging profile: only from the stock DT, and only plausible values
+    assert "constant-charge-voltage-max-microvolt" not in out and "charge-term-current-microamp" not in out
+    stock = '        battery_cv = <0x432380>;\n        dual_polling_ieoc = <0x6DDD0>;\n        ieoc = <0x249F0>;\n'
+    out2 = g.convert(synthetic() + stock)
+    check_dt(out2, 3)
+    assert "constant-charge-voltage-max-microvolt = <4400000>;" in out2
+    assert "charge-term-current-microamp = <150000>;" in out2            # not dual_polling_ieoc (450 mA)
+    for bad in ("battery_cv = <0x4630C0>;", "battery_cv = <4420000>;", "ieoc = <50000>;"):   # 4.6 V, above the profile, 50 mA
+        try:
+            g.convert(synthetic() + "        %s\n" % bad)
+            raise SystemExit("accepted " + bad)
+        except AssertionError:
+            pass
     real = os.path.join(REPO, "analysis", "boot_a-dtb.dts")
     gen = os.path.join(REPO, "mainline", "dts", "b6-battery.dtsi")
     if os.path.exists(real):
@@ -107,7 +124,7 @@ def main():
     assert "fg_read(fg, NULL, &car)" in cc and "div_s64(car, 1000)" in cc and "fg->soc" not in cc
     assert "POWER_SUPPLY_PROP_CHARGE_COUNTER," in src
     # suspend: the poll reads the charger over I2C, so it must be frozen with the tasks (#113 "Transfer while suspended")
-    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 4
+    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 6
     assert "if (!READ_ONCE(fg->ready))" in code and "return -ENODATA;" in code
     up = code[code.index("static void fg_update"):code.index("static void fg_work")]
     assert "if (cap == 0 && fg->low < LOW_POLLS)\n\t\tcap = 1;" in up
@@ -115,7 +132,7 @@ def main():
     # full point: displayed 100 % = where the charger stops; the SOC keeps the battery tables' scale
     full = int(re.search(r"#define FULL_SOC_DEFAULT\s+(\d+)", src).group(1))
     tol = int(re.search(r"#define RESTORE_TOL\s+(\d+)", src).group(1))
-    assert 8000 <= full <= 9500 and 500 <= tol <= 2000
+    assert 8000 <= full <= 9900 and 500 <= tol <= 2000
     assert "return clamp(DIV_ROUND_CLOSEST(soc * 100, full_soc), 0, 100);" in code
     assert "fg_set_start(fg, fg->full_soc, car);" in up and "cap = fg_cap_of(fg->soc, fg->full_soc);" in up
     assert "fg_set_start(fg, 10000, car)" not in code and "DIV_ROUND_CLOSEST(fg->soc, 100)" not in code
@@ -135,6 +152,64 @@ def main():
     assert "&dev_attr_soc.attr," in src and "&dev_attr_full_soc.attr," in src
     fs = code[code.index("static ssize_t full_soc_store"):code.index("static DEVICE_ATTR_ADMIN_RW(full_soc)")]
     assert "if (v < FULL_SOC_MIN || v > 10000)\n\t\treturn -ERANGE;" in fs and "regmap" not in fs
+
+    # stock charging profile
+    D = {k: int(v) for k, v in re.findall(r"#define (CHG_\w+)\s+(-?\d+)\b", src)}
+    assert (D["CHG_TEMP_MIN"], D["CHG_TEMP_MIN_RESUME"], D["CHG_TEMP_MAX"], D["CHG_TEMP_MAX_RESUME"]) == (0, 60, 500, 470)
+    assert D["CHG_CV_MAX_UV"] == 4400000 and D["CHG_CV_MIN_UV"] == 4000000 and D["CHG_IEOC_MIN_UA"] == 100000
+    if os.path.exists(real):                 # the stock DT's own numbers
+        sd = open(real).read()
+        for name, val in (("min_charge_temp", 0), ("min_charge_temp_plus_x_degree", 6), ("max_charge_temp", 50),
+                          ("max_charge_temp_minus_x_degree", 47), ("battery_cv", 4400000)):
+            assert int(re.search(r"\b%s = <(0x[0-9A-Fa-f]+)>;" % name, sd).group(1), 16) == val, name
+        assert "enable_min_charge_temp;" in sd and "enable_sw_jeita" not in sd
+    hl = code[code.index("static int fg_chg_health"):code.index("static bool fg_chg_set")]
+    assert "if (dc < CHG_TEMP_MIN)\n\t\treturn POWER_SUPPLY_HEALTH_COLD;" in hl
+    assert "if (dc >= CHG_TEMP_MAX)\n\t\treturn POWER_SUPPLY_HEALTH_OVERHEAT;" in hl
+    assert "health == POWER_SUPPLY_HEALTH_COLD && dc < CHG_TEMP_MIN_RESUME" in hl
+    assert "health == POWER_SUPPLY_HEALTH_OVERHEAT && dc > CHG_TEMP_MAX_RESUME" in hl
+
+    def health(h, dc):
+        if dc < 0:
+            return "cold"
+        if dc >= 500:
+            return "hot"
+        if (h == "cold" and dc < 60) or (h == "hot" and dc > 470):
+            return h
+        return "good"
+    seq, h = [], "good"
+    for dc in (250, 0, -1, 30, 59, 60, 499, 500, 480, 471, 470, 250):
+        h = health(h, dc)
+        seq.append(h)
+    assert seq == ["good", "good", "cold", "cold", "cold", "good", "good", "hot", "hot", "hot", "good", "good"], seq
+    pol = code[code.index("static bool fg_chg_policy"):code.index("static void fg_set_start")]
+    assert "if (!fg->chg)\n\t\treturn false;" in pol and "if (have_temp)\n\t\thealth = fg_chg_health(health, dc);" in pol
+    assert "POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE" in pol and "POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE" in pol
+    assert "POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT" in pol
+    cs = code[code.index("static bool fg_chg_set"):code.index("static bool fg_chg_policy")]
+    assert "if (*want <= 0 ||" in cs and "v.intval == *want" in cs
+    assert "fg->info->constant_charge_voltage_max_uv <= CHG_CV_MAX_UV" in pr0
+    assert "fg->info->constant_charge_voltage_max_uv >= CHG_CV_MIN_UV" in pr0
+    assert "fg->info->charge_term_current_ua >= CHG_IEOC_MIN_UA" in pr0
+    assert 'devm_power_supply_get_by_reference(dev, "power-supplies")' in pr0
+    # the test temperature is for the window rule only: fg_temp (reported temperature, e-ink driver) never sees it
+    ft = code[code.index("static int fg_temp"):code.index("static int fg_status")]
+    assert "chg_temp_test" not in ft and code.count("fg->chg_temp_test") == 4
+    assert "have_temp = !fg_temp(fg, &dc);\n\tif (fg_chg_policy(fg, dc, have_temp)) {" in up
+    # a "full" read right after a change of the charger's voltage or termination current is not the full point
+    # (#196/#197: the boot loader's full was taken as ours): ignored until the charger has left it, 30 s at most
+    assert "if (st != POWER_SUPPLY_STATUS_FULL ||" in up and "else\n\t\t\tst = POWER_SUPPLY_STATUS_CHARGING;" in up
+    assert up.index("fg->chg_settling = true;") < up.index("st = fg_status(fg);") < up.index("if (fg->chg_settling) {") \
+        < up.index("fg_set_start(fg, fg->full_soc, car);")
+    assert D["CHG_SETTLE_MS"] >= 10000 and D["CHG_SETTLE_POLL_MS"] <= 5000
+    assert "POWER_SUPPLY_PROP_HEALTH" in src
+    p33 = open(os.path.join(REPO, "mainline", "patches", "0033-power-mt6370-charger-charge-behaviour.patch")).read()
+    assert "+\tcase POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:" in p33 and "priv->rmap_fields[F_CHG_EN]" in p33
+    assert "+\t\t    val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)\n+\t\t\treturn -EINVAL;" in p33
+    added = [l for l in p33.splitlines() if l.startswith("+") and not l.startswith("+++")]
+    assert not any("regmap_write(" in l or "regmap_update_bits(" in l for l in added)      # only the CHG_EN field
+    bat = open(os.path.join(REPO, "mainline", "dts", "b6-battery.dtsi")).read()
+    assert "constant-charge-voltage-max-microvolt = <4400000>;" in bat and "charge-term-current-microamp = <150000>;" in bat
 
     # the latch/conversion arithmetic, mirrored in Python
     def car_nuah(hi, lo):

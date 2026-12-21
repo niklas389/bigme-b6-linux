@@ -1,0 +1,65 @@
+power: mt6370-charger: charge_behaviour (auto / inhibit-charge)
+
+The driver had no way to stop charging. Vendor kernels do it with CHG_EN (CHG_CTRL2 bit 0), e.g. outside the
+battery's charging temperature range. Expose that bit as the standard charge_behaviour property; the B6 fuel
+gauge driver (mt6357-fg) uses it for the stock temperature window (docs/battery-gauge.md "Stock charging
+profile").
+
+--- a/drivers/power/supply/mt6370-charger.c	2026-12-21 11:01:04.738337158 +0100
++++ b/drivers/power/supply/mt6370-charger.c	2026-12-21 11:01:04.764298313 +0100
+@@ -619,6 +619,17 @@
+ 		return mt6370_chg_field_get(priv, F_IPREC, &val->intval);
+ 	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
+ 		return mt6370_chg_field_get(priv, F_IEOC, &val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR: {
++		/* B6: CHG_EN (CHG_CTRL2 bit 0), the bit vendor kernels use to stop charging */
++		unsigned int en;
++		int ret = regmap_field_read(priv->rmap_fields[F_CHG_EN], &en);
++
++		if (ret)
++			return ret;
++		val->intval = en ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++				   POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++		return 0;
++	}
+ 	case POWER_SUPPLY_PROP_USB_TYPE:
+ 		val->intval = priv->psy_usb_type;
+ 		return 0;
+@@ -648,6 +659,12 @@
+ 		return mt6370_chg_field_set(priv, F_IPREC, val->intval);
+ 	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
+ 		return mt6370_chg_field_set(priv, F_IEOC, val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++		    val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
++			return -EINVAL;
++		return regmap_field_write(priv->rmap_fields[F_CHG_EN],
++					  val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -664,6 +681,7 @@
+ 	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT:
+ 	case POWER_SUPPLY_PROP_PRECHARGE_CURRENT:
+ 	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 		return 1;
+ 	default:
+ 		return 0;
+@@ -682,6 +700,7 @@
+ 	POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT,
+ 	POWER_SUPPLY_PROP_PRECHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
+ };
+ 
+@@ -693,6 +712,8 @@
+ 	.get_property = mt6370_chg_get_property,
+ 	.set_property = mt6370_chg_set_property,
+ 	.property_is_writeable = mt6370_chg_property_is_writeable,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |

@@ -6,7 +6,8 @@
 		device-chemistry = "lithium-ion-polymer";
 		charge-full-design-microamp-hours = <2162400>;
 		voltage-min-design-microvolt = <3400000>;	/* SHUTDOWN_GAUGE0_VOLTAGE */
-		constant-charge-voltage-max-microvolt = <4350000>;	/* MT6370 setting */
+		constant-charge-voltage-max-microvolt = <4400000>;	/* stock battery_cv */
+		charge-term-current-microamp = <150000>;	/* stock MT6370 ieoc */
 		factory-internal-resistance-micro-ohms = <151392>;
 		ocv-capacity-celsius = <50 25 10 0 (-6) (-10)>;
 		/* 50 C: Qmax 2142 mAh, OCV 4.3810..3.4926 V */

@@ -55,10 +55,10 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   (GPIO72) left on in sleep costs 2.81 mA, the frontlight chip not shut down 0.37 mA, I2C pin parking 0.60 mA.
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work). **Measured 2026-12-21
-  (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 14 days of standby from a full charge as the charger
-  does it now (1924 mAh; 15.7 days with the profile's 2162 mAh; was 9.76 mA, 9 days). Open:
-  the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): B = #194 (active), A = #193.
+  (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
+  charging profile (estimate 96 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
+  9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
+  slots (2026-12-21): B = #198 (active), A = #197.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -111,12 +111,25 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   10 minutes, before a sleep and at shutdown; the driver takes it only within 15 % of what the voltage says).
   Checked on the reader: full → reboot → 100 %, stored value taken, a contradicting one refused. Not checked:
   a reboot on battery at a middle charge (needs the reader off USB); the empty end (full discharge run).
-  **Decision open (Niklas):** charge as stock (4.40 V / 150 mA) for about 11 % more capacity
-  (`docs/battery-gauge.md` "Full point").
+  **Stock charging profile** (Niklas 2026-12-21, #195–#198): the gauge driver programs the charger with
+  4.40 V / 150 mA from the battery node and stops charging below 0 °C / from 50 °C as stock (mainline charged at
+  any temperature; patch 0033 `charge_behaviour`, battery `health`). Checked on the reader with the test
+  attribute `chg_temp_test`. Open: the full point with this profile (estimate 96 %, to be measured after a
+  complete charge); no temperature check while the system sleeps on a charger
+  (`docs/battery-gauge.md` "Stock charging profile").
 - [ ] **One early-boot crash to watch** (2026-12-21, second boot of #194): `systemd-tmpfiles-setup-dev-early`
   ended with SIGSEGV 3.8 s after the kernel start (before `b6-pm` runs; system "degraded", nothing else
   affected, a restart of the unit succeeded). The only such line in the journal of all boots; no kernel message
-  with it; cause unknown (`work/device/2026-12-21_gauge/tmpfiles-segv.txt`). Act if it happens again.
+  with it; cause unknown (`work/device/2026-12-21_gauge/tmpfiles-segv.txt`). In the same boot
+  `/dev/disk/by-partlabel/para` was missing 25 minutes later (`b6-kernel install` failed on it before writing
+  the slot state; present again after the next boot, 50 links). Five boots since without either. Act if it
+  happens again.
+- [ ] **One core at 100 % in the night of 2026-12-21** (Niklas, before the reboot at 02:48): `koreader.service`
+  had used 2 min 44 s of CPU in 19 minutes, and at the stop a second `reader.lua` process (forked after 02:37)
+  was still alive and had to be killed: a KOReader background subprocess (strong evidence). Which job: not
+  known; the cover cache was last written on 2026-12-17 (not CoverBrowser), the user-installed X-Ray plugin
+  scans a book in a subprocess when it is opened and wrote its files at 02:46–02:47 (guess). Not our code; to
+  confirm, watch `ps` while the same book is opened (`work/device/2026-12-21_cpu/`).
 - [x] `fastboot boot` (RAM boot) supported by LK → **no**: LK panics `boot image decapsulate fail` (2026-12-06)
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)

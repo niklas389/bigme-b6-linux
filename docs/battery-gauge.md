@@ -170,7 +170,53 @@ Observations: with the charger full on USB the battery current reads −22…−
 charger restarts every 15–25 minutes; the capacity stays 100 % while the status is "Full" and shows the counted
 value after unplugging.
 
-Open decision (Niklas): charge as stock, 4.40 V / 150 mA. That is the cell's stock setting (profile 100 % =
-4.39 V rested) and gives about 11 % more capacity per charge (estimate from the profile, not measured); the lower voltage is easier on the cell. It
-needs the charger's CV and termination current set at boot (mainline `mt6370-charger` properties) and
-`bigme,charge-full-percent` measured again.
+## Stock charging profile (2026-12-21, kernel #198, `work/device/2026-12-21_gauge/`)
+
+Niklas 2026-12-21: change to the stock charging profile. Is the battery smaller than advertised? No sign of
+that: the cell is rated 2100 mAh, the profile's Qmax is 2162 mAh, and the 1924 mAh above was the charger stopping
+early, not the cell. The real capacity is still unmeasured: the full discharge run gives it.
+
+What stock does (certain: stock DT, registers read on V1 in `docs/mainline.md` "Charger plan") against mainline:
+
+| | Stock | Mainline before #195 | Since #195 |
+|---|---|---|---|
+| Charge voltage | 4.40 V (`battery_cv`, register read 4.40 V; the MT6370 node's `cv` 4.35 V is only the start value) | 4.35 V (left by the boot loader) | 4.40 V |
+| Termination current | 150 mA (`ieoc`) | 250 mA (chip default) | 150 mA |
+| Charging temperature | stops below 0 °C and from 50 °C, resumes at 6 °C / 47 °C (`min_charge_temp`, `max_charge_temp` and their `_x_degree` values; no `enable_sw_jeita`) | none: charged at any temperature | as stock |
+| Charge current | 500 mA USB, 1.5 A wall charger | 900 mA (driver minimum), input limit 500 mA | unchanged |
+
+- The battery node carries the profile: `constant-charge-voltage-max-microvolt = <4400000>`,
+  `charge-term-current-microamp = <150000>`, taken by `tools/b6_battery_dt.py` from the stock DT (refused when
+  the voltage is above the profile's 100 % voltage + 20 mV or the current is outside 100–500 mA).
+- `mt6357-fg` programs the charger (its supplier) through the charger's power-supply properties, clamped to
+  4.00–4.40 V and 100–500 mA, whenever the read-back differs (every poll: the boot loader brings 4.35 V / 250 mA
+  back at each boot). Kernel log "charger voltage (uV) 4350000 -> 4400000".
+- Temperature window in `mt6357-fg`: battery NTC below 0 °C or ≥ 50 °C → the charger's `charge_behaviour` =
+  `inhibit-charge`, back to `auto` at ≥ 6 °C / ≤ 47 °C; battery property `health` = Cold / Overheat / Good.
+  Kernel patch 0033 adds `charge_behaviour` to `mt6370-charger`: the CHG_EN bit (CHG_CTRL2 bit 0), the bit vendor
+  kernels use for this. The comparison operators (`<` min, `≥` max) follow MediaTek's `mtk_charger.c` from
+  memory, not re-read (strong evidence); the numbers are the stock DT's (certain, checked by the self-test).
+- Test attribute `chg_temp_test` (0.1 °C or `off`, root): a temperature for the window rule only. The reported
+  battery temperature, which the e-ink driver uses for the waveform range, stays the measured one.
+- A "full" from the charger within 30 s of a settings change does not move the full point unless the charger
+  has left "full" in between: at boot the charger is still "done" by the boot loader's 4.35 V for a few seconds
+  (#196/#197 anchored on it; fixed in #198).
+
+Checked on the reader (#195–#198, on USB, 22–24 °C): charger reads 4400000 / 150000 after boot and charges on
+from the old full state (4.397 V at 273 mA); test temperatures 50.0 → stopped ("Not charging", −25 mA, health
+Overheat), 48.0 → still stopped, 47.0 → charging; −0.1 → stopped (Cold), 3.0 → still stopped, 6.0 → charging;
+USB gadget stays configured throughout; 95.0 refused. State restore with a real difference: "restored 91.75 %
+(the voltage said 95.00 %)".
+
+Gaps:
+
+- **Full point with the stock profile: estimate 96 %** (`bigme,charge-full-percent`), from the 89 % measured at
+  4.35 V / 250 mA and the profile; to be measured after the first complete charge (counted from the 89 % anchor
+  and from a rested voltage after it).
+- The temperature window is checked at the 30 s poll, which is frozen while the system sleeps: a reader asleep
+  on a wall charger is not watched. Stock keeps the system awake while charging. Not solved.
+- Stock's IR compensation (`ircmp_resistor` 25 mΩ, `ircmp_vclamp` 32 mV), safety timer (12 h) and charger
+  watchdog are not set; what the chip runs with for those was not read.
+- Wall charger: mainline charges with 900 mA behind whatever input limit the driver sets; stock's 1.5 A is not
+  replicated (slower, not unsafe).
+- Someone writing `charge_behaviour` by hand is overruled at the next poll.

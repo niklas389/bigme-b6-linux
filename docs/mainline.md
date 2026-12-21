@@ -189,6 +189,8 @@ against what mainline writes at probe:
 | IPREC / IEOC (0x18/0x19) | 150 / 150 mA | ieoc 150 mA | untouched |
 | IINLMTSEL, ILIM_EN, USBCHGEN | 2, 0, 0 | | writes the same values |
 
+- Since #195 (2026-12-21) the fuel gauge driver sets VOREG 4.40 V and IEOC 150 mA as stock and applies the stock
+  charging temperature window (`docs/battery-gauge.md` "Stock charging profile").
 - 900 mA is inside the stock configuration (2 A) and ~0.3 C for the 2946 mAh cell; the 500 mA input limit stays.
   Acceptable (strong evidence; the vendor charging algorithm, JEITA/temperature steps, is not replicated).
 - **Not enabled**: `REGULATOR_MT6370` (the `mt6370-regulator` cell has no compatible and is always created; it
