@@ -105,7 +105,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   already in the kernel's stock engine: seen live on #192 (`requeued` GU16); the docs called them open by mistake.
 - [x] **einkd's own sleep screen** (2026-12-21, Niklas: as PocketBook): an app without a sleep screen (launcher, Qt apps)
   gets the screen blurred and faded with a small sleeping reader at the bottom right; one GC16 off, one on.
-  `docs/eink-engine.md` "einkd's own sleep screen". Works on the reader (dump); to be looked at on the panel by Niklas.
+  `docs/eink-engine.md` "einkd's own sleep screen". Niklas 2026-12-21: looks good; the picture's white card
+  removed at his request (the reader and the letters lie directly on the faded screen).
 - [x] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
   the reader was that cool; frames and table choice are verified, cause not found. **Not seen again**: panel at
   20 °C on #171 (2026-12-19) and at 15–23 °C on #192/#193 (2026-12-21, normal use): "all images looked fine"

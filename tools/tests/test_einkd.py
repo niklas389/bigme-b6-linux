@@ -1382,9 +1382,9 @@ def test_sleep_screen(exe, ctl, tmp):
         assert px(dim, 100, a.y + 100) == 255                         # white stays white
         edge = [px(dim, a.x + 200 + k, by) for k in range(-8, 9)]     # blurred: a ramp over the block's edge
         assert edge[0] == 255 and edge[-1] == 128 and edge == sorted(edge, reverse=True) and len(set(edge)) >= 5, edge
-        # the picture: bottom right, blended by its alpha (corner pixels of the card are transparent)
+        # the picture: bottom right, blended by its alpha (no background: transparent where nothing is drawn)
         x0, y0 = W - margin - pw, H - margin - ph
-        for (x, y) in ((pw // 2, 3), (pw // 2, ph // 2), (98, 128), (216, 20)):
+        for (x, y) in ((98, 118), (98, 128), (216, 20)):               # the reader's body, a letter's stroke
             g, al = pic[(y * pw + x) * 2], pic[(y * pw + x) * 2 + 1]
             assert al == 255 and px(dim, x0 + x, y0 + y) == g, (x, y, g, al, px(dim, x0 + x, y0 + y))
         assert pic[1] == 0 and px(dim, x0, y0) == 255                 # transparent corner: the (white) screen

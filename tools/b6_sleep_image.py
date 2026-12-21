@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Picture for einkd's own sleep screen: a small sleeping e-reader on a white card (own drawing).
+"""Picture for einkd's own sleep screen: a small sleeping e-reader, no background (own drawing).
 
 Usage: tools/b6_sleep_image.py [-o OUT.pam] [--scale S] [--pgm PREVIEW.pgm]
 
 einkd shows the screen blurred and faded while the reader sleeps and puts this picture at the bottom right
 (einkd/einkd.c "einkd's own sleep screen"; installed as /usr/share/b6/sleep.pam by debian/build.sh, other path:
-EINKD_SLEEP_IMAGE). Output: PAM (P7), GRAYSCALE_ALPHA, 8 bit; alpha 0 outside the card's rounded corners.
+EINKD_SLEEP_IMAGE). Output: PAM (P7), GRAYSCALE_ALPHA, 8 bit; alpha 0 wherever nothing is drawn (Niklas
+2026-12-21: no card behind it), so the reader (white body) and the letters lie directly on the faded screen.
 --pgm writes the picture over mid grey as a PGM, to look at it. Shapes are signed distances, edges are
 anti-aliased from the distance (no supersampling), so the output is the same on every host.
 """
@@ -76,16 +77,14 @@ def render(scale=1):
         row = []
         for px in range(w):
             x, y = (px + 0.5) / scale, (py + 0.5) / scale
-            card = sd_round_box(x, y, W / 2, H / 2, W / 2 - 1, H / 2 - 1, 22) * scale
-            alpha = cover(card)
-            g = float(PAPER)
-            edge = cover(abs(card + 1.5 * scale) - 1.5 * scale)          # the card's border, 3 px at scale 1
-            g += (SOFT - g) * edge
-            for f, lw, col in sh:
+            g, alpha = float(PAPER), 0.0
+            for f, lw, col in sh:                                        # "over", on a transparent ground
                 d = f(x, y) * scale
                 c = cover(d) if lw is None else cover(abs(d) - lw * scale)
                 if c > 0:
-                    g += (col - g) * c
+                    out = c + alpha * (1 - c)
+                    g = (col * c + g * alpha * (1 - c)) / out
+                    alpha = out
             row.append((int(g + 0.5), int(alpha * 255 + 0.5)))
         rows.append(row)
     return rows

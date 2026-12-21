@@ -32,18 +32,18 @@ def main():
         w, h, body = parse(data)
         assert (w, h) == (si.W, si.H) and w <= 600 and h <= 600          # einkd: SLEEP_PIC_MAX
         ga = lambda x, y: (body[(y * w + x) * 2], body[(y * w + x) * 2 + 1])
-        # outside the rounded corners: transparent; the card: opaque white with a grey border
-        for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        # no background: transparent wherever nothing is drawn (corners, edges, between the letters)
+        for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, 2), (6, h // 2), (150, 40)):
             assert ga(x, y)[1] == 0, (x, y, ga(x, y))
-        assert ga(w // 2, 6) == (si.PAPER, 255) and ga(6, h // 2) == (si.PAPER, 255)
-        assert ga(w // 2, 2)[1] == 255 and ga(w // 2, 2)[0] < 0xa0        # border
+        opaque = sum(1 for i in range(1, len(body), 2) if body[i] == 255)
+        assert 0.2 < opaque / (w * h) < 0.4, opaque / (w * h)            # the reader's body and the letters
         # the drawing: the device's outline, both eyes and three letters hold ink; its screen is paper
         greys = [body[i] for i in range(0, len(body), 2)]
         ink = sum(1 for g in greys if g < 0x30)
         assert 0.03 < ink / (w * h) < 0.15, ink / (w * h)
         assert ga(98, 118) == (si.PAPER, 255)                              # between the eyes
         row = [ga(x, 34)[0] for x in range(195, 240)]                      # through the big Z's diagonal
-        assert min(row) < 0x30 and max(row) == si.PAPER
+        assert min(row) < 0x30 and min(ga(x, 34)[1] for x in range(195, 240)) == 0
         # preview: the picture over grey, same size
         p = open(prev, "rb").read()
         assert p.startswith(b"P5\n%d %d\n255\n" % (w, h)) and len(p) == len(b"P5\n%d %d\n255\n" % (w, h)) + w * h
