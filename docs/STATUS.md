@@ -54,8 +54,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply
   (GPIO72) left on in sleep costs 2.81 mA, the frontlight chip not shut down 0.37 mA, I2C pin parking 0.60 mA.
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
-  stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
-  #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
+  stock (disassembly); function check passed (Niklas: touch, soft keys, light work). **Measured 2026-12-21
+  (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15.7 days of standby from full (was 9.76 mA, 9 days). Open:
+  the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
   slots (2026-12-21): A = #193 (active), B = #192.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,

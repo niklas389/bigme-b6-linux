@@ -672,6 +672,15 @@ Causes and what stock does (stock Image disassembly, `work/re/kdis.py`):
   wake update's rails come up (PG after 7 polls, `rails 0xfa00`: no fault), the frontlight is back at its values;
   touch, soft keys and frontlight work (Niklas).
 
+**Measured sleep current with these changes: 5.7 mA** (night 2026-12-21, #193, a normal night's sleep of the
+reader, no test run; `work/device/2026-12-21_night/`): five sleeps in a row from 02:54 to 10:16, four of 90 min
+ended by the SPM timer and the last ended by the power key; coulomb counter from `b6-suspend`'s journal lines.
+Per sleep 5.71, 5.68, 5.74, 5.70, 5.82 mA; 42.2 mAh in 7.37 h = 5.73 mA (strong evidence: one night, one
+configuration; each figure holds a timer wake of about a second, the last one the key wake with its screen
+update). Before: 9.76 mA; the single switches of the #173 run add up to 6.0 mA (−2.81, −0.37, and −0.60 if the
+pin parking costs nothing with the supply off), so the EPD PMIC's SLEEP state is worth about 0.3 mA (not measured
+alone). With the 2162 mAh of the battery profile: about 15.7 days of standby from full (was 9).
+
 Still on during the sleep, not examined further:
 
 - MT6357 rails enabled while awake (register snapshot decoded with MediaTek's `upmu_hw.h`): VPROC, VCORE, VMODEM,
