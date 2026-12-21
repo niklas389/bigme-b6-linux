@@ -91,7 +91,7 @@ class Fake:
     def env(self, **extra):
         e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
                  B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime, B6_RC=self.rc,
-                 B6_INTERRUPTS=self.irqs)
+                 B6_INTERRUPTS=self.irqs, B6_EINKD_STATE=os.path.join(self.t, "policies"))
         e.update(extra)
         return e
 
@@ -795,6 +795,82 @@ def main():
         time.sleep(1.0)
         p.kill()
         assert len(f.text(logf).splitlines()) >= 3
+
+    # 9. clock on the sleep screen (einkd's option clock=, read from its policy file)
+    def clock_fake(t, mode, **kw):
+        f = Fake(t, **kw)
+        open(os.path.join(t, "policies"), "w").write("launcher\tmagazine\n!sleepscreen\tscreen=dim blur=2 wake=app clock=%s\n" % mode)
+        f.now = os.path.join(t, "now")                              # "HHMM SS"
+        open(f.now, "w").write("1234 30\n")
+        f.date = os.path.join(t, "date")
+        open(f.date, "w").write('#!/bin/sh\nread hm s < %s\ncase $1 in +%%H%%M) echo $hm ;; +%%S) echo $s ;; esac\n' % f.now)
+        os.chmod(f.date, 0o755)
+        os.makedirs(os.path.join(f.sys, "class/rtc/rtc0"))
+        f.w("class/rtc/rtc0/wakealarm", "\n")
+        f.cenv = lambda **e: f.env(B6_DATE=f.date, **e)
+        return f
+
+    def ecalls(f):
+        return [c for c in f.text(f.calls).split("\n") if c.startswith("einkctl")]
+
+    # always, on battery: drawn with the sleep screen; an RTC alarm at the next full minute; the wake at that
+    # minute updates the clock and sleeps again without a journal line; another timed wake is logged as before
+    with tempfile.TemporaryDirectory() as t:
+        f = clock_fake(t, "always")
+        alarms = []
+
+        def on_mem(i):
+            alarms.append(f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip())
+            if i == 0:
+                open(f.now, "w").write("1235 01\n")
+        th = f.wakes([RTC, RTC, KEY], on_mem)
+        r = subprocess.run(SH + [SUSPEND], env=f.cenv(), capture_output=True, text=True, timeout=30)
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems, log)
+        assert ecalls(f) == ["einkctl sleep clock", "einkctl sleep-clock", "einkctl resume"], ecalls(f)
+        assert alarms == ["+30", "+59", "+59"], alarms
+        assert log.count("sleeping again") == 1 and "awake after 3 suspend(s)" in log, log
+        assert f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip() == "0"   # no alarm left behind
+        assert not os.path.exists(os.path.join(f.run, "b6-suspend.clock"))
+    # less than 3 s to the minute: waited for awake, the clock updated, then the alarm for the minute after
+    with tempfile.TemporaryDirectory() as t:
+        f = clock_fake(t, "always")
+        open(f.now, "w").write("1234 58\n")
+        open(f.date, "w").write('#!/bin/sh\nread hm s < %s\ncase $1 in +%%H%%M) echo $hm ;; +%%S) echo $s; echo "1235 00" > %s ;; esac\n'
+                                % (f.now, f.now))
+        alarms = []
+        th = f.wakes([KEY], lambda i: alarms.append(f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip()))
+        r = subprocess.run(SH + [SUSPEND], env=f.cenv(B6_SLEEP="0.1"), capture_output=True, text=True, timeout=30)
+        th.join(5)
+        assert ecalls(f) == ["einkctl sleep clock", "einkctl sleep-clock", "einkctl resume"], ecalls(f)
+        assert alarms == ["+60"], alarms
+    # charging, on battery: no clock, no alarm, calls as without the setting; off and no policy file: the same
+    for mode in ("charging", "off", None):
+        with tempfile.TemporaryDirectory() as t:
+            f = clock_fake(t, mode or "off")
+            if mode is None:
+                os.remove(os.path.join(t, "policies"))
+            th = f.wakes([RTC, KEY])
+            r = subprocess.run(SH + [SUSPEND], env=f.cenv(), capture_output=True, text=True, timeout=30)
+            th.join(5)
+            assert r.returncode == 0 and ecalls(f) == ["einkctl sleep", "einkctl resume"], (mode, ecalls(f))
+            assert f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip() == "", mode
+            assert f.text(f.log).count("sleeping again") == 1
+    # charging, screen off on a computer's USB port (watch): drawn at screen-off, updated by the loop each
+    # minute, taken off when USB power goes; then the reader sleeps without it
+    with tempfile.TemporaryDirectory() as t:
+        f = clock_fake(t, "charging", usb=True)
+        assert subprocess.run(SH + [SUSPEND, "pre"], env=f.cenv(), capture_output=True).returncode == 0
+        assert ecalls(f) == ["einkctl sleep clock"], ecalls(f)
+        th = f.wakes([KEY])
+        threading.Timer(0.5, lambda: open(f.now, "w").write("1235 02\n")).start()
+        threading.Timer(1.2, f.w, ("class/power_supply/chg/online", "0\n")).start()
+        r = subprocess.run(SH + [SUSPEND, "watch"], env=f.cenv(WATCH_INTERVAL="0.2"), capture_output=True, text=True, timeout=30)
+        th.join(5)
+        assert r.returncode == 0 and f.mems == ["mem"], (r, f.mems, f.text(f.log))
+        assert ecalls(f) == ["einkctl sleep clock", "einkctl sleep-clock", "einkctl sleep-clock off", "einkctl resume"], ecalls(f)
+        assert f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip() == ""
 
     print("b6-suspend self-test OK")
 

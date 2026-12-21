@@ -69,7 +69,7 @@ def static():
         assert u in rules, u
     assert "systemctl start b6-settings.service" in rd(apps, "30-settings.app")
     build = rd(REPO, "debian", "build.sh")
-    assert "for q in b6-system b6-launcher b6-settings; do" in build and "for u in b6-screen; do" in build
+    assert "for q in b6-system b6-launcher b6-settings b6-clockfont; do" in build and "for u in b6-screen; do" in build
 
 
 def write(path, text):

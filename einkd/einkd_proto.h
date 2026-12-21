@@ -125,7 +125,14 @@ enum einkd_ctl_op {
 	                                faded with the picture, or left as it is), blur=0..4 (0 = faded only,
 	                                2 = default), wake=app|page (page: after a sleep whose screen an app drew,
 	                                einkd shows the screen from before the sleep at once; the app's redraw
-	                                follows). Stored in the policy file. Reply text: all three */
+	                                follows), clock=off|charging|always (clock on the sleep screen: for
+	                                b6-suspend, which asks for it with CTL_SLEEP arg 1 and CTL_SLEEP_CLOCK).
+	                                Stored in the policy file. Reply text: all four */
+	EINKD_CTL_SLEEP_CLOCK = 18,  /* while asleep: arg 1 = the clock on the sleep screen shows the time of now
+	                                (drawn or updated: HD update of its area, every 60th update and the first
+	                                one a GC16; nothing when it shows that minute), arg 0 = the clock is taken off
+	                                again. The reply comes when the update is on the panel and the output is
+	                                off. CTL_SLEEP with arg 1 draws the clock as part of the sleep screen */
 };
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };

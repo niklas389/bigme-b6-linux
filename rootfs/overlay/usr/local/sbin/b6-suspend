@@ -46,6 +46,14 @@
 #               Wake reason: Android's /sys/kernel/wakeup_reasons on the stock kernel; on mainline (none) the
 #               interrupts whose count rose during the sleep ("179 mtk-pmic-keys"; /proc/interrupts, the
 #               PMIC's parent interrupt alone does not tell the power key from the RTC).
+#               Clock on the sleep screen (einkd's sleep-screen option clock=off|charging|always, Settings ->
+#               Display and light -> Sleep screen; Niklas 2026-12-21): always, or charging = while USB power
+#               is connected. "pre" asks einkd for it with the sleep screen (einkctl sleep clock); while the
+#               screen is off the time is brought up to date once a minute (einkctl sleep-clock: one HD
+#               update of the clock's area, no flash; each 60th a GC16): in the charging wait and in "watch" by the loop, across
+#               a system sleep by an RTC alarm at the next full minute (rtc0 wakealarm; such a wake is not a
+#               wanted one: update, sleep again, no journal line). USB power gone with "charging": the clock
+#               is taken off (einkctl sleep-clock off). off: none of this runs, no alarm is set.
 #   watch       while the screen is off: as soon as USB power is gone, run "now" (screen off on USB,
 #               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   auto        idle timeout (einkd): as "now", but nothing if the screen is already off or USB is
@@ -58,7 +66,8 @@
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,
 # B6_UPTIME, B6_RC (rc-service), B6_BATTLOG (battery history: "asleep" before, "awake" after a sleep),
-# B6_INTERRUPTS (/proc/interrupts), B6_SLEEP (sleep between USB checks after a charger wake).
+# B6_INTERRUPTS (/proc/interrupts), B6_SLEEP (sleep between USB checks after a charger wake),
+# B6_EINKD_STATE (einkd's policy file), B6_DATE (date).
 SYS=${B6_SYS:-/sys}
 RUN=${B6_RUN:-/run}
 CONF=${B6_CONF:-/etc/b6-power.conf}
@@ -69,6 +78,8 @@ RC=${B6_RC:-rc-service}
 BATTLOG=${B6_BATTLOG:-/usr/local/sbin/b6-battlog}
 GAUGE=${B6_GAUGE:-/usr/local/sbin/b6-gauge}
 INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
+EINKD_STATE=${B6_EINKD_STATE:-/var/lib/einkd/policies}
+DATE=${B6_DATE:-date}
 WAKE_ON="mtk-pmic-keys"
 COVER_WAKE=yes
 USB_WAKE=yes
@@ -192,6 +203,64 @@ wanted() {
 	return 1
 }
 
+# Clock on the sleep screen. The setting is einkd's (line "!sleepscreen<TAB>... clock=..." of its policy file),
+# read once per run; $RUN/b6-suspend.clock = einkd shows the clock, content = the minute it shows.
+clock_mode() {
+	[ -n "${CLOCK:-}" ] && return 0
+	CLOCK=$(sed -n 's/^!sleepscreen.*[[:space:]]clock=\([a-z]*\).*/\1/p' "$EINKD_STATE" 2>/dev/null)
+	[ -n "$CLOCK" ] || CLOCK=off
+}
+
+clock_active() {
+	clock_mode
+	case $CLOCK in
+		always) return 0 ;;
+		charging) usb_online ;;
+		*) return 1 ;;
+	esac
+}
+
+# Bring the clock up to date (or take it off); returns 0 if einkd was asked to draw
+clock_tick() {
+	clock_mode
+	[ "$CLOCK" = off ] && return 1
+	if clock_active; then
+		m=$("$DATE" +%H%M)
+		[ "$(cat "$RUN/b6-suspend.clock" 2>/dev/null)" = "$m" ] && return 1
+		"$EINKCTL" sleep-clock > /dev/null 2>&1 || return 1
+		echo "$m" > "$RUN/b6-suspend.clock"
+		return 0
+	fi
+	[ -e "$RUN/b6-suspend.clock" ] || return 1
+	"$EINKCTL" sleep-clock off > /dev/null 2>&1
+	rm -f "$RUN/b6-suspend.clock"
+	return 0
+}
+
+# Before a system sleep with the clock: RTC alarm at the next full minute. Less than 3 s to go: the minute is
+# waited for awake (an alarm that fires while the kernel suspends aborts the attempt).
+clock_alarm() {
+	clock_active || return 0
+	wa=$SYS/class/rtc/rtc0/wakealarm
+	[ -w "$wa" ] || return 0
+	sec=$("$DATE" +%S)
+	left=$((60 - ${sec#0}))
+	if [ $left -lt 3 ]; then
+		sleep "${B6_SLEEP:-$left}"
+		clock_tick
+		sec=$("$DATE" +%S)
+		left=$((60 - ${sec#0}))
+	fi
+	{ echo 0 > "$wa"; echo "+$left" > "$wa"; } 2>/dev/null
+	CLOCK_ALARM=1
+}
+
+clock_alarm_off() {
+	[ -n "${CLOCK_ALARM:-}" ] || return 0
+	echo 0 > "$SYS/class/rtc/rtc0/wakealarm" 2>/dev/null
+	CLOCK_ALARM=
+}
+
 pre() {
 	[ -e "$RUN/b6-screen.off" ] && return 0
 	st=$("$LIGHT" status 2>/dev/null)
@@ -207,7 +276,13 @@ pre() {
 	# sleep screen's flash is not lit. -t: not kept for the next boot.
 	"$LIGHT" -t off > /dev/null 2>&1 &
 	fade=$!
-	"$EINKCTL" sleep > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
+	rm -f "$RUN/b6-suspend.clock"
+	if clock_active; then
+		"$EINKCTL" sleep clock > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
+		"$DATE" +%H%M > "$RUN/b6-suspend.clock"
+	else
+		"$EINKCTL" sleep > /dev/null 2>&1 || log "einkd sleep handshake failed (einkd not running?)"
+	fi
 	wait "$fade"                                            # never frozen mid-fade, never racing with "post"
 	[ -e "$SYS/class/graphics/fb0/blank" ] && echo 4 > "$SYS/class/graphics/fb0/blank"   # stock kernel only
 	: > "$RUN/b6-screen.off"
@@ -243,7 +318,7 @@ post() {
 		"$LIGHT" -t set "$cold" "$warm" > /dev/null 2>&1    # one fade for both channels
 		rm -f "$RUN/b6-suspend.light"
 	fi
-	rm -f "$RUN/b6-screen.off"
+	rm -f "$RUN/b6-screen.off" "$RUN/b6-suspend.clock"
 }
 
 # Without wake-on-WLAN the WiFi driver disconnects on every suspend attempt and wpa_supplicant's
@@ -282,6 +357,7 @@ watch() {
 	exec 8> "$RUN/b6-suspend.watch"
 	flock -n 8 || exit 0
 	while [ -e "$RUN/b6-screen.off" ]; do
+		clock_tick
 		if ! usb_host; then
 			log "USB (computer) gone while the screen is off: suspending"
 			exec 8>&-
@@ -323,6 +399,8 @@ sleep_loop() {
 	held=
 	start=$(cut -d. -f1 "$UPTIME")
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
+		clock_alarm_off
+		clock_tick
 		if [ "$USB_STAY_AWAKE" = yes ] && usb_host; then
 			log "USB connected to a computer: staying awake after $n suspend(s), battery $(battery)"
 			return 0
@@ -336,7 +414,7 @@ sleep_loop() {
 				log "charging: staying awake with the screen off until the battery is full, battery $(battery)"
 				i=0                                  # the power key (cancel file) is seen within 0.2 s,
 				while [ ! -e "$RUN/b6-suspend.cancel" ]; do   # the charger is asked every 25th round
-					[ $((i % 25)) = 0 ] && ! charging && break
+					[ $((i % 25)) = 0 ] && { clock_tick; charging || break; }
 					sleep "${CHARGE_POLL:-0.2}"
 					i=$((i + 1))
 				done
@@ -347,6 +425,7 @@ sleep_loop() {
 			fi
 		fi
 		wifi_off
+		clock_alarm
 		irq_snapshot
 		usb_snapshot
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
@@ -401,6 +480,10 @@ sleep_loop() {
 			log "woken by $(reason)- battery empty ($(battery)): staying awake for the power-off"
 			return 0
 		fi
+		# a wake by the clock's alarm (the minute it was set for has come): no journal line per minute
+		if [ -n "${CLOCK_ALARM:-}" ] && [ "$(cat "$RUN/b6-suspend.clock" 2>/dev/null)" != "$("$DATE" +%H%M)" ]; then
+			continue
+		fi
 		log "woken by $(reason)- sleeping again, battery $(battery)"
 	done
 	log "cancelled"
@@ -443,6 +526,7 @@ case ${1:-now} in
 		[ -x "$GAUGE" ] && "$GAUGE" save > /dev/null 2>&1 8>&- 9>&-   # the state of charge survives a sleep that ends empty
 		sleep_loop
 		rc=$?
+		clock_alarm_off
 		: > "$RUN/b6-suspend.waking"             # a press until the screen is on: ignored
 		post                                     # the screen first
 		: > "$RUN/b6-suspend.woke"               # a press from here on: sleep again when this is done

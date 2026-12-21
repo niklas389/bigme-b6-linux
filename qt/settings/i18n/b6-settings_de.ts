@@ -251,6 +251,30 @@
         <source>For apps with their own sleep screen: the page from before the sleep appears first, the app&apos;s own refresh follows.</source>
         <translation>Für Apps mit eigenem Ruhebildschirm: Zuerst erscheint die Seite von vor dem Ruhezustand, dann aktualisiert die App selbst.</translation>
     </message>
+    <message>
+        <source>Clock on the sleep screen</source>
+        <translation>Uhr auf dem Ruhebildschirm</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
+    <message>
+        <source>While charging</source>
+        <translation>Beim Laden</translation>
+    </message>
+    <message>
+        <source>Always</source>
+        <translation>Immer</translation>
+    </message>
+    <message>
+        <source>The reader wakes once a minute to update the clock. This uses considerably more battery during sleep.</source>
+        <translation>Der Reader wacht einmal pro Minute auf, um die Uhr zu aktualisieren. Das verbraucht im Ruhezustand deutlich mehr Akku.</translation>
+    </message>
+    <message>
+        <source>The time, updated once a minute while the screen is off. While charging: only with USB power connected.</source>
+        <translation>Die Uhrzeit, einmal pro Minute aktualisiert, solange der Bildschirm aus ist. Beim Laden: nur mit angeschlossenem USB-Strom.</translation>
+    </message>
 </context>
 <context>
     <name>KeyChoicePage</name>

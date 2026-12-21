@@ -502,14 +502,16 @@ def app(exe):
         # Sleep screen: quality "As the app"; own sleep screen on (the test server starts with "keep": the blur
         # choice appears with it), blur Strong, last page at once (einkd stores them)
         run_app("SleepScreen", ["obj:pill-app", "obj:switch-sleep-dim", "wait300", "obj:pill-4",
-                                "obj:switch-wake-page", "wait300", "shot:%s/sleepscreen.png" % TT,
+                                "obj:switch-wake-page", "wait300", "obj:pill-always", "wait300",
+                                "shot:%s/sleepscreen.png" % TT,
                                 "texts:%s/sleepscreen.txt" % TT], sock=sock)
         r = subprocess.run([os.path.join(T, "einkctl"), "sleep-mode"], env=ein.env, capture_output=True, text=True)
         assert r.stdout.strip() == "app", r.stdout
         r = subprocess.run([os.path.join(T, "einkctl"), "sleep-screen"], env=ein.env, capture_output=True, text=True)
-        assert r.stdout.strip() == "screen=dim blur=4 wake=page", r.stdout
+        assert r.stdout.strip() == "screen=dim blur=4 wake=page clock=always", r.stdout
         t = texts("sleepscreen")
         assert "Blur and fade the screen" in t and "Show the last page at once" in t and "Strong" in t, t
+        assert "Clock on the sleep screen" in t and "While charging" in t and any("considerably more battery" in x for x in t), t
         print("  soft keys and display mode through einkd ok")
 
         # Date and time: zone Europe/Paris, network time off; language German

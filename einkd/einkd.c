@@ -835,6 +835,11 @@ struct srv {
 	int sleep_blur;            /* own sleep screen: blur strength 0..4 (CTL_SLEEP_SCREEN; 2 = default) */
 	int sleep_page;            /* after an app's sleep screen: show the screen from before the sleep at once */
 	int sleep_opt_stored;      /* the options were set with CTL_SLEEP_SCREEN: kept in the policy file */
+	int sleep_clock;           /* clock=off|charging|always (0..2): the setting b6-suspend reads; einkd only keeps it */
+	int clock_want;            /* this sleep was asked for with the clock (CTL_SLEEP arg 1) */
+	int clock_shown;           /* the clock is on the sleep screen; clock_min = the minute it shows (h * 60 + m) */
+	int clock_min, clock_ticks;
+	int clock_ctl;             /* control client waiting for a clock update (main loop: output off, then the reply) */
 	int wake_on;               /* resume: an app repaints now, switch the output on while it does (main loop) */
 	long long last_touch;      /* last touch frame (idle output off) */
 	int sleep_stored;          /* the sleep-screen mode was set with CTL_SLEEP_MODE: kept in the policy file */
@@ -1211,6 +1216,246 @@ static int sleep_app_drew(struct srv *s)
 	return 0;
 }
 
+/* ---- Clock on the sleep screen (Niklas 2026-12-21; clock=charging|always) ----
+ * The time in the upper middle of the screen, laid over the sleep screen (an app's or einkd's own): black digits
+ * with a white rim, no box (Niklas). b6-suspend asks for it: CTL_SLEEP arg 1 (part of the one sleep-screen
+ * update), then CTL_SLEEP_CLOCK once a minute (system sleep: by RTC alarm).
+ * Digits: the atlas of b6-clockfont (qt/clockfont: "0123456789:" in the UI font, a PGM of 11 cells; file
+ * EINKD_CLOCK_FONT, default /run/b6-clock.pgm, read again when it changed). Without it einkd's own: round
+ * strokes from lines and elliptic arcs on a 1 x 1.8 cell.
+ * Updates are HD (16 greys, only changed pixels driven, no flash): a DU would turn the picture below the digits
+ * into black and white. */
+#define CLOCK_DH 150                   /* own digits: height, cell width, stroke */
+#define CLOCK_DW (CLOCK_DH * 10 / 18)
+#define CLOCK_STROKE 15.0f
+#define CLOCK_RIM 6                    /* white rim around the ink, px */
+#define CLOCK_FULL_EVERY 60            /* every 60th update of the clock is a GC16 of its area (ghosts) */
+#define CLOCK_CELLS 11                 /* 0..9 and the colon */
+static struct {
+	uint8_t *ink;                      /* CLOCK_CELLS cells side by side: coverage */
+	int cw, ch;                        /* cell size */
+	int cx0, cx1;                      /* the colon's inked columns in its cell */
+	int w, h;                          /* the clock's area on the screen (with the rim) */
+	uint8_t *under;                    /* the sleep screen below it, w x h */
+	struct timespec mtime;
+	int own;                           /* einkd's own digits are loaded */
+} clk;
+static const char *clock_font = "/run/b6-clock.pgm";
+static const char *clock_conf = "/etc/b6-time.conf";   /* CLOCK_FORMAT=12|24 (Settings; EINKD_TIME_CONF) */
+static const char *clock_fake;         /* EINKD_CLOCK_FILE: file with the seconds since the epoch (tests) */
+
+/* A stroke: line (x0, y0)-(x1, y1), or with arc set an elliptic arc, centre (x0, y0), radii (x1, y1), from a0
+ * to a1 degrees (y down: 0 = right, 90 = bottom, 270 = top). */
+struct clock_stroke { int arc; float x0, y0, x1, y1, a0, a1; };
+#define CL(x0, y0, x1, y1) { 0, x0, y0, x1, y1, 0, 0 }
+#define CA(cx, cy, rx, ry, a0, a1) { 1, cx, cy, rx, ry, a0, a1 }
+#define CEND { -1, 0, 0, 0, 0, 0, 0 }
+static const struct clock_stroke clock_digit[10][4] = {
+	{ CA(.5f, .9f, .5f, .9f, 0, 360), CEND },
+	{ CL(.2f, .38f, .58f, 0), CL(.58f, 0, .58f, 1.8f), CEND },
+	{ CA(.5f, .5f, .5f, .5f, 180, 405), CL(.854f, .854f, 0, 1.8f), CL(0, 1.8f, 1, 1.8f), CEND },
+	{ CA(.5f, .45f, .5f, .45f, 200, 450), CA(.5f, 1.35f, .5f, .45f, 270, 520), CEND },
+	{ CL(.75f, 0, 0, 1.25f), CL(0, 1.25f, 1, 1.25f), CL(.75f, 0, .75f, 1.8f), CEND },
+	{ CL(.9f, 0, .17f, 0), CL(.17f, 0, .135f, .8f), CA(.45f, 1.25f, .55f, .55f, 235, 505), CEND },
+	{ CA(.5f, 1.25f, .5f, .55f, 0, 360), CA(.9f, 1.25f, .9f, 1.25f, 180, 262), CEND },
+	{ CL(0, 0, 1, 0), CL(1, 0, .35f, 1.8f), CEND },
+	{ CA(.5f, .43f, .43f, .43f, 0, 360), CA(.5f, 1.33f, .5f, .47f, 0, 360), CEND },
+	{ CA(.5f, .55f, .5f, .55f, 0, 360), CA(.1f, .55f, .9f, 1.25f, 0, 82), CEND },
+};
+
+/* Coverage of a round stroke of width CLOCK_STROKE along (ax, ay)-(bx, by) into a cw x ch buffer */
+static void clock_seg(uint8_t *buf, int cw, int ch, int ox, float ax, float ay, float bx, float by)
+{
+	const float hw = CLOCK_STROKE / 2;
+	int x0 = (int)((ax < bx ? ax : bx) - hw - 1), x1 = (int)((ax > bx ? ax : bx) + hw + 2);
+	int y0 = (int)((ay < by ? ay : by) - hw - 1), y1 = (int)((ay > by ? ay : by) + hw + 2);
+	float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+	for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < ch; y++)
+		for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < cw; x++) {
+			float px = (float)x + .5f - ax, py = (float)y + .5f - ay, t = l2 > 0 ? (px * dx + py * dy) / l2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			float ex = px - t * dx, ey = py - t * dy, c = hw + .5f - sqrtf(ex * ex + ey * ey);
+			if (c <= 0) continue;
+			uint8_t *d = buf + (size_t)y * cw * CLOCK_CELLS + ox + x, v = (uint8_t)(c >= 1 ? 255 : (int)(c * 255));
+			if (v > *d) *d = v;
+		}
+}
+
+static void clock_own_digits(void)
+{
+	const int cw = CLOCK_DW, ch = CLOCK_DH;
+	const float in = CLOCK_STROKE / 2, sx = (float)cw - 2 * in - 8, sy = ((float)ch - 2 * in) / 1.8f, x = in + 4;
+	uint8_t *buf = calloc((size_t)cw * CLOCK_CELLS, (size_t)ch);
+	if (!buf) return;
+	for (int g = 0; g < 10; g++)
+		for (const struct clock_stroke *k = clock_digit[g]; k->arc >= 0; k++) {
+			if (!k->arc) {
+				clock_seg(buf, cw, ch, g * cw, x + k->x0 * sx, in + k->y0 * sy, x + k->x1 * sx, in + k->y1 * sy);
+				continue;
+			}
+			float px = 0, py = 0;
+			for (int i = 0; i <= 40; i++) {
+				float a = (k->a0 + (k->a1 - k->a0) * (float)i / 40) * 3.14159265f / 180;
+				float qx = x + (k->x0 + k->x1 * cosf(a)) * sx, qy = in + (k->y0 + k->y1 * sinf(a)) * sy;
+				if (i) clock_seg(buf, cw, ch, g * cw, px, py, qx, qy);
+				px = qx; py = qy;
+			}
+		}
+	for (int k = 0; k < 2; k++)
+		clock_seg(buf, cw, ch, 10 * cw, (float)cw / 2, (float)ch * (k ? .74f : .32f), (float)cw / 2, (float)ch * (k ? .74f : .32f) + .01f);
+	free(clk.ink);
+	clk.ink = buf; clk.cw = cw; clk.ch = ch; clk.own = 1;
+}
+
+/* The digits: the atlas if there is one (again when the file changed), else einkd's own. Sets the area's size. */
+static void clock_font_load(void)
+{
+	struct stat st;
+	FILE *f = NULL;
+	int w = 0, h = 0, max = 0;
+	if (stat(clock_font, &st)) {            /* no atlas (any more): einkd's own digits */
+		if (!clk.own) { free(clk.ink); clk.ink = NULL; }
+		memset(&clk.mtime, 0, sizeof clk.mtime);
+	} else if (st.st_mtim.tv_sec != clk.mtime.tv_sec || st.st_mtim.tv_nsec != clk.mtime.tv_nsec) {
+		f = fopen(clock_font, "rb");
+		clk.mtime = st.st_mtim;             /* read once per version of the file, good or not */
+	}
+	if (f) {
+		uint8_t *buf = NULL;
+		if (fscanf(f, "P5 %d %d %d", &w, &h, &max) == 3 && fgetc(f) != EOF && max == 255 && w % CLOCK_CELLS == 0 &&
+		    w >= 8 * CLOCK_CELLS && w <= 300 * CLOCK_CELLS && h >= 16 && h <= 500 && (buf = malloc((size_t)w * h)) &&
+		    fread(buf, 1, (size_t)w * h, f) == (size_t)w * h) {
+			free(clk.ink);
+			clk.ink = buf; clk.cw = w / CLOCK_CELLS; clk.ch = h; clk.own = 0;
+		} else {
+			fprintf(stderr, "einkd: %s: not a clock atlas (PGM, 11 cells): own digits\n", clock_font);
+			free(buf);
+			if (!clk.own) { free(clk.ink); clk.ink = NULL; }
+		}
+		fclose(f);
+	}
+	if (!clk.ink) clock_own_digits();
+	if (!clk.ink) return;
+	clk.cx0 = clk.cw; clk.cx1 = -1;
+	for (int y = 0; y < clk.ch; y++)
+		for (int x = 0; x < clk.cw; x++)
+			if (clk.ink[(size_t)y * clk.cw * CLOCK_CELLS + 10 * clk.cw + x] > 64) {
+				if (x < clk.cx0) clk.cx0 = x;
+				if (x > clk.cx1) clk.cx1 = x;
+			}
+	if (clk.cx1 < 0) { clk.cx0 = 0; clk.cx1 = clk.cw / 4; }
+	int w2 = 4 * clk.cw + (clk.cx1 - clk.cx0 + 1) + 2 * (clk.cw / 6) + 2 * CLOCK_RIM, h2 = clk.ch + 2 * CLOCK_RIM;
+	if (w2 != clk.w || h2 != clk.h || !clk.under) {
+		free(clk.under);
+		clk.under = malloc((size_t)w2 * h2);
+		clk.w = w2; clk.h = h2;
+	}
+}
+
+static struct rect clock_rect(struct srv *s)
+{
+	int x0 = (s->lw - clk.w) / 2, y0 = s->lh * 12 / 100;
+	return (struct rect){ x0, y0, x0 + clk.w - 1, y0 + clk.h - 1 };
+}
+
+/* One glyph over scr: its columns c0..c1 at (x, y); first the white rim (the ink spread by CLOCK_RIM), then
+ * the ink in black. */
+static void clock_glyph(struct srv *s, int g, int c0, int c1, int x, int y)
+{
+	const uint8_t *ink = clk.ink + (size_t)g * clk.cw;
+	const size_t pitch = (size_t)clk.cw * CLOCK_CELLS;
+	const int R = CLOCK_RIM;
+	for (int pass = 0; pass < 2; pass++)
+		for (int gy = -R; gy < clk.ch + R; gy++)
+			for (int gx = c0 - R; gx <= c1 + R; gx++) {
+				int sx = x + gx - c0, sy = y + gy, a = 0;
+				if (sx < 0 || sy < 0 || sx >= s->lw || sy >= s->lh) continue;
+				uint8_t *d = s->scr + (size_t)sy * s->lw + sx;
+				if (pass) {
+					if (gy >= 0 && gy < clk.ch && gx >= c0 && gx <= c1) a = ink[(size_t)gy * pitch + gx];
+					if (a) *d = (uint8_t)(*d * (255 - a) / 255);
+					continue;
+				}
+				for (int dy = -R; dy <= R && a < 255; dy++)
+					for (int dx = -R; dx <= R; dx++) {
+						int qx = gx + dx, qy = gy + dy;
+						if (qx < c0 || qx > c1 || qy < 0 || qy >= clk.ch || dx * dx + dy * dy > R * R + R) continue;
+						int v = ink[(size_t)qy * pitch + qx];
+						if (v > a) a = v;
+					}
+				if (a) *d = (uint8_t)(*d + (255 - *d) * a / 255);
+			}
+}
+
+/* The minute of now as h * 60 + m (local time); *h12 = CLOCK_FORMAT=12 in the time settings */
+static int clock_now(int *h12)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+	char line[64];
+	FILE *ff = clock_fake ? fopen(clock_fake, "r") : NULL;
+	if (ff) {
+		if (fgets(line, sizeof line, ff)) t = (time_t)atoll(line);
+		fclose(ff);
+	}
+	tzset();
+	localtime_r(&t, &tm);
+	*h12 = 0;
+	FILE *f = fopen(clock_conf, "r");
+	while (f && fgets(line, sizeof line, f))
+		if (!strncmp(line, "CLOCK_FORMAT=", 13)) *h12 = atoi(line + 13) == 12;
+	if (f) fclose(f);
+	return tm.tm_hour * 60 + tm.tm_min;
+}
+
+/* The time of now over the sleep screen in scr. The first time the screen below is kept (clk.under); later
+ * the digits before are taken away with it. Returns the area (empty: no digits, nothing drawn). */
+static struct rect clock_draw(struct srv *s)
+{
+	if (!s->clock_shown) clock_font_load();
+	if (!clk.ink || !clk.under || clk.w > s->lw || clk.h > s->lh) return EMPTY;
+	struct rect r = clock_rect(s);
+	int h12, min = clock_now(&h12), h = min / 60, m = min % 60;
+	for (int y = 0; y < clk.h; y++) {
+		uint8_t *scr = s->scr + (size_t)(r.y0 + y) * s->lw + r.x0, *u = clk.under + (size_t)y * clk.w;
+		if (s->clock_shown) memcpy(scr, u, (size_t)clk.w);
+		else memcpy(u, scr, (size_t)clk.w);
+	}
+	if (h12) h = h % 12 ? h % 12 : 12;
+	int x = r.x0 + CLOCK_RIM, y = r.y0 + CLOCK_RIM;
+	if (h >= 10 || !h12) clock_glyph(s, h / 10, 0, clk.cw - 1, x, y);     /* 12 h: no leading zero */
+	x += clk.cw;
+	clock_glyph(s, h % 10, 0, clk.cw - 1, x, y);
+	x += clk.cw + clk.cw / 6;
+	clock_glyph(s, 10, clk.cx0, clk.cx1, x, y);
+	x += clk.cx1 - clk.cx0 + 1 + clk.cw / 6;
+	clock_glyph(s, m / 10, 0, clk.cw - 1, x, y);
+	x += clk.cw;
+	clock_glyph(s, m % 10, 0, clk.cw - 1, x, y);
+	s->clock_shown = 1;
+	s->clock_min = min;
+	return r;
+}
+
+/* Take the clock out of scr: what the visible surfaces show there (wake: einkd's own sleep screen is composed
+ * anew anyway), or with under the sleep screen kept below it (clock off during the sleep). Returns its area. */
+static struct rect clock_erase(struct srv *s, int under)
+{
+	if (!s->clock_shown) return EMPTY;
+	struct rect r = clock_rect(s);
+	s->clock_shown = 0;
+	if (under) {
+		for (int y = 0; y < clk.h; y++)
+			memcpy(s->scr + (size_t)(r.y0 + y) * s->lw + r.x0, clk.under + (size_t)y * clk.w, (size_t)clk.w);
+		return r;
+	}
+	fb_fill(s, r.x0, r.y0, r.x1, r.y1, 0xff);
+	int order[2] = { bar_visible(s) ? s->bar : -1, focused(s) };
+	for (int k = 0; k < 2; k++)
+		if (order[k] >= 0) blit(s, &s->cl[order[k]], screen_to_surf(s, &s->cl[order[k]], r));
+	return r;
+}
+
 static void sleep_own_screen(struct srv *s)
 {
 	int w = s->lw, h = s->lh, R = sleep_blur_radius[s->sleep_blur];
@@ -1235,6 +1480,15 @@ static void sleep_own_screen(struct srv *s)
  * held updates are sent. Returns 1 when a full update of the screen follows from here. */
 static int sleep_wake(struct srv *s, long long now)
 {
+	/* the clock goes first: the comparisons below and the next sleep's see the screen without it. Nobody
+	 * repaints its box when the app drew no sleep screen (Qt apps do nothing on RESUMED): it is sent with what
+	 * was held (not for wake=page and einkd's own screen: the whole screen follows) */
+	struct rect ck = clock_erase(s, 0);
+	if (!rect_empty(ck) && !s->sleep_own) {
+		if (rect_empty(s->sleep_held)) s->sleep_held_mode = EINKD_GC16;
+		s->sleep_held = rect_union(s->sleep_held, ck);
+	}
+	s->clock_want = 0;
 	if (!s->sleep_own) {
 		if (s->sleep_page && s->sleep_app && sleep_app_drew(s)) {
 			/* wake=page: the screen from before the sleep goes back on the panel now, as a page turn is
@@ -1296,11 +1550,11 @@ static int prof_add(struct srv *s, const char *name)
 	return k;
 }
 
-/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page" (any subset). 0 = all taken, -1 = a bad
+/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always" (any subset). 0 = all taken, -1 = a bad
  * word (nothing changed). */
 static int sleep_opts_set(struct srv *s, const char *text)
 {
-	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page;
+	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page, ck = s->sleep_clock;
 	char buf[96], *save = NULL;
 	snprintf(buf, sizeof buf, "%s", text);
 	for (char *w = strtok_r(buf, " \t\n", &save); w; w = strtok_r(NULL, " \t\n", &save)) {
@@ -1308,17 +1562,21 @@ static int sleep_opts_set(struct srv *s, const char *text)
 		else if (!strcmp(w, "screen=keep")) dim = 0;
 		else if (!strcmp(w, "wake=app")) page = 0;
 		else if (!strcmp(w, "wake=page")) page = 1;
+		else if (!strcmp(w, "clock=off")) ck = 0;
+		else if (!strcmp(w, "clock=charging")) ck = 1;
+		else if (!strcmp(w, "clock=always")) ck = 2;
 		else if (!strncmp(w, "blur=", 5) && w[5] >= '0' && w[5] <= '4' && !w[6]) blur = w[5] - '0';
 		else return -1;
 	}
-	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page;
+	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page; s->sleep_clock = ck;
 	return 0;
 }
 
 static void sleep_opts_text(const struct srv *s, char *out, size_t n)
 {
-	snprintf(out, n, "screen=%s blur=%d wake=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
-		 s->sleep_page ? "page" : "app");
+	static const char *const ck[3] = { "off", "charging", "always" };
+	snprintf(out, n, "screen=%s blur=%d wake=%s clock=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
+		 s->sleep_page ? "page" : "app", ck[s->sleep_clock]);
 }
 
 /* State file: "NAME<TAB>PRESET[<TAB>custom policy]" per app (PRESET "-" = none). Without it, the
@@ -1830,6 +2088,11 @@ static void sleep_settle(struct srv *s, long long now)
 		sleep_last_id = s->cl[f].id;
 	}
 	if (s->sleep_dim && !s->fb_open && !drew && !s->sleep_app_dmg && !still) sleep_own_screen(s);
+	if (s->clock_want && !s->fb_open) {     /* the clock: part of the sleep screen's one update */
+		s->clock_shown = 0;
+		s->clock_ticks = 0;
+		s->sleep_draw = rect_union(s->sleep_draw, clock_draw(s));
+	}
 	if (!rect_empty(s->sleep_draw)) {       /* the app's sleep screen (or einkd's own): its final image, one update */
 		struct rect d = s->sleep_draw;
 		s->sleep_draw = EMPTY;
@@ -1854,6 +2117,7 @@ static void remove_client(struct srv *s, int i, long long now)
 	c->fd = -1;
 	if (s->await == i) s->await = -1;
 	if (s->owner == i) s->owner = -1;
+	if (s->clock_ctl == i) s->clock_ctl = -1;
 	if (s->sleep_ctl == i) {                /* the requester is gone: no sleep, what was held goes out */
 		s->sleep_ctl = -1; s->sleep_phase = SLEEP_NONE; s->p.noclean = 0; s->p.sleeping = 0;
 		sleep_wake(s, now);
@@ -2248,6 +2512,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		s->p.sleep_rect = EMPTY;
 		s->sleep_own = 0;
 		s->sleep_app_dmg = 0;
+		s->clock_want = q->arg == 1;
 		memcpy(sleep_before, s->scr, (size_t)s->lw * s->lh);
 		s->sleep_ctl = i;
 		s->sleep_serial++;
@@ -2275,6 +2540,31 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		snprintf(text, sizeof text, "%d", s->rot);
 		ctl_reply(c, 0, text);
 		return;
+	case EINKD_CTL_SLEEP_CLOCK: {
+		if (!s->asleep) { ctl_reply(c, EAGAIN, "not asleep"); return; }
+		if (s->clock_ctl >= 0) { ctl_reply(c, EBUSY, "clock update in progress"); return; }
+		struct rect r;
+		int mode = EINKD_HD, h12;
+		if (!q->arg) {
+			if (!s->clock_shown) { ctl_reply(c, 0, "off"); return; }
+			r = clock_erase(s, 1);
+			mode = EINKD_GC16;
+		} else {
+			if (s->clock_shown && s->clock_min == clock_now(&h12)) { ctl_reply(c, 0, "same"); return; }
+			if (!s->clock_shown) { mode = EINKD_GC16; s->clock_ticks = 0; }
+			else if (++s->clock_ticks % CLOCK_FULL_EVERY == 0) mode = EINKD_GC16;
+			r = clock_draw(s);
+			if (rect_empty(r)) { ctl_reply(c, ENOENT, "no clock digits"); return; }
+		}
+		/* asleep = the pipeline holds everything: this one update goes out now. Not panel_request: no
+		 * follow-up pass is left behind for the wake. */
+		s->p.hold = 0;
+		panel_request_one(&s->p, mode, srv_panel_rect(s, r), now);
+		flush_pending(&s->p, now);
+		s->p.hold = 1;
+		s->clock_ctl = i;               /* main loop: output off (the driver finishes the update), then the reply */
+		return;
+	}
 	case EINKD_CTL_SLEEP_MODE:
 		if (q->arg != EINKD_PROFILE_BACK) {
 			if (q->arg > SLEEPMODE_REGAL) { ctl_reply(c, EINVAL, "sleep mode 0..3"); return; }
@@ -2288,7 +2578,7 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	case EINKD_CTL_SLEEP_SCREEN:
 		if (ctext && *ctext) {
 			if (sleep_opts_set(s, ctext) < 0) {
-				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page");
+				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always");
 				return;
 			}
 			s->sleep_opt_stored = 1;
@@ -2937,7 +3227,10 @@ int main(int argc, char **argv)
 		rot_set(&s, s.rot_saved);
 		memset(s.scr, 0xff, (size_t)s.lw * s.lh);
 	}
-	s.sleep_ctl = -1;
+	s.sleep_ctl = s.clock_ctl = -1;
+	clock_conf = env_or("EINKD_TIME_CONF", clock_conf);
+	clock_font = env_or("EINKD_CLOCK_FONT", clock_font);
+	clock_fake = getenv("EINKD_CLOCK_FILE");
 	s.owner = -1;
 	s.await = -1;
 	s.sleep_held = s.sleep_draw = EMPTY;
@@ -3007,6 +3300,12 @@ int main(int argc, char **argv)
 			}
 			if (s.p.verbose) fprintf(stderr, "einkd: display off at %lld, last flush %lld\n", now, s.p.last_flush);
 			sleep_finish(&s, 0);
+		}
+		if (s.clock_ctl >= 0) {         /* a clock update while asleep: on the panel when the output is off */
+			if (s.asleep && hw_is_on(&hw) && hw_off(&hw) < 0)
+				fprintf(stderr, "einkd: display off: %s\n", strerror(errno));
+			if (s.cl[s.clock_ctl].fd >= 0) ctl_reply(&s.cl[s.clock_ctl], 0, s.clock_shown ? "shown" : "off");
+			s.clock_ctl = -1;
 		}
 		if (s.sleep_phase != SLEEP_NONE && s.sleep_deadline < next) next = s.sleep_deadline;
 		if (s.pw_wait) {

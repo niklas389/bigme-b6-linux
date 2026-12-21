@@ -1,0 +1,16 @@
+# Digits of the sleep-screen clock in the UI font, for einkd (qt/clockfont; einkd reads the file when a sleep
+# with the clock begins and draws its own plain digits without it). Font: B6_CLOCK_FAMILY (default sans-serif =
+# the UI font), B6_CLOCK_WEIGHT (600), B6_CLOCK_HEIGHT (150 px) in /etc/default/einkd.
+[Unit]
+Description=Clock digits for the sleep screen
+After=local-fs.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/einkd
+Environment=QT_QPA_PLATFORM=offscreen
+ExecStart=/usr/local/bin/b6-clockfont /run/b6-clock.pgm
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

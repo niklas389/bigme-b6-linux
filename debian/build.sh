@@ -55,7 +55,7 @@ done
 "$REPO/qt/build.sh" arm64 > /dev/null
 install -D -m 0644 "$REPO/work/qt/stage-arm64/usr/local/lib/qt6/plugins/platforms/libqeinkd.so" \
 	"$STAGE/usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so"
-for q in b6-system b6-launcher b6-settings; do
+for q in b6-system b6-launcher b6-settings b6-clockfont; do
 	install -m 0755 "$REPO/work/qt/stage-arm64/usr/local/bin/$q" "$STAGE/usr/local/bin/$q"
 done
 install -D -m 0755 "$REPO/work/qt/stage-arm64/usr/local/libexec/b6-settings-helper" "$STAGE/usr/local/libexec/b6-settings-helper"
@@ -153,7 +153,7 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
 UNITS="einkd.service einkterm.service b6-system.service b6-launcher.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
-b6-battlog.service b6-gauge.service b6-gauge.timer b6-boot-ok.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
+b6-battlog.service b6-clockfont.service b6-gauge.service b6-gauge.timer b6-boot-ok.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \

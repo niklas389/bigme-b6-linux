@@ -13,3 +13,12 @@ EINKD_OPTS="-b 64"
 # Display output (bridge, display path: about 20 mA) off this many ms after the last update and the last touch;
 # on again at a touch or with the next update (0.2 s). 0 = never off while awake.
 #EINKD_IDLE_OFF_MS=2000
+
+# Clock on the sleep screen (Settings -> Display and light -> Sleep screen; einkctl sleep-screen clock=...):
+# its digits are rendered at boot by b6-clockfont.service in the UI font. Another font, weight (100..900) or
+# digit height in pixels:
+#B6_CLOCK_FAMILY=sans-serif
+#B6_CLOCK_WEIGHT=600
+#B6_CLOCK_HEIGHT=150
+# einkd reads the result from EINKD_CLOCK_FONT (default /run/b6-clock.pgm); without it it draws plain digits of
+# its own.

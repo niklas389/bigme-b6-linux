@@ -558,6 +558,37 @@ policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only t
   KOReader's GC16 + HD chained. The page was complete 0.15 s earlier than KOReader's first update in that
   test; KOReader answers faster there than after a real sleep (about 1 s), which is not measured yet.
 
+## Clock on the sleep screen (2026-12-21, Niklas)
+
+Setting `clock=off|charging|always` among einkd's sleep-screen options (`einkctl sleep-screen`, Settings →
+Display and light → Sleep screen: Off / While charging / Always with a battery warning). einkd only keeps the
+setting and draws; `b6-suspend` decides and drives (`rootfs/overlay/usr/local/sbin/b6-suspend`, header):
+- screen off (`pre`): `einkctl sleep clock` (CTL_SLEEP arg 1): the time is part of the sleep screen's one GC16.
+  "charging" = USB power connected at that moment.
+- once a minute `einkctl sleep-clock` (CTL_SLEEP_CLOCK): einkd redraws the digits over the kept sleep screen
+  and sends the clock's area as one HD update (16 greys, only changed pixels driven, no flash; a DU would turn
+  the picture below the digits black and white), every 60th as a GC16 (ghosts); the output goes off again and
+  the reply comes when the driver has finished. Who calls it: the charging wait and `watch` (screen off on a
+  computer's USB port) from their loops; across a system sleep an RTC alarm at the next full minute (`rtc0`
+  `wakealarm`, relative; less than 3 s to go: waited awake). A wake at that minute is not logged.
+- USB power gone with "charging": `einkctl sleep-clock off` restores the sleep screen below (GC16 of the area).
+- wake: the area is recomposed from the surfaces and sent with the held updates (Qt apps repaint nothing on
+  RESUMED); nothing extra for einkd's own sleep screen and wake=page (whole screen follows).
+- off: none of this runs: no extra einkctl call, no alarm (tests in `test_b6suspend.py` compare the calls).
+
+Look (Niklas: no background, no border, system font): black digits with a 6 px white rim, upper middle (12 %
+from the top), 150 px high. The digits come from `b6-clockfont` (`qt/clockfont`, Qt offscreen, run at boot by
+`b6-clockfont.service`): "0123456789:" in the UI font (`sans-serif`, weight 600) as a PGM atlas of 11 cells
+in `/run/b6-clock.pgm`; `B6_CLOCK_FAMILY`, `B6_CLOCK_WEIGHT`, `B6_CLOCK_HEIGHT` in `/etc/default/einkd` choose
+another. einkd reads the file when a sleep with the clock begins (again when it changed); without it it draws
+plain round-stroke digits of its own. 12/24 h from `/etc/b6-time.conf`.
+
+Checked on the reader (#218, on a computer's USB port, "charging", `work/device/2026-12-21_clock/`): sleep
+screen with the clock as one GC16; minute updates `stock 0x21 dither 4`, 11398 pixels driven, 0.5–2.8 s after
+the minute (the watch loop's 2 s period). **Not checked on the reader:** the RTC-alarm path across a system
+sleep (self-test only; `rtc0` has `wakealarm` and is a wakeup source) and its cost per wake; to be measured
+with the long runs.
+
 ## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
 
 Purpose: drive a warm panel with the longer tables of a colder temperature range, to test those tables without

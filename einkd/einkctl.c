@@ -202,6 +202,10 @@ int main(int argc, char **argv)
 		}
 		return ctl(EINKD_CTL_SLEEP_MODE, m, 1, 2000);
 	}
+	if (argc == 3 && !strcmp(cmd, "sleep") && !strcmp(argv[2], "clock"))   /* with the clock on the sleep screen */
+		return ctl(EINKD_CTL_SLEEP, 1, 0, 6000);
+	if (argc == 3 && !strcmp(cmd, "sleep-clock") && !strcmp(argv[2], "off"))
+		return ctl(EINKD_CTL_SLEEP_CLOCK, 0, 0, 6000);
 	if (!strcmp(cmd, "sleep-screen")) {            /* options as words; none = query */
 		char text[96] = "";
 		for (int k = 2; k < argc; k++) {
@@ -249,6 +253,7 @@ int main(int argc, char **argv)
 	if (argc == 2) {
 		if (!strcmp(cmd, "clean")) return ctl(EINKD_CTL_CLEAN, 0, 0, 2000);
 		if (!strcmp(cmd, "sleep")) return ctl(EINKD_CTL_SLEEP, 0, 0, 6000);
+		if (!strcmp(cmd, "sleep-clock")) return ctl(EINKD_CTL_SLEEP_CLOCK, 1, 0, 6000);
 		if (!strcmp(cmd, "resume")) return ctl(EINKD_CTL_RESUME, 0, 1, 2000);   /* prints "redraw" or nothing */
 		if (!strcmp(cmd, "list")) return ctl(EINKD_CTL_LIST, 0, 1, 2000);
 		if (!strcmp(cmd, "home")) return ctl(EINKD_CTL_HOME, 0, 0, 2000);
@@ -268,7 +273,8 @@ usage:
 		"       einkctl idle [MINUTES]   (auto sleep; 0 = off)\n"
 		"       einkctl rotate [0|1|2|3|portrait|left|upside-down|right]\n"
 		"       einkctl sleep-mode [gc16|hd|regal|app]   (how the sleep screen is drawn)\n"
-		"       einkctl sleep-screen [screen=dim|keep] [blur=0..4] [wake=app|page]\n"
+		"       einkctl sleep-screen [screen=dim|keep] [blur=0..4] [wake=app|page] [clock=off|charging|always]\n"
+		"       einkctl sleep clock | sleep-clock [off]   (clock on the sleep screen: b6-suspend)\n"
 		"       einkctl clean | sleep | resume | list | home\n"
 		"       einkctl focus ID\n"
 		"       einkctl show [-F] [-m refresh] [-t secs] VALUE|FILE.pgm [x y]\n"

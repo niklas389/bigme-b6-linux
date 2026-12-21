@@ -68,7 +68,7 @@ def main():
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
             elif cmd.startswith("/usr/local/bin/"):
-                ui = {"einkd", "einkctl", "einkterm", "b6-system", "b6-launcher", "b6-settings"}
+                ui = {"einkd", "einkctl", "einkterm", "b6-system", "b6-launcher", "b6-settings", "b6-clockfont"}
                 assert cmd.rsplit("/", 1)[1] in helpers | ui | {"reboot-bootloader", "umtprd"}, cmd
             elif cmd == "/usr/local/libexec/b6-settings-helper":
                 assert "/usr/local/libexec/b6-settings-helper" in build

@@ -1,6 +1,7 @@
 // Sleep screen: how it is drawn (einkd CTL_SLEEP_MODE) and einkd's options for it (CTL_SLEEP_SCREEN): its own
 // sleep screen for apps that draw none (the screen blurred and faded with a small picture) and how strong the
-// blur is; whether the page from before the sleep is shown at once after a wake.
+// blur is; whether the page from before the sleep is shown at once after a wake; a clock on the sleep screen
+// (einkd keeps the choice, b6-suspend acts on it: one wake per minute during a system sleep).
 import QtQuick
 import B6Ui
 
@@ -10,7 +11,9 @@ Column {
     property bool dim: S.sleepScreenOption("screen") === "dim"
     property string blur: S.sleepScreenOption("blur")
     property bool page: S.sleepScreenOption("wake") === "page"
+    property string clock: S.sleepScreenOption("clock")
     function read() {
+        d.clock = S.sleepScreenOption("clock")
         d.sleepMode = S.sleepMode()
         d.dim = S.sleepScreenOption("screen") === "dim"
         d.blur = S.sleepScreenOption("blur")
@@ -58,5 +61,20 @@ Column {
         sub: qsTr("For apps with their own sleep screen: the page from before the sleep appears first, the app's own refresh follows.")
         checked: d.page
         onToggled: (on) => { S.setSleepScreenOption("wake", on ? "page" : "app"); d.read() }
+    }
+    Heading { text: qsTr("Clock on the sleep screen") }
+    Pills {
+        x: Style.margin
+        pillWidth: (d.width - 2 * Style.margin - 24) / 3
+        model: [[qsTr("Off"), "off"], [qsTr("While charging"), "charging"], [qsTr("Always"), "always"]]
+        current: d.clock
+        onPicked: (v) => { S.setSleepScreenOption("clock", v); d.read() }
+    }
+    Item { width: 1; height: 24 }
+    Note {
+        small: true
+        text: d.clock === "always"
+              ? qsTr("The reader wakes once a minute to update the clock. This uses considerably more battery during sleep.")
+              : qsTr("The time, updated once a minute while the screen is off. While charging: only with USB power connected.")
     }
 }

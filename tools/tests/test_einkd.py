@@ -13,6 +13,7 @@
 """
 import mmap
 import os
+import re
 import select
 import shutil
 import signal
@@ -986,6 +987,145 @@ def test_first_frame(exe, tmp):
         srv.stop()
 
 
+def test_sleep_clock(exe, ctl, tmp):
+    """Clock on the sleep screen: "sleep clock" draws it as part of the sleep screen's one update (digits with a
+    white rim over the screen, no box); "sleep-clock" while asleep updates its area (HD, the 60th a GC16, nothing
+    within the same minute) and the output goes off again before the reply; "sleep-clock off" takes it away;
+    resume repaints the area; 12-hour format without a leading zero; digits from an atlas file (b6-clockfont)
+    or einkd's own; the setting clock=off|charging|always is kept for b6-suspend."""
+    d = os.path.join(tmp, "sleepclock")
+    os.makedirs(d)
+    nowf, conf, atlas = os.path.join(d, "now"), os.path.join(d, "time.conf"), os.path.join(d, "clock.pgm")
+
+    def at(h, m):
+        open(nowf, "w").write("%d\n" % (h * 3600 + m * 60 + 7))
+
+    def einkctl(srv, *args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def area(u):
+        """the screen rect (x, y, w, h) of an update line"""
+        lx0, ly0, lx1, ly1 = (int(v) for v in re.findall(r"-?\d+", u.split("area=")[1]))
+        return PH - 1 - ly1, lx0, ly1 - ly0 + 1, lx1 - lx0 + 1
+
+    def crop(scr, r):
+        x, y, w, h = r
+        return [scr[(y + k) * W + x:(y + k) * W + x + w] for k in range(h)]
+
+    def cols(scr, r, c0, c1):
+        """columns c0..c1 (fractions of the width) of rect r"""
+        x, y, w, h = r
+        return [scr[(y + k) * W + x + int(w * c0):(y + k) * W + x + int(w * c1)] for k in range(h)]
+
+    at(12, 34)
+    open(conf, "w").write("CLOCK_FORMAT=24\n")
+    env = {"TZ": "UTC", "EINKD_CLOCK_FILE": nowf, "EINKD_TIME_CONF": conf, "EINKD_IDLE_OFF_MS": "0",
+           "EINKD_CLOCK_FONT": atlas}
+    srv = Server(exe, d, env=env)
+    try:
+        srv.drain()
+        a = Client(srv.sock, LAUNCHER, 0, "launcher")
+        a.fill(0, 0, a.w, a.h, 255)
+        a.fill(0, 60, a.w, 400, 0x60)                                 # grey under the clock
+        a.damage(0, 0, a.w, a.h, RF_FULL)
+        srv.drain()
+        page = srv.screen()
+        assert einkctl(srv, "sleep-clock").returncode != 0            # awake: refused
+        srv.no_update(0.2)
+        assert einkctl(srv, "sleep-screen").stdout.split()[-1] == "clock=off"
+        assert einkctl(srv, "sleep-screen", "clock=charging").stdout.split()[-1] == "clock=charging"
+        assert einkctl(srv, "sleep-screen", "clock=always").stdout.split() == ["screen=keep", "blur=2", "wake=app", "clock=always"]
+        assert einkctl(srv, "sleep-screen", "clock=on").returncode != 0
+        # asleep with the clock (no atlas: einkd's own digits): one GC16 of its area (the screen itself is
+        # kept: EINKD_SLEEP_SCREEN=keep)
+        assert einkctl(srv, "sleep", "clock").returncode == 0
+        ups = [u for u in srv.drain(0.4) if u.startswith("update")]
+        assert ups and "mode=0x4 " in ups[0], ups
+        r = area(ups[0])
+        box = ups[0].split("area=")[1]
+        assert all(u.endswith(box) for u in ups), ups
+        assert abs(r[0] + r[2] / 2 - W / 2) <= 1 and r[1] == H * 12 // 100 and 300 < r[2] < 520 and 150 < r[3] < 180, r
+        s1 = srv.screen()
+        assert s1[:r[1] * W] == page[:r[1] * W] and s1[(r[1] + r[3]) * W:] == page[(r[1] + r[3]) * W:]
+        c1 = b"".join(crop(s1, r))
+        assert c1.count(0) > 8000 and c1.count(255) > 8000 and c1.count(0x60) > 20000, (c1.count(0), c1.count(255), c1.count(0x60))
+        assert s1[r[1] * W + r[0]] == 0x60                             # no box: the screen shows around the digits
+        assert einkctl(srv, "sleep-clock").returncode == 0             # the same minute: nothing
+        srv.no_update(0.3)
+        at(12, 35)
+        assert einkctl(srv, "sleep-clock").returncode == 0
+        ups = srv.drain(0.4)
+        assert len(ups) == 2 and "mode=0xb1 " in ups[0] and ups[0].endswith(box) and ups[1] == "output off", ups
+        s2 = srv.screen()
+        assert cols(s2, r, 0, .75) == cols(s1, r, 0, .75) and cols(s2, r, .75, 1) != cols(s1, r, .75, 1)   # the last digit
+        for k in range(2, 61):                                         # the 60th update: a GC16 of the area
+            at(13, k)
+            assert einkctl(srv, "sleep-clock").returncode == 0
+            ups = srv.drain(0.15)
+            want = "mode=0x4 " if k == 60 else "mode=0xb1 "
+            assert ups[-1] == "output off" and ups[0] == "output on", (k, ups)   # on for the update, off before the reply
+            assert want in ups[1] and all(u.endswith(box) for u in ups[1:-1]), (k, ups)
+        # 12-hour format: 13:05 is " 1:05" (the first digit's place shows the screen)
+        open(conf, "w").write("CLOCK_FORMAT=12\n")
+        at(13, 5)
+        assert einkctl(srv, "sleep-clock").returncode == 0
+        srv.drain(0.3)
+        s3 = srv.screen()
+        assert cols(s3, r, 0, .2) == cols(page, r, 0, .2) and cols(s3, r, .25, .45) != cols(page, r, .25, .45)
+        open(conf, "w").write("CLOCK_FORMAT=24\n")
+        # an app's draw while asleep is held
+        a.fill(0, 0, 50, 50, 0)
+        a.damage(0, 0, 50, 50, RF_FAST)
+        srv.no_update(0.3)
+        # off: the sleep screen below comes back
+        assert einkctl(srv, "sleep-clock", "off").returncode == 0
+        ups = srv.drain(0.4)
+        assert "mode=0x4 " in ups[1] and ups[1].endswith(box) and ups[-1] == "output off", ups
+        assert crop(srv.screen(), r) == crop(page, r)
+        assert einkctl(srv, "sleep-clock", "off").returncode == 0      # once
+        srv.no_update(0.3)
+        at(13, 6)
+        assert einkctl(srv, "sleep-clock").returncode == 0             # and on again: a GC16
+        ups = srv.drain(0.4)
+        assert "mode=0x4 " in ups[1] and ups[1].endswith(box), ups
+        # resume: the area is repainted with the page (nobody else would), with what was held
+        einkctl(srv, "resume")
+        ups = [u for u in srv.drain(0.5) if u.startswith("update")]
+        assert ups, ups
+        end = srv.screen()
+        assert crop(end, r) == crop(page, r) and end[a.y * W + a.x] == 0 and end[(r[1] + r[3]) * W:] == page[(r[1] + r[3]) * W:]
+        a.fill(0, 0, 50, 50, 255)
+        a.damage(0, 0, 50, 50, RF_FULL)
+        srv.drain(0.4)
+        # a sleep without the clock: as before, no update at all here
+        assert einkctl(srv, "sleep").returncode == 0
+        srv.no_update(0.4)
+        assert einkctl(srv, "sleep-clock", "off").returncode == 0
+        srv.no_update(0.2)
+        einkctl(srv, "resume")
+        srv.drain(0.3)
+        assert crop(srv.screen(), r) == crop(page, r)
+        # digits from an atlas (b6-clockfont's format): 11 cells of 20 x 30, every glyph a block of 10 x 30
+        cell = lambda: b"".join(bytes(5) + b"\xff" * 10 + bytes(5) for _ in range(11))
+        open(atlas, "wb").write(b"P5\n220 30\n255\n" + cell() * 30)
+        assert einkctl(srv, "sleep", "clock").returncode == 0
+        ups = [u for u in srv.drain(0.4) if u.startswith("update")]
+        r2 = area(ups[0])
+        assert r2[2] == 4 * 20 + 10 + 2 * 3 + 12 and r2[3] == 30 + 12, r2
+        s4 = srv.screen()
+        assert s4[(r2[1] + 20) * W + r2[0] + 6 + 10] == 0 and s4[(r2[1] + 20) * W + r2[0] + 6 + 2] == 255   # ink, rim
+        einkctl(srv, "resume")
+        srv.drain(0.4)
+        open(atlas, "wb").write(b"P5\n7 3\n255\n" + bytes(21))          # not an atlas: einkd's own digits again
+        assert einkctl(srv, "sleep", "clock").returncode == 0
+        ups = [u for u in srv.drain(0.4) if u.startswith("update")]
+        assert area(ups[0]) == r, (area(ups[0]), r)
+        einkctl(srv, "resume")
+    finally:
+        srv.stop()
+    print("  sleep-screen clock: with the sleep screen, HD per minute, 60th GC16, off, resume, 12 h, atlas ok")
+
+
 def test_idle_output(exe, tmp):
     """Display output off at idle (EINKD_IDLE_OFF_MS, awake current step b): off that long after the last update
     and the last touch, never while a finger is down; on again with the next update (before it) or at a touch
@@ -1439,12 +1579,12 @@ def test_sleep_screen(exe, ctl, tmp):
         until(b, RESUMED)
         srv.drain(0.4)
         # options (CTL_SLEEP_SCREEN): query, set, stored; a bad word changes nothing
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off"
         assert einkctl(srv, "sleep-screen", "blur=9").returncode != 0
         assert einkctl(srv, "sleep-screen", "wake=page", "blur=x").returncode != 0
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app"
-        assert einkctl(srv, "sleep-screen", "wake=page").stdout.strip() == "screen=dim blur=2 wake=page"
-        assert "!sleepscreen\tscreen=dim blur=2 wake=page\n" in open(srv.state).read()
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off"
+        assert einkctl(srv, "sleep-screen", "wake=page").stdout.strip() == "screen=dim blur=2 wake=page clock=off"
+        assert "!sleepscreen\tscreen=dim blur=2 wake=page clock=off\n" in open(srv.state).read()
         # wake=page: after the app's own sleep screen, einkd puts the screen from before the sleep back at once,
         # drawn as a page (HD, no flash); the app's redraw comes later
         b.fill(0, 0, b.w, b.h, 255)
@@ -1469,7 +1609,7 @@ def test_sleep_screen(exe, ctl, tmp):
         b.fill(0, 0, b.w, b.h, 255)                               # the app redraws: as always
         b.damage(0, 0, b.w, b.h, RF_FULL)
         assert srv.drain(0.4)
-        assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app clock=off"
         # an app whose own sleep screen from the sleep before is still up (presses back to back) and that draws
         # nothing for this sleep: the screen stays as it is, einkd's own is not laid over it
         b.fill(0, 0, b.w, b.h, 0x80)
@@ -1511,7 +1651,7 @@ def test_sleep_screen(exe, ctl, tmp):
         srv.drain()
         ramps = {}
         for blur in (0, 2, 4):
-            assert einkctl(srv, "sleep-screen", "blur=%d" % blur).stdout.strip() == "screen=dim blur=%d wake=app" % blur
+            assert einkctl(srv, "sleep-screen", "blur=%d" % blur).stdout.strip() == "screen=dim blur=%d wake=app clock=off" % blur
             th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
             th.start()
             serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
@@ -1525,7 +1665,7 @@ def test_sleep_screen(exe, ctl, tmp):
             until(b, RESUMED)
             srv.drain(0.4)
         assert ramps[0] == 2 and ramps[0] < ramps[2] < ramps[4], ramps
-        assert einkctl(srv, "sleep-screen", "screen=keep", "blur=2").stdout.strip() == "screen=keep blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen", "screen=keep", "blur=2").stdout.strip() == "screen=keep blur=2 wake=app clock=off"
         th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
         th.start()
         serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
@@ -1539,7 +1679,7 @@ def test_sleep_screen(exe, ctl, tmp):
     # stored options win over EINKD_SLEEP_SCREEN at the next start
     srv = Server(exe, d, env={"EINKD_SLEEP_SCREEN": "dim", "EINKD_SLEEP_IMAGE": pam})
     try:
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=keep blur=2 wake=app"
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=keep blur=2 wake=app clock=off"
     finally:
         srv.stop()
     # no picture file: blurred and faded only; EINKD_SLEEP_SCREEN=keep: nothing is drawn, no update on resume
@@ -1792,6 +1932,7 @@ def main():
         test_rotation(exe, ctl, t)
         test_sleep_mode(exe, ctl, t)
         test_sleep_screen(exe, ctl, t)
+        test_sleep_clock(exe, ctl, t)
         test_first_frame(exe, t)
         test_shot(exe, t)
         test_term(exe, term, t)

@@ -50,6 +50,10 @@ def png_gray(path):
 
 
 def static():
+    assert "add_subdirectory(clockfont)" in rd("qt", "CMakeLists.txt") and "b6-clockfont" in rd("debian", "build.sh")
+    unit = rd("debian", "overlay", "etc", "systemd", "system", "b6-clockfont.service")
+    assert "QT_QPA_PLATFORM=offscreen" in unit and "/run/b6-clock.pgm" in unit and "EnvironmentFile=-/etc/default/einkd" in unit
+    assert '"/run/b6-clock.pgm"' in rd("einkd", "einkd.c")
     sdk, build = rd("qt", "sdk.sh"), rd("qt", "build.sh")
     assert "debian_toolroot.py\" run \"$TR\" mmdebstrap" in sdk          # no host apt/dpkg
     for p in ("qt6-base-private-dev", "qt6-declarative-dev", "qt6-l10n-tools", "qml6-module-qtquick"):
@@ -92,7 +96,24 @@ def live():
     mid = rows[724]
     dark = [x for x, v in enumerate(mid) if v < 128]
     assert dark and 300 < min(dark) and max(dark) < 772, (min(dark), max(dark))         # centred text
-    print("  amd64 build + offscreen render ok")
+    # b6-clockfont: the sleep-screen clock's digits for einkd, a PGM of 11 cells with ink in every one
+    pgm = os.path.join(REPO, "work", "qt", "test-clock.pgm")
+    if os.path.exists(pgm):
+        os.unlink(pgm)
+    r = subprocess.run(["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", sdk, "env",
+                        "QT_QPA_PLATFORM=offscreen", "LANG=C.UTF-8", "B6_CLOCK_HEIGHT=120",
+                        "/work/qt/build-amd64/clockfont/b6-clockfont", "/work/qt/test-clock.pgm"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "weight 600" in r.stdout, r.stdout + r.stderr
+    head, w, h, mx, data = open(pgm, "rb").read().split(None, 4)
+    w, h = int(w), int(h)
+    assert head == b"P5" and mx == b"255" and w % 11 == 0 and 118 <= h <= 130 and len(data) == w * h, (w, h, len(data))
+    cw = w // 11
+    for g in range(11):
+        ink = sum(data[y * w + g * cw + x] > 128 for y in range(h) for x in range(cw))
+        assert (300 if g == 10 else 1200) < ink < cw * h * 0.7, (g, ink)
+    assert all(data[y * w + 10 * cw + x] < 64 for y in range(h) for x in (0, cw - 1))     # the colon: centred
+    print("  amd64 build + offscreen render, clock digits ok")
 
 
 static()
