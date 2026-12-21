@@ -325,6 +325,11 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   their own temperature and the errors of the forced-table tests were the 3–4 °C mismatch (strong evidence).
   The negative of 01:50 has not been reproduced (one observation). Open, smaller: the first update after a wake
   draws greys through the waveform path without the profile's dither; visible on covers when the panel is cool.
+- Cool again (2026-12-21 about 01:30–02:10, #192/#193, temperature = min(NTC, battery) as stock, einkd's
+  commit that shows nothing after a wake): panel 15–23 °C (ranges 4–7; around 02:05 15–16 °C, battery 17.6 °C),
+  73 updates in those ranges, no kernel errors, rails clean. Niklas: "Nothing looked wrong, all images looked
+  fine." So no grey errors at these temperatures with the present driver (strong evidence: one evening, normal
+  use, not a scripted comparison); the negative of 2026-12-19 stays a single, unexplained observation.
 - Kept from the investigation: `b6_epd_rails()` / "rails 0x…" in `b6eink/last` and ", rails fault" in the update
   line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch, to be
   removed or kept when the cause is known).

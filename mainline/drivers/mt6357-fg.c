@@ -18,10 +18,19 @@
  *
  * Algorithm (MediaTek's in-kernel "c" path, simplified):
  *   start: SOC from the open-circuit voltage at probe (battery voltage minus I x R), counter value noted;
- *   then soc = start + (car - car_start) / capacity, clamped to 0..100 %;
- *   displayed capacity moves in whole percent and only in the direction of the current (no rise while
- *   discharging, no fall while charging), 100 % when the charger reports full (counter start moved there);
+ *   then soc = start + (car - car_start) / capacity, clamped to 0..100 %: the SOC of the battery profile's
+ *   tables, whose 100 % is a rested 4.39 V (the stock firmware charges to 4.40 V);
+ *   the charger stops earlier (4.35 V, 250 mA: 89 % of the tables, measured, "bigme,charge-full-percent", attribute
+ *   full_soc), so the displayed capacity is soc / full_soc: 100 % = what a charge reaches, 0 % = empty. When
+ *   the charger reports full the counter start moves to full_soc. (Before 2026-12-21 that moment was 100 % of
+ *   the tables: the percentage fell by 12 at the next boot, and the reader would have been empty at "10 %".)
+ *   Displayed capacity moves in whole percent and only in the direction of the current (no rise while
+ *   discharging, no fall while charging), 100 % while the charger reports full;
  *   below voltage-min-design for 3 polls in a row while discharging: capacity 0 (user space shuts down).
+ * Across boots: the boot loader resets the counter, so the SOC would start from the voltage at every boot
+ *   (under load, a few percent off, worse on the flat part of the curve). User space keeps it: attribute soc
+ *   (0.01 %, table scale; b6-gauge saves it to a file and writes it back at boot). A written value is taken only
+ *   when it is within RESTORE_TOL of the driver's own SOC: charged or discharged while off, the voltage wins.
  * Battery temperature: MT6357 AUXADC NTC channel, 10 kOhm NTC (MediaTek table) on a 16.9 kOhm pull-up to 1.8 V
  * (stock RBAT_PULL_UP_R / RBAT_PULL_UP_VOLT).
  * Status: from the supplier (MT6370 charger, DT power-supplies).
@@ -56,6 +65,9 @@
 #define LATCH_POLLS		1000
 #define POLL_MS			30000
 #define LOW_POLLS		3
+#define FULL_SOC_DEFAULT	8900	/* 0.01 %: table SOC where the charger terminates (CV 4.35 V, IEOC 250 mA) */
+#define FULL_SOC_MIN		5000
+#define RESTORE_TOL		1500	/* 0.01 %: a stored SOC further from the voltage's SOC than this is not used */
 #define NTC_PULLUP_OHM		16900
 #define NTC_PULLUP_MV		1800
 /* AUXADC raw -> mV (MediaTek reg_to_mv: full range 1800 mV, BATADC divided by 3, 15 bit; BAT_TEMP 12 bit) */
@@ -73,7 +85,8 @@ struct mt6357_fg {
 	int design_uah;
 	s64 car_start_nuah;		/* counter at the start point */
 	int soc_start;			/* 0.01 % */
-	int soc;			/* computed, 0.01 % */
+	int soc;			/* computed, 0.01 % of the battery profile's capacity */
+	int full_soc;			/* 0.01 %: soc when the charger reports full = 100 % displayed */
 	int cap;			/* displayed, % */
 	int low;
 	int last_status;
@@ -195,6 +208,18 @@ static int fg_ocv_soc(struct mt6357_fg *fg, int uv, int ua, int dc)
 	return clamp(pct, 0, 100) * 100;
 }
 
+/* Displayed per cent of a table SOC (0.01 %): the charger's full point is 100. */
+static int fg_cap_of(int soc, int full_soc)
+{
+	return clamp(DIV_ROUND_CLOSEST(soc * 100, full_soc), 0, 100);
+}
+
+/* May a SOC stored by user space replace the computed one? Not when the voltage says something else. */
+static bool fg_restore_ok(int stored, int soc)
+{
+	return stored >= 0 && stored <= 10000 && abs(stored - soc) <= RESTORE_TOL;
+}
+
 static void fg_set_start(struct mt6357_fg *fg, int soc, s64 car)
 {
 	fg->soc_start = soc;
@@ -217,8 +242,8 @@ static void fg_update(struct mt6357_fg *fg)
 	fg->soc = fg->soc_start + (int)div_s64((car - fg->car_start_nuah) * 10, fg->design_uah);
 	fg->soc = clamp(fg->soc, 0, 10000);
 	if (st == POWER_SUPPLY_STATUS_FULL && fg->last_status != POWER_SUPPLY_STATUS_FULL)
-		fg_set_start(fg, 10000, car);		/* charge full: counter start moves to 100 % */
-	cap = DIV_ROUND_CLOSEST(fg->soc, 100);
+		fg_set_start(fg, fg->full_soc, car);	/* charge full: counter start moves to the full point */
+	cap = fg_cap_of(fg->soc, fg->full_soc);
 	if (st == POWER_SUPPLY_STATUS_FULL)
 		cap = 100;
 	else if (st == POWER_SUPPLY_STATUS_CHARGING)
@@ -262,7 +287,8 @@ static void fg_external_power_changed(struct power_supply *psy)
 static const enum power_supply_property fg_props[] = {
 	POWER_SUPPLY_PROP_STATUS, POWER_SUPPLY_PROP_PRESENT, POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_CAPACITY_LEVEL, POWER_SUPPLY_PROP_VOLTAGE_NOW,
-	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CHARGE_NOW, POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CHARGE_NOW, POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_TEMP,
 };
@@ -307,6 +333,11 @@ static int fg_get(struct power_supply *psy, enum power_supply_property p, union 
 	case POWER_SUPPLY_PROP_CHARGE_NOW:
 		mutex_lock(&fg->lock);
 		v->intval = (int)div_s64((s64)fg->soc * fg->design_uah, 10000);
+		mutex_unlock(&fg->lock);
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL:		/* what a charge reaches (the charger's full point) */
+		mutex_lock(&fg->lock);
+		v->intval = (int)div_s64((s64)fg->full_soc * fg->design_uah, 10000);
 		mutex_unlock(&fg->lock);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
@@ -365,6 +396,7 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 	struct mt6357_fg *fg;
 	unsigned int con0;
 	int r, ua, uv, dc = 250;
+	u32 full;
 	s64 car;
 
 	fg = devm_kzalloc(dev, sizeof(*fg), GFP_KERNEL);
@@ -417,11 +449,16 @@ static int mt6357_fg_probe(struct platform_device *pdev)
 	if (r)
 		return dev_err_probe(dev, r, "first reading\n");
 	fg_temp(fg, &dc);
+	fg->full_soc = FULL_SOC_DEFAULT;
+	if (!device_property_read_u32(dev, "bigme,charge-full-percent", &full) && full * 100 >= FULL_SOC_MIN &&
+	    full <= 100)
+		fg->full_soc = full * 100;
 	fg_set_start(fg, fg_ocv_soc(fg, uv, ua, dc), car);
-	fg->cap = DIV_ROUND_CLOSEST(fg->soc, 100);
+	fg->cap = fg_cap_of(fg->soc, fg->full_soc);
 	fg->last_status = -1;
-	dev_info(dev, "start: %d.%02d %% from %d uV at %d uA, %d.%d C; capacity %d uAh\n", fg->soc / 100,
-		 fg->soc % 100, uv, ua, dc / 10, abs(dc % 10), fg->design_uah);
+	dev_info(dev, "start: %d.%02d %% from %d uV at %d uA, %d.%d C; capacity %d uAh, full at %d.%02d %%\n",
+		 fg->soc / 100, fg->soc % 100, uv, ua, dc / 10, abs(dc % 10), fg->design_uah, fg->full_soc / 100,
+		 fg->full_soc % 100);
 
 	WRITE_ONCE(fg->ready, true);
 	queue_delayed_work(system_freezable_wq, &fg->work, 0);
@@ -450,8 +487,82 @@ static ssize_t son_slp_store(struct device *dev, struct device_attribute *attr, 
 }
 static DEVICE_ATTR_ADMIN_RW(son_slp);
 
+/* SOC in 0.01 % of the battery profile's capacity. Write: the value user space stored before the last shutdown. */
+static ssize_t soc_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	int soc;
+
+	if (!READ_ONCE(fg->ready))
+		return -ENODATA;
+	mutex_lock(&fg->lock);
+	soc = fg->soc;
+	mutex_unlock(&fg->lock);
+	return sysfs_emit(buf, "%d\n", soc);
+}
+
+static ssize_t soc_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	int v, r, old;
+	s64 car;
+
+	r = kstrtoint(buf, 10, &v);
+	if (r)
+		return r;
+	if (!READ_ONCE(fg->ready))
+		return -ENODATA;
+	r = fg_read(fg, NULL, &car);
+	if (r)
+		return r;
+	mutex_lock(&fg->lock);
+	old = fg->soc_start + (int)div_s64((car - fg->car_start_nuah) * 10, fg->design_uah);
+	old = clamp(old, 0, 10000);
+	if (!fg_restore_ok(v, old)) {
+		mutex_unlock(&fg->lock);
+		dev_info(dev, "stored %d.%02d %% not used: the gauge is at %d.%02d %%\n", v / 100, abs(v % 100),
+			 old / 100, old % 100);
+		return -ERANGE;
+	}
+	fg_set_start(fg, v, car);
+	if (fg->last_status != POWER_SUPPLY_STATUS_FULL)
+		fg->cap = fg_cap_of(v, fg->full_soc);
+	mutex_unlock(&fg->lock);
+	dev_info(dev, "restored %d.%02d %% (the voltage said %d.%02d %%)\n", v / 100, v % 100, old / 100, old % 100);
+	power_supply_changed(fg->psy);
+	return n;
+}
+static DEVICE_ATTR_ADMIN_RW(soc);
+
+/* the full point (0.01 %), for tuning; the default comes from the DT */
+static ssize_t full_soc_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", READ_ONCE(fg->full_soc));
+}
+
+static ssize_t full_soc_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	struct mt6357_fg *fg = dev_get_drvdata(dev);
+	int v, r = kstrtoint(buf, 10, &v);
+
+	if (r)
+		return r;
+	if (v < FULL_SOC_MIN || v > 10000)
+		return -ERANGE;
+	mutex_lock(&fg->lock);
+	fg->full_soc = v;
+	mutex_unlock(&fg->lock);
+	mod_delayed_work(system_freezable_wq, &fg->work, 0);
+	return n;
+}
+static DEVICE_ATTR_ADMIN_RW(full_soc);
+
 static struct attribute *mt6357_fg_attrs[] = {
 	&dev_attr_son_slp.attr,
+	&dev_attr_soc.attr,
+	&dev_attr_full_soc.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(mt6357_fg);

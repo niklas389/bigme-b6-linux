@@ -1,0 +1,48 @@
+#!/bin/sh
+# b6-gauge: keeps the fuel gauge's state of charge across boots (mainline, mt6357-fg; docs/battery-gauge.md).
+# The boot loader resets the PMIC's coulomb counter, so the driver starts every boot from the battery voltage
+# (under load: a few percent off, more on the flat part of the curve). This script stores the driver's SOC
+# (attribute "soc", 0.01 % of the battery profile's capacity) and writes it back at the next boot. The driver
+# takes it only when the voltage does not contradict it (charged or discharged while off: the voltage wins).
+#   save      write the SOC to the state file (b6-gauge.timer every 10 minutes while awake, b6-suspend before
+#             a sleep, b6-gauge.service at shutdown); atomic, synced
+#   restore   at boot (b6-gauge.service): write the stored SOC to the driver; logs what happened
+#   status    stored and current values
+# Env (tests): B6_GAUGE_DEV (the driver's device directory), B6_GAUGE_FILE, B6_LOG.
+FILE=${B6_GAUGE_FILE:-/var/lib/b6/gauge}
+log() { if [ -n "$B6_LOG" ]; then echo "$*" >> "$B6_LOG"; else logger -t b6-gauge "$*" 2>/dev/null || echo "b6-gauge: $*"; fi; }
+dev() {
+	if [ -n "$B6_GAUGE_DEV" ]; then echo "$B6_GAUGE_DEV"; return; fi
+	for d in /sys/bus/platform/drivers/mt6357-fg/*/; do
+		[ -e "${d}soc" ] && { echo "${d%/}"; return; }
+	done
+}
+number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -le 10000 ]; }
+
+D=$(dev)
+case ${1:-} in
+	save)
+		[ -n "$D" ] && soc=$(cat "$D/soc" 2>/dev/null) && number "$soc" || exit 0   # no driver (stock kernel)
+		mkdir -p "${FILE%/*}"
+		echo "$soc $(date +%s)" > "$FILE.new" && sync "$FILE.new" 2>/dev/null
+		mv "$FILE.new" "$FILE"
+		;;
+	restore)
+		[ -n "$D" ] || exit 0
+		[ -r "$FILE" ] || { log "no stored state of charge: the gauge starts from the voltage"; exit 0; }
+		read -r soc when _ < "$FILE"
+		number "$soc" || { log "stored state unreadable: ignored"; exit 0; }
+		now=$(cat "$D/soc" 2>/dev/null)
+		if echo "$soc" > "$D/soc" 2>/dev/null; then
+			log "restored $((soc / 100)).$(printf %02d $((soc % 100))) % (from the voltage: ${now:-?} / 100 %)"
+		else
+			log "stored $((soc / 100)).$(printf %02d $((soc % 100))) % not used (from the voltage: ${now:-?} / 100 %): charged or discharged while off"
+		fi
+		;;
+	status)
+		echo "stored: $(cat "$FILE" 2>/dev/null || echo none)"
+		[ -n "$D" ] && echo "soc $(cat "$D/soc") full_soc $(cat "$D/full_soc")"
+		;;
+	*) echo "usage: b6-gauge save|restore|status" >&2; exit 2 ;;
+esac
+exit 0

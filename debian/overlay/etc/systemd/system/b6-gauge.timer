@@ -1,0 +1,11 @@
+[Unit]
+Description=Battery gauge: save the state of charge every 10 minutes
+
+[Timer]
+OnActiveSec=2min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Unit=b6-gauge-save.service
+
+[Install]
+WantedBy=timers.target

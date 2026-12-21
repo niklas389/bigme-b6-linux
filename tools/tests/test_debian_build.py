@@ -55,15 +55,15 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-serial", "b6-power-key", "b6-power", "b6-koreader"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert m and set(m.group(1).split()) == shared, m and m.group(1)
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())
     enabled = re.search(r'UNITS="([^"]+)"', build, re.S).group(1).split()
     for name, text in units().items():
         # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit),
-        # b6-settings (launcher), b6-settings-helper@ (per connection of its socket)
-        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service")), "%s enabled state" % name
+        # b6-settings (launcher), b6-settings-helper@ (per connection of its socket), b6-gauge-save (b6-gauge.timer)
+        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service")), "%s enabled state" % name
         for cmd in re.findall(r"^Exec(?:Start|Stop|StartPre|StartPost)=(\S+)", text, re.M):
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
@@ -76,7 +76,7 @@ def main():
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
                 assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm", "/bin/sleep", "/bin/sync"), cmd
-        if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service"):
+        if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service"):
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled

@@ -102,6 +102,7 @@ to PID 1 without a handler. Panel safety: `docs/m4-display-safety.md` (watchdog 
 | einkd, KOReader | einkd rebuilt against glibc; KOReader official arm64 `.deb` + our backend overlay |
 | `b6-time` (NTP) | systemd-timesyncd |
 | `b6-battlog`, `b6_drainlog.sh` | unchanged scripts, timer units |
+| `b6-gauge` | fuel gauge state of charge across boots: `b6-gauge.service` (restore at boot, save at shutdown), `b6-gauge.timer` (save every 10 min); `docs/battery-gauge.md` |
 | firmware (`/lib/firmware`: CONNSYS ROM patches, N9) | copied from the Alpine root (not in git) |
 
 ## Steps

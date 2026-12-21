@@ -60,6 +60,7 @@ EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
 UPTIME=${B6_UPTIME:-/proc/uptime}
 RC=${B6_RC:-rc-service}
 BATTLOG=${B6_BATTLOG:-/usr/local/sbin/b6-battlog}
+GAUGE=${B6_GAUGE:-/usr/local/sbin/b6-gauge}
 INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
 WAKE_ON="mtk-pmic-keys"
 COVER_WAKE=yes
@@ -405,6 +406,7 @@ case ${1:-now} in
 		log "suspending, battery $(battery)"
 		wake_setup
 		battlog asleep
+		[ -x "$GAUGE" ] && "$GAUGE" save > /dev/null 2>&1 8>&- 9>&-   # the state of charge survives a sleep that ends empty
 		sleep_loop
 		rc=$?
 		: > "$RUN/b6-suspend.waking"             # a press until the screen is on: ignored

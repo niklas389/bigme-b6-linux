@@ -33,7 +33,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/usr/local/bin" "$STAGE/usr/local/sbin" "$STAGE/etc"
 cp -a "$REPO/debian/overlay/." "$STAGE/"
 find "$STAGE" -name .keep -delete
-for f in b6-pm b6-wifi b6-suspend b6-battlog b6-serial b6-power-key b6-power b6-koreader; do
+for f in b6-pm b6-wifi b6-suspend b6-battlog b6-gauge b6-serial b6-power-key b6-power b6-koreader; do
 	install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/$f" "$STAGE/usr/local/sbin/$f"
 done
 # (umtprd.conf: Debian's own in debian/overlay, storages of user b6)
@@ -153,7 +153,7 @@ echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/
 in_tr() { echo "/work/${1#"$REPO"/work/}"; }
 S=$(in_tr "$STAGE")
 UNITS="einkd.service einkterm.service b6-system.service b6-launcher.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service b6-usb.service b6keys.service b6light.service \
-b6-battlog.service b6-boot-ok.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
+b6-battlog.service b6-gauge.service b6-gauge.timer b6-boot-ok.service b6-settings-helper.socket systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 MASK="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 rm -f "$OUT"
 python3 "$REPO/tools/debian_toolroot.py" run "$TR" mmdebstrap --mode=root --variant=minbase --architectures=arm64 \

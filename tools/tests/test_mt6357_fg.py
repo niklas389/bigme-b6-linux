@@ -5,7 +5,10 @@
 2. mainline/drivers/mt6357-fg.c (static): the PMIC is only written in the FG latch handshake (FGADC_CON1 bits
    READ_PRE / SW_CLEAR, regmap_update_bits), never with regmap_write; register addresses and LSB constants as in
    MediaTek's GPL driver; FG_ON checked before use; work initialised before the power supply registers;
-   capacity not reported before probe completes; 0 % only from the voltage floor.
+   capacity not reported before probe completes; 0 % only from the voltage floor; the displayed capacity is
+   scaled to the charger's full point (DT "bigme,charge-full-percent", the same value as the driver's default);
+   attribute "soc" for the state across boots (tools/tests/test_b6_gauge.py): a written value is taken only near
+   the driver's own, and it writes no PMIC register.
 3. DT: gauge node, AUXADC node, generated battery include."""
 import os
 import re
@@ -104,10 +107,34 @@ def main():
     assert "fg_read(fg, NULL, &car)" in cc and "div_s64(car, 1000)" in cc and "fg->soc" not in cc
     assert "POWER_SUPPLY_PROP_CHARGE_COUNTER," in src
     # suspend: the poll reads the charger over I2C, so it must be frozen with the tasks (#113 "Transfer while suspended")
-    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 3
+    assert "schedule_delayed_work" not in src and "system_wq" not in src and src.count("system_freezable_wq") == 4
     assert "if (!READ_ONCE(fg->ready))" in code and "return -ENODATA;" in code
     up = code[code.index("static void fg_update"):code.index("static void fg_work")]
     assert "if (cap == 0 && fg->low < LOW_POLLS)\n\t\tcap = 1;" in up
+
+    # full point: displayed 100 % = where the charger stops; the SOC keeps the battery tables' scale
+    full = int(re.search(r"#define FULL_SOC_DEFAULT\s+(\d+)", src).group(1))
+    tol = int(re.search(r"#define RESTORE_TOL\s+(\d+)", src).group(1))
+    assert 8000 <= full <= 9500 and 500 <= tol <= 2000
+    assert "return clamp(DIV_ROUND_CLOSEST(soc * 100, full_soc), 0, 100);" in code
+    assert "fg_set_start(fg, fg->full_soc, car);" in up and "cap = fg_cap_of(fg->soc, fg->full_soc);" in up
+    assert "fg_set_start(fg, 10000, car)" not in code and "DIV_ROUND_CLOSEST(fg->soc, 100)" not in code
+    assert 'device_property_read_u32(dev, "bigme,charge-full-percent", &full)' in code
+    assert "POWER_SUPPLY_PROP_CHARGE_FULL," in src
+
+    def cap_of(soc, full_soc):
+        return max(0, min(100, (soc * 100 + full_soc // 2) // full_soc))
+    assert cap_of(full, full) == 100 and cap_of(10000, full) == 100 and cap_of(0, full) == 0
+    assert cap_of(full // 2, full) == 50 and cap_of(full - 100, full) == 99
+    # the state across boots: only through fg_restore_ok, against the SOC computed at that moment
+    st = code[code.index("static ssize_t soc_store"):code.index("static DEVICE_ATTR_ADMIN_RW(soc)")]
+    assert "return stored >= 0 && stored <= 10000 && abs(stored - soc) <= RESTORE_TOL;" in code
+    assert "if (!fg_restore_ok(v, old)) {" in st and "return -ERANGE;" in st and "fg_set_start(fg, v, car);" in st
+    assert st.index("fg_restore_ok") < st.index("fg_set_start") and "regmap" not in st
+    assert "if (!READ_ONCE(fg->ready))\n\t\treturn -ENODATA;" in st
+    assert "&dev_attr_soc.attr," in src and "&dev_attr_full_soc.attr," in src
+    fs = code[code.index("static ssize_t full_soc_store"):code.index("static DEVICE_ATTR_ADMIN_RW(full_soc)")]
+    assert "if (v < FULL_SOC_MIN || v > 10000)\n\t\treturn -ERANGE;" in fs and "regmap" not in fs
 
     # the latch/conversion arithmetic, mirrored in Python
     def car_nuah(hi, lo):
@@ -124,6 +151,7 @@ def main():
     fgn = fgn[:fgn.index("};")]
     assert 'compatible = "bigme,b6-mt6357-fuel-gauge";' in fgn and "monitored-battery = <&b6_battery>;" in fgn
     assert "power-supplies = <&mt6370_charger>;" in fgn and "MT6357_AUXADC_BATADC" in fgn and "BAT_TEMP" in fgn
+    assert int(re.search(r"bigme,charge-full-percent = <(\d+)>;", fgn).group(1)) * 100 == full
     assert '#include "b6-battery.dtsi"' in dts and 'compatible = "mediatek,mt6357-auxadc";' in dts
 
     if subprocess.run(["which", "cc"], capture_output=True).returncode == 0:

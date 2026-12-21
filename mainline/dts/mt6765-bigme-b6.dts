@@ -625,6 +625,12 @@
 		power-supplies = <&mt6370_charger>;
 		io-channels = <&pmic_adc MT6357_AUXADC_BATADC>, <&pmic_adc MT6357_AUXADC_BAT_TEMP>;
 		io-channel-names = "vbat", "temp";
+		/*
+		 * Where the MT6371 ends a charge with the settings it runs with (CV 4.35 V, IEOC 250 mA), in per cent
+		 * of the battery profile's capacity (its 100 % is a rested 4.39 V; stock charges to 4.40 V / 150 mA).
+		 * Measured 2026-12-21: 89 % (docs/battery-gauge.md "Full point"). Displayed 100 % = this.
+		 */
+		bigme,charge-full-percent = <89>;
 	};
 };
 

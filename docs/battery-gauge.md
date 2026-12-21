@@ -79,9 +79,10 @@ OCV at boot; (3) coulomb counting over a charge/discharge; (4) persistence and l
 Details: the AUXADC IIO scale of mainline omits the bit width, so the driver converts raw values itself as
 MediaTek does (BATADC: raw x 3 x 1800 / 32768 mV; BAT_TEMP: raw x 1800 / 4096 mV). NTC temperature without
 MediaTek's current compensation (~1 mV per 100 mA with the stock values: negligible). Poll 30 s, on charger
-events after 0.5 s. Not yet: persistence across boots (RTC spare bytes are shared with LK and the stock gauge: not
-written until their use by LK is known), temperature-dependent Qmax (design 2162 mAh at all temperatures),
-aging, a rest-time OCV re-anchor, kernel low-battery power off.
+events after 0.5 s. Since #194: the charger's full point and the state across boots, see "Full point and state
+across boots" below (the RTC spare bytes stay unwritten: shared with LK and the stock gauge, their use by LK is
+not known). Not yet: temperature-dependent Qmax (design 2162 mAh at all temperatures), aging, a rest-time OCV
+re-anchor, kernel low-battery power off.
 
 Read-only check on mainline before the driver (2026-12-09, regmap debugfs, `work/device/e4/fg-regs.txt`):
 FGADC_CON0 0x0129 (FG_ON), current -46 LSB (-14 mA, charger "full"), counter readable. Certain.
@@ -121,3 +122,55 @@ Discharge run tool: `tools/b6_drainlog.sh` (one synced line per minute to `/var/
 - Not checked: the counter's absolute accuracy at ~10 mA (offset register 0xd92 read −207…−220 LSB between
   snapshots; 1 LSB = 0.31 mA).
 
+## Full point and state across boots (2026-12-21, kernel #194, `work/device/2026-12-21_gauge/`)
+
+Symptom (Niklas, night 2026-12-21): 100 % before a reboot, 87–88 % after it.
+
+Two causes (certain, driver source + logs):
+
+1. **"Full" was not 100 % of the profile.** The driver set the SOC to 100 % of the battery profile when the
+   charger reported full. The profile's 100 % is a rested 4.3928 V (25 °C table). The MT6371 as mainline runs it
+   stops at CV 4.35 V and 250 mA (`constant_charge_voltage` 4350000, `charge_term_current` 250000 read on the
+   reader; stock ran 4.40 V and 150 mA: `docs/mainline.md` "Charger plan", stock DT `battery_cv` 4.40 V). Where
+   that is on the profile's scale, measured twice:
+   - boot voltage: charger full until about 02:40, unplugged, reboot 02:48: start 88.00 % (4.231 V at −157 mA,
+     IR-compensated), after at most 9 minutes on battery (≤ 1 %);
+   - rested voltage: 4.236 V at 10:16 after 7.4 h of sleep at 5.7 mA = 86.5 % of the table, 54.9 mAh (2.5 %)
+     after that boot → 89.0 % at the boot; the charger was full again at +6.4 mAh → 89.3 %.
+
+   Full point = **89 %** of the profile (strong evidence, ± 1.5 %: two methods, one battery temperature range,
+   the profile's Qmax taken as true). A charge therefore holds about 1924 mAh of the profile's 2162 mAh.
+2. **Every boot started from the voltage.** The coulomb counter restarts near 0 at each boot (readings: +435 µAh
+   and −12.7 mAh minutes after two boots; who clears it, preloader or LK, is not checked), so nothing carried
+   the SOC over. The boot voltage is read under load (IR-compensated with the profile's resistance) or under
+   charge: 92–93 % read at two boots on the charger just before it reported full.
+
+Fix:
+
+- Driver: `soc` keeps the profile's scale; the displayed `capacity` is `soc / full_soc` (100 % = what a charge
+  reaches, 0 % = the profile's 0 %); charger full → `soc = full_soc`. `full_soc` from the DT
+  (`bigme,charge-full-percent = <89>` in the `fuel-gauge` node; attribute `full_soc`, 0.01 %, for tuning).
+  New property `charge_full` (= full point × design capacity). `charge_now` stays on the profile's scale.
+- State across boots: attribute `soc` (0.01 %, root) in `/sys/bus/platform/drivers/mt6357-fg/*/`. A write is
+  taken only when it is within 15 % of the driver's own SOC at that moment (charged or discharged while off: the
+  voltage wins; kernel log "restored …" / "stored … not used"). It writes no PMIC register.
+- `b6-gauge save|restore|status` (`rootfs/overlay/usr/local/sbin/b6-gauge`, state file `/var/lib/b6/gauge`:
+  `SOC TIME`): `b6-gauge.service` restores at boot and saves at shutdown, `b6-gauge.timer` saves every
+  10 minutes (a hard power-off loses at most that), `b6-suspend` saves before a sleep. Test
+  `tools/tests/test_b6_gauge.py`; driver side in `tools/tests/test_mt6357_fg.py`.
+
+Checked on the reader (#194, on USB): boot → start 92.00 % from the voltage (displayed 100) → charger full →
+`soc` 8900, capacity 100; reboot: state saved at shutdown, "restored 89.00 %" 4.7 s after the kernel start; a
+state file of 50 % → "stored 50.00 % not used: the gauge is at 89.00 %"; writes of 10001, text and a `full_soc`
+of 4000 refused; a write of −2.5 % taken and written back. Not checked: a reboot on battery at a middle charge
+(the case the stored state is for; needs the reader off USB), the timer's save across a hard power-off, the
+empty end (does the voltage floor arrive near displayed 0 %: the full discharge run shows it).
+
+Observations: with the charger full on USB the battery current reads −22…−33 mA (as in trial FG1) and the
+charger restarts every 15–25 minutes; the capacity stays 100 % while the status is "Full" and shows the counted
+value after unplugging.
+
+Open decision (Niklas): charge as stock, 4.40 V / 150 mA. That is the cell's stock setting (profile 100 % =
+4.39 V rested) and gives about 11 % more capacity per charge (estimate from the profile, not measured); the lower voltage is easier on the cell. It
+needs the charger's CV and termination current set at boot (mainline `mt6370-charger` properties) and
+`bigme,charge-full-percent` measured again.

@@ -55,9 +55,10 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   (GPIO72) left on in sleep costs 2.81 mA, the frontlight chip not shut down 0.37 mA, I2C pin parking 0.60 mA.
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work). **Measured 2026-12-21
-  (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15.7 days of standby from full (was 9.76 mA, 9 days). Open:
+  (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 14 days of standby from a full charge as the charger
+  does it now (1924 mAh; 15.7 days with the profile's 2162 mAh; was 9.76 mA, 9 days). Open:
   the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots (2026-12-21): A = #193 (active), B = #192.
+  slots (2026-12-21): B = #194 (active), A = #193.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
@@ -97,9 +98,21 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - [x] **einkd's own sleep screen** (2026-12-21, Niklas: as PocketBook): an app without a sleep screen (launcher, Qt apps)
   gets the screen blurred and faded with a small sleeping reader at the bottom right; one GC16 off, one on.
   `docs/eink-engine.md` "einkd's own sleep screen". Works on the reader (dump); to be looked at on the panel by Niklas.
-- [ ] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
-  the reader was that cool; frames and table choice are verified, cause open; next: the same test with the panel
-  really at 24 °C or below on kernel #171 (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C").
+- [x] **Grey updates at 22–24 °C** (2026-12-19): negative sleep screen and wrong cover in KOReader the first time
+  the reader was that cool; frames and table choice are verified, cause not found. **Not seen again**: panel at
+  20 °C on #171 (2026-12-19) and at 15–23 °C on #192/#193 (2026-12-21, normal use): "all images looked fine"
+  (Niklas). Closed as not reproduced (`docs/eink-engine.md` "Negative sleep screen at 22–24 °C"); still to
+  decide: the test switch `b6eink/colder`.
+- [x] **Battery percentage fell at a reboot** (100 % → 87 %, 2026-12-21): two causes. The driver called the
+  charger's "full" 100 % of the battery profile, but the charger stops at 89 % of it (4.35 V / 250 mA; the
+  profile's 100 % is a rested 4.39 V, stock charges to 4.40 V / 150 mA); and every boot started again from the
+  voltage. #194: displayed 100 % = the charger's full point (DT `bigme,charge-full-percent` 89, attribute
+  `full_soc`), and `b6-gauge` keeps the state of charge across boots (file `/var/lib/b6/gauge`, saved every
+  10 minutes, before a sleep and at shutdown; the driver takes it only within 15 % of what the voltage says).
+  Checked on the reader: full → reboot → 100 %, stored value taken, a contradicting one refused. Not checked:
+  a reboot on battery at a middle charge (needs the reader off USB); the empty end (full discharge run).
+  **Decision open (Niklas):** charge as stock (4.40 V / 150 mA) for about 11 % more capacity
+  (`docs/battery-gauge.md` "Full point").
 - [x] `fastboot boot` (RAM boot) supported by LK → **no**: LK panics `boot image decapsulate fail` (2026-12-06)
 - [ ] Test image boots: frontlight blink, USB ACM shell, RNDIS network
 - [ ] Device runs stably without Android userspace (hang detect / watchdog)

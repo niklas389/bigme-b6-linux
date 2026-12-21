@@ -1,0 +1,9 @@
+# Periodic save of the gauge's state of charge (b6-gauge.timer): a hard power-off loses at most 10 minutes
+[Unit]
+Description=Battery gauge: save the state of charge
+After=b6-gauge.service
+Requisite=b6-gauge.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/b6-gauge save

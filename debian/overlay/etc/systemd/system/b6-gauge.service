@@ -1,0 +1,14 @@
+# Fuel gauge state of charge across boots (b6-gauge): restored at boot, saved at shutdown
+[Unit]
+Description=Battery gauge: keep the state of charge across boots
+After=local-fs.target
+ConditionPathExistsGlob=/sys/bus/platform/drivers/mt6357-fg/*/soc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-gauge restore
+ExecStop=/usr/local/sbin/b6-gauge save
+
+[Install]
+WantedBy=multi-user.target
