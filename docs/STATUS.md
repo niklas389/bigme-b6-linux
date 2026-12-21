@@ -56,7 +56,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   #174 (2026-12-20): GPIO72 supply off in sleep, LM3630A shut down in sleep, TPS65185 in SLEEP during suspend as
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work); **open: measured current of
   #174** (run armed) and the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
-  slots: A = #189, B = #190 (active; both with voltage tracking, the thermal sleep fix and the WiFi block ack fix).
+  slots (2026-12-21): A = #191, B = #192 (active).
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
   all 16 OPPs under load without errors, sleep and cold fallback checked; the static per-chip table is the
