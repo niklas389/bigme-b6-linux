@@ -141,6 +141,23 @@ static u64 stock_stage(u64 v)
 enum { S_IDLE, S_ACTIVE, S_DONE, S_ABORT };
 
 /* one update from taking the pending damage to its report (E4: two, the next one prepared while one streams) */
+/*
+ * Trace of the last updates (debugfs b6eink/trace, 2026-12-21): the "ok" of an update is the engine's view
+ * (frames latched, rails good at the end). For the cases where the panel shows a drive that stopped part way
+ * (docs/eink-engine.md "Update trace"), every streamed update leaves when it ran relative to the output's
+ * enable, its latch times, the power off, and what each frame drove (sampled share of pixels driven to black
+ * and to white), so a wrong frame set, a late start or an early off can be told apart afterwards.
+ */
+#define TRACE_N		512
+#define TRACE_FRAMES	112
+#define TRACE_STEP	53		/* every 53rd pixel clock of a frame is sampled */
+struct eink_trace {
+	u32 seq, rails, pstat, stock, vbl_en;
+	s64 t_us, en_us, first_us, last_us, done_us, off_us, iv_min, iv_max;
+	int n, latched, chain, r;
+	u8 black[TRACE_FRAMES], white[TRACE_FRAMES];	/* percent of the sampled pixels */
+};
+
 struct eink_job {
 	u32 seq, commits, window, pstat, rails;
 	int set, wf, slot, ti, temp, n, retemp, chain;
@@ -250,13 +267,21 @@ struct mtk_eink {
 	int state, n, latched, underruns, shown;
 	int filled[RING];
 	u64 vblanks;
-	ktime_t t_last;
+	ktime_t t_last, t_first, t_done;
+	u64 vbl_enable;
 	s64 iv_min, iv_max;
 	wait_queue_head_t wq;
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)
 	int fault_skip, fault_stall_ms;
 	ktime_t stall_until;
 #endif
+
+	/* update trace: tr under rep_lock; the rest is the running update's (run_lock) */
+	struct eink_trace *tr;
+	u32 tr_w;
+	ktime_t t_enable, t_stream, t_off, t_drain0, t_drain;
+	bool tr_off;
+	u8 tr_black[TRACE_FRAMES], tr_white[TRACE_FRAMES];
 
 	/* reports, rep_lock */
 	struct mutex rep_lock;
@@ -341,6 +366,8 @@ static void eink_power_off(struct mtk_eink *e)
 #if IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER)
 	b6_epd_power_off();
 #endif
+	e->t_off = ktime_get();
+	e->tr_off = true;
 }
 
 /* E4: rails stay on for a chained update; new window from now (b6-epd-pmic checks on, PG and its on-time cap) */
@@ -405,6 +432,7 @@ static bool eink_vblank(void *ctx, struct mtk_plane_state *st)
 		k = e->latched;
 		if (k > e->n) {				/* idle frame scanned once: done */
 			e->state = S_DONE;
+			e->t_done = now;
 		} else if (k == e->n || e->filled[k % RING] == k) {
 			b = k == e->n ? RING : k % RING;
 			if (k > 0) {
@@ -413,6 +441,8 @@ static bool eink_vblank(void *ctx, struct mtk_plane_state *st)
 				e->iv_min = min(e->iv_min, iv);
 				e->iv_max = max(e->iv_max, iv);
 			}
+			if (k == 0)
+				e->t_first = now;
 			e->t_last = now;
 			e->latched = k + 1;
 			write = true;
@@ -634,7 +664,9 @@ static void eink_enable(void *ctx)
 	e->stopping = false;
 	WRITE_ONCE(e->draining, false);
 	mutex_unlock(&e->img_lock);
+	e->t_enable = ktime_get();
 	spin_lock_irqsave(&e->irq_lock, flags);
+	e->vbl_enable = e->vblanks;
 	e->resume_check = false;		/* fresh scanout: the first update waits as before (watchdog) */
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 	wake_up(&e->work_wq);
@@ -659,6 +691,7 @@ static void eink_drain(void *ctx)
 	ktime_t t0 = ktime_get();
 	int n = 0;
 
+	e->t_drain0 = e->t_drain = t0;
 	if (!READ_ONCE(e->enabled))
 		return;
 	for (; n < DRAIN_MAX; n++) {
@@ -673,12 +706,13 @@ static void eink_drain(void *ctx)
 	if (n)
 		drm_info(e->drm, "b6eink: %d update chain(s) finished in %lld ms before the output goes off\n", n,
 			 ktime_ms_delta(ktime_get(), t0));
+	e->t_drain = ktime_get();
 }
 
 static void eink_disable(void *ctx)
 {
 	struct mtk_eink *e = ctx;
-	ktime_t t0 = ktime_get();
+	ktime_t t0 = ktime_get(), off0 = e->t_off;	/* the last drive's power off (the one below drives nothing) */
 	bool left;
 
 	/*
@@ -703,8 +737,11 @@ static void eink_disable(void *ctx)
 	if (e->vbl_ref)
 		drm_crtc_vblank_put(e->crtc);
 	e->vbl_ref = false;
-	drm_info(e->drm, "b6eink: CRTC disabled after %lld ms, power off%s\n", ktime_ms_delta(ktime_get(), t0),
-		 left ? ", an update left for the next enable" : "");
+	/* trace: the drain's wait (for a running update too) and how long before this the last drive ended */
+	drm_info(e->drm, "b6eink: CRTC disabled after %lld ms, power off%s; drain waited %lld ms, output chain off took %lld us, rails off %lld us before it\n",
+		 ktime_ms_delta(ktime_get(), t0), left ? ", an update left for the next enable" : "",
+		 ktime_ms_delta(e->t_drain, e->t_drain0), ktime_us_delta(t0, e->t_drain),
+		 ktime_us_delta(e->t_drain, off0));
 }
 
 static struct eink_rect rect_union(struct eink_rect a, struct eink_rect b)
@@ -1015,6 +1052,18 @@ static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 	memcpy(e->buf[f % RING], e->frames[set][f], EINK_FRAME_SIZE);	/* write only, never read back */
 	wmb();
 	*copy_max = max_t(s64, *copy_max, ktime_us_delta(ktime_get(), t0));
+	if (f < TRACE_FRAMES) {				/* trace: what this frame drives (from the generated copy) */
+		const u8 *d = e->frames[set][f];
+		u32 nb = 0, nw = 0, tot = 0;
+
+		for (size_t i = 1; i < EINK_FRAME_SIZE; i += 3 * TRACE_STEP, tot += 4)
+			for (u8 v = d[i]; v; v >>= 2) {
+				nb += (v & 3) == 1;
+				nw += (v & 3) == 2;
+			}
+		e->tr_black[f] = nb * 100 / tot;
+		e->tr_white[f] = nw * 100 / tot;
+	}
 	spin_lock_irqsave(&e->irq_lock, flags);
 	e->filled[f % RING] = f;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
@@ -1032,6 +1081,8 @@ static int eink_stream(struct mtk_eink *e, int set, int n, s64 *copy_max)
 	e->n = n;
 	e->latched = 0;
 	e->underruns = 0;
+	e->t_stream = ktime_get();
+	e->t_first = e->t_done = 0;
 	e->iv_min = S64_MAX;
 	e->iv_max = 0;
 	e->state = S_IDLE;
@@ -1414,6 +1465,34 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, bool stre
 	}
 
 	mutex_lock(&e->rep_lock);
+	if (streamed && e->tr) {
+		struct eink_trace *t = &e->tr[e->tr_w++ % TRACE_N];
+		ktime_t s = e->t_stream;
+		u64 vbl;
+
+		spin_lock_irqsave(&e->irq_lock, flags);
+		vbl = e->vblanks - e->vbl_enable;
+		t->first_us = e->t_first ? ktime_us_delta(e->t_first, s) : -1;
+		t->last_us = e->t_first ? ktime_us_delta(e->t_last, s) : -1;
+		t->done_us = e->t_done ? ktime_us_delta(e->t_done, s) : -1;
+		spin_unlock_irqrestore(&e->irq_lock, flags);
+		t->seq = j->seq;
+		t->rails = j->rails;
+		t->pstat = j->pstat;
+		t->stock = j->stock;
+		t->vbl_en = (u32)vbl;
+		t->t_us = ktime_to_us(s);
+		t->en_us = ktime_us_delta(s, e->t_enable);
+		t->off_us = e->tr_off ? ktime_us_delta(e->t_off, s) : -1;	/* -1: rails kept for a chained update */
+		t->iv_min = iv_min;
+		t->iv_max = iv_max;
+		t->n = min(j->n, TRACE_FRAMES);
+		t->latched = latched;
+		t->chain = j->chain;
+		t->r = r;
+		memcpy(t->black, e->tr_black, sizeof(t->black));
+		memcpy(t->white, e->tr_white, sizeof(t->white));
+	}
 	scnprintf(e->report, sizeof(e->report),
 		  "seq %u commits %u\nwaveform %s%s slot %d built %d\nstock 0x%x mode 0x%x dither %d pass %d/%d path %d%s%s\n"
 		  "area %d %d %d %d\ntemp %d range %d retemp %d pmic %d battery %d\n"
@@ -1579,6 +1658,7 @@ static void eink_update(struct mtk_eink *e)
 		mutex_unlock(&e->img_lock);
 		if (may_chain)
 			prep_open(e, !cur);
+		e->tr_off = false;
 		r = eink_stream(e, j->set, j->n, &j->copy_max);
 		ok = !r;
 		next = may_chain ? prep_close(e, j->stock && j->sj.pass < j->sj.passes ? PASS_WAIT_MS : CHAIN_WAIT_MS,
@@ -1652,6 +1732,44 @@ static ssize_t eink_last_read(struct file *file, char __user *ubuf, size_t len, 
 	mutex_unlock(&e->rep_lock);
 	return r;
 }
+
+/*
+ * One line per streamed update, oldest first. Times in us from the stream's start unless named: at = start on
+ * the kernel clock; en = start after the output's enable, vbl = vblanks since that enable at the report;
+ * first/last = first and last drive frame latched; done = idle frame scanned; off = rails off (-1: kept for a
+ * chained update). drive = per frame the sampled percent of pixels driven to black / to white.
+ */
+static ssize_t eink_trace_read(struct file *file, char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct mtk_eink *e = file->private_data;
+	size_t sz = TRACE_N * (256 + 6 * TRACE_FRAMES), n = 0;
+	char *b = kvmalloc(sz, GFP_KERNEL);
+	ssize_t r;
+
+	if (!b)
+		return -ENOMEM;
+	mutex_lock(&e->rep_lock);
+	for (u32 k = e->tr_w > TRACE_N ? e->tr_w - TRACE_N : 0; e->tr && k < e->tr_w; k++) {
+		const struct eink_trace *t = &e->tr[k % TRACE_N];
+
+		n += scnprintf(b + n, sz - n,
+			       "seq %u at %lld en %lld vbl %u stock 0x%x chain %d frames %d latched %d r %d first %lld last %lld done %lld off %lld interval %lld %lld rails 0x%x status 0x%x drive",
+			       t->seq, t->t_us, t->en_us, t->vbl_en, t->stock, t->chain, t->n, t->latched, t->r,
+			       t->first_us, t->last_us, t->done_us, t->off_us, t->iv_min, t->iv_max, t->rails,
+			       t->pstat);
+		for (int f = 0; f < t->n; f++)
+			n += scnprintf(b + n, sz - n, " %d/%d", t->black[f], t->white[f]);
+		n += scnprintf(b + n, sz - n, "\n");
+	}
+	mutex_unlock(&e->rep_lock);
+	r = simple_read_from_buffer(ubuf, len, pos, b, n);
+	kvfree(b);
+	return r;
+}
+
+static const struct file_operations eink_trace_fops = {
+	.owner = THIS_MODULE, .open = simple_open, .read = eink_trace_read, .llseek = default_llseek,
+};
 
 static ssize_t eink_state_read(struct file *file, char __user *ubuf, size_t len, loff_t *pos)
 {
@@ -1801,6 +1919,7 @@ static void eink_free(struct mtk_eink *e)
 	vfree(e->ctrl);
 	vfree(e->dmap);
 	kvfree(e->row);
+	kvfree(e->tr);
 	release_firmware(e->fw);
 	kfree(e);
 }
@@ -1924,6 +2043,8 @@ int mtk_eink_init(struct drm_device *drm)
 	e->dir = debugfs_create_dir("b6eink", NULL);
 	debugfs_create_file("last", 0400, e->dir, e, &eink_last_fops);
 	debugfs_create_file("state", 0400, e->dir, e, &eink_state_fops);
+	e->tr = kvcalloc(TRACE_N, sizeof(*e->tr), GFP_KERNEL);	/* no trace without it */
+	debugfs_create_file("trace", 0400, e->dir, e, &eink_trace_fops);
 	debugfs_create_file("hash", 0200, e->dir, e, &eink_hash_fops);
 	debugfs_create_file("pause", 0600, e->dir, e, &eink_pause_fops);
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)

@@ -446,6 +446,35 @@ range by one near 24/25 °C, where the tables change from 34 to 29 frames; not c
 4. UAPI details against `rockchip-ebc` (property names, auto mode) before E2 fixes them.
 3. ~~Battery temperature on mainline (fuel gauge)~~ — done in #191 (2026-12-20).
 
+## Update trace (b6eink/trace, #211, 2026-12-21)
+
+Why: twice on 2026-12-21 (and once before, when the temperature was suspected) the panel showed a 16-grey
+update that had stopped part way while the driver reported "ok": first the KOReader sleep cover inverted, then
+KOReader's home screen washed out after many power-key presses back to back. In both cases einkd's image was
+right (SIGUSR1 shot), no system sleep happened (USB: screen off only; 0 suspend entries), every update was
+"ok", rails word 0xfa00 (PG good, no INT1/INT2 fault since the power on: the flags are latched, so a rail that
+dropped during the drive would show), vblank intervals 11.5–12.1 ms, ICN6211 read-back clean; once with the
+10 ms warm bridge wait, once with 90 ms. Logs `work/device/2026-12-21_inverted/`. Cause not found.
+
+What an inverted image means (GC16 of this waveform at 27 °C, `awf_dump.py --seq`, strong evidence): pixels
+that stay white are driven to black in the first half and back to white in the second; pixels that turn dark
+are not driven in the first half. A drive whose second half does not act on the pixels leaves the new image
+inverted. A complete GC16 ends at its target whatever the panel showed before.
+
+`/sys/kernel/debug/b6eink/trace` (read-only, last 512 streamed updates, oldest first), one line per update:
+`at` = stream start (kernel clock, us), `en` = us after the output's enable, `vbl` = vblanks since that enable,
+`first` / `last` = first and last drive frame latched, `done` = idle frame scanned, `off` = rails off (−1: kept
+for a chained update), all in us from the stream start; `interval`, `rails`, `status` as in `last`; `drive` =
+per frame the sampled percent of pixels driven to black / to white, counted from the generated frames. The
+"CRTC disabled" log line also gives the drain's wait, the time the output chain took to go off and how long
+before that the rails were switched off. After a fault: `cat` the file before a reboot.
+
+First readings (#210): a sleep screen's rails are switched off 0.4–0.6 ms before the output chain (panel,
+ICN6211, DSI) goes off, and the chain takes about 50 us; the TPS65185's own power-down (strobes, then 100 ms
+discharge) runs after that with the bridge unpowered. Stock stops the scanout first and keeps the bridge
+powered (`docs/eink-driver.md` "Power off"). Whether that difference matters is open. Chained launcher updates
+that drive nothing (all frames 0/0) were seen: 0.13 s of rails each, a possible saving.
+
 ## Sleep-screen options (2026-12-21, Niklas)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's

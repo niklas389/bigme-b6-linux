@@ -114,6 +114,12 @@ def check_engine():
     assert "return eink_temp_range(&e->wf, temp);" in body(code, "eink_range")
     assert len(re.findall(r"eink_temp_range\(", code)) == 1 and len(re.findall(r"eink_range\(e, ", code)) == 2
     assert "e->colder" not in code and '"colder"' not in code and "COLDER_MAX" not in code
+    # update trace (debugfs b6eink/trace): read-only bookkeeping, filled from the generated frame copy (the
+    # scanout buffers are never read back), one entry per streamed update
+    assert 'debugfs_create_file("trace", 0400' in code and "struct eink_trace" in code
+    fill = code[code.index("static void eink_fill("):code.index("static int eink_stream(")]
+    assert "e->frames[set][f]" in fill and "tr_black[f]" in fill and "e->buf[f % RING][" not in fill
+    assert "e->t_enable = ktime_get()" in code and "drain waited" in code
     # panel temperature = min(PMIC NTC, battery) as stock: both range decisions use it, after the 0..50 C check of
     # the PMIC reading; the two functions are compiled for the host and run (battery_temp_model)
     assert len(re.findall(r"eink_panel_temp\(e, ", code)) == 2 and "pmic %d battery %d" in code
