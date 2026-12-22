@@ -290,7 +290,7 @@ def main():
     # gen4m: data frames in WMM set 0 like the firmware's BSS (set 1 gave PLE DRR_STA_WMMID_ERR, W4b trial 19)
     mn = added(p, "main.c")
     i = mn.index("if (dev->mt6765_gen4)\n\t\tmvif->mt76.wmm_idx = 0;")
-    pristine = rd("work", "src", "mainline", "linux-7.3.8", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
+    pristine = rd("work", "src", "mainline", "linux-7.4", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
                   "main.c") if os.path.exists(os.path.join(REPO, "work", "src", "mainline")) else None
     if pristine:
         assert "mvif->mt76.wmm_idx = vif->type != NL80211_IFTYPE_AP;" in pristine
@@ -375,7 +375,7 @@ def main():
     assert "mt6765_fix_caps(phy->mt76, phy->dev->soc_mt6765);" in ini
     assert "mt6765_fix_caps(phy->mt76, dev->soc_mt6765);" in mn2
     assert "if ((info->flags & IEEE80211_TX_CTL_LDPC) && !dev->soc_mt6765)" in mc
-    pr = rd("work", "src", "mainline", "linux-7.3.8", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
+    pr = rd("work", "src", "mainline", "linux-7.4", "drivers", "net", "wireless", "mediatek", "mt76", "mt7615",
             "init.c") if os.path.exists(os.path.join(REPO, "work", "src", "mainline")) else ""
     if pr:
         assert pr.count("mt76_set_stream_caps(") == 2       # every pristine call site is followed by the clear

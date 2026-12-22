@@ -1,6 +1,6 @@
 diff -uNr a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
---- a/drivers/nvmem/Kconfig	2026-12-12 02:02:21.060785704 +0100
-+++ b/drivers/nvmem/Kconfig	2026-12-12 02:02:21.072823685 +0100
+--- a/drivers/nvmem/Kconfig	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/nvmem/Kconfig	2026-12-22 00:59:22.297522470 +0100
 @@ -317,6 +317,13 @@
  	  This driver enable the OTP controller available on Microchip SAMA7G5
  	  SoCs. It controls the access to the OTP memory connected to it.
@@ -16,11 +16,11 @@ diff -uNr a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
  	tristate "Mediatek SoCs EFUSE support"
  	depends on ARCH_MEDIATEK || COMPILE_TEST
 diff -uNr a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
---- a/drivers/nvmem/Makefile	2026-12-12 02:02:21.062082937 +0100
-+++ b/drivers/nvmem/Makefile	2026-12-12 02:02:21.077888816 +0100
-@@ -54,6 +54,7 @@
- obj-$(CONFIG_NVMEM_MICROCHIP_OTPC)	+= nvmem-microchip-otpc.o
- nvmem-microchip-otpc-y			:= microchip-otpc.o
+--- a/drivers/nvmem/Makefile	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/nvmem/Makefile	2026-12-22 00:59:22.297672291 +0100
+@@ -56,6 +56,7 @@
+ obj-$(CONFIG_NVMEM_MT6323_EFUSE)	+= nvmem_mt6323-efuse.o
+ nvmem_mt6323-efuse-y			:= mt6323-efuse.o
  obj-$(CONFIG_NVMEM_MTK_EFUSE)		+= nvmem_mtk-efuse.o
 +obj-$(CONFIG_NVMEM_B6_DEVINFO)	+= b6-devinfo.o
  nvmem_mtk-efuse-y			:= mtk-efuse.o

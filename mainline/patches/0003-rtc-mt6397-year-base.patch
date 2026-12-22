@@ -1,6 +1,6 @@
---- a/drivers/rtc/rtc-mt6397.c
-+++ b/drivers/rtc/rtc-mt6397.c
-@@ -11,6 +11,7 @@
+--- a/drivers/rtc/rtc-mt6397.c	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/rtc/rtc-mt6397.c	2026-12-22 00:59:21.483962473 +0100
+@@ -13,6 +13,7 @@
  #include <linux/mutex.h>
  #include <linux/of.h>
  #include <linux/platform_device.h>
@@ -8,7 +8,7 @@
  #include <linux/regmap.h>
  #include <linux/rtc.h>
  #include <linux/mfd/mt6397/rtc.h>
-@@ -76,7 +77,7 @@
+@@ -78,7 +79,7 @@
  	tm->tm_mday = data[RTC_OFFSET_DOM];
  	tm->tm_wday = data[RTC_OFFSET_DOW];
  	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_TC_MTH_MASK;
@@ -17,7 +17,7 @@
  
  	ret = regmap_read(rtc->regmap, rtc->addr_base + RTC_TC_SEC, sec);
  exit:
-@@ -118,7 +119,7 @@
+@@ -120,7 +121,7 @@
  	data[RTC_OFFSET_DOM] = tm->tm_mday;
  	data[RTC_OFFSET_DOW] = tm->tm_wday;
  	data[RTC_OFFSET_MTH] = tm->tm_mon;
@@ -26,7 +26,7 @@
  
  	mutex_lock(&rtc->lock);
  	ret = regmap_bulk_write(rtc->regmap, rtc->addr_base + RTC_TC_SEC,
-@@ -164,7 +165,7 @@
+@@ -166,7 +167,7 @@
  	tm->tm_hour = data[RTC_OFFSET_HOUR] & RTC_AL_HOU_MASK;
  	tm->tm_mday = data[RTC_OFFSET_DOM] & RTC_AL_DOM_MASK;
  	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_AL_MTH_MASK;
@@ -35,7 +35,7 @@
  
  	tm->tm_mon--;
  
-@@ -200,7 +201,7 @@
+@@ -202,7 +203,7 @@
  	data[RTC_OFFSET_MTH] = ((data[RTC_OFFSET_MTH] & ~(RTC_AL_MTH_MASK)) |
  				(tm->tm_mon & RTC_AL_MTH_MASK));
  	data[RTC_OFFSET_YEAR] = ((data[RTC_OFFSET_YEAR] & ~(RTC_AL_YEA_MASK)) |
@@ -44,15 +44,15 @@
  
  	if (alm->enabled) {
  		ret = regmap_bulk_write(rtc->regmap,
-@@ -248,6 +249,7 @@
- 	struct resource *res;
- 	struct mt6397_chip *mt6397_chip = dev_get_drvdata(pdev->dev.parent);
+@@ -331,6 +332,7 @@
+ 		.reg_write = mtk_rtc_nvram_write,
+ 	};
  	struct mt6397_rtc *rtc;
 +	u32 year_base;
  	int ret;
  
- 	rtc = devm_kzalloc(&pdev->dev, sizeof(struct mt6397_rtc), GFP_KERNEL);
-@@ -288,10 +290,21 @@
+ 	rtc = devm_kzalloc_obj(&pdev->dev, struct mt6397_rtc);
+@@ -371,10 +373,21 @@
  	device_init_wakeup(&pdev->dev, true);
  
  	rtc->rtc_dev->ops = &mtk_rtc_ops;
@@ -76,11 +76,11 @@
 +		rtc->rtc_dev->set_start_time = true;
 +	}
  
- 	return devm_rtc_register_device(rtc->rtc_dev);
- }
---- a/include/linux/mfd/mt6397/rtc.h
-+++ b/include/linux/mfd/mt6397/rtc.h
-@@ -76,6 +76,8 @@
+ 	ret = devm_rtc_register_device(rtc->rtc_dev);
+ 	if (ret)
+--- a/include/linux/mfd/mt6397/rtc.h	2026-12-20 21:38:16.000000000 +0100
++++ b/include/linux/mfd/mt6397/rtc.h	2026-12-22 00:59:21.484176995 +0100
+@@ -83,6 +83,8 @@
  	int                     irq;
  	u32                     addr_base;
  	const struct mtk_rtc_data *data;

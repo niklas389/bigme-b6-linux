@@ -1,7 +1,7 @@
 # Mainline Linux on the B6 (path C)
 
 Decision (Niklas, 2026-12-08): path C, a recent kernel.org kernel instead of the EOL 4.19 vendor kernel.
-Base: **latest kernel.org stable** (7.3.8 at the start) + our own MT6765/B6 device tree + only the patches we need.
+Base: **latest kernel.org stable** (7.3.8 at the start, 7.4 since 2026-12-22) + our own MT6765/B6 device tree + only the patches we need.
 No UART: early bring-up works through ramoops and the automatic slot fallback (below). Slot A is the test slot,
 slot B keeps the working V1 system.
 
@@ -217,6 +217,30 @@ against what mainline writes at probe:
   `mediatek,charge-termination-enable` set it: M3f-1 reads 0x1b, status "Full" on the nearly full battery. CV-limited either way; the vendor charging
   algorithm (JEITA, temperature steps, termination handling) is not replicated.
 - Mainline bus numbering: i2c0 = 0, i2c2 = 1, i2c5 = 2 (`b6i2cget 2 0x34 ...`).
+
+## Kernel version update: 7.3.8 → 7.4 (2026-12-22, #220/#221, certain)
+
+Procedure (done by hand; the model for the later automated build):
+
+1. Source: `linux-X.tar.xz` from cdn.kernel.org, SHA-256 from `sha256sums.asc`, unpacked to
+   `work/src/mainline/linux-X` (keep the tarball outside the `linux-*` name pattern, `work/src/mainline/dl/`:
+   the self-tests take the last `linux-*` entry as the tree).
+2. Dry run of every patch (`patch -p1 -N -f --dry-run`). 7.4: 31 of 33 applied, 4 of them with fuzz
+   (0003 rtc, 0013 Kconfig part, 0018 watchdog, 0025 nvmem Makefile, 0015 `mtk_dsi.c`; each hunk read: all in the
+   right place). Rejects: 0013 (`drivers/misc/Makefile`: a new last line upstream) and 0014 (upstream now
+   calls `mtk_wdt_start()` for a watchdog the boot loader left enabled; our start-at-boot branch re-added
+   behind it).
+3. The six patches rewritten against 7.4 (before/after copies of each file per patch); check: all 33 apply to
+   a fresh tree without fuzz and give the same files as the working tree. `work/src/mainline/pristine` (for
+   `tools/patch_regen.py`) refreshed from the tarball.
+4. `KVER` in `mainline/build.sh`, tree path in `tools/patch_regen.py` and `test_mt76_mt6765.py`.
+5. Build: own drivers compile unchanged, no warnings. Boot log compared with the 7.3.8 boot before it: same
+   error lines, one new warning (`system_wq` is deprecated: `mtk_eink.c` now uses `system_percpu_wq`, #221).
+   uname now shows `PREEMPT_DYNAMIC` (full preemption as before).
+6. Reader (trial boot, fallback slot kept on the old kernel until the checks passed): system "running", SPM
+   firmware, cpufreq, EEM, thermal, HS400, WiFi, sleep screen GC16, one deep system sleep (`rtcwake -m mem`,
+   b6pm count 1 failed 0) with WiFi back, wake update. Not checked on 7.4: MTP, long sleeps, the gauge across a
+   charge, the cover sensor. Last 7.3.8 image: `work/mainline/b6-mainline-7.3.8-219.img`.
 
 ## Kernel updates: automation (plan, Niklas 2026-12-12, not built)
 

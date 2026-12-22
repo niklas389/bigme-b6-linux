@@ -11,7 +11,7 @@ files, and reversing the old patch on an edited file fails as soon as an edit to
   (none)   after editing files in the tree: rewrite the sections of PATCH whose diff changed (BASE/a/FILE against
            the tree's FILE); unchanged sections keep their text, time stamps included
 
-Defaults: tree work/src/mainline/linux-7.3.8, base work/src/mainline/pristine (both outside git). Only files the
+Defaults: tree work/src/mainline/linux-7.4, base work/src/mainline/pristine (both outside git). Only files the
 patch already names are looked at; a new file needs its section added by hand once (`diff -urN` against /dev/null).
 Run tools/tests/test_mainline_patches.py afterwards (patches must still reverse-apply and not share context).
 """
@@ -79,7 +79,7 @@ def regen(patch, tree, base, init=False):
 def main(argv):
     args = [a for a in argv if not a.startswith("--")]
     opt = lambda name, default: argv[argv.index(name) + 1] if name in argv else default
-    tree = opt("--tree", os.path.join(REPO, "work", "src", "mainline", "linux-7.3.8"))
+    tree = opt("--tree", os.path.join(REPO, "work", "src", "mainline", "linux-7.4"))
     base = opt("--base", os.path.join(REPO, "work", "src", "mainline", "pristine"))
     args = [a for a in args if a not in (tree, base)]
     if len(args) != 1:

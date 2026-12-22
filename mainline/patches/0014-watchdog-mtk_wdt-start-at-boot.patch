@@ -8,9 +8,9 @@ and marks it running; the watchdog core then feeds it until user space
 takes over. The mode register is logged at probe.
 
 ---
---- a/drivers/watchdog/mtk_wdt.c	2026-12-08 17:36:13.131908580 +0100
-+++ b/drivers/watchdog/mtk_wdt.c	2026-12-08 17:36:13.139979719 +0100
-@@ -285,6 +285,8 @@
+--- a/drivers/watchdog/mtk_wdt.c	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/watchdog/mtk_wdt.c	2026-12-22 01:00:57.140012622 +0100
+@@ -373,6 +373,8 @@
  	return 0;
  }
  
@@ -19,15 +19,15 @@ takes over. The mode register is logged at probe.
  static void mtk_wdt_init(struct watchdog_device *wdt_dev)
  {
  	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
-@@ -292,9 +294,22 @@
- 
- 	wdt_base = mtk_wdt->wdt_base;
- 
+@@ -385,9 +387,22 @@
+ 	 * raises the bark IRQ and the reset comes one timeout later. Apply
+ 	 * this driver's mode instead, as mtk_wdt_start() does.
+ 	 */
 +	dev_info(wdt_dev->parent, "WDT_MODE 0x%08x at probe\n",
 +		 readl(wdt_base + WDT_MODE));
  	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
  		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
- 		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+ 		mtk_wdt_start(wdt_dev);
 +	} else if (of_property_read_bool(wdt_dev->parent->of_node,
 +					 "mediatek,start-at-boot")) {
 +		/*

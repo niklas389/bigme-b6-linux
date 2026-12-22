@@ -531,7 +531,7 @@ static void eink_resumed(void *ctx)
 	e->resume_check = true;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 	e->resumes++;
-	mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+	mod_delayed_work(system_percpu_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 }
 
 static void eink_pause_work(struct work_struct *w)
@@ -543,7 +543,7 @@ static void eink_pause_work(struct work_struct *w)
 	if (r == 0 && depth > 1)
 		WRITE_ONCE(e->deep_paused, true);
 	if (r == -EBUSY) {
-		mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+		mod_delayed_work(system_percpu_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 	} else if (r == 0) {
 		e->pauses++;
 	} else if (r != 1 && r != -EINVAL) {
@@ -681,7 +681,7 @@ static void eink_enable(void *ctx)
 	e->resume_check = false;		/* fresh scanout: the first update waits as before (watchdog) */
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 	wake_up(&e->work_wq);
-	mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+	mod_delayed_work(system_percpu_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 }
 
 static void eink_update(struct mtk_eink *e);
@@ -1802,7 +1802,7 @@ static int eink_worker(void *arg)
 		mutex_lock(&e->run_lock);
 		eink_update(e);
 		mutex_unlock(&e->run_lock);
-		mod_delayed_work(system_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
+		mod_delayed_work(system_percpu_wq, &e->pause_work, msecs_to_jiffies(PAUSE_MS));
 	}
 	return 0;
 }

@@ -18,7 +18,7 @@ TPS65185 sequence written up in `docs/eink-driver.md`. Read-only trace module `k
 device 2026-12-08: frames and TPS65185 sequence match the written spec (`docs/eink-driver.md` "Observed on the
 device"). RE step 3: reference frame generator `tools/eink_frames.py` reproduces all four captured updates byte for
 byte, and a known-image capture (grey ramps) from the images alone.
-**Path C (mainline) chosen 2026-12-08** (`docs/mainline.md`): Linux 7.3.8 boots from slot A (M1 reached:
+**Path C (mainline) chosen 2026-12-08** (`docs/mainline.md`): Linux 7.3.8 (7.4 since 2026-12-22, both slots; `docs/mainline.md` "Kernel version update") boots from slot A (M1 reached:
 CPUs, memory, GIC, timer, watchdog, ramoops log read back from slot B after the automatic fallback). M2
 reached the same day: eMMC (HS 52 MHz, Alpine partition mounts) and a USB serial shell (MUSB + tphy). M3 in
 progress: shell chrooted into Alpine (read-only); PMIC, power key, RTC (stock year base 1968 mapped, read verified), touch
@@ -292,6 +292,16 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    phone) runs on the vendor DDK 1.11 kernel driver, the kind the stock 4.19 kernel has: a possible GPU path for
    V1 (check the stock driver's DDK version first). Also watch Imagination's upstream 8XE (GE8300, R-Car D3)
    work for mainline.
+
+## Main root file system reports errors (found 2026-12-22, open)
+
+`/dev/mmcblk0p50` (ext4, main root): state "clean with errors", error count 530, first error 2026-12-13 20:17
+(the day of the GPT regrow / fresh install; `ext4_validate_inode_bitmap`), and at every boot
+`ext4_validate_block_bitmap: bg 81: bad block bitmap checksum` (same on 7.3.8 and 7.4: not from the kernel
+update). No fsck has run since the format (the init has no e2fsck). Certain: the errors are recorded in the
+superblock. Guess: left from the resize/install of 2026-12-13, limited to group 81. Needed: `e2fsck -f` on the
+unmounted partition from the rescue root; not done without Niklas's approval (it changes the file system that
+holds the books and settings).
 
 ## Open questions for Niklas
 

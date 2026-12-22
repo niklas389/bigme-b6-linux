@@ -1,6 +1,6 @@
 diff -urN a/drivers/gpu/drm/mediatek/Kconfig b/drivers/gpu/drm/mediatek/Kconfig
---- a/drivers/gpu/drm/mediatek/Kconfig	2026-12-10 02:50:43.341309957 +0100
-+++ b/drivers/gpu/drm/mediatek/Kconfig	2026-12-10 02:50:43.301068861 +0100
+--- a/drivers/gpu/drm/mediatek/Kconfig	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/Kconfig	2026-12-22 00:59:21.636929822 +0100
 @@ -21,6 +21,23 @@
  	  This driver provides kernel mode setting and
  	  buffer management to userspace.
@@ -26,8 +26,8 @@ diff -urN a/drivers/gpu/drm/mediatek/Kconfig b/drivers/gpu/drm/mediatek/Kconfig
  	tristate "DRM DPTX Support for MediaTek SoCs"
  	depends on DRM_MEDIATEK
 diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefile
---- a/drivers/gpu/drm/mediatek/Makefile	2026-12-10 02:50:43.341406137 +0100
-+++ b/drivers/gpu/drm/mediatek/Makefile	2026-12-10 02:50:43.305833876 +0100
+--- a/drivers/gpu/drm/mediatek/Makefile	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/Makefile	2026-12-22 00:59:21.637042503 +0100
 @@ -18,6 +18,8 @@
  		  mtk_padding.o \
  		  mtk_plane.o
@@ -38,8 +38,8 @@ diff -urN a/drivers/gpu/drm/mediatek/Makefile b/drivers/gpu/drm/mediatek/Makefil
  
  obj-$(CONFIG_DRM_MEDIATEK_HDMI_COMMON) += mtk_hdmi_common.o
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
---- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-18 21:29:51.777007752 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-18 21:29:51.777281846 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-22 00:59:21.637145306 +0100
 @@ -16,12 +16,14 @@
  
  #include <drm/drm_atomic.h>
@@ -55,7 +55,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  #include "mtk_drm_drv.h"
  #include "mtk_plane.h"
  
-@@ -71,6 +73,15 @@
+@@ -72,6 +74,15 @@
  	/* lock for config_updating to cmd buffer */
  	spinlock_t			config_lock;
  
@@ -71,7 +71,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	struct mtk_ddp_comp		*ddp_comp[];
  };
  
-@@ -208,6 +219,12 @@
+@@ -211,6 +222,12 @@
  				const struct drm_display_mode *mode,
  				struct drm_display_mode *adjusted_mode)
  {
@@ -84,7 +84,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Nothing to do here, but this callback is mandatory. */
  	return true;
  }
-@@ -215,10 +232,12 @@
+@@ -218,10 +235,12 @@
  static void mtk_crtc_mode_set_nofb(struct drm_crtc *crtc)
  {
  	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
@@ -100,7 +100,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	wmb();	/* Make sure the above parameters are set before update */
  	state->pending_config = true;
  }
-@@ -413,6 +432,20 @@
+@@ -416,6 +435,20 @@
  		mtk_ddp_comp_start(comp);
  	}
  
@@ -121,7 +121,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Initially configure all planes */
  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
  		struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -506,6 +539,10 @@
+@@ -509,6 +542,10 @@
  			state->pending_config = false;
  	}
  
@@ -132,7 +132,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	if (mtk_crtc->pending_planes) {
  		for (i = 0; i < mtk_crtc->layer_nr; i++) {
  			struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -643,12 +680,151 @@
+@@ -646,12 +683,151 @@
  	mutex_unlock(&mtk_crtc->hw_lock);
  }
  
@@ -284,7 +284,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	struct drm_device *dev = mtk_crtc->base.dev;
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
-@@ -721,9 +897,14 @@
+@@ -718,9 +894,14 @@
  int mtk_crtc_plane_check(struct drm_crtc *crtc, struct drm_plane *plane,
  			 struct mtk_plane_state *state)
  {
@@ -299,7 +299,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	comp = mtk_ddp_comp_for_plane(crtc, plane, &local_layer);
  	if (comp)
  		return mtk_ddp_comp_layer_check(comp, local_layer, state);
-@@ -799,6 +980,15 @@
+@@ -796,6 +977,15 @@
  	}
  
  	drm_crtc_vblank_on(crtc);
@@ -315,7 +315,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	mtk_crtc->enabled = true;
  }
  
-@@ -814,6 +1004,16 @@
+@@ -811,6 +1001,16 @@
  	if (!mtk_crtc->enabled)
  		return;
  
@@ -332,7 +332,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	/* Set all pending plane state to disabled */
  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
  		struct drm_plane *plane = &mtk_crtc->planes[i];
-@@ -879,7 +1079,18 @@
+@@ -887,7 +1087,18 @@
  			mtk_ddp_gamma_set(mtk_crtc->ddp_comp[i], crtc->state);
  			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
  		}
@@ -351,7 +351,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  }
  
  static const struct drm_crtc_funcs mtk_crtc_funcs = {
-@@ -961,6 +1172,8 @@
+@@ -970,6 +1181,8 @@
  
  }
  
@@ -360,7 +360,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  static int mtk_crtc_init_comp_planes(struct drm_device *drm_dev,
  				     struct mtk_crtc *mtk_crtc,
  				     int comp_idx, int pipe)
-@@ -969,6 +1182,17 @@
+@@ -978,6 +1191,17 @@
  	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[comp_idx];
  	int i, ret;
  
@@ -378,7 +378,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  	for (i = 0; i < num_planes; i++) {
  		ret = mtk_plane_init(drm_dev,
  				&mtk_crtc->planes[mtk_crtc->layer_nr],
-@@ -1097,6 +1321,7 @@
+@@ -1106,6 +1330,7 @@
  		return -ENOMEM;
  
  	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
@@ -386,7 +386,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  		ret = mtk_crtc_init_comp_planes(drm_dev, mtk_crtc, i, crtc_i);
  		if (ret)
  			return ret;
-@@ -1117,6 +1342,7 @@
+@@ -1126,6 +1351,7 @@
  		drm_mode_crtc_set_gamma_size(&mtk_crtc->base, gamma_lut_size);
  	drm_crtc_enable_color_mgmt(&mtk_crtc->base, 0, has_ctm, gamma_lut_size);
  	mutex_init(&mtk_crtc->hw_lock);
@@ -395,8 +395,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_c
  
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_crtc.h
---- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-18 21:29:51.779252841 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-18 21:29:51.779364360 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h	2026-12-22 00:59:21.637377621 +0100
 @@ -26,4 +26,46 @@
  			   struct drm_atomic_commit *plane_state);
  struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
@@ -445,8 +445,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_crtc.h b/drivers/gpu/drm/mediatek/mtk_c
 +
  #endif /* MTK_CRTC_H */
 diff -urN a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
---- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-10 02:51:24.499315709 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-10 03:02:14.903061421 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-22 00:59:21.637482257 +0100
 @@ -49,6 +49,7 @@
  
  void mtk_dsi_ddp_start(struct device *dev);
@@ -456,8 +456,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/m
  
  int mtk_gamma_clk_enable(struct device *dev);
 diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
---- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-18 21:29:51.780991810 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-18 21:29:51.781153574 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-22 00:59:21.558581445 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c	2026-12-22 00:59:21.637580150 +0100
 @@ -37,8 +37,15 @@
  #define DRIVER_MAJOR 1
  #define DRIVER_MINOR 0
@@ -495,9 +495,9 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mt
  	drm_atomic_helper_shutdown(drm);
  
 diff -urN a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
---- a/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-10 02:51:24.496975274 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-10 03:15:32.691393632 +0100
-@@ -221,6 +221,7 @@
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-22 00:59:21.575693670 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-22 00:59:21.637693062 +0100
+@@ -225,6 +225,7 @@
  	struct videomode vm;
  	struct mtk_phy_timing phy_timing;
  	int refcount;
@@ -505,9 +505,9 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_ds
  	bool enabled;
  	bool lanes_ready;
  	u32 irq_data;
-@@ -918,6 +919,55 @@
- 	mtk_dsi_poweroff(dsi);
- }
+@@ -928,6 +929,55 @@
+ 	.destroy = drm_encoder_cleanup,
+ };
  
 +/*
 + * E-ink scanout pause (Bigme B6, mtk_crtc_eink_pause; docs/power-mainline.md). depth 1: leave video mode after the
@@ -562,8 +562,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_ds
  {
  	int ret;
 diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_plane.c
---- a/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-10 02:50:43.341997898 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-10 02:50:43.324336727 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.c	2026-12-22 00:59:21.637845948 +0100
 @@ -20,6 +20,8 @@
  #include "mtk_drm_drv.h"
  #include "mtk_plane.h"
@@ -573,7 +573,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  static const u64 modifiers[] = {
  	DRM_FORMAT_MOD_LINEAR,
  	DRM_FORMAT_MOD_INVALID,
-@@ -61,6 +63,9 @@
+@@ -56,6 +58,9 @@
  	WARN_ON(state->base.plane != plane);
  
  	state->pending = old_state->pending;
@@ -583,7 +583,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  
  	return &state->base;
  }
-@@ -72,6 +77,38 @@
+@@ -67,6 +72,38 @@
  	return modifier == DRM_FORMAT_MOD_LINEAR;
  }
  
@@ -622,7 +622,7 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  static void mtk_plane_destroy_state(struct drm_plane *plane,
  				    struct drm_plane_state *state)
  {
-@@ -225,6 +262,8 @@
+@@ -220,6 +257,8 @@
  	.atomic_duplicate_state = mtk_plane_duplicate_state,
  	.atomic_destroy_state = mtk_plane_destroy_state,
  	.format_mod_supported = mtk_plane_format_mod_supported,
@@ -632,8 +632,8 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_
  
  static int mtk_plane_atomic_check(struct drm_plane *plane,
 diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
---- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.342058292 +0100
-+++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-10 02:50:43.329067337 +0100
+--- a/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/mediatek/mtk_plane.h	2026-12-22 00:59:21.638011398 +0100
 @@ -38,8 +38,16 @@
  struct mtk_plane_state {
  	struct drm_plane_state		base;
@@ -652,9 +652,9 @@ diff -urN a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_
  to_mtk_plane_state(struct drm_plane_state *state)
  {
 diff -urN a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
---- a/drivers/gpu/drm/panel/Kconfig	2026-12-10 02:50:43.342165924 +0100
-+++ b/drivers/gpu/drm/panel/Kconfig	2026-12-10 02:50:43.333927580 +0100
-@@ -8,6 +8,13 @@
+--- a/drivers/gpu/drm/panel/Kconfig	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/panel/Kconfig	2026-12-22 00:59:21.638118829 +0100
+@@ -9,6 +9,13 @@
  menu "Display Panels"
  	depends on DRM && DRM_PANEL
  
@@ -669,8 +669,8 @@ diff -urN a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
  	tristate "ABT Y030XX067A 320x480 LCD panel"
  	depends on OF && SPI
 diff -urN a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
---- a/drivers/gpu/drm/panel/Makefile	2026-12-10 02:50:43.342283344 +0100
-+++ b/drivers/gpu/drm/panel/Makefile	2026-12-10 02:50:43.338161858 +0100
+--- a/drivers/gpu/drm/panel/Makefile	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/gpu/drm/panel/Makefile	2026-12-22 00:59:21.638225980 +0100
 @@ -1,4 +1,5 @@
  # SPDX-License-Identifier: GPL-2.0
 +obj-$(CONFIG_DRM_PANEL_B6_EINK) += panel-b6-eink.o

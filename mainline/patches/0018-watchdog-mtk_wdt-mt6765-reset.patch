@@ -1,7 +1,7 @@
 diff -uNr a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
---- a/drivers/watchdog/mtk_wdt.c	2026-12-09 01:20:33.450471410 +0100
-+++ b/drivers/watchdog/mtk_wdt.c	2026-12-09 01:20:33.456685762 +0100
-@@ -92,6 +92,14 @@
+--- a/drivers/watchdog/mtk_wdt.c	2026-12-22 01:00:57.140012622 +0100
++++ b/drivers/watchdog/mtk_wdt.c	2026-12-22 00:59:38.983765479 +0100
+@@ -104,6 +104,14 @@
  	.toprgu_sw_rst_num = MT6735_TOPRGU_RST_NUM,
  };
  
@@ -16,9 +16,9 @@ diff -uNr a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
  static const struct mtk_wdt_data mt6795_data = {
  	.toprgu_sw_rst_num = MT6795_TOPRGU_SW_RST_NUM,
  };
-@@ -510,6 +518,7 @@
+@@ -611,6 +619,7 @@
  	{ .compatible = "mediatek,mt2712-wdt", .data = &mt2712_data },
- 	{ .compatible = "mediatek,mt6589-wdt" },
+ 	{ .compatible = "mediatek,mt6589-wdt", .data = &mt6589_data },
  	{ .compatible = "mediatek,mt6735-wdt", .data = &mt6735_data },
 +	{ .compatible = "mediatek,mt6765-wdt", .data = &mt6765_data },
  	{ .compatible = "mediatek,mt6795-wdt", .data = &mt6795_data },

@@ -14,7 +14,7 @@
 #        docs/power-mainline.md "Suspend"). Kernel patches: mainline/patches/*.patch.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-KVER=${KVER:-7.3.8}
+KVER=${KVER:-7.4}
 KSRC=${KSRC:-$REPO/work/src/mainline/linux-$KVER}
 O=$REPO/work/mainline/build
 TEMPLATE=${1:-$REPO/dumps/2026-12-06/full/boot_a.bin}

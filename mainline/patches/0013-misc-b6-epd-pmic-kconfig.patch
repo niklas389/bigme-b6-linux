@@ -1,8 +1,8 @@
---- a/drivers/misc/Kconfig	2026-12-08 16:32:49.235395128 +0100
-+++ b/drivers/misc/Kconfig	2026-12-08 16:32:49.249207632 +0100
-@@ -568,6 +568,20 @@
- 	    - lan966x-miim (MDIO_MSCC_MIIM)
- 	    - lan966x-switch (LAN966X_SWITCH)
+--- a/drivers/misc/Kconfig	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/misc/Kconfig	2026-12-22 00:59:21.588009121 +0100
+@@ -583,6 +583,20 @@
+ 	  quirk causes the ranges property in the endpoint's devicetree
+ 	  node to be updated dynamically.
  
 +config B6_EPD_PMIC
 +	tristate "Bigme B6 e-ink power (TPS65185, stock sequence)"
@@ -21,10 +21,10 @@
  source "drivers/misc/c2port/Kconfig"
  source "drivers/misc/eeprom/Kconfig"
  source "drivers/misc/cb710/Kconfig"
---- a/drivers/misc/Makefile	2026-12-08 16:32:49.235435073 +0100
-+++ b/drivers/misc/Makefile	2026-12-08 16:32:49.249365618 +0100
-@@ -71,3 +71,4 @@
- obj-y				+= amd-sbi/
+--- a/drivers/misc/Makefile	2026-12-20 21:38:16.000000000 +0100
++++ b/drivers/misc/Makefile	2026-12-22 01:00:57.138600116 +0100
+@@ -72,3 +72,4 @@
  obj-$(CONFIG_MISC_RP1)		+= rp1/
  obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_TC9564_PCI)	+= tc9564-pci.o
 +obj-$(CONFIG_B6_EPD_PMIC)	+= b6-epd-pmic.o
