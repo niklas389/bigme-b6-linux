@@ -680,6 +680,8 @@ configuration; each figure holds a timer wake of about a second, the last one th
 update). Before: 9.76 mA; the single switches of the #173 run add up to 6.0 mA (−2.81, −0.37, and −0.60 if the
 pin parking costs nothing with the supply off), so the EPD PMIC's SLEEP state is worth about 0.3 mA (not measured
 alone). With the 2162 mAh of the battery profile: about 15.7 days of standby from full (was 9).
+With the sleep-screen clock on (`clock=always`, one wake a minute): 8.4 mA, about 10.7 days (2026-12-22, #221;
+`docs/eink-engine.md` "Clock on the sleep screen").
 
 Still on during the sleep, not examined further:
 

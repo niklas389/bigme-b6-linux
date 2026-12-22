@@ -115,7 +115,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   as is"); launcher dock grey #d0: no dither band beside the All apps tile under Magazine
   (`docs/eink-engine.md` "Grey areas under Magazine"; confirmed by Niklas 2026-12-22); clock on the
   sleep screen (Off / While charging / Always; `docs/eink-engine.md` "Clock on the sleep screen"): works with
-  the screen off on USB and across system sleeps on battery (Niklas 2026-12-22); cost per wake unmeasured. 2026-12-22 (#219): the gauge keeps 100 % shown until 1 % below full after
+  the screen off on USB and across system sleeps on battery (Niklas 2026-12-22); asleep with `clock=always` 8.4 mA against 5.7 mA without (19.95 h on 2026-12-22, about 45 µAh per minute wake, standby about 10.7 instead of 15.7 days). 2026-12-22 (#219): the gauge keeps 100 % shown until 1 % below full after
   unplugging (`docs/battery-gauge.md`); sleep-screen option `cover=frost` (an app's sleep screen frosted; look to
   be judged by Niklas). **Open fault
   (2026-12-21):** twice the panel showed an update that stopped part way (sleep cover inverted; KOReader home

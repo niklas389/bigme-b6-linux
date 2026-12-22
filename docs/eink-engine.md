@@ -592,7 +592,13 @@ plain round-stroke digits of its own. 12/24 h from `/etc/b6-time.conf`.
 Checked on the reader (#218, on a computer's USB port, "charging", `work/device/2026-12-21_clock/`): sleep
 screen with the clock as one GC16; minute updates `stock 0x21 dither 4`, 11398 pixels driven, 0.5–2.8 s after
 the minute (the watch loop's 2 s period). The RTC-alarm path across a system sleep: Niklas 2026-12-22, on battery, "Clock works on battery too" (seen
-on the panel; no log taken). **Not measured:** the cost per wake; with the long runs. The clock taken off when USB
+on the panel; no log taken). **Cost (2026-12-22, #221, kernel 7.4, `clock=always`, a day mostly asleep on battery, no test run;
+`work/device/2026-12-22_clock_baseline/`):** six sleeps between 01:24 and 21:38, 19.95 h asleep, 1205 wakes (one
+a minute), coulomb counter from `b6-suspend`'s journal lines: 167.7 mAh = **8.4 mA** (per sleep 8.34, 8.35, 8.71,
+8.45, 8.50, 8.45 mA). Without the clock 5.7 mA (night 2026-12-21, #193, kernel 7.3.8): the clock costs about
+2.7 mA, about 45 µAh per minute wake, and standby from full drops from about 15.7 to about 10.7 days (strong
+evidence for the 8.4 mA; the difference also spans the kernel update, a night without the clock on 7.4 is not
+measured). The clock taken off when USB
 power goes ("charging"): seen by Niklas 2026-12-22.
 
 ## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
