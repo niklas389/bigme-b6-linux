@@ -295,6 +295,9 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
 
 ## Main root file system reports errors (found 2026-12-22, open)
 
+Decision (Niklas 2026-12-22): no `e2fsck` now; the storage is set up from scratch once at the end of the
+project, which replaces this file system.
+
 `/dev/mmcblk0p50` (ext4, main root): state "clean with errors", error count 530, first error 2026-12-13 20:17
 (the day of the GPT regrow / fresh install; `ext4_validate_inode_bitmap`), and at every boot
 `ext4_validate_block_bitmap: bg 81: bad block bitmap checksum` (same on 7.3.8 and 7.4: not from the kernel
