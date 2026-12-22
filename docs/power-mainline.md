@@ -702,6 +702,51 @@ and stayed dark to the user (old image on the panel, no reaction) until the powe
 (`wdt_status 0x2` in LK's RAM console at the next boot). So the watchdog is not a safety net for sleep trials:
 use `wdt stop` (default) and the long press.
 
+## Standby minimum: what is left (2026-12-22, #224, `work/device/2026-12-22_standby/`)
+
+Start: 5.7 mA asleep without the sleep-screen clock, 8.4 mA with it (`docs/eink-engine.md`).
+
+**SoC sleep depth: nothing deeper exists (strong evidence, vendor source + SPM status).**
+
+- The suspend flags are MediaTek's (`mtk_spm_suspend.c`: `DIS_VCORE_DVS | DIS_VCORE_DFS | DIS_ATF_ABORT |
+  SUSPEND_OPTION` = 0x80098, flags1 0); CPU, infra and DDR PHY power-down are all allowed. The idle states use
+  weaker sets (`mtk_spm_idle.c`; only deep idle sets `ENABLE_CPU_SLEEP_VOLT`, because it keeps the CPU powered).
+- Every sleep reports `debug_flag` 0x110ff = 26 MHz, infra, APSRC and VRF18 each went to sleep and woke, CPU
+  powered down (`sleep_def.h` `SPM_DBG_DEBUG_IDX_*`); `r13` 0x6040000 = no clock or resource request from the
+  modem, CONNSYS or the SSPM (`pcm_def.h` `R13_*`: only EMI idle and two acks).
+- VCORE has no hardware low-power entry in the PMIC (`HW0_OP_EN` 0): MediaTek's MT6765 table has that line
+  commented out (`pmic_initial_setting.c`, `CONFIG_MACH_MT6765`); the SSPM handles it after the `SPM_SUSPEND` IPI,
+  which we send as stock does. Not observable from Linux: the VCORE voltage during the sleep.
+
+**Unclaimed pins (certain for the pin state, pinctrl debugfs `pins`; function unknown).** Of the eight outputs
+listed above only four are GPIO outputs driven high: GPIO28, 87, 172, 174. GPIO97/98/101/102 are in function
+mode 4 = SPI5 (MI, CSB, MO, CLK; the stock overlay knows them only as the reference board's fingerprint SPI),
+GPIO145 is the PMIC wrapper's chip select (in use), GPIO99/100 are camera clocks in function mode (off). No stock
+DT node names 28, 172 or 174; no stock pin capture of them exists.
+
+**MT6357 rails (certain, register snapshot `mt6357-awake.txt` decoded with `upmu_hw.h`).** User SRCLKEN0 = bit 1
+of `*_OP_EN` / `*_OP_CFG` (bit 0 = software; cfg 1 = low-power mode, 0 = off). Low power while the SoC sleeps:
+VMODEM, VS1, VSRAM_OTHERS, VIO18, VIO28, VAUX18, VAUD28, VUSB33, VXO22, VDRAM. No sleep mode at all: VEMC (eMMC
+VCC, as in MediaTek's table), VPROC and VSRAM_PROC (SSPM). MediaTek's own modem power-off hook for this PMIC
+(`vmd1_pmic_setting_off`) is empty: VMODEM is not switched off even with the modem down, so it stays untouched.
+
+**MT6371 (charger chip) sub-blocks (certain, single-register reads through regmap debugfs: `dd bs=8 skip=REG
+count=1` on `regmap/3-0034/registers` reads exactly one register, so the read-to-clear interrupt flags
+0x1c0–0x1df are never touched; `mt6371-config.txt`).** Flash LED off (0x17e 0x00), LDO off (0x181 bit 7 clear),
+display bias off (0x1b1 0x32: VPOS/VNEG enables clear). **The LCD backlight block is enabled**: `BL_EN` 0x1a0 =
+0x7e = enable bit 6 + all four channels, brightness registers at 510 of 2047. LK switches it on as on the
+reference board; the B6 has no LEDs there (the frontlight is the LM3630A), and no driver on mainline switches it
+off.
+
+**Test switches (#224, `b6-pm`)**: `b6pm/suspend` `low N` now also takes 28, 87, 172, 174; `spi5 park|keep`
+(97/98/101/102 as GPIO output low during the sleep); new file `b6pm/rails`: `vaux18|vaud28|vio28|vemc|vusb33
+off|lp|on` (what the LDO does while SRCLKEN0 is low; the PMIC switches by itself, nothing runs in the suspend
+path) and `bled on|off` (MT6371 `BL_EN` bit 6). Function check (certain, `check1.log`, `check2.log`: one 20-s sleep
+per configuration): every configuration sleeps and wakes with `debug_flag` 0x110ff and no kernel error; the pins
+read low in the sleep snapshot; the eMMC is back after VEMC was off (the mmc core puts the card to sleep with
+CMD5 and re-initialises it at every resume anyway); accelerometer, thermal sensor and battery temperature read
+after VIO28 / VAUX18 were off.
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
