@@ -219,7 +219,8 @@ def main():
     assert "static bool b6pm_spi5_park, b6pm_spi5_parked;" in code	# default: keep
     # rails test file: only these LDOs (OP_EN addresses from MediaTek's upmu_hw.h), never SoC, DRAM or crystal rails
     rails = dict(re.findall(r'\{ "(\w+)", (0x[0-9a-f]+) \}', code[code.index("} b6pm_rails[] = {"):code.index("static struct regmap *b6pm_pmic(")]))
-    assert rails == {"vaux18": "0x191e", "vaud28": "0x1932", "vio28": "0x1946", "vemc": "0x198a", "vusb33": "0x199e"}, rails
+    assert rails == {"vaux18": "0x191e", "vaud28": "0x1932", "vio28": "0x1946", "vemc": "0x198a", "vusb33": "0x199e",
+                     "vmodem": "0x1590"}, rails
     assert "#define B6_PMIC_OP_CFG\t\t\t6" in code
     # user SRCLKEN0 = bit 1 of OP_EN / OP_CFG (upmu_hw.h: *_HW0_OP_EN_SHIFT 1; bit 0 is the software user)
     assert re.search(r"#define B6_PMIC_HW0\s+BIT\(1\)", code)

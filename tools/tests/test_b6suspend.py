@@ -818,9 +818,12 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         f = clock_fake(t, "always")
         alarms = []
+        syncs = []
+        f.w("power/sync_on_suspend", "1\n")
 
         def on_mem(i):
             alarms.append(f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip())
+            syncs.append(f.text(os.path.join(f.sys, "power/sync_on_suspend")).strip())
             if i == 0:
                 open(f.now, "w").write("1235 01\n")
         th = f.wakes([RTC, RTC, KEY], on_mem)
@@ -830,6 +833,10 @@ def main():
         assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems, log)
         assert ecalls(f) == ["einkctl sleep clock", "einkctl sleep-clock", "einkctl resume"], ecalls(f)
         assert alarms == ["+30", "+59", "+59"], alarms
+        # the kernel's sync only before the first sleep of the run (and every CLOCK_SYNC-th); on again afterwards
+        assert syncs == ["1", "0", "0"], syncs
+        assert f.text(os.path.join(f.sys, "power/sync_on_suspend")).strip() == "1"
+        assert "CLOCK_SYNC=30" in open(SUSPEND).read()
         assert log.count("sleeping again") == 1 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip() == "0"   # no alarm left behind
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.clock"))

@@ -255,6 +255,18 @@ clock_alarm() {
 	CLOCK_ALARM=1
 }
 
+# The kernel syncs the file systems before every suspend. With the clock's minute wakes that sync is the only
+# disk access of a wake: it re-initialises the eMMC (HS400 tuning, 0.16 s; kernel log 2026-12-22) for nothing.
+# A sleep that the clock's alarm ends is entered without it; the first sleep of a run and every CLOCK_SYNC-th
+# keep it, and "now" switches it back on.
+CLOCK_SYNC=30
+sync_mode() {
+	[ "${SYNC_MODE:-1}" = "$1" ] && return 0
+	[ -w "$SYS/power/sync_on_suspend" ] || return 0
+	echo "$1" > "$SYS/power/sync_on_suspend" 2>/dev/null
+	SYNC_MODE=$1
+}
+
 clock_alarm_off() {
 	[ -n "${CLOCK_ALARM:-}" ] || return 0
 	echo 0 > "$SYS/class/rtc/rtc0/wakealarm" 2>/dev/null
@@ -426,6 +438,7 @@ sleep_loop() {
 		fi
 		wifi_off
 		clock_alarm
+		if [ -n "${CLOCK_ALARM:-}" ] && [ $((n % CLOCK_SYNC)) != 0 ]; then sync_mode 0; else sync_mode 1; fi
 		irq_snapshot
 		usb_snapshot
 		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
@@ -527,6 +540,7 @@ case ${1:-now} in
 		sleep_loop
 		rc=$?
 		clock_alarm_off
+		sync_mode 1
 		: > "$RUN/b6-suspend.waking"             # a press until the screen is on: ignored
 		post                                     # the screen first
 		: > "$RUN/b6-suspend.woke"               # a press from here on: sleep again when this is done

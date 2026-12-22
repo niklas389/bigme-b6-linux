@@ -429,7 +429,105 @@ int main(void)
         assert r.returncode == 0 and r.stdout.strip() == "OK", r.stdout
 
 
+GEN_BOX_C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "eink_core.h"
+/* the driver's eink_job_driven and box rule (mtk_eink.c eink_gen_job), on random indices */
+static unsigned rnd(void) { static unsigned s = 12345; s = s * 1103515245u + 12345u; return s >> 8; }
+int main(void)
+{
+	static u16 idx[EINK_LW * EINK_LH];
+	static u8 tab[EINK_TAB], ctrl[EINK_FW * EINK_FH];
+	u8 *full = malloc(EINK_FRAME_SIZE), *box = malloc(EINK_FRAME_SIZE);
+	int cut = 0, kept = 0;
+
+	for (int t = 0; t < 40; t++) {
+		struct eink_rect area = { 0, 0, EINK_LW - 1, EINK_LH - 1 }, a, drv = { EINK_LW, EINK_LH, -1, -1 }, ga;
+		int n = 1 + rnd() % 3, px = 0;
+
+		memset(tab, 0, sizeof(tab));
+		for (int i = 0; i < 40; i++)
+			tab[rnd() % EINK_TAB] = 1 + rnd() % 3;
+		tab[0] = 0;
+		memset(idx, 0, sizeof(idx));
+		if (t % 4 == 3)		/* an area that is not full width */
+			area = (struct eink_rect){ 8 * (rnd() % 20), rnd() % 100, 1000 + rnd() % 400, 600 + rnd() % 400 };
+		for (int k = 0; k < n; k++) {	/* a few driven patches; every third test one at the left edge */
+			int w = 1 + rnd() % 300, h = 1 + rnd() % 200;
+			int x = t % 3 == 0 && !k ? rnd() % 30 : rnd() % (EINK_LW - w), y = rnd() % (EINK_LH - h);
+
+			for (int yy = y; yy < y + h; yy++)
+				for (int xx = x; xx < x + w; xx++)
+					idx[yy * EINK_LW + xx] = rnd() % EINK_TAB;
+		}
+		a = eink_align(area);
+		for (int y = a.t; y <= (a.b + 1 < EINK_LH - 1 ? a.b + 1 : EINK_LH - 1); y++)
+			for (int x = a.l; x <= a.r; x++)
+				if (tab[idx[y * EINK_LW + x] & (EINK_TAB - 1)] & 3) {
+					px++;
+					if (x < drv.l) drv.l = x;
+					if (x > drv.r) drv.r = x;
+					if (y < drv.t) drv.t = y;
+					if (y > drv.b) drv.b = y;
+				}
+		if (!px)
+			continue;
+		ga = area;
+		if (drv.t > ga.t) ga.t = drv.t;
+		if (drv.b < ga.b) ga.b = drv.b;
+		if (!(a.l == 0 && a.r == EINK_LW - 1) || drv.l >= EINK_READ_W - EINK_LW) {
+			if (drv.l > ga.l) ga.l = drv.l;
+			if (drv.r < ga.r) ga.r = drv.r;
+			cut++;
+		} else {
+			kept++;
+		}
+		for (int i = 0; i < (int)sizeof(ctrl); i++)
+			ctrl[i] = (u8)rnd();
+		eink_frame_init(full, ctrl);
+		eink_frame_init(box, ctrl);
+		for (int i = 0; i < EINK_FRAME_SIZE; i += 3)	/* what an earlier update left in the data bytes */
+			box[i + 1] = full[i + 1] = (u8)rnd();
+		eink_frame_rows(full, tab, idx, &area, 0, EINK_LH);
+		eink_frame_rows(box, tab, idx, &ga, 0, EINK_LH);
+		if (memcmp(full, box, EINK_FRAME_SIZE)) {
+			printf("test %d differs: area %d,%d-%d,%d box %d,%d-%d,%d\n", t, area.l, area.t, area.r, area.b,
+			       ga.l, ga.t, ga.r, ga.b);
+			return 1;
+		}
+	}
+	printf("same %d %d\n", cut, kept);
+	return 0;
+}
+"""
+
+
+def check_gen_box():
+    """Frames generated for the box of the driven pixels equal those of the whole area (eink_gen_job)."""
+    import subprocess
+    import tempfile
+    code = open(os.path.join(DRV, "mtk_eink.c")).read()
+    gen = body(code, "eink_gen_job")
+    assert gen.index("j->driven = eink_job_driven(j);") < gen.index("eink_generate(e, j->set, j->tabs, j->idx, j->n, ga)")
+    assert "ga.t = max(ga.t, j->drv.t);" in gen and "ga.b = min(ga.b, j->drv.b);" in gen
+    assert "if (!(a.l == 0 && a.r == EINK_LW - 1) || j->drv.l >= EINK_READ_W - EINK_LW) {" in gen
+    assert gen.count("eink_job_driven(") == 1 and "j->area)" not in gen.replace("eink_align(j->area)", "")
+    src = os.path.join(ROOT, "mainline", "eink")
+    with tempfile.TemporaryDirectory() as d:
+        c = os.path.join(d, "genbox.c")
+        open(c, "w").write(GEN_BOX_C)
+        exe = os.path.join(d, "genbox")
+        subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-I", src, "-o", exe, c, os.path.join(src, "eink_core.c")], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.startswith("same "), r.stdout + r.stderr
+        cut, kept = map(int, r.stdout.split()[1:])
+        assert cut >= 10 and kept >= 5, (cut, kept)      # both rules were exercised
+
+
 def main():
+    check_gen_box()
     check_patch()
     check_engine()
     check_pmic_panel()

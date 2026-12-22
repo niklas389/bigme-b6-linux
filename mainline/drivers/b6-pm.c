@@ -1043,7 +1043,9 @@ static void b6pm_spm_suspend_init(void)
  * Test file "rails" (sleep-current search): what an MT6357 LDO does while SRCLKEN0 is low, i.e. during the SPM
  * sleep. The PMIC switches by itself (OP_EN bit 1 = SRCLKEN0 takes part, OP_CFG bit 1: 1 = low-power mode,
  * 0 = off; MediaTek pmic_lp_api.c), so nothing runs in the suspend path. Write "NAME off|lp|on"; only the rails
- * listed here, never a rail of the SoC, the DRAM or the crystal.
+ * listed here, never a rail of the running SoC, the DRAM or the crystal. "vmodem" is the buck of the modem
+ * domain, which is powered down and isolated on the B6 (MD1_PWR_CON 0x112, no modem firmware runs); MediaTek
+ * leaves it in low-power mode on phones and never switches it off.
  * "bled on|off": the LCD backlight block of the MT6371 charger chip (BL_EN bit 6). LK leaves it enabled with four
  * channels; the B6 has no LEDs on it (its frontlight is the LM3630A).
  */
@@ -1056,6 +1058,7 @@ static const struct {
 	u16 op_en;
 } b6pm_rails[] = {
 	{ "vaux18", 0x191e }, { "vaud28", 0x1932 }, { "vio28", 0x1946 }, { "vemc", 0x198a }, { "vusb33", 0x199e },
+	{ "vmodem", 0x1590 },
 };
 
 static struct regmap *b6pm_pmic(void)

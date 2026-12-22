@@ -1411,9 +1411,31 @@ static u32 eink_job_driven(struct eink_job *j)
 
 static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
 {
-	ktime_t t0 = ktime_get();
-	int r = eink_generate(e, j->set, j->tabs, j->idx, j->n, j->area);
+	struct eink_rect ga = j->area;
+	ktime_t t0;
+	int r;
 
+	/*
+	 * Only the box of the driven pixels is generated: a stock job's area is the whole layer, also when only a
+	 * clock or a cursor changes (2026-12-22: the sleep screen's minute update generated 34 full frames for
+	 * 11398 pixels). The frames are the same byte for byte: eink_frame_rows zeroes everything outside the
+	 * area, and an undriven pixel is 0 in every frame. The columns are cut only when no pad clock can carry a
+	 * drive value: a full-width area puts the next row's first EINK_READ_W - EINK_LW pixels there, so a box
+	 * that reaches into them keeps the area's columns (tools/tests/test_mtk_eink.py).
+	 */
+	j->driven = eink_job_driven(j);
+	if (j->driven) {
+		struct eink_rect a = eink_align(j->area);
+
+		ga.t = max(ga.t, j->drv.t);
+		ga.b = min(ga.b, j->drv.b);
+		if (!(a.l == 0 && a.r == EINK_LW - 1) || j->drv.l >= EINK_READ_W - EINK_LW) {
+			ga.l = max(ga.l, j->drv.l);
+			ga.r = min(ga.r, j->drv.r);
+		}
+	}
+	t0 = ktime_get();
+	r = eink_generate(e, j->set, j->tabs, j->idx, j->n, ga);
 	j->gen_us = ktime_us_delta(ktime_get(), t0);
 	j->fnv = 0;
 	if (r) {
@@ -1427,7 +1449,6 @@ static int eink_gen_job(struct mtk_eink *e, struct eink_job *j)
 			fnv = eink_fnv64_add(fnv, e->frames[j->set][f], EINK_FRAME_SIZE);
 		j->fnv = fnv;
 	}
-	j->driven = eink_job_driven(j);
 	/*
 	 * Also not streamed: a follow-up pass of a stock job (pass 2..n) that drives at most SMALL_PX_MAX
 	 * pixels. The stock dither decides the few grey pixels of a page of text and lines anew in every pass
