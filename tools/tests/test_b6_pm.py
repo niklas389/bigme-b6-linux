@@ -21,7 +21,7 @@ def main():
     notab = re.sub(r"b6pm_dvfsrc_(common|type2)\[\] = \{.*?\};", "", code, flags=re.S)
     notab = re.sub(r"b6pm_wake_regs\[\] = \{.*?\};", "", notab, flags=re.S)
     # P7 adds SPM (read), SSPM mailbox 1, TOPRGU, GICD, the suspend SiP calls and PSCI's suspend state
-    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x000ffff0", "0x001e0000", "0x01010005", "0x0c000000", "0x0c100000", "0x10005000", "0x10006000",
+    assert sorted(set(re.findall(r"0x[0-9A-Fa-f]{8}", notab))) == ["0x00000066", "0x000ffff0", "0x001e0000", "0x01010005", "0x0c000000", "0x0c100000", "0x0ff00ff0", "0x10005000", "0x10006000",
                                                                    "0x10007000", "0x10012000", "0x10460000",
                                                                    "0x10461000", "0x10480000", "0x22000000",
                                                                    "0xC2000210", "0xC2000212", "0xC2000220",
@@ -104,7 +104,13 @@ def main():
            "b6pm_pins_saved[1], b6pm_gpio + B6_GPIO_DIR_64_95",
            "b6pm_pins_saved[2], b6pm_gpio + B6_GPIO_DOUT_64_95",
            "readl(w + B6_GPIO_DOUT) & ~BIT(pin % 32), w + B6_GPIO_DOUT",
-           "readl(w + B6_GPIO_DOUT) | BIT(pin % 32), w + B6_GPIO_DOUT"]
+           "readl(w + B6_GPIO_DOUT) | BIT(pin % 32), w + B6_GPIO_DOUT",
+           "b6pm_spi5_saved[2] & ~B6_GPIO_BITS_SPI5, b6pm_gpio + B6_GPIO_DOUT_96_127",
+           "b6pm_spi5_saved[1] | B6_GPIO_BITS_SPI5, b6pm_gpio + B6_GPIO_DIR_96_127",
+           "b6pm_spi5_saved[0] & ~B6_GPIO_MODE_SPI5_MASK, b6pm_gpio + B6_GPIO_MODE_96_103",
+           "b6pm_spi5_saved[0], b6pm_gpio + B6_GPIO_MODE_96_103",
+           "b6pm_spi5_saved[1], b6pm_gpio + B6_GPIO_DIR_96_127",
+           "b6pm_spi5_saved[2], b6pm_gpio + B6_GPIO_DOUT_96_127"]
     assert not any("b6pm_spm," in w or "b6pm_spm +" in w for w in writes)
     assert sorted(writes) == sorted(["mask, b6pm_mbox + 4 * B6_MCDI_AVAIL_CPU_MASK", "1, b6pm_mbox + 4 * B6_MCDI_AP_READY",
                                      "1, b6pm_mbox + 4 * (B6_MCDI_CLUSTER0_CAN_POWER_OFF + c)"] + p7w), writes
@@ -201,7 +207,27 @@ def main():
     assert enter.index("b6pm_i2c2_restore();") < enter.index("b6pm_pins_restore();") < enter.index("b6pm_gic_restore()")
     # test switch "low": only GPIO20 (frontlight enable) and GPIO72 (touch/ICN6211 supply), never the EPD PMIC's
     # pins (19, 43, 45); only outputs that are high; inside the parking; the snapshot only reads
-    assert "static const u8 b6pm_low_pins[] = { 20, 72 };" in code
+    assert "static const u8 b6pm_low_pins[] = { 20, 72, 28, 87, 172, 174 };" in code
+    # SPI5 test switch: mode register of pins 96-103 (4 bits each), bits of 97, 98, 101, 102; output low before GPIO mode
+    assert 0x300 + 0x10 * (96 // 8) == 0x3c0 and sum(0xf << 4 * (p - 96) for p in (97, 98, 101, 102)) == 0x0ff00ff0
+    assert sum(1 << (p - 96) for p in (97, 98, 101, 102)) == 0x66
+    for define, val in (("B6_GPIO_MODE_96_103", "0x3c0"), ("B6_GPIO_MODE_SPI5_MASK", "0x0ff00ff0"),
+                        ("B6_GPIO_DIR_96_127", "0x030"), ("B6_GPIO_DOUT_96_127", "0x130"), ("B6_GPIO_BITS_SPI5", "0x00000066")):
+        assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
+    spi = code[code.index("static void b6pm_spi5_apply("):code.index("static void b6pm_spi5_restore(")]
+    assert re.findall(r"writel\([^;]*(B6_GPIO_\w+)\);", spi) == ["B6_GPIO_DOUT_96_127", "B6_GPIO_DIR_96_127", "B6_GPIO_MODE_96_103"]
+    assert "static bool b6pm_spi5_park, b6pm_spi5_parked;" in code	# default: keep
+    # rails test file: only these LDOs (OP_EN addresses from MediaTek's upmu_hw.h), never SoC, DRAM or crystal rails
+    rails = dict(re.findall(r'\{ "(\w+)", (0x[0-9a-f]+) \}', code[code.index("} b6pm_rails[] = {"):code.index("static struct regmap *b6pm_pmic(")]))
+    assert rails == {"vaux18": "0x191e", "vaud28": "0x1932", "vio28": "0x1946", "vemc": "0x198a", "vusb33": "0x199e"}, rails
+    assert "#define B6_PMIC_OP_CFG\t\t\t6" in code
+    # user SRCLKEN0 = bit 1 of OP_EN / OP_CFG (upmu_hw.h: *_HW0_OP_EN_SHIFT 1; bit 0 is the software user)
+    assert re.search(r"#define B6_PMIC_HW0\s+BIT\(1\)", code)
+    rw = code[code.index("static ssize_t b6pm_rails_write("):code.index("static const struct file_operations b6pm_rails_fops")]
+    assert len(re.findall(r"regmap_update_bits\(map, [^;]*B6_PMIC_HW0", rw)) == 3 and not re.search(r"regmap_update_bits\(map, [^;]*, 1, ", rw)
+    # MT6371 backlight block: only BL_EN bit 6 (mainline mt6370-backlight.c: MT6370_REG_BL_EN 0x1A0, MT6370_BL_EN_MASK)
+    assert re.search(r"#define B6_MT6370_BL_EN\s+0x1a0", code) and re.search(r"#define B6_MT6370_BL_EN_MASK\s+BIT\(6\)", code)
+    assert len(re.findall(r"regmap_update_bits\(b6pm_subpmic\(\)", code)) == 1
     for define, val in (("B6_GPIO_DIR", "0x000"), ("B6_GPIO_DOUT", "0x100"), ("B6_GPIO_DIN", "0x200")):
         assert re.search(r"#define %s\s+%s(?!\w)" % (define, re.escape(val)), code), define
     low = code[code.index("static void b6pm_low_apply("):code.index("static void b6pm_low_restore(")]
@@ -213,7 +239,7 @@ def main():
             < enter.index("b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND"))
     assert enter.index("b6pm_i2c2_restore();") < enter.index("b6pm_low_restore();") < enter.index("b6pm_pins_restore();")
     wr = code[code.index("static ssize_t b6pm_susp_write("):]
-    assert re.findall(r'"low (\w+)"', wr) == ["none", "20", "72"]
+    assert re.findall(r'"low (\w+)"', wr) == ["none"] and "b6pm_low_pins[i] != v" in wr	# only listed pins
     # the SPM interrupt stays masked (no polarity set on mainline: pending all the time, #131)
     mask_fn = code[code.index("static void b6pm_gic_mask("):code.index("static void b6pm_gic_restore(")]
     assert "keep[1 + B6_GIC_SPI_EINT / 32]" in mask_fn and "B6_GIC_SPI_SPM" not in mask_fn

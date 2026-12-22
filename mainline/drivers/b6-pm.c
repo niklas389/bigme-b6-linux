@@ -56,8 +56,10 @@
  * (b6-epd-pmic), as on stock. debugfs "pins park|keep" (default park).
  * Test switch "low N|none" (sleep-current search, docs/power-mainline.md): an output that is high is driven low for
  * the sleep and set high again after the wake; only GPIO20 (frontlight LM3630A enable: the chip loses its registers,
- * probe it again afterwards) and GPIO72 (supply switch of the touch controller and the ICN6211; both drivers set
- * their chips up again after a power cycle). Never the EPD PMIC's pins. The read also shows GPIO DIR/DOUT/DIN as
+ * probe it again afterwards), GPIO72 (supply switch of the touch controller and the ICN6211; both drivers set
+ * their chips up again after a power cycle) and the outputs LK leaves high without a user (28, 87, 172, 174;
+ * function unknown). "spi5 park|keep": pins 97, 98, 101, 102 (SPI5 function mode from LK, no user) as GPIO output
+ * low for the sleep. Never the EPD PMIC's pins. The read also shows GPIO DIR/DOUT/DIN as
  * they were during the last sleep.
  * SMC IDs: MediaTek mtk_secure_api.h, SMC64 (0xC2000xxx).
  */
@@ -71,10 +73,15 @@
 #include <linux/cpumask.h>
 #include <linux/io.h>
 #include <linux/debugfs.h>
+#include <linux/i2c.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/uaccess.h>
 #include <linux/iopoll.h>
 #include <linux/irq.h>
@@ -528,6 +535,11 @@ static const struct file_operations b6pm_dvfsrc_fops = {
 #define B6_GPIO_DIR_64_95		0x020
 #define B6_GPIO_DOUT_64_95		0x120
 #define B6_GPIO_BITS_81_84		0x001e0000
+#define B6_GPIO_MODE_96_103		0x3c0	/* SPI5: 97 MI, 98 CSB, 101 MO, 102 CLK */
+#define B6_GPIO_MODE_SPI5_MASK		0x0ff00ff0
+#define B6_GPIO_DIR_96_127		0x030
+#define B6_GPIO_DOUT_96_127		0x130
+#define B6_GPIO_BITS_SPI5		0x00000066
 #define B6_GPIO_DIR			0x000	/* 32 pins per word, words 0x10 apart */
 #define B6_GPIO_DOUT			0x100
 #define B6_GPIO_DIN			0x200
@@ -565,8 +577,10 @@ static void __iomem *b6pm_spm, *b6pm_mbox1, *b6pm_mbox1_ctrl, *b6pm_toprgu, *b6p
 static bool b6pm_pins_keep;
 static u32 b6pm_pins_saved[3];	/* MODE, DIR, DOUT */
 static bool b6pm_pins_parked;
-static const u8 b6pm_low_pins[] = { 20, 72 };	/* test switch "low": the only pins it may drive */
+static const u8 b6pm_low_pins[] = { 20, 72, 28, 87, 172, 174 };	/* test switch "low": the only pins it may drive */
 static u8 b6pm_low_req, b6pm_low_done;		/* bit i = b6pm_low_pins[i] */
+static bool b6pm_spi5_park, b6pm_spi5_parked;	/* test switch "spi5" */
+static u32 b6pm_spi5_saved[3];			/* MODE, DIR, DOUT */
 static u32 b6pm_gpio_snap[3][B6_GPIO_WORDS];	/* DIR, DOUT, DIN during the last sleep */
 static u32 b6pm_susp_sec = 5400;
 static bool b6pm_susp_wdt_keep, b6pm_susp_gic_off;
@@ -757,6 +771,31 @@ static void b6pm_low_restore(void)
 	b6pm_low_done = 0;
 }
 
+/* test: the SPI5 pins LK leaves in function mode (97, 98, 101, 102; no user on the B6) as GPIO output low */
+static void b6pm_spi5_apply(void)
+{
+	b6pm_spi5_parked = false;
+	if (!b6pm_spi5_park)
+		return;
+	b6pm_spi5_saved[0] = readl(b6pm_gpio + B6_GPIO_MODE_96_103);
+	b6pm_spi5_saved[1] = readl(b6pm_gpio + B6_GPIO_DIR_96_127);
+	b6pm_spi5_saved[2] = readl(b6pm_gpio + B6_GPIO_DOUT_96_127);
+	writel(b6pm_spi5_saved[2] & ~B6_GPIO_BITS_SPI5, b6pm_gpio + B6_GPIO_DOUT_96_127);
+	writel(b6pm_spi5_saved[1] | B6_GPIO_BITS_SPI5, b6pm_gpio + B6_GPIO_DIR_96_127);
+	writel(b6pm_spi5_saved[0] & ~B6_GPIO_MODE_SPI5_MASK, b6pm_gpio + B6_GPIO_MODE_96_103);
+	b6pm_spi5_parked = true;
+}
+
+static void b6pm_spi5_restore(void)
+{
+	if (!b6pm_spi5_parked)
+		return;
+	writel(b6pm_spi5_saved[0], b6pm_gpio + B6_GPIO_MODE_96_103);
+	writel(b6pm_spi5_saved[1], b6pm_gpio + B6_GPIO_DIR_96_127);
+	writel(b6pm_spi5_saved[2], b6pm_gpio + B6_GPIO_DOUT_96_127);
+	b6pm_spi5_parked = false;
+}
+
 static void b6pm_gpio_snapshot(void)
 {
 	unsigned int i;
@@ -835,6 +874,7 @@ static int b6pm_spm_enter(suspend_state_t state)
 		b6pm_gic_mask();
 	b6pm_pins_park();
 	b6pm_low_apply();
+	b6pm_spi5_apply();
 	b6pm_gpio_snapshot();
 
 	b6pm_susp_ipi[0] = b6pm_sspm_spm(B6_SSPM_SPM_SUSPEND, &b6pm_susp_ack[0]);
@@ -852,6 +892,7 @@ static int b6pm_spm_enter(suspend_state_t state)
 		b6pm_i2c2_restore();
 	}
 
+	b6pm_spi5_restore();
 	b6pm_low_restore();
 	b6pm_pins_restore();
 	if (!b6pm_susp_gic_off)
@@ -875,7 +916,7 @@ static const struct platform_suspend_ops b6pm_spm_ops = {
 
 static ssize_t b6pm_susp_read(struct file *f, char __user *buf, size_t len, loff_t *ppos)
 {
-	char *out;
+	char *out, low[40] = " none";
 	unsigned int i;
 	u32 r12;
 	int n;
@@ -885,12 +926,14 @@ static ssize_t b6pm_susp_read(struct file *f, char __user *buf, size_t len, loff
 	if (!out)
 		return -ENOMEM;
 	mutex_lock(&b6pm_lock);
-	n = scnprintf(out, 4096, "timer %u s wdt %s gic %s pins %s low%s%s%s\ncount %u failed %u last ret %d\n"
+	for (i = 0, n = 0; i < ARRAY_SIZE(b6pm_low_pins); i++)
+		if (b6pm_low_req & BIT(i))
+			n += scnprintf(low + n, sizeof(low) - n, " %u", b6pm_low_pins[i]);
+	n = scnprintf(out, 4096, "timer %u s wdt %s gic %s pins %s low%s spi5 %s\ncount %u failed %u last ret %d\n"
 		      "ipi suspend %d ack %#x resume %d ack %#x\n"
 		      "wake_src(atf) %#x wdt_mode %#x gic_unmasked %u i2c2_restore %#lx\n",
 		      b6pm_susp_sec, b6pm_susp_wdt_keep ? "keep" : "stop", b6pm_susp_gic_off ? "off" : "stock",
-		      b6pm_pins_keep ? "keep" : "park", b6pm_low_req ? "" : " none", b6pm_low_req & 1 ? " 20" : "",
-		      b6pm_low_req & 2 ? " 72" : "",
+		      b6pm_pins_keep ? "keep" : "park", low, b6pm_spi5_park ? "park" : "keep",
 		      b6pm_susp_count, b6pm_susp_fail, b6pm_susp_last_ret, b6pm_susp_ipi[0], b6pm_susp_ack[0],
 		      b6pm_susp_ipi[1], b6pm_susp_ack[1], b6pm_susp_wake_src, b6pm_susp_wdt_mode, b6pm_susp_unmasked,
 		      b6pm_i2c_ret);
@@ -946,11 +989,18 @@ static ssize_t b6pm_susp_write(struct file *f, const char __user *ubuf, size_t l
 		b6pm_pins_keep = cmd[5] == 'k';
 	else if (!strcmp(cmd, "low none"))
 		b6pm_low_req = 0;
-	else if (!strcmp(cmd, "low 20"))
-		b6pm_low_req |= 1;
-	else if (!strcmp(cmd, "low 72"))
-		b6pm_low_req |= 2;
-	else
+	else if (!strcmp(cmd, "spi5 park") || !strcmp(cmd, "spi5 keep"))
+		b6pm_spi5_park = cmd[5] == 'p';
+	else if (!strncmp(cmd, "low ", 4) && !kstrtouint(cmd + 4, 10, &v)) {
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(b6pm_low_pins) && b6pm_low_pins[i] != v; i++)
+			;
+		if (i < ARRAY_SIZE(b6pm_low_pins))
+			b6pm_low_req |= BIT(i);
+		else
+			ret = -EINVAL;
+	} else
 		ret = -EINVAL;
 	mutex_unlock(&b6pm_lock);
 	return ret;
@@ -989,6 +1039,133 @@ static void b6pm_spm_suspend_init(void)
 	pr_info("b6-pm: SPM suspend registered as \"deep\"\n");
 }
 
+/*
+ * Test file "rails" (sleep-current search): what an MT6357 LDO does while SRCLKEN0 is low, i.e. during the SPM
+ * sleep. The PMIC switches by itself (OP_EN bit 1 = SRCLKEN0 takes part, OP_CFG bit 1: 1 = low-power mode,
+ * 0 = off; MediaTek pmic_lp_api.c), so nothing runs in the suspend path. Write "NAME off|lp|on"; only the rails
+ * listed here, never a rail of the SoC, the DRAM or the crystal.
+ * "bled on|off": the LCD backlight block of the MT6371 charger chip (BL_EN bit 6). LK leaves it enabled with four
+ * channels; the B6 has no LEDs on it (its frontlight is the LM3630A).
+ */
+#define B6_MT6370_BL_EN			0x1a0
+#define B6_MT6370_BL_EN_MASK		BIT(6)
+#define B6_PMIC_OP_CFG			6	/* OP_CFG = OP_EN + 6 */
+#define B6_PMIC_HW0			BIT(1)	/* user SRCLKEN0 (bit 0 = software) */
+static const struct {
+	const char *name;
+	u16 op_en;
+} b6pm_rails[] = {
+	{ "vaux18", 0x191e }, { "vaud28", 0x1932 }, { "vio28", 0x1946 }, { "vemc", 0x198a }, { "vusb33", 0x199e },
+};
+
+static struct regmap *b6pm_pmic(void)
+{
+	static struct regmap *map;
+	struct device_node *np;
+	struct platform_device *pd;
+
+	if (map)
+		return map;
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6765-pwrap");
+	pd = np ? of_find_device_by_node(np) : NULL;
+	of_node_put(np);
+	if (pd) {
+		map = dev_get_regmap(&pd->dev, NULL);
+		put_device(&pd->dev);
+	}
+	return map;
+}
+
+static struct regmap *b6pm_subpmic(void)
+{
+	static struct regmap *map;
+	struct device_node *np;
+	struct i2c_client *cl;
+
+	if (map)
+		return map;
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6370");
+	cl = np ? of_find_i2c_device_by_node(np) : NULL;
+	of_node_put(np);
+	if (cl) {
+		map = dev_get_regmap(&cl->dev, NULL);
+		put_device(&cl->dev);
+	}
+	return map;
+}
+
+static ssize_t b6pm_rails_read(struct file *f, char __user *buf, size_t len, loff_t *ppos)
+{
+	struct regmap *map = b6pm_pmic();
+	char out[160];
+	unsigned int i, en, cfg;
+	int n = 0;
+
+	if (!map)
+		return -ENODEV;
+	for (i = 0; i < ARRAY_SIZE(b6pm_rails); i++) {
+		if (regmap_read(map, b6pm_rails[i].op_en, &en) ||
+		    regmap_read(map, b6pm_rails[i].op_en + B6_PMIC_OP_CFG, &cfg))
+			return -EIO;
+		n += scnprintf(out + n, sizeof(out) - n, "%s %s\n", b6pm_rails[i].name,
+			       !(en & B6_PMIC_HW0) ? "on" : cfg & B6_PMIC_HW0 ? "lp" : "off");
+	}
+	if (b6pm_subpmic() && !regmap_read(b6pm_subpmic(), B6_MT6370_BL_EN, &en))
+		n += scnprintf(out + n, sizeof(out) - n, "bled %s (%#x)\n", en & B6_MT6370_BL_EN_MASK ? "on" : "off", en);
+	return simple_read_from_buffer(buf, len, ppos, out, n);
+}
+
+static ssize_t b6pm_rails_write(struct file *f, const char __user *ubuf, size_t len, loff_t *ppos)
+{
+	struct regmap *map = b6pm_pmic();
+	char cmd[24], *mode;
+	unsigned int i;
+	int ret;
+
+	if (!map)
+		return -ENODEV;
+	if (len >= sizeof(cmd))
+		return -EINVAL;
+	if (copy_from_user(cmd, ubuf, len))
+		return -EFAULT;
+	cmd[len] = 0;
+	mode = strchr(strim(cmd), ' ');
+	if (!mode)
+		return -EINVAL;
+	*mode++ = 0;
+	if (!strcmp(cmd, "bled")) {
+		if (!b6pm_subpmic() || (strcmp(mode, "on") && strcmp(mode, "off")))
+			return -EINVAL;
+		ret = regmap_update_bits(b6pm_subpmic(), B6_MT6370_BL_EN, B6_MT6370_BL_EN_MASK,
+					 mode[1] == 'n' ? B6_MT6370_BL_EN_MASK : 0);
+		return ret ? ret : len;
+	}
+	for (i = 0; i < ARRAY_SIZE(b6pm_rails) && strcmp(cmd, b6pm_rails[i].name); i++)
+		;
+	if (i == ARRAY_SIZE(b6pm_rails))
+		return -EINVAL;
+	mutex_lock(&b6pm_lock);
+	if (!strcmp(mode, "on")) {
+		ret = regmap_update_bits(map, b6pm_rails[i].op_en, B6_PMIC_HW0, 0);
+	} else if (!strcmp(mode, "lp") || !strcmp(mode, "off")) {
+		ret = regmap_update_bits(map, b6pm_rails[i].op_en + B6_PMIC_OP_CFG, B6_PMIC_HW0,
+					 mode[0] == 'l' ? B6_PMIC_HW0 : 0);
+		if (!ret)
+			ret = regmap_update_bits(map, b6pm_rails[i].op_en, B6_PMIC_HW0, B6_PMIC_HW0);
+	} else {
+		ret = -EINVAL;
+	}
+	mutex_unlock(&b6pm_lock);
+	return ret ? ret : len;
+}
+
+static const struct file_operations b6pm_rails_fops = {
+	.owner = THIS_MODULE,
+	.read = b6pm_rails_read,
+	.write = b6pm_rails_write,
+	.llseek = default_llseek,
+};
+
 #define B6_CPUS_PER_CLUSTER		4
 
 static int b6pm_cpu_dead(unsigned int cpu)
@@ -1017,6 +1194,7 @@ static int __init b6pm_init(void)
 	b6pm_dir = debugfs_create_dir("b6pm", NULL);
 	debugfs_create_file("spm", 0600, b6pm_dir, NULL, &b6pm_spm_fops);
 	debugfs_create_file("clkoff", 0600, b6pm_dir, NULL, &b6pm_clk_fops);
+	debugfs_create_file("rails", 0600, b6pm_dir, NULL, &b6pm_rails_fops);
 	b6pm_mbox = ioremap(B6_MCDI_MBOX, 4 * B6_MCDI_SLOTS);
 	if (b6pm_mbox) {
 		b6pm_hp_ap = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN, "b6pm/mcdi:online", b6pm_hp_update,
