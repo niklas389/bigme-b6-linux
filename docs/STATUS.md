@@ -57,7 +57,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   stock (disassembly); function check passed (Niklas: touch, soft keys, light work). **Measured 2026-12-21
   (night on #193, 7.4 h, five sleeps): 5.7 mA**, about 15 days of standby from a full charge with the stock
   charging profile (95 % of the profile's 2162 mAh; 14 days with the 4.35 V charge before #195; was
-  9.76 mA, 9 days). Open: the remaining consumers (`docs/power-mainline.md` "Standby consumers found"). Kernel
+  9.76 mA, 9 days). Remaining consumers searched 2026-12-22/23 (`docs/power-mainline.md` "Standby minimum"):
+  the SoC sleeps as deep as MediaTek defines; a night of 60 sleeps with single switches (unclaimed pins,
+  PMIC rails off in sleep, MT6371 backlight block) found no large one (stock state 5.72 mA; VIO28 −0.19,
+  VAUX18 −0.16, VEMC −0.07, backlight block −0.09 mA, pins nothing; VAUD28 must stay: the gauge stops
+  counting without it). Open: the sum of the small ones and the modem rail as confirmation run. Kernel
   slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,

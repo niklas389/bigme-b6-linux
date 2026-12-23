@@ -747,6 +747,43 @@ read low in the sleep snapshot; the eMMC is back after VEMC was off (the mmc cor
 CMD5 and re-initialises it at every resume anyway); accelerometer, thermal sensor and battery temperature read
 after VIO28 / VAUX18 were off.
 
+**Measured (night 2026-12-22/23, #224, `night.log`): no single switch saves much (strong evidence).** 60 timed
+sleeps of 600 s on battery (98 → 96 %, battery 27 → 23 °C), configurations in turn with a stock-state sleep
+every third to fourth slot; every sleep reached the full SoC sleep (`debug_flag` 0x110ff, wake by the timer),
+no kernel errors. Stock state: 16 sleeps, mean 954 µAh = **5.72 mA**, standard deviation 30 µAh (0.18 mA) per
+sleep: more scatter than the counter's 11 µAh step, so four sleeps per configuration resolve about ±0.07 mA.
+Difference to the two neighbouring stock-state sleeps (mean of 4, standard error):
+
+| configuration | difference | reading |
+|---|---|---|
+| MT6371 backlight block off | −0.09 mA (0.06) | small, within 2 σ |
+| GPIO28 low | +0.12 mA (0.07) | not better |
+| GPIO87 low | +0.14 mA (0.05) | worse: leave high |
+| GPIO172 low | +0.05 mA (0.10) | nothing |
+| GPIO174 low | −0.02 mA (0.06) | nothing |
+| SPI5 pins parked | +0.05 mA (0.07) | nothing |
+| VEMC off | −0.07 mA (0.05) | small, within 2 σ |
+| VIO28 off | −0.19 mA (0.08) | likely a saving |
+| VAUX18 off | −0.16 mA (0.15) | unclear |
+| VAUD28 off | reads 0.07–0.20 mA | **not a measurement**: the coulomb counter stops (see below) |
+| VUSB33 off | 6.2 / −6.7 / 3.4 / 3.2 mA | not measured: slot after VAUD28, the counter is still off |
+
+- **VAUD28 supplies the gauge's measuring path (strong evidence).** With it off in the sleep the counter reads
+  about 20 µAh per 10 minutes, and the next sleep (VUSB33's slot, VAUD28 back in its low-power mode) still
+  reads wrong in both directions. MediaTek keeps this rail for the same reason, most likely. It must stay; a
+  VUSB33 measurement needs a slot that does not follow VAUD28.
+- **The unclaimed pins are not a consumer**: none of the four outputs nor the SPI5 pins saves anything when
+  low; two cost slightly more (a pull-up or a load that is active low: guess). They stay as LK leaves them.
+- **What remains is the sum of the small ones** (VIO28, VAUX18, VEMC, backlight block: together −0.5 mA if
+  they add up, about 9 %): to be confirmed as one configuration (`sum`) against the stock state, which
+  resolves much better than four separate ones. The bulk of the 5.7 mA is not in any of these switches: it
+  is the SoC's sleep state itself (DRAM self-refresh, VCORE/VSRAM in their low-power modes, PMIC quiescent
+  current: guess, no measurement can separate them without opening the device).
+- **Modem rail (#225, `vmodem off|lp`)**: function check 2026-12-23 (`check3.log`, 20-s sleeps on USB): with
+  VMODEM off, alone and together with the four above, the reader slept fully and woke by the timer, no kernel
+  errors, eMMC, accelerometer and thermal sensor work afterwards. Current not yet measured.
+
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
