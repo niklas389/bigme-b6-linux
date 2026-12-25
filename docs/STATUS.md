@@ -46,7 +46,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   the owner 2026-12-20** after the power save fix, #190; leftovers in `docs/wifi-mainline.md` "Power save" "Open"); sleep-current
   runs over night in between (the #174 run is not started yet); a full discharge 100 % → automatic power-off in
   the next days. **Bluetooth (2026-12-25):
-  start, scan and WiFi off/on beside it work; pairing, sleep and idle current open** (`docs/bluetooth.md`). **SD card:
+  start, scan, WiFi off/on beside it and a paired LE keyboard work; reconnection after a sleep, idle current open** (`docs/bluetooth.md`). **SD card:
   slot in the kernel, no card tried yet** (`docs/mainline.md` "SD card"). **Home screen as the first picture after a
   boot, 7.5 s after the kernel start instead of 9.6 s, no terminal before it** (`docs/debian.md` "Boot order"). Later: audio
   (microphone with a switch that blocks all access). Not wanted: USB host mode. GPS: treated as absent (the

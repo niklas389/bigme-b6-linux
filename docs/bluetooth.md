@@ -2,8 +2,10 @@
 
 State (2026-12-25, kernel #233): **works on the reader** as far as tried: start, controller powered, a 12 s scan (23
 devices), WiFi connected at the same time, WiFi off and on while Bluetooth stays on; no repeated frames, no bad packets
-(certain). Not tried: pairing, a keyboard or headphones, idle current. Open: a keyboard's connection failed
-with reason 0x3e (nothing heard from it after the connection request; before the command list fix).
+(certain). A Bluetooth LE keyboard pairs,
+is bonded and its key presses arrive as an input device (kernel #235, 2026-12-26, certain). Not tried: reconnection
+after a sleep, headphones, idle current. Open: single connection attempts fail with reason 0x3e (nothing heard after the
+connection request; three seen, one of them with the command list fix); the next attempt worked.
 
 ## How it works
 
@@ -48,13 +50,15 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 - The chip reports connectionless broadcast features but rejects their command 0x0c77: the driver clears these bits.
 - Address: random, fixed, made on the first use (`/var/lib/b6/bluetooth-address`), handed over through
   `/sys/bus/platform/devices/18002000.wifi-consys/bt_address` before the start.
-- Pairing for now: `bluetoothctl` (`scan on`, `pair`, `trust`, `connect`).
+- Pairing for now: one interactive `bluetoothctl --agent NoInputNoOutput` session, kept open: `default-agent`,
+  `pairable on`, `scan le`, `pair ADDR`, `trust ADDR`. One-shot calls (`bluetoothctl pair ADDR`) fail with
+  "No agent available": the agent and "pairable" end with their session. The Settings page needs its own agent.
 - Diagnostics: `/sys/kernel/debug/b6consys/wmt` (receive path, interrupts, repeats, bad packets); `btif_dma` 0 = polled
   at the next start.
 
 ## Open
 
-1. Pairing, keyboard or page turner; Bluetooth across a system sleep.
+1. Reconnection of a paired keyboard after a system sleep and after WiFi off/on; the apps do not use a keyboard yet.
 2. Current drawn while Bluetooth is on and idle (the chip's sleep protocol PSM is not used).
 3. Switch in the quick menu, pairing page in Settings, status bar icon.
 4. Audio: A2DP needs a sound server; the headset microphone (SCO) goes over the chip's PCM lines and is a separate step.
