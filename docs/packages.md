@@ -1,9 +1,10 @@
 # Packages, APT archive, CI
 
-State 2026-12-25: built and tested locally; the workflow has not run on GitHub yet (nothing is pushed). The
-archive key exists since 2026-12-25 (ed25519, no expiry; public half `debian/b6-archive.asc`, secret
-`APT_SIGNING_KEY` set). Decisions (Niklas, 2026-12-25): public repository, archive on GitHub Pages,
-kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
+State 2026-12-25: repository public, Pages set up, archive key made (ed25519, no expiry; public half
+`debian/b6-archive.asc`, secret `APT_SIGNING_KEY`), the workflow runs on every push. Nothing is published yet
+(no tag). Niklas's reader runs on the packages (all five, `0~git442`).
+
+Decisions (Niklas, 2026-12-25): public repository, archive on GitHub Pages, kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
 
 ## What is built
 
@@ -93,9 +94,19 @@ A reader installed before the packages existed has the same files without an own
 (`koreader` is already a package there.) Existing configuration stays; from then on Settings → System updates
 brings new versions. `b6-kernel` is installed the same way and writes the other boot slot.
 
+Done on Niklas's reader 2026-12-25 (certain): local settings unchanged (the package's versions lie beside them as
+`*.dpkg-dist`), no service restarted, `b6-kernel` wrote slot a, trial boot marked good. Backup of the replaced
+files: `/root/b6-pkgs/before.tar.gz`.
+
+Until the first release the archive answers 404 and `apt-get update` fails (exit 100), also in Settings. On the
+reader the source is therefore switched off: first line `Enabled: no` in `/etc/apt/sources.list.d/b6.sources`.
+After the first release remove that line (the file is then the package's again):
+
+    sed -i '/^Enabled: no$/d' /etc/apt/sources.list.d/b6.sources && apt-get update
+
 ## Open
 
-- First run on GitHub (runner differences: package names, user namespaces, build time).
+- First release (tag), then switch the reader's source on and test an update through Settings.
 - The rescue root has no package source yet; it gets the packages with the final fresh install.
 - CONNSYS firmware for a reader set up by someone else: a tool that takes it from that reader's own vendor
   partition (today: `debian/firmware-deb.sh` from a dump on the host).

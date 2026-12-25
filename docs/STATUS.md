@@ -61,10 +61,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   previous image file for file (paths, modes, owners); the workflow's build steps run in a clean copy of the
   repository without any dump (tool root, Qt SDK roots, kernel, packages: 39 min on the laptop); apt in the tool
   root accepts the signed archive and refuses another key; 101 self-tests pass. Archive key created by Niklas
-  2026-12-25 (public half in `debian/b6-archive.asc`, secret set on GitHub). Not yet done: first run on
-  GitHub (nothing pushed), repository public, Pages (steps for Niklas in
-  `docs/packages.md`), moving the reader to the packages (`dpkg -i --force-confold`, reader was asleep),
-  rescue root (needs `b6-panel-data`: no display there with a kernel from #228 on).
+  2026-12-25 (public half in `debian/b6-archive.asc`, secret set on GitHub). Repository public,
+  Pages set up. **Niklas's reader runs on the packages since 2026-12-25** (all five; settings kept, packaged
+  kernel #228 booted from slot a, trial marked good); its archive source is switched off (`Enabled: no`) until
+  the first release exists (`docs/packages.md`). Open: a passing run on GitHub, first release (tag), update
+  through Settings, rescue root (needs `b6-panel-data`: no display there with a kernel from #228 on).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
   sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply
