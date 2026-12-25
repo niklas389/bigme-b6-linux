@@ -281,7 +281,7 @@ def main():
     m = re.search(r"\breg = ((?:<[^>]*>,?\s*)+);\s*reg-names = ([^;]*);", node)
     regs = [int(g.split()[1], 16) for g in re.findall(r"<([^>]*)>", m.group(1))]
     names = re.findall(r'"([^"]+)"', m.group(2))
-    assert len(regs) == len(names) == 3, (regs, names)
+    assert len(regs) == len(names) == 4, (regs, names)
     inside = [nm for a, nm in zip(regs, names) if 0x18000000 <= a < 0x18100000]
     assert inside == ["mcu", "top-misc"], inside
     for nm in inside:
