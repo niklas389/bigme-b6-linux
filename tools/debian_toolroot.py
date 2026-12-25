@@ -118,11 +118,19 @@ def resolve(seeds, pkgs, prov):
     return sorted(seen)
 
 
+def signature_ok(status):
+    """gpgv status lines -> accept? As apt: at least one valid signature by a key of the keyring, no bad one.
+    Debian signs with several keys; an older keyring (Ubuntu 24.04) lacks some of them (NO_PUBKEY), for which
+    gpgv's exit code alone reports a failure. Expired or revoked keys do not count (EXPKEYSIG, REVKEYSIG)."""
+    kinds = [l.split()[1] for l in status.splitlines() if l.startswith("[GNUPG:] ") and len(l.split()) > 1]
+    return "GOODSIG" in kinds and "VALIDSIG" in kinds and "BADSIG" not in kinds
+
+
 def verified_index(work, keyring):
     ir = os.path.join(work, "InRelease")
     fetch("%s/dists/%s/InRelease" % (MIRROR, SUITE), ir)
-    r = subprocess.run(["gpgv", "--keyring", keyring, ir], capture_output=True, text=True)
-    if r.returncode:
+    r = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, ir], capture_output=True, text=True)
+    if not signature_ok(r.stdout):
         raise SystemExit("InRelease: signature check failed\n" + r.stderr)
     hashes = inrelease_hashes(open(ir, encoding="utf-8").read())
     text = ""

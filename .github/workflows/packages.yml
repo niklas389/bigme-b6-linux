@@ -64,19 +64,26 @@ jobs:
       - name: Debian tool root
         run: python3 tools/debian_toolroot.py build work/debian/toolroot
 
-      - name: Qt SDK roots
+      # three independent builds side by side, one log each (shown as groups afterwards)
+      - name: Kernel boot image and Qt SDK roots
         run: |
-          for arch in arm64 amd64; do
-            if ! sh tools/ci_cache.sh restore work/qt/sdk-$arch work/ci-cache/sdk-$arch.tar.zst; then
-              bash qt/sdk.sh $arch
-              sh tools/ci_cache.sh save work/qt/sdk-$arch work/ci-cache/sdk-$arch.tar.zst
-            fi
+          sdk() {
+            sh tools/ci_cache.sh restore work/qt/sdk-$1 work/ci-cache/sdk-$1.tar.zst && return 0
+            bash qt/sdk.sh $1 && sh tools/ci_cache.sh save work/qt/sdk-$1 work/ci-cache/sdk-$1.tar.zst
+          }
+          kernel() { sh mainline/fetch.sh && bash mainline/build.sh; }
+          mkdir -p work/ci-log
+          kernel    > work/ci-log/kernel.log 2>&1 & k=$!
+          sdk arm64 > work/ci-log/sdk-arm64.log 2>&1 & a=$!
+          sdk amd64 > work/ci-log/sdk-amd64.log 2>&1 & b=$!
+          fail=0
+          wait $k || { echo "::error::kernel build failed"; fail=1; }
+          wait $a || { echo "::error::Qt SDK arm64 failed"; fail=1; }
+          wait $b || { echo "::error::Qt SDK amd64 failed"; fail=1; }
+          for l in kernel sdk-arm64 sdk-amd64; do
+            echo "::group::$l"; tail -n 300 work/ci-log/$l.log; echo "::endgroup::"
           done
-
-      - name: Kernel boot image
-        run: |
-          sh mainline/fetch.sh
-          bash mainline/build.sh
+          exit $fail
 
       - name: Packages
         run: |

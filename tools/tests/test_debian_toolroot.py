@@ -61,6 +61,12 @@ Architecture: amd64
 
 
 def main():
+    # signature rule as apt: one good signature is enough (an older keyring lacks the other keys), a bad one,
+    # an expired key or no known key is not
+    good, miss = "[GNUPG:] GOODSIG A x\n[GNUPG:] VALIDSIG B\n", "[GNUPG:] ERRSIG C\n[GNUPG:] NO_PUBKEY C\n"
+    assert T.signature_ok(good) and T.signature_ok(good + miss) and T.signature_ok(miss + good)
+    for bad in ("", miss, good + "[GNUPG:] BADSIG C x\n", "[GNUPG:] EXPKEYSIG A x\n[GNUPG:] VALIDSIG B\n"):
+        assert not T.signature_ok(bad), bad
     h = T.inrelease_hashes(INRELEASE)
     assert h == {"main/binary-amd64/Packages.xz": "aaaa", "main/binary-all/Packages.xz": "bbbb"}, h
     pkgs, prov = T.parse_packages(PACKAGES)
