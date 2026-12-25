@@ -45,8 +45,9 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
 
-      - name: Cache downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore downloads
+        id: dl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             work/src/mainline/dl
@@ -55,8 +56,9 @@ jobs:
             work/debian/koreader/*.deb
           key: downloads-${{ hashFiles('mainline/fetch.sh', 'rootfs/umtp/APKBUILD', 'ui/build.sh', 'debian/koreader-deb.sh') }}
 
-      - name: Cache Qt SDK roots
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Qt SDK roots
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/ci-cache
           key: qt-sdk-${{ hashFiles('qt/sdk.sh', 'tools/debian_toolroot.py', 'tools/ci_cache.sh') }}
@@ -85,6 +87,14 @@ jobs:
           done
           exit $fail
 
+      # saved at once and also when a later step fails: the SDK roots take 15 minutes
+      - name: Save Qt SDK roots
+        if: ${{ !cancelled() && steps.sdk.outputs.cache-hit != 'true' && hashFiles('work/ci-cache/sdk-arm64.tar.zst') != '' && hashFiles('work/ci-cache/sdk-amd64.tar.zst') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/ci-cache
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+
       - name: Packages
         run: |
           sh debian/pkg.sh
@@ -93,14 +103,21 @@ jobs:
           cp work/debian/pkgs/b6-*.deb work/debian/pkgs/koreader_*.deb work/ci-out/
           ls -l work/ci-out
 
+      - name: Save downloads
+        if: steps.dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            work/src/mainline/dl
+            work/src/umtp/src.tar.gz
+            work/src/lvgl/*.tar.gz
+            work/debian/koreader/*.deb
+          key: ${{ steps.dl.outputs.cache-primary-key }}
+
       - name: Self-tests
         run: |
           bash qt/build.sh amd64
-          fail=0
-          for t in tools/tests/test_*.py; do
-            python3 "$t" || { echo "::error::$t failed"; fail=1; }
-          done
-          exit $fail
+          sh tools/run_tests.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

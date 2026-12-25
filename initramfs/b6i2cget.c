@@ -13,8 +13,8 @@
  */
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/i2c.h>
 #include <limits.h>
+#include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,7 +38,7 @@ static int num(const char *s, long max, long *out)
 static int display_bus(long bus)
 {
 	const char *sys = getenv("B6I2C_SYSDIR");
-	char path[256], real[512];
+	char path[256], real[PATH_MAX];		/* realpath writes up to PATH_MAX */
 	snprintf(path, sizeof(path), "%s/i2c-%ld/..", sys ? sys : "/sys/bus/i2c/devices", bus);
 	if (!realpath(path, real))
 		return 1;

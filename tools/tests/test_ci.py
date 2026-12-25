@@ -26,7 +26,7 @@ def static():
     w = rd(".github", "workflows", "packages.yml")
     # every action pinned to a commit; no credentials left in the checkout
     uses = re.findall(r"uses: (\S+)", w)
-    assert len(uses) >= 8 and all(re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", u) for u in uses), uses
+    assert len(uses) >= 8 and all(re.fullmatch(r"actions/[a-z/-]+@[0-9a-f]{40}", u) for u in uses), uses
     assert w.count("persist-credentials: false") == w.count("actions/checkout@")
     # least privilege: read-only by default, Pages rights only in the publish job
     assert "\npermissions:\n  contents: read\n" in w
@@ -37,13 +37,15 @@ def static():
     assert w.count("secrets.") == 1 and "B6_APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}" in publish
     assert "tags: ['v[0-9]*']" in w and "pull_request:" in w and "pull_request_target" not in w
     for step in ("tools/debian_toolroot.py build", "qt/sdk.sh", "mainline/fetch.sh", "mainline/build.sh",
-                 "debian/pkg.sh", "debian/koreader-deb.sh", "tools/tests/test_*.py", "tools/ci_publish.sh debs site"):
+                 "debian/pkg.sh", "debian/koreader-deb.sh", "tools/run_tests.sh", "tools/ci_publish.sh debs site"):
         assert step in w, step
     # nothing from a device: the workflow names no dump, panel data or firmware
     for bad in ("dumps/", "waveform", "work/super", "firmware-deb", "B6_PANEL_TESTS"):
         assert bad not in w.replace("no panel data, no firmware", ""), bad
     for f in re.findall(r"hashFiles\(([^)]*)\)", w):
         for name in re.findall(r"'([^']+)'", f):
+            if name.startswith("work/"):                  # built in the run (is there something to save?)
+                continue
             assert os.path.exists(os.path.join(REPO, name)), name
 
     f = rd("mainline", "fetch.sh")
@@ -118,6 +120,24 @@ def publish(t):
     assert r.returncode != 0 and "create the key first" in r.stderr, r
 
 
+def runner(t):
+    """run_tests.sh: a failure that passes alone is reported as repeated, a real one fails the run"""
+    def test(name, body):
+        p = os.path.join(t, name + ".py")
+        open(p, "w").write(body)
+        return p
+    flag = os.path.join(t, "flag")
+    good = test("test_good", "print('ok')\n")
+    flaky = test("test_flaky", "import os,sys\nf=%r\nif not os.path.exists(f):\n open(f,'w'); sys.exit(1)\n" % flag)
+    bad = test("test_bad", "import sys\nprint('why it fails')\nsys.exit(1)\n")
+    env = dict(os.environ, B6_TEST_LOGS=os.path.join(t, "logs"))
+    sh = os.path.join(REPO, "tools", "run_tests.sh")
+    r = run("sh", sh, "-j", "2", good, flaky, env=env)
+    assert r.returncode == 0 and "2 run, 0 failed, repeated alone and passed: test_flaky" in r.stdout, r
+    r = run("sh", sh, good, bad, env=env)
+    assert r.returncode == 1 and "FAILED test_bad" in r.stdout and "why it fails" in r.stdout and "1 failed" in r.stdout, r
+
+
 def cache(t):
     def tr(cmd):
         return run(sys.executable, os.path.join(REPO, "tools", "debian_toolroot.py"), "run", TR, "sh", "-c", cmd)
@@ -149,6 +169,7 @@ def main():
     t = tempfile.mkdtemp(dir=base)
     how = []
     try:
+        runner(t)
         if shutil.which("gpg"):
             publish(t)
             how.append("publish run")
