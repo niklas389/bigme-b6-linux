@@ -67,7 +67,7 @@ done
 # ---- b6-base
 B=$W/base
 mkdir -p "$B/usr/local/bin" "$B/usr/local/sbin" "$B/etc"
-for f in b6-pm b6-wifi b6-suspend b6-battlog b6-gauge b6-serial b6-power-key b6-power b6-panel-data b6-sdcard; do
+for f in b6-pm b6-wifi b6-suspend b6-battlog b6-gauge b6-serial b6-power-key b6-power b6-panel-data b6-sdcard b6-bluetooth; do
 	install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/$f" "$B/usr/local/sbin/$f"
 done
 for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf; do
@@ -194,7 +194,7 @@ deb() {	# stage name arch depends description [mkdeb options...]
 	echo "$OUT/${n}_${V}_$a.deb"
 }
 rm -f "$OUT"/b6-base_*.deb "$OUT"/b6-einkd_*.deb "$OUT"/b6-ui_*.deb "$OUT"/b6-koreader-port_*.deb "$OUT"/b6-kernel_*.deb
-deb base b6-base arm64 "systemd, udev, dbus, iproute2, iw, wpasupplicant, rfkill, kmod, util-linux, e2fsprogs" \
+deb base b6-base arm64 "systemd, udev, dbus, iproute2, iw, wpasupplicant, rfkill, bluez, kmod, util-linux, e2fsprogs" \
 	"Bigme B6: system scripts, configuration and units\nPower, sleep, WiFi, USB, battery gauge, kernel slots and the small helpers of the Bigme B6 e-ink reader\non the mainline kernel." \
 	--script "postinst=$W/b6-base.postinst"
 deb einkd b6-einkd arm64 "libc6" \

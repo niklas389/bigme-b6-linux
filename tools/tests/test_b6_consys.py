@@ -65,9 +65,22 @@ def check_w3b(code):
     sd = code[code.index("static int stp_send"):code.index("static bool evt_pending")]
     assert "0x80 | (c->tx_seq << 3) | ((c->rx_expect - 1) & 7)" in sd
     # seq advances per full-mode data frame, the ack is checked against the frame just sent
-    assert sd.index("c->sent_seq = c->tx_seq;") < sd.index("c->tx_seq = (c->tx_seq + 1) & 7;") < sd.index("btif_tx(c, h, 4)")
-    assert "if (ack == c->sent_seq)" in code and "c->tx_mode = 2;" in code
-    assert "(h[0] + h[1] + h[2]) & 0xff : 0" in sd and "put_unaligned_le16(crc16(0, p, len), crc)" in sd
+    assert sd.index("c->txl[seq] = 4 + len + 2;") < sd.index("c->tx_seq = (seq + 1) & 7;") < sd.index("btif_tx(c, h, c->txl[seq])")
+    assert "c->tx_mode = 2;" in code and "h[1] = (type << 4) | ((len >> 8) & 0x0f);" in sd
+    assert "(h[0] + h[1] + h[2]) & 0xff : 0" in sd and "c->stp_full ? crc16(0, p, len) : 0" in sd
+    # window and acks: the driver's arithmetic, modelled
+    assert "if (((ack - c->tx_una) & 7) < stp_inflight(c)) {\n\t\tc->tx_una = (ack + 1) & 7;" in code
+    for una in range(8):
+        for n in range(8):
+            for ack in range(8):
+                hit = ((ack - una) & 7) < n
+                open_ = [(una + i) & 7 for i in range(n)]
+                assert hit == (ack in open_)
+                if hit:
+                    assert ((una + n - (ack + 1)) & 7) == len(open_) - open_.index(ack) - 1
+    assert re.search(r"#define STP_WINDOW\s+7\b", code)
+    lw = code[code.index("static int stp_lock_window"):code.index("static int stp_send(")]
+    assert lw.index("mutex_unlock(&c->tx_lock);") < lw.index("wait_event_timeout")     # rx_work needs the lock for acks
     ak = code[code.index("static int stp_send_ack"):code.index("static void stp_deliver")]
     assert "0x80 | ack, 0, 0, 0" in ak and "f[3] = f[0];" in ak
     assert "crc16(0, c->pbuf, len) != get_unaligned_le16(c->pbuf + len)" in code
@@ -93,7 +106,9 @@ def main():
         assert bad not in code, bad
     # MMIO writes outside the BTIF block: only the two MCU config writes of W3a (ROM delsel, EMI control bits)
     writes = re.findall(r"write[lb]\(([^;]*)\);", code)
-    mcu = [w for w in writes if "c->btif" not in w]
+    rxd = [w for w in writes if "c->rxd" in w]
+    assert rxd and all(re.search(r"c->rxd \+ RXD_\w+$", w) for w in rxd), rxd
+    mcu = [w for w in writes if "c->btif" not in w and "c->rxd" not in w]
     assert len(mcu) == 2 and all(w.endswith("c->mcu + MCU_ROM_DELSEL") or w.endswith("c->mcu + MCU_SW_IRQ")
                                  for w in mcu), mcu
     assert all(re.search(r"c->btif \+ (reg|BTIF_\w+)\)?$", w) for w in writes if "c->btif" in w), writes
@@ -167,8 +182,9 @@ def main():
     assert not re.search(r"\bconsys:\s*wifi-consys", node[:80])
     node = node[node.index("wifi-consys@18002000 {"):]
     node = node[:node.index("};")]
-    for x in ("<0 0x1100c000 0 0x1000>;", 'reg-names = "mcu", "top-misc", "btif";',
-              "interrupts = <GIC_SPI 71 IRQ_TYPE_LEVEL_LOW>;", "clocks = <&infracfg CLK_IFR_BTIF>;",
+    for x in ("<0 0x1100c000 0 0x1000>,", "<0 0x11000900 0 0x80>;", 'reg-names = "mcu", "top-misc", "btif", "btif-rx-dma";',
+              "interrupts = <GIC_SPI 71 IRQ_TYPE_LEVEL_LOW>, <GIC_SPI 133 IRQ_TYPE_LEVEL_LOW>;",
+              "clocks = <&infracfg CLK_IFR_BTIF>, <&infracfg CLK_IFR_AP_DMA>;",
               'compatible = "bigme,b6-consys";', "memory-region = <&consys_mem>;", 'pinctrl-names = "on", "off";', "power-domains = <&spm MT6765_POWER_DOMAIN_CONN>;",
               "resets = <&watchdog 12>;", "vcn33-supply = <&mt6357_vcn33_bt_reg>;"):
         assert x in node, x
@@ -281,6 +297,54 @@ def main():
     assert "register_pm_notifier(&c->pm_nb);" in src and "unregister_pm_notifier(&c->pm_nb);" in src
     rm = src[src.index("static void b6_consys_remove("):src.index("static void b6_consys_shutdown(")]
     assert rm.index("rfkill_unregister(c->rfk);") < rm.index("cancel_work_sync(&c->wifi_work);")
+    check_bt(src, dts)
+
+
+def ring(size, w, rd):
+    """bytes between the pointers as rxd_drain() computes them"""
+    n = (w & 0xffff) - (rd & 0xffff)
+    return n + size if (w ^ rd) & 0x10000 else n
+
+
+def check_bt(src, dts):
+    """Bluetooth: stock WMT command, DMA channel, HCI device's life around sleep and WiFi (docs/bluetooth.md)"""
+    assert "{ 0x01, 0x06, 0x02, 0x00, 0x00, on }" in src
+    regs = dict(re.findall(r"#define RXD_(\w+)\s+(0x[0-9a-f]+)\b", src))
+    want = {"INT_FLAG": 0x0, "INT_EN": 0x4, "EN": 0x8, "RST": 0xc, "STOP": 0x10, "ADDR": 0x1c, "LEN": 0x24,
+            "THRE": 0x28, "WPT": 0x2c, "RPT": 0x30, "ADDR_H": 0x54}
+    assert {k: int(regs[k], 16) for k in want} == want
+    size, w, r_ = 8192, 0, 0
+    for step in (1, 5000, 8192, 3, 8000, 8192, 0, 777):            # the channel's pointers, wrap bit at every turn
+        off = (w & 0xffff) + step
+        w = (w & 0x10000) ^ (0x10000 if off >= size else 0) | (off % size)
+        assert ring(size, w, r_) == step, (step, hex(w), hex(r_))
+        r_ = w
+    dr = src[src.index("static void rxd_drain("):src.index("static void stp_rx_work(")]
+    assert dr.index("writel(RXD_INT_BITS, c->rxd + RXD_INT_EN);") < dr.index("if (!rxd_pending(c))")   # no lost data
+    assert "if ((w ^ rd) & RXD_PTR_WRAP)\n\t\t\tn += RXD_SIZE;" in dr
+    bt = src[src.index("static int bt_on("):src.index("static void consys_off(")]
+    # removed inside the PM notifier chain: the HCI core must not have its own notifier in it
+    assert bt.index("HCI_QUIRK_NO_SUSPEND_NOTIFIER") < bt.index("hci_register_dev(hdev)")
+    assert "bacmp(&c->bdaddr, BDADDR_ANY)" in bt and "HCI_QUIRK_INVALID_BDADDR" in bt
+    off = src[src.index("static void bt_off("):src.index("static int bt_on(")]
+    assert off.index("hci_unregister_dev(hdev);") < off.index("c->hdev = NULL;") < off.index("hci_free_dev(hdev);") \
+        < off.index("bt_func(c, false);")
+    co = src[src.index("static void consys_off("):]
+    assert co.index("bt_off(c);") < co.index("wifi_off(c);") < co.index("btif_stop(c);")
+    sb = src[src.index("static int bt_set_block("):src.index("static const struct rfkill_ops bt_rfkill_ops")]
+    assert "queue_work(system_long_wq, &c->bt_work);" in sb and "mutex_lock" not in sb
+    pn = src[src.index("static int b6_consys_pm_notify("):src.index("static void b6_consys_remove(")]
+    assert pn.index("flush_work(&c->bt_work);") < pn.index("bt_stop_locked(c);") < pn.index("on = c->on;")
+    assert "if (!READ_ONCE(c->bt_block))" in pn
+    assert 'c->bt_block = true;' in src and "DEVICE_ATTR(bt_address, 0600" in src and "pr_info" not in src
+    # WiFi again while Bluetooth kept the chip on: power cycle first
+    ws = src[src.index("static int wifi_start_locked("):src.index("static int bt_start_locked(")]
+    assert ws.index("if (c->on && c->wifi_used) {") < ws.index("consys_off(c);") < ws.index("consys_get(c, CONSYS_USER_WIFI)")
+    cfg = rd("mainline", "b6.config")
+    for x in ("CONFIG_BT=y", "CONFIG_BT_LE=y", "CONFIG_BT_HIDP=y", "CONFIG_UHID=y", "CONFIG_INPUT_UINPUT=y"):
+        assert x + "\n" in cfg, x
+
+
 print("b6-consys self-test OK")
 
 

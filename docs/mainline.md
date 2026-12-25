@@ -287,3 +287,18 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
 | no ramoops log, LK log shows the jump to the kernel | kernel died before the console was registered (DTB, memory map, misaligned load): next try with `earlycon`-free debugging, e.g. `pstore` early or a smaller config |
 | LK log shows an overlay/DTB error | adjust the DTB (labels, `__symbols__`) |
 | boot loop, warning screen invisible | watchdog timeout: right-most soft key at power-on, then `para`+0x1000 = 1 |
+
+## SD card (2026-12-25, not yet tried on the reader)
+
+Stock device tree (certain): msdc1 0x11240000 (top block 0x11c90000), SPI 80, 4 bit, up to SDR104, pins GPIO 29-34 in
+function 1, card detect GPIO12 (low = card), supplies VMCH and VMC. Mainline: `&mmc1` with the same data, VMCH fixed at
+3.0 V, VMC 1.8-3.0 V; aliases keep the internal storage `mmcblk0` and the card `mmcblk1`; the init looks for the root
+only on `mmcblk0`.
+
+Open: GPIO12 read low on the reader with an unknown slot state, so either a card was in it or the switch works the
+other way round.
+
+User space: udev starts `b6-sdcard@.service`, `b6-sdcard` mounts the first file system (FAT, exFAT, ext4) at
+`/media/sdcard` (nosuid, nodev, noexec; FAT and exFAT owned by user `b6`) and links it as "SD card" into the books
+folder. FAT is mounted with `flush`; before taking a card out, wait for the end of a copy. Self-test
+`tools/tests/test_b6_sdcard.py`.

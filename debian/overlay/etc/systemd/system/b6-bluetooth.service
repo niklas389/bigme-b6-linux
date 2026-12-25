@@ -1,0 +1,11 @@
+# Bluetooth on (start) and off (stop): b6-consys creates hci0, BlueZ follows it (bluetooth.service). Not enabled:
+# off after a boot until it is switched on.
+[Unit]
+Description=Bluetooth (MT6765 CONNSYS)
+After=b6-pm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-bluetooth on
+ExecStop=/usr/local/sbin/b6-bluetooth off

@@ -26,7 +26,7 @@
  * powered-off CONNSYS register would hang the bus.
  * Not done: VCN28 HW mode (PMIC op-mode registers 0x1b8c/0x1b94), the A-die pin driving strength, the
  * MT6357 LDO OC-interrupt unmask (0x18d0) of the stock regulator driver, EMI MPU region (not needed for the
- * MCU boot, W3a), STP retransmission (a missing ack or event fails the step), PSM.
+ * MCU boot, W3a), PSM.
  *
  * debugfs b6consys/: "power" (write 1 = on + IDs, 2 = + MCU boot, 3 = + BTIF/WMT bring-up, 0 = off;
  * read = state), "ids" (last result), "wmt" (bring-up result, BTIF interrupt diagnostics), "wifi" (W4: 1 = create
@@ -39,12 +39,18 @@
  * 1 byte) and "patch_gap_us" (pause per 1000-byte fragment) test whether patch bytes are lost on TX.
  * W3b trial 3: modes 0 and 1 lose bytes (no event to RESET), mode 2 works (patch in 43 ms, stock ~50 ms) and is the
  * default; the sequence then ran to QUERY_STP in full mode, SET_CHIP_ID went out with a repeated seq (fixed).
+ * RX by DMA (2026-12-25): the BTIF's AP-DMA channel writes into a ring in memory and interrupts, as stock; if a
+ * bring-up receives nothing that way, the next start polls again. Needed for Bluetooth, whose events come unasked.
+ * Bluetooth (docs/bluetooth.md): the WMT command FUNC_CTRL switches the function on, HCI packets (H4) travel as
+ * STP type 0; b6-consys registers a HCI device (hci0) for them. rfkill switch "b6-consys-bt", blocked at boot.
  */
 #include <linux/clk.h>
 #include <linux/crc16.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/firmware.h>
+#include <linux/hex.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/io.h>
@@ -71,6 +77,8 @@
 #include <linux/unaligned.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
+#include <net/bluetooth/bluetooth.h>
+#include <net/bluetooth/hci_core.h>
 
 #define TOP_MISC_IP_VER		0x10
 #define TOP_MISC_CONF_ID	0x1c
@@ -130,9 +138,31 @@
 #define BTIF_TRI_LVL_VAL	((BTIF_TX_THRE & 0xf) | ((BTIF_RX_THRE & 0x7) << 4))
 #define BTIF_TX_TIMEOUT_US	20000
 
+/* BTIF RX channel of the AP-DMA block (stock btif_dma_priv.h) */
+#define RXD_INT_FLAG		0x00		/* write 1 to clear: bit 0 threshold, bit 1 done */
+#define RXD_INT_EN		0x04
+#define RXD_EN			0x08
+#define RXD_RST			0x0c		/* bit 0 warm, bit 1 hard */
+#define RXD_STOP		0x10
+#define RXD_ADDR		0x1c
+#define RXD_LEN			0x24
+#define RXD_THRE		0x28
+#define RXD_WPT			0x2c		/* bits 15:0 offset, bit 16 toggles at every wrap */
+#define RXD_RPT			0x30
+#define RXD_ADDR_H		0x54
+#define RXD_INT_BITS		(BIT(0) | BIT(1))
+#define RXD_PTR_MASK		0xffff
+#define RXD_PTR_WRAP		BIT(16)
+#define RXD_SIZE		SZ_8K
+
 /* STP */
+#define STP_TYPE_BT		0
 #define STP_TYPE_WMT		4
 #define STP_MAX_PAYLOAD		2048
+#define STP_FRAME_MAX		(4 + STP_MAX_PAYLOAD + 2)
+#define STP_WINDOW		7		/* unacknowledged frames, as stock */
+#define STP_RTO_MS		180		/* as stock, also the retry limit */
+#define STP_RETRY_MAX		10
 #define EVT_SLOTS		4
 #define EVT_MAX			1024
 
@@ -141,12 +171,12 @@ static const char *const rom_patches[] = {
 };
 
 /*
- * CONNSYS users: WiFi (debugfs wifi) and the manual debug control (debugfs power); BT later. The first user powers
- * CONNSYS up with the full start (W3b sequence), the last one powers it off. Stock keeps CONNSYS on and switches
- * the WiFi function over WMT; without BT nothing else needs it, and off is the lowest-power state.
+ * CONNSYS users: WiFi (debugfs wifi) and the manual debug control (debugfs power); Bluetooth. The first user
+ * powers CONNSYS up with the full start (W3b sequence), the last one powers it off (the lowest-power state).
  */
 #define CONSYS_USER_WIFI	BIT(0)
 #define CONSYS_USER_DEBUG	BIT(1)
+#define CONSYS_USER_BT		BIT(2)
 #define FAULT_LEN		320
 /* fault record only: SPM power status, CONN power control; infracfg bus protection; TOPRGU software resets */
 #define DIAG_SPM		0x10006000
@@ -162,6 +192,12 @@ static const char *const rom_patches[] = {
 #define DIAG_RGU_SWSYSRST	0x18
 #define DIAG_SIZE		0x400
 #define CONSYS_OFF_SETTLE_MS	5	/* MT6631 datasheet: AVDD18/AVDD33 power-off settling 2-4 ms */
+
+struct bt_rx {				/* H4 packets out of the STP payloads, rx_work only */
+	u8 type, hdr[4];
+	int hneed, hlen, left;
+	struct sk_buff *skb;
+};
 
 struct b6_consys {
 	struct device *dev;
@@ -196,7 +232,17 @@ struct b6_consys {
 	unsigned int rx_dropped, rx_polled, irq_none;
 	u32 irq_snap[8][3];		/* IIR, LSR, IER of the first interrupts without data */
 	int irq_mode;
-	bool irq_on;			/* BTIF interrupt requested in this power cycle */			/* debugfs btif_irq: 0 off (default, RX polled), 1 low (DT), 2 high */
+	bool irq_on;			/* BTIF interrupt requested in this power cycle */
+	/* RX by DMA */
+	void __iomem *rxd;
+	struct clk *dma_clk;
+	int dma_irq;
+	u8 *ring;
+	dma_addr_t ring_dma;
+	bool dma_want;			/* debugfs btif_dma, for the next start */
+	bool dma_failed;		/* a bring-up received nothing by DMA: polled since */
+	bool rx_dma;			/* in use in this power cycle */
+	unsigned int dma_irqs, dma_bytes, dma_late;	/* dma_late: data found without an interrupt */
 	u32 tx_mode;			/* debugfs btif_tx: 0 LSR THRE/TEMT, 1 TEMT + 8 bytes, 2 TEMT + 1 byte */
 	u32 patch_gap_us;		/* debugfs patch_gap_us: pause after each PDA fragment */
 	/* W4: WiFi MAC (mt76, child node "mediatek,mt6765-wmac"), created on demand */
@@ -210,7 +256,13 @@ struct b6_consys {
 	struct mutex tx_lock;		/* BTIF TX; also guards rx_expect for the ack field */
 	bool stp_full;			/* full STP (seq/ack/checksum/CRC) after SET_STP */
 	u8 tx_seq, rx_expect;		/* tx_seq: seq of the next data frame */
-	u8 sent_seq;			/* seq of the last data frame, for its ack */
+	u8 tx_una;			/* oldest frame without an ack (evt_lock); == tx_seq: none */
+	u8 *txb[8];			/* frames by seq, kept until their ack */
+	int txl[8];
+	struct delayed_work rto_work;
+	int tx_retries;
+	unsigned int retransmits;
+	bool stp_dead;			/* no ack after STP_RETRY_MAX repeats */
 	/* parser, rx_work only */
 	u8 hdr[4];
 	int hlen, plen, got;
@@ -218,7 +270,6 @@ struct b6_consys {
 	/* to the waiter */
 	spinlock_t evt_lock;
 	wait_queue_head_t evt_wait;
-	bool acked;
 	int evt_head, evt_tail;
 	int evt_len[EVT_SLOTS];
 	u8 evt[EVT_SLOTS][EVT_MAX];
@@ -233,6 +284,18 @@ struct b6_consys {
 	struct notifier_block pm_nb;	/* system suspend refused while CONNSYS is powered */
 	u8 adie[4];
 	int cal_len;
+	/* Bluetooth */
+	struct hci_dev *hdev;
+	struct mutex bt_rx_lock;	/* hdev against rx_work */
+	struct bt_rx btr;
+	struct sk_buff_head bt_txq;
+	struct workqueue_struct *bt_wq;
+	struct work_struct bt_tx_work, bt_work;
+	struct rfkill *bt_rfk;
+	bool bt_on, bt_block, bt_resume;
+	bdaddr_t bdaddr;		/* sysfs bt_address, for the next start */
+	unsigned int bt_bad;
+	bool wifi_used;			/* mt76 loaded its firmware in this power cycle: not a second time */
 };
 
 static void pins(struct b6_consys *c, bool on)
@@ -246,6 +309,70 @@ static void pins(struct b6_consys *c, bool on)
 /* ---- BTIF ---- */
 
 static irqreturn_t btif_irq(int irq, void *data);
+
+/* ---- BTIF RX by DMA: the channel writes into the ring (WPT), rx_work reads it (RPT) ---- */
+
+static irqreturn_t rxd_irq(int irq, void *data)
+{
+	struct b6_consys *c = data;
+
+	if (!(readl(c->rxd + RXD_INT_FLAG) & RXD_INT_BITS))
+		return IRQ_NONE;
+	writel(0, c->rxd + RXD_INT_EN);		/* on again when rx_work has emptied the ring */
+	writel(RXD_INT_BITS, c->rxd + RXD_INT_FLAG);
+	c->dma_irqs++;
+	schedule_work(&c->rx_work);
+	return IRQ_HANDLED;
+}
+
+static bool rxd_pending(struct b6_consys *c)
+{
+	return readl(c->rxd + RXD_WPT) != readl(c->rxd + RXD_RPT);
+}
+
+/* stock hal_btif_dma_hw_init, RX */
+static int rxd_start(struct b6_consys *c)
+{
+	u32 v;
+	int ret;
+
+	ret = clk_prepare_enable(c->dma_clk);
+	if (ret)
+		return ret;
+	writel(BIT(0), c->rxd + RXD_RST);
+	if (readl_poll_timeout(c->rxd + RXD_EN, v, !(v & BIT(0)), 100, 1000)) {
+		writel(BIT(1), c->rxd + RXD_RST);
+		writel(0, c->rxd + RXD_RST);
+	}
+	writel(lower_32_bits(c->ring_dma), c->rxd + RXD_ADDR);
+	writel(upper_32_bits(c->ring_dma), c->rxd + RXD_ADDR_H);
+	writel(RXD_SIZE, c->rxd + RXD_LEN);
+	writel(0, c->rxd + RXD_WPT);
+	writel(0, c->rxd + RXD_RPT);
+	writel(1, c->rxd + RXD_THRE);
+	writel(RXD_INT_BITS, c->rxd + RXD_INT_FLAG);
+	c->dma_irqs = c->dma_bytes = c->dma_late = 0;
+	ret = request_irq(c->dma_irq, rxd_irq, 0, "b6-btif-rx", c);
+	if (ret) {
+		clk_disable_unprepare(c->dma_clk);
+		return ret;
+	}
+	writel(RXD_INT_BITS, c->rxd + RXD_INT_EN);
+	writel(BIT(0), c->rxd + RXD_EN);
+	return 0;
+}
+
+static void rxd_stop(struct b6_consys *c)
+{
+	u32 v;
+
+	writel(0, c->rxd + RXD_INT_EN);
+	free_irq(c->dma_irq, c);
+	writel(BIT(0), c->rxd + RXD_STOP);
+	if (readl_poll_timeout(c->rxd + RXD_STOP, v, !(v & BIT(0)), 100, 10000))
+		dev_warn(c->dev, "BTIF RX DMA does not stop\n");
+	clk_disable_unprepare(c->dma_clk);
+}
 
 static void btif_set(struct b6_consys *c, u32 reg, u32 bits)
 {
@@ -268,11 +395,12 @@ static int btif_start(struct b6_consys *c)
 	kfifo_reset(&c->rx_fifo);
 	c->hlen = c->plen = c->got = 0;
 	c->stp_full = false;
-	c->tx_seq = 0;
-	c->sent_seq = 7;
+	c->tx_seq = c->tx_una = 0;
+	c->tx_retries = 0;
+	c->retransmits = 0;
+	c->stp_dead = false;
 	c->rx_expect = 0;
 	c->evt_head = c->evt_tail = 0;
-	c->acked = false;
 	c->rx_dropped = c->crc_errors = c->unsolicited = c->rx_polled = c->irq_none = 0;
 	memset(c->irq_snap, 0, sizeof(c->irq_snap));
 	writel(0, c->btif + BTIF_FAKELCR);
@@ -304,6 +432,16 @@ static int btif_start(struct b6_consys *c)
 		btif_clr(c, BTIF_IER, BTIF_IER_RXFEN);
 	}
 	c->irq_on = c->irq_mode != 0;
+	c->rx_dma = false;
+	if (c->ring && c->dma_want && !c->dma_failed && !c->irq_mode) {
+		ret = rxd_start(c);
+		if (ret) {
+			dev_warn(c->dev, "BTIF RX DMA: %d, polled\n", ret);
+		} else {
+			c->rx_dma = true;
+			btif_set(c, BTIF_DMA_EN, BTIF_DMA_EN_RX);
+		}
+	}
 	c->btif_on = true;
 	return 0;
 }
@@ -315,7 +453,13 @@ static void btif_stop(struct b6_consys *c)
 	if (c->irq_on)
 		free_irq(c->btif_irq, c);
 	c->irq_on = false;
+	if (c->rx_dma) {
+		btif_clr(c, BTIF_DMA_EN, BTIF_DMA_EN_RX);
+		rxd_stop(c);
+	}
 	cancel_work_sync(&c->rx_work);
+	cancel_delayed_work_sync(&c->rto_work);
+	c->rx_dma = false;
 	btif_clr(c, BTIF_IER, BTIF_IER_RXFEN | BTIF_IER_TXEEN);
 	clk_disable_unprepare(c->btif_clk);
 	c->btif_on = false;
@@ -383,6 +527,11 @@ static void btif_poll(struct b6_consys *c)
 	unsigned int n = 0;
 	u8 b;
 
+	if (c->rx_dma) {			/* the interrupt does it; look all the same, a lost one costs 1 ms */
+		if (rxd_pending(c) && schedule_work(&c->rx_work))
+			c->dma_late++;
+		return;
+	}
 	spin_lock_irqsave(&c->rx_lock, flags);
 	while ((readl(c->btif + BTIF_LSR) & BTIF_LSR_DR) && n < 4096) {
 		b = readb(c->btif + BTIF_RBR);
@@ -423,16 +572,36 @@ static void stp_deliver(struct b6_consys *c, const u8 *p, int len)
 	wake_up(&c->evt_wait);
 }
 
+/* frames without an ack; caller holds evt_lock (or accepts a value that is just changing) */
+static int stp_inflight(struct b6_consys *c)
+{
+	return (READ_ONCE(c->tx_seq) - READ_ONCE(c->tx_una)) & 7;
+}
+
+/* ack = seq of the last frame the chip took: it acknowledges all frames up to this one */
 static void stp_ack_seen(struct b6_consys *c, u8 ack)
 {
 	unsigned long flags;
+	bool news = false;
 
 	spin_lock_irqsave(&c->evt_lock, flags);
-	if (ack == c->sent_seq)
-		c->acked = true;
+	if (((ack - c->tx_una) & 7) < stp_inflight(c)) {
+		c->tx_una = (ack + 1) & 7;
+		c->tx_retries = 0;
+		news = true;
+	}
+	if (news && c->rx_dma) {
+		if (stp_inflight(c))
+			mod_delayed_work(system_percpu_wq, &c->rto_work, msecs_to_jiffies(STP_RTO_MS));
+		else
+			cancel_delayed_work(&c->rto_work);
+	}
 	spin_unlock_irqrestore(&c->evt_lock, flags);
-	wake_up(&c->evt_wait);
+	if (news)
+		wake_up(&c->evt_wait);
 }
+
+static void bt_rx(struct b6_consys *c, const u8 *p, int len);
 
 /* one complete frame: header c->hdr, payload + 2 CRC bytes in c->pbuf */
 static void stp_frame(struct b6_consys *c)
@@ -459,10 +628,80 @@ static void stp_frame(struct b6_consys *c)
 		mutex_unlock(&c->tx_lock);
 		if (type == STP_TYPE_WMT)
 			stp_deliver(c, c->pbuf, len);
+		else if (type == STP_TYPE_BT)
+			bt_rx(c, c->pbuf, len);
 		return;
 	}
 	stp_send_ack(c, (c->rx_expect - 1) & 7);	/* duplicate */
 	mutex_unlock(&c->tx_lock);
+}
+
+/* one received byte into the frame parser */
+static void stp_rx_byte(struct b6_consys *c, u8 b)
+{
+	if (c->hlen < 4) {
+		if (!c->hlen && (b & 0xc0) != 0x80)
+			return;				/* not a frame start */
+		c->hdr[c->hlen++] = b;
+		if (c->hlen < 4)
+			return;
+		if (c->stp_full && ((c->hdr[0] + c->hdr[1] + c->hdr[2]) & 0xff) != c->hdr[3]) {
+			/* resync: drop the first byte, rescan the other three */
+			memmove(c->hdr, c->hdr + 1, 3);
+			c->hlen = 3;
+			while (c->hlen && (c->hdr[0] & 0xc0) != 0x80) {
+				memmove(c->hdr, c->hdr + 1, 2);
+				c->hlen--;
+			}
+			return;
+		}
+		c->plen = ((c->hdr[1] & 0x0f) << 8) | c->hdr[2];
+		c->got = 0;
+		if (c->plen > STP_MAX_PAYLOAD) {
+			c->hlen = 0;
+			return;
+		}
+		if (c->stp_full && !c->plen) {		/* ack-only frame, no CRC */
+			stp_frame(c);
+			c->hlen = 0;
+		}
+		return;
+	}
+	c->pbuf[c->got++] = b;
+	if (c->got == c->plen + 2) {
+		stp_frame(c);
+		c->hlen = 0;
+	}
+}
+
+/* the ring from RPT to WPT; the chip is held back by the BTIF handshake while it is full */
+static void rxd_drain(struct b6_consys *c)
+{
+	u32 w, rd, n, i;
+
+	for (;;) {
+		w = readl(c->rxd + RXD_WPT);
+		rd = readl(c->rxd + RXD_RPT);
+		if (w == rd) {
+			writel(RXD_INT_BITS, c->rxd + RXD_INT_EN);
+			if (!rxd_pending(c))
+				return;
+			writel(0, c->rxd + RXD_INT_EN);
+			continue;
+		}
+		dma_rmb();
+		n = (w & RXD_PTR_MASK) - (rd & RXD_PTR_MASK);
+		if ((w ^ rd) & RXD_PTR_WRAP)
+			n += RXD_SIZE;
+		if (n > RXD_SIZE) {
+			dev_err_ratelimited(c->dev, "BTIF RX DMA pointers 0x%x 0x%x\n", w, rd);
+			n = 0;
+		}
+		for (i = 0; i < n; i++)
+			stp_rx_byte(c, c->ring[((rd & RXD_PTR_MASK) + i) % RXD_SIZE]);
+		c->dma_bytes += n;
+		writel(w, c->rxd + RXD_RPT);
+	}
 }
 
 static void stp_rx_work(struct work_struct *w)
@@ -470,70 +709,95 @@ static void stp_rx_work(struct work_struct *w)
 	struct b6_consys *c = container_of(w, struct b6_consys, rx_work);
 	u8 b;
 
-	while (kfifo_get(&c->rx_fifo, &b)) {
-		if (c->hlen < 4) {
-			if (!c->hlen && (b & 0xc0) != 0x80)
-				continue;			/* not a frame start */
-			c->hdr[c->hlen++] = b;
-			if (c->hlen < 4)
-				continue;
-			if (c->stp_full && ((c->hdr[0] + c->hdr[1] + c->hdr[2]) & 0xff) != c->hdr[3]) {
-				/* resync: drop the first byte, rescan the other three */
-				memmove(c->hdr, c->hdr + 1, 3);
-				c->hlen = 3;
-				while (c->hlen && (c->hdr[0] & 0xc0) != 0x80) {
-					memmove(c->hdr, c->hdr + 1, 2);
-					c->hlen--;
-				}
-				continue;
-			}
-			c->plen = ((c->hdr[1] & 0x0f) << 8) | c->hdr[2];
-			c->got = 0;
-			if (c->plen > STP_MAX_PAYLOAD) {
-				c->hlen = 0;
-				continue;
-			}
-			if (c->stp_full && !c->plen) {		/* ack-only frame, no CRC */
-				stp_frame(c);
-				c->hlen = 0;
-			}
-			continue;
-		}
-		c->pbuf[c->got++] = b;
-		if (c->got == c->plen + 2) {
-			stp_frame(c);
-			c->hlen = 0;
-		}
+	if (c->rx_dma)
+		rxd_drain(c);
+	while (kfifo_get(&c->rx_fifo, &b))
+		stp_rx_byte(c, b);
+}
+
+/* takes tx_lock with a free place in the window; the lock is not held while waiting (rx_work needs it for acks) */
+static int stp_lock_window(struct b6_consys *c)
+{
+	unsigned long end = jiffies + msecs_to_jiffies(3000);
+
+	for (;;) {
+		mutex_lock(&c->tx_lock);
+		if (!c->stp_full || stp_inflight(c) < STP_WINDOW)
+			return 0;
+		mutex_unlock(&c->tx_lock);
+		if (c->stp_dead)
+			return -EIO;
+		if (time_after(jiffies, end))
+			return -ETIMEDOUT;
+		if (!wait_event_timeout(c->evt_wait, stp_inflight(c) < STP_WINDOW || c->stp_dead,
+					msecs_to_jiffies(c->rx_dma ? 100 : 1)))
+			btif_poll(c);
 	}
 }
 
-/* send one WMT command in the current STP mode; caller holds no lock */
-static int stp_send(struct b6_consys *c, const u8 *p, int len)
+/* send one frame in the current STP mode; caller holds no lock */
+static int stp_send(struct b6_consys *c, int type, const u8 *p, int len)
 {
-	u8 h[4], crc[2] = { 0, 0 };
 	unsigned long flags;
+	u8 *h, seq;
 	int ret;
 
-	mutex_lock(&c->tx_lock);
+	if (len > STP_MAX_PAYLOAD)
+		return -EMSGSIZE;
+	ret = stp_lock_window(c);
+	if (ret)
+		return ret;
+	seq = c->tx_seq;
+	h = c->txb[seq];
 	h[0] = c->stp_full ? 0x80 | (c->tx_seq << 3) | ((c->rx_expect - 1) & 7) : 0x80;
-	h[1] = (STP_TYPE_WMT << 4) | ((len >> 8) & 0x0f);
+	h[1] = (type << 4) | ((len >> 8) & 0x0f);
 	h[2] = len & 0xff;
 	h[3] = c->stp_full ? (h[0] + h[1] + h[2]) & 0xff : 0;
-	if (c->stp_full)
-		put_unaligned_le16(crc16(0, p, len), crc);
-	spin_lock_irqsave(&c->evt_lock, flags);
-	c->acked = false;
-	c->sent_seq = c->tx_seq;
-	spin_unlock_irqrestore(&c->evt_lock, flags);
-	if (c->stp_full)
-		c->tx_seq = (c->tx_seq + 1) & 7;
-	ret = btif_tx(c, h, 4);
-	if (!ret)
-		ret = btif_tx(c, p, len);
-	if (!ret)
-		ret = btif_tx(c, crc, 2);
+	memcpy(h + 4, p, len);
+	put_unaligned_le16(c->stp_full ? crc16(0, p, len) : 0, h + 4 + len);
+	c->txl[seq] = 4 + len + 2;
+	if (c->stp_full) {
+		spin_lock_irqsave(&c->evt_lock, flags);
+		c->tx_seq = (seq + 1) & 7;
+		if (c->rx_dma)
+			mod_delayed_work(system_percpu_wq, &c->rto_work, msecs_to_jiffies(STP_RTO_MS));
+		spin_unlock_irqrestore(&c->evt_lock, flags);
+	}
+	ret = btif_tx(c, h, c->txl[seq]);
 	mutex_unlock(&c->tx_lock);
 	return ret;
+}
+
+/* no ack in time: resync bytes, then every frame without an ack again (stock stp_do_tx_timeout) */
+static void stp_rto_work(struct work_struct *w)
+{
+	struct b6_consys *c = container_of(to_delayed_work(w), struct b6_consys, rto_work);
+	static const u8 resync[4] = { 0x7f, 0x7f, 0x7f, 0x7f };
+	unsigned long flags;
+	int n, seq;
+
+	mutex_lock(&c->tx_lock);
+	spin_lock_irqsave(&c->evt_lock, flags);
+	seq = c->tx_una;
+	n = stp_inflight(c);
+	spin_unlock_irqrestore(&c->evt_lock, flags);
+	if (!n || !c->stp_full || c->stp_dead)
+		goto out;
+	if (++c->tx_retries > STP_RETRY_MAX) {
+		c->stp_dead = true;
+		dev_err(c->dev, "STP: no ack after %d repeats, %d frames open\n", STP_RETRY_MAX, n);
+		wake_up(&c->evt_wait);
+		if (c->bt_on)
+			queue_work(system_long_wq, &c->bt_work);
+		goto out;
+	}
+	c->retransmits++;
+	btif_tx(c, resync, sizeof(resync));
+	for (; n--; seq = (seq + 1) & 7)
+		btif_tx(c, c->txb[seq], c->txl[seq]);
+	mod_delayed_work(system_percpu_wq, &c->rto_work, msecs_to_jiffies(STP_RTO_MS));
+out:
+	mutex_unlock(&c->tx_lock);
 }
 
 static bool evt_pending(struct b6_consys *c)
@@ -579,12 +843,12 @@ static int wmt_cmd(struct b6_consys *c, const char *name, const u8 *cmd, int len
 {
 	int ret;
 
-	ret = stp_send(c, cmd, len);
+	ret = stp_send(c, STP_TYPE_WMT, cmd, len);
 	if (ret)
 		return ret;
 	ret = wmt_wait(c, cmd[1], evt, max, tmo_ms);
 	if (ret < 0) {
-		dev_err(c->dev, "WMT %s: no event (%d), acked %d\n", name, ret, c->acked);
+		dev_err(c->dev, "WMT %s: no event (%d), %d frames without ack\n", name, ret, stp_inflight(c));
 		return ret;
 	}
 	dev_info(c->dev, "WMT %s: %*ph%s\n", name, min(ret, 16), evt, ret > 16 ? " ..." : "");
@@ -810,8 +1074,251 @@ static int wifi_on(struct b6_consys *c)
 	if (ret)
 		return ret;
 	c->wifi_on = true;
+	c->wifi_used = true;
 	dev_info(c->dev, "WiFi device created\n");
 	return 0;
+}
+
+/* ---- Bluetooth: HCI device over STP type 0 ---- */
+
+/* WMT FUNC_CTRL, driver type 0 = Bluetooth (stock wmt_core_func_ctrl_cmd); its 3.3 V supply is VCN33, on already */
+static int bt_func(struct b6_consys *c, bool on)
+{
+	const u8 cmd[6] = { 0x01, 0x06, 0x02, 0x00, 0x00, on };
+	u8 evt[16];
+	int ret;
+
+	ret = wmt_cmd(c, on ? "BT on" : "BT off", cmd, sizeof(cmd), evt, sizeof(evt), 2000, false);
+	return ret < 0 ? ret : 0;
+}
+
+/* H4 stream out of the STP payloads: a packet may span frames, a frame may hold several packets */
+static void bt_rx(struct b6_consys *c, const u8 *p, int len)
+{
+	struct bt_rx *b = &c->btr;
+	int n;
+
+	mutex_lock(&c->bt_rx_lock);
+	if (!c->hdev)
+		goto out;
+	c->hdev->stat.byte_rx += len;
+	while (len) {
+		if (!b->hneed) {
+			b->type = *p++;
+			len--;
+			b->hneed = b->type == HCI_EVENT_PKT ? HCI_EVENT_HDR_SIZE :
+				   b->type == HCI_ACLDATA_PKT ? HCI_ACL_HDR_SIZE :
+				   b->type == HCI_SCODATA_PKT ? HCI_SCO_HDR_SIZE : 0;
+			b->hlen = 0;
+			if (!b->hneed) {
+				c->bt_bad++;		/* not H4: nothing more to find in this frame */
+				break;
+			}
+			continue;
+		}
+		if (!b->skb) {
+			b->hdr[b->hlen++] = *p++;
+			len--;
+			if (b->hlen < b->hneed)
+				continue;
+			b->left = b->type == HCI_EVENT_PKT ? b->hdr[1] :
+				  b->type == HCI_SCODATA_PKT ? b->hdr[2] : get_unaligned_le16(b->hdr + 2);
+			b->skb = b->left <= HCI_MAX_FRAME_SIZE ? bt_skb_alloc(b->hneed + b->left, GFP_KERNEL) : NULL;
+			if (!b->skb) {
+				c->bt_bad++;
+				b->hneed = 0;
+				break;
+			}
+			skb_put_data(b->skb, b->hdr, b->hneed);
+		} else {
+			n = min(len, b->left);
+			skb_put_data(b->skb, p, n);
+			p += n;
+			len -= n;
+			b->left -= n;
+		}
+		if (!b->left) {
+			hci_skb_pkt_type(b->skb) = b->type;
+			hci_recv_frame(c->hdev, b->skb);	/* takes the skb in every case */
+			b->skb = NULL;
+			b->hneed = 0;
+		}
+	}
+out:
+	mutex_unlock(&c->bt_rx_lock);
+}
+
+static void bt_tx_work_fn(struct work_struct *w)
+{
+	struct b6_consys *c = container_of(w, struct b6_consys, bt_tx_work);
+	struct hci_dev *hdev = c->hdev;
+	struct sk_buff *skb;
+
+	while ((skb = skb_dequeue(&c->bt_txq))) {
+		if (stp_send(c, STP_TYPE_BT, skb->data, skb->len))
+			hdev->stat.err_tx++;
+		else
+			hdev->stat.byte_tx += skb->len;
+		kfree_skb(skb);
+	}
+}
+
+static int bt_open(struct hci_dev *hdev)
+{
+	return 0;
+}
+
+static int bt_flush(struct hci_dev *hdev)
+{
+	struct b6_consys *c = hci_get_drvdata(hdev);
+
+	skb_queue_purge(&c->bt_txq);
+	return 0;
+}
+
+static int bt_close(struct hci_dev *hdev)
+{
+	struct b6_consys *c = hci_get_drvdata(hdev);
+
+	skb_queue_purge(&c->bt_txq);
+	cancel_work_sync(&c->bt_tx_work);
+	return 0;
+}
+
+static int bt_send(struct hci_dev *hdev, struct sk_buff *skb)
+{
+	struct b6_consys *c = hci_get_drvdata(hdev);
+
+	if (c->stp_dead)
+		return -EIO;
+	switch (hci_skb_pkt_type(skb)) {
+	case HCI_COMMAND_PKT:
+		hdev->stat.cmd_tx++;
+		break;
+	case HCI_ACLDATA_PKT:
+		hdev->stat.acl_tx++;
+		break;
+	case HCI_SCODATA_PKT:
+		hdev->stat.sco_tx++;
+		break;
+	default:
+		return -EILSEQ;
+	}
+	*(u8 *)skb_push(skb, 1) = hci_skb_pkt_type(skb);
+	skb_queue_tail(&c->bt_txq, skb);
+	queue_work(c->bt_wq, &c->bt_tx_work);
+	return 0;
+}
+
+static int bt_vendor(struct hci_dev *hdev, u16 op, const void *p, u8 len)
+{
+	struct sk_buff *skb = __hci_cmd_sync(hdev, op, len, p, HCI_INIT_TIMEOUT);
+	int ret = 0;
+
+	if (IS_ERR(skb))
+		ret = PTR_ERR(skb);
+	else if (skb->len && skb->data[0])
+		ret = -EIO;
+	if (ret)
+		bt_dev_warn(hdev, "vendor command 0x%04x: %d", op, ret);
+	if (!IS_ERR(skb))
+		kfree_skb(skb);
+	return ret;
+}
+
+static int bt_set_bdaddr(struct hci_dev *hdev, const bdaddr_t *a)
+{
+	return bt_vendor(hdev, 0xfc1a, a, sizeof(*a));
+}
+
+/* the stock library's start sequence for this chip; the values are the ones in the B6's settings partition */
+static int bt_setup_dev(struct hci_dev *hdev)
+{
+	static const u8 radio[] = { 0x07, 0x00, 0x00, 0x00, 0x05, 0x07 };
+	static const u8 tx_offset[] = { 0xff, 0xff, 0xff };
+	static const u8 sleep[] = { 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	struct b6_consys *c = hci_get_drvdata(hdev);
+	int ret;
+
+	if (bacmp(&c->bdaddr, BDADDR_ANY)) {
+		ret = bt_set_bdaddr(hdev, &c->bdaddr);
+		if (ret)
+			return ret;
+	}
+	bt_vendor(hdev, 0xfc79, radio, sizeof(radio));
+	bt_vendor(hdev, 0xfc93, tx_offset, sizeof(tx_offset));
+	bt_vendor(hdev, 0xfc7a, sleep, sizeof(sleep));
+	return 0;
+}
+
+static void bt_off(struct b6_consys *c)
+{
+	struct hci_dev *hdev = c->hdev;
+
+	if (!c->bt_on)
+		return;
+	c->bt_on = false;
+	hci_unregister_dev(hdev);
+	mutex_lock(&c->bt_rx_lock);
+	c->hdev = NULL;
+	kfree_skb(c->btr.skb);
+	memset(&c->btr, 0, sizeof(c->btr));
+	mutex_unlock(&c->bt_rx_lock);
+	hci_free_dev(hdev);
+	if (!c->stp_dead)
+		bt_func(c, false);
+	dev_info(c->dev, "Bluetooth device removed\n");
+}
+
+/* CONNSYS is up (consys_get) */
+static int bt_on(struct b6_consys *c)
+{
+	struct hci_dev *hdev;
+	int ret;
+
+	if (!c->rx_dma || c->stp_dead)
+		return -ENODEV;
+	hdev = hci_alloc_dev();
+	if (!hdev)
+		return -ENOMEM;
+	hdev->bus = HCI_UART;
+	hdev->manufacturer = 70;		/* MediaTek */
+	hci_set_drvdata(hdev, c);
+	SET_HCIDEV_DEV(hdev, c->dev);
+	hdev->open = bt_open;
+	hdev->close = bt_close;
+	hdev->flush = bt_flush;
+	hdev->send = bt_send;
+	hdev->setup = bt_setup_dev;
+	hdev->set_bdaddr = bt_set_bdaddr;
+	/*
+	 * Needed: the device is removed inside the PM notifier chain (Bluetooth off before a sleep); removing the
+	 * core's own notifier there would wait for the chain it runs in.
+	 */
+	hci_set_quirk(hdev, HCI_QUIRK_NO_SUSPEND_NOTIFIER);
+	if (!bacmp(&c->bdaddr, BDADDR_ANY))
+		hci_set_quirk(hdev, HCI_QUIRK_INVALID_BDADDR);
+	ret = bt_func(c, true);
+	if (ret)
+		goto err;
+	c->bt_bad = 0;
+	mutex_lock(&c->bt_rx_lock);
+	c->hdev = hdev;
+	mutex_unlock(&c->bt_rx_lock);
+	ret = hci_register_dev(hdev);
+	if (ret < 0) {
+		mutex_lock(&c->bt_rx_lock);
+		c->hdev = NULL;
+		mutex_unlock(&c->bt_rx_lock);
+		bt_func(c, false);
+		goto err;
+	}
+	c->bt_on = true;
+	dev_info(c->dev, "Bluetooth device created\n");
+	return 0;
+err:
+	hci_free_dev(hdev);
+	return ret;
 }
 
 static bool id_fail_test;
@@ -887,6 +1394,7 @@ static void consys_id_result(struct b6_consys *c, bool ok)
 
 static void consys_off(struct b6_consys *c)
 {
+	bt_off(c);
 	wifi_off(c);
 	btif_stop(c);
 	pm_runtime_put_sync(c->dev);
@@ -1043,6 +1551,7 @@ static int consys_on(struct b6_consys *c, int mode)
 	}
 	udelay(10);
 	c->on = 1;
+	c->wifi_used = false;
 	c->ip_ver = 0;
 	for (i = 0; i < POLL_TRIES; i++) {
 		c->ip_ver = readl(c->misc + TOP_MISC_IP_VER);
@@ -1092,7 +1601,10 @@ static int consys_on(struct b6_consys *c, int mode)
 		return 0;
 	}
 	c->on = 3;
-	wmt_bringup(c);
+	if (wmt_bringup(c) && c->rx_dma && !c->dma_bytes) {
+		c->dma_failed = true;
+		dev_err(c->dev, "nothing received by DMA: polled from the next start on, no Bluetooth\n");
+	}
 	return 0;
 
 err_rst:
@@ -1191,7 +1703,7 @@ static const struct file_operations fault_fops = { .owner = THIS_MODULE, .open =
 static ssize_t wmt_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
 {
 	struct b6_consys *c = f->private_data;
-	char t[768];
+	char t[1024];
 	int n, i;
 
 	mutex_lock(&c->lock);
@@ -1201,6 +1713,10 @@ static ssize_t wmt_read(struct file *f, char __user *ub, size_t len, loff_t *pos
 		      c->wmt_step, c->wmt_err, c->wmt_regs[0], c->wmt_regs[1], c->wmt_regs[2], c->adie, c->cal_len,
 		      c->crc_errors, c->unsolicited, c->rx_dropped, c->stp_full, c->irq_mode == 2 ? "high" : c->irq_mode ? "low" : "off",
 		      c->irq_none, c->rx_polled);
+	n += scnprintf(t + n, sizeof(t) - n,
+		       "rx %s: interrupts %u bytes %u without interrupt %u; repeats %u%s; bluetooth %s, bad packets %u\n",
+		       c->rx_dma ? "dma" : "polled", c->dma_irqs, c->dma_bytes, c->dma_late, c->retransmits,
+		       c->stp_dead ? " (dead)" : "", c->bt_on ? "on" : "off", c->bt_bad);
 	for (i = 0; i < ARRAY_SIZE(c->irq_snap) && i < c->irq_none; i++)
 		n += scnprintf(t + n, sizeof(t) - n, "  IIR 0x%x LSR 0x%x IER 0x%x\n", c->irq_snap[i][0],
 			       c->irq_snap[i][1], c->irq_snap[i][2]);
@@ -1251,6 +1767,8 @@ static int consys_get(struct b6_consys *c, unsigned long user)
 		if (c->on)
 			consys_off(c);
 		consys_on(c, 3);
+		if (c->on == 3 && c->dma_failed && c->rx_dma)
+			consys_off(c);			/* again, polled */
 	}
 	if (c->on != 3 || c->wmt_err || c->wmt_step < 21) {
 		dev_err(c->dev, "start failed: state %d, WMT step %d err %d\n", c->on, c->wmt_step, c->wmt_err);
@@ -1272,18 +1790,91 @@ static void consys_put(struct b6_consys *c, unsigned long user)
 /* WiFi on/off with c->lock held */
 static int wifi_start_locked(struct b6_consys *c)
 {
+	bool bt = false;
 	int ret;
 
 	if (c->wifi_on)
 		return 0;
+	if (c->on && c->wifi_used) {
+		/*
+		 * Bluetooth kept CONNSYS on since WiFi was used last. mt76 cannot load its firmware into a running
+		 * WiFi MCU: power cycle, Bluetooth comes back as a new device (its connections are lost).
+		 */
+		bt = c->bt_on;
+		dev_info(c->dev, "power cycle for WiFi%s\n", bt ? ", Bluetooth restarts" : "");
+		consys_off(c);
+	}
 	ret = consys_get(c, CONSYS_USER_WIFI);
 	if (ret)
 		return ret;
 	ret = wifi_on(c);
 	if (ret)
 		consys_put(c, CONSYS_USER_WIFI);
+	if (bt)
+		queue_work(system_long_wq, &c->bt_work);
 	return ret;
 }
+
+/* Bluetooth on/off with c->lock held */
+static int bt_start_locked(struct b6_consys *c)
+{
+	int ret;
+
+	if (c->bt_on)
+		return 0;
+	ret = consys_get(c, CONSYS_USER_BT);
+	if (ret)
+		return ret;
+	ret = bt_on(c);
+	if (ret)
+		consys_put(c, CONSYS_USER_BT);
+	return ret;
+}
+
+static void bt_stop_locked(struct b6_consys *c)
+{
+	bt_off(c);
+	consys_put(c, CONSYS_USER_BT);
+}
+
+/* wanted state (rfkill), or a dead link: off, and on again if nobody else keeps CONNSYS powered */
+static void bt_work_fn(struct work_struct *w)
+{
+	struct b6_consys *c = container_of(w, struct b6_consys, bt_work);
+	bool failed = false;
+	int ret;
+
+	mutex_lock(&c->lock);
+	if (c->bt_on && (READ_ONCE(c->bt_block) || c->stp_dead)) {
+		bt_stop_locked(c);
+		dev_info(c->dev, "Bluetooth off\n");
+	}
+	if (!READ_ONCE(c->bt_block) && !c->bt_on) {
+		ret = bt_start_locked(c);
+		if (ret) {
+			dev_err(c->dev, "Bluetooth start failed: %d, blocked again\n", ret);
+			WRITE_ONCE(c->bt_block, true);
+			failed = true;
+		}
+	}
+	mutex_unlock(&c->lock);
+	if (failed)
+		rfkill_set_sw_state(c->bt_rfk, true);
+}
+
+/* as wifi_set_block: only the wish; removing hci0 unregisters its rfkill switch, which takes the core's lock */
+static int bt_set_block(void *data, bool blocked)
+{
+	struct b6_consys *c = data;
+
+	WRITE_ONCE(c->bt_block, blocked);
+	queue_work(system_long_wq, &c->bt_work);
+	return 0;
+}
+
+static const struct rfkill_ops bt_rfkill_ops = {
+	.set_block = bt_set_block,
+};
 
 static void wifi_stop_locked(struct b6_consys *c)
 {
@@ -1394,7 +1985,7 @@ static int wmt_peek_word(struct b6_consys *c, u32 addr, u32 *val, u8 *evt)
 	int ret;
 
 	put_unaligned_le32(addr, cmd + 8);
-	ret = stp_send(c, cmd, sizeof(cmd));
+	ret = stp_send(c, STP_TYPE_WMT, cmd, sizeof(cmd));
 	if (ret)
 		return ret;
 	ret = wmt_wait(c, cmd[1], evt, EVT_MAX, 1000);
@@ -1505,6 +2096,7 @@ static int emi_setup(struct b6_consys *c)
 static int btif_setup(struct platform_device *pdev, struct b6_consys *c)
 {
 	struct device *dev = &pdev->dev;
+	int i;
 
 	c->btif = devm_platform_ioremap_resource_byname(pdev, "btif");
 	if (IS_ERR(c->btif))
@@ -1518,10 +2110,47 @@ static int btif_setup(struct platform_device *pdev, struct b6_consys *c)
 	INIT_KFIFO(c->rx_fifo);
 	spin_lock_init(&c->rx_lock);
 	INIT_WORK(&c->rx_work, stp_rx_work);
+	INIT_DELAYED_WORK(&c->rto_work, stp_rto_work);
+	for (i = 0; i < ARRAY_SIZE(c->txb); i++) {
+		c->txb[i] = devm_kmalloc(dev, STP_FRAME_MAX, GFP_KERNEL);
+		if (!c->txb[i])
+			return -ENOMEM;
+	}
+	/* RX by DMA; without it RX is polled during WMT commands: WiFi works, Bluetooth does not */
+	c->rxd = devm_platform_ioremap_resource_byname(pdev, "btif-rx-dma");
+	c->dma_clk = devm_clk_get(dev, "apdma");
+	c->dma_irq = platform_get_irq_byname_optional(pdev, "btif-rx-dma");
+	if (!IS_ERR(c->rxd) && !IS_ERR(c->dma_clk) && c->dma_irq > 0)
+		c->ring = dmam_alloc_coherent(dev, RXD_SIZE, &c->ring_dma, GFP_KERNEL);
+	c->dma_want = true;
+	if (!c->ring)
+		dev_warn(dev, "no BTIF RX DMA: polled, no Bluetooth\n");
 	return 0;
 }
 
-static struct attribute *consys_attrs[] = { &dev_attr_fault.attr, NULL };
+/* Bluetooth address for the next start (root only; user space keeps it, as the WiFi MAC) */
+static ssize_t bt_address_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct b6_consys *c = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%pMR\n", &c->bdaddr);
+}
+
+static ssize_t bt_address_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t len)
+{
+	struct b6_consys *c = dev_get_drvdata(dev);
+	u8 a[6];
+
+	if (!mac_pton(buf, a))
+		return -EINVAL;
+	mutex_lock(&c->lock);
+	baswap(&c->bdaddr, (bdaddr_t *)a);
+	mutex_unlock(&c->lock);
+	return len;
+}
+static DEVICE_ATTR(bt_address, 0600, bt_address_show, bt_address_store);
+
+static struct attribute *consys_attrs[] = { &dev_attr_fault.attr, &dev_attr_bt_address.attr, NULL };
 static const struct attribute_group consys_group = { .attrs = consys_attrs };
 
 static void __iomem *consys_map(struct platform_device *pdev, const char *name)
@@ -1549,6 +2178,14 @@ static int b6_consys_probe(struct platform_device *pdev)
 	c->dev = dev;
 	mutex_init(&c->lock);
 	mutex_init(&c->tx_lock);
+	mutex_init(&c->bt_rx_lock);
+	skb_queue_head_init(&c->bt_txq);
+	INIT_WORK(&c->bt_tx_work, bt_tx_work_fn);
+	INIT_WORK(&c->bt_work, bt_work_fn);
+	c->bt_block = true;
+	c->bt_wq = devm_alloc_ordered_workqueue(dev, "b6-bt", WQ_HIGHPRI);
+	if (!c->bt_wq)
+		return -ENOMEM;
 	spin_lock_init(&c->evt_lock);
 	init_waitqueue_head(&c->evt_wait);
 	/* MCU config and TOP_MISC lie inside the WiFi MAC window (0x18000000, 1 MB, mt76 claims it): mapped,
@@ -1606,6 +2243,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 		return ret;
 	if (c->btif) {
 		debugfs_create_file("btif_irq", 0200, c->dbg, c, &btif_irq_fops);
+		debugfs_create_bool("btif_dma", 0600, c->dbg, &c->dma_want);
 		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);
 		debugfs_create_u32("patch_gap_us", 0600, c->dbg, &c->patch_gap_us);
 		debugfs_create_file("wifi", 0600, c->dbg, c, &wifi_fops);
@@ -1633,6 +2271,18 @@ static int b6_consys_probe(struct platform_device *pdev)
 		if (c->rfk && !c->wifi_block)
 			queue_work(system_long_wq, &c->wifi_work);
 	}
+	if (c->ring) {
+		c->bt_rfk = rfkill_alloc("b6-consys-bt", dev, RFKILL_TYPE_BLUETOOTH, &bt_rfkill_ops, c);
+		if (c->bt_rfk) {
+			rfkill_init_sw_state(c->bt_rfk, true);		/* persistent, see WiFi */
+			ret = rfkill_register(c->bt_rfk);
+			if (ret) {
+				dev_warn(dev, "rfkill bt: %d\n", ret);
+				rfkill_destroy(c->bt_rfk);
+				c->bt_rfk = NULL;
+			}
+		}
+	}
 	c->pm_nb.notifier_call = b6_consys_pm_notify;
 	register_pm_notifier(&c->pm_nb);
 	dev_info(dev, "ready (off), shared memory %pa, BTIF %s, WiFi %s\n", &c->emi_base, c->btif ? "yes" : "no",
@@ -1656,7 +2306,13 @@ static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, 
 	case PM_SUSPEND_PREPARE:
 	case PM_HIBERNATION_PREPARE:
 		flush_work(&c->wifi_work);
+		flush_work(&c->bt_work);
 		mutex_lock(&c->lock);
+		if (c->bt_on) {
+			bt_stop_locked(c);
+			c->bt_resume = true;
+			dev_info(c->dev, "Bluetooth off for system sleep\n");
+		}
 		if (c->wifi_on || (c->users & CONSYS_USER_WIFI)) {
 			wifi_stop_locked(c);
 			c->wifi_resume = true;
@@ -1700,6 +2356,11 @@ static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, 
 			if (!READ_ONCE(c->wifi_block))
 				queue_work(system_long_wq, &c->wifi_work);
 		}
+		if (c->bt_resume) {
+			c->bt_resume = false;
+			if (!READ_ONCE(c->bt_block))
+				queue_work(system_long_wq, &c->bt_work);
+		}
 		mutex_unlock(&c->lock);
 		return NOTIFY_OK;
 	}
@@ -1715,7 +2376,12 @@ static void b6_consys_remove(struct platform_device *pdev)
 		rfkill_unregister(c->rfk);
 		rfkill_destroy(c->rfk);
 	}
+	if (c->bt_rfk) {
+		rfkill_unregister(c->bt_rfk);
+		rfkill_destroy(c->bt_rfk);
+	}
 	cancel_work_sync(&c->wifi_work);
+	cancel_work_sync(&c->bt_work);
 	debugfs_remove_recursive(c->dbg);
 	mutex_lock(&c->lock);
 	if (c->on)

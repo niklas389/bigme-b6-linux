@@ -22,7 +22,7 @@ TIMEZONE=${TIMEZONE:-Europe/Berlin}
 case $OUT in "$REPO"/work/*) ;; *) echo "OUT must be under $REPO/work (bound into the tool root)" >&2; exit 1 ;; esac
 
 PKGS="systemd systemd-sysv udev dbus systemd-resolved systemd-timesyncd libpam-systemd dropbear iproute2 iw \
-wpasupplicant wireless-regdb rfkill kmod procps psmisc util-linux e2fsprogs less ca-certificates tzdata locales \
+wpasupplicant wireless-regdb rfkill bluez kmod procps psmisc util-linux e2fsprogs less ca-certificates tzdata locales \
 fonts-dejavu-core polkitd $("$REPO/qt/sdk.sh" arm64 --print-runtime)"
 B6_UID=1000
 

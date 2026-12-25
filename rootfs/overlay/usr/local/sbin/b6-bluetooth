@@ -1,0 +1,59 @@
+#!/bin/sh
+# b6-bluetooth on|off|status|address: Bluetooth of the MT6765 (b6-consys: hci0 over the WiFi chip's control link,
+# docs/bluetooth.md). "on" sets the address, unblocks the switch "b6-consys-bt" and waits for hci0; BlueZ
+# (bluetooth.service) starts with it and powers it. "off" blocks it: hci0 goes, the chip powers off unless WiFi
+# uses it. The chip has no address of its own: a fixed random one is made on the first call (as for WiFi).
+# Env for the self-test: B6_BT_ADDR (file), B6_BT_DEV, B6_RFKILL_CLASS, B6_BT_CLASS, B6_BT_TIMEOUT.
+set -eu
+ADDRFILE=${B6_BT_ADDR:-/var/lib/b6/bluetooth-address}
+DEV=${B6_BT_DEV:-/sys/bus/platform/devices/18002000.wifi-consys}
+RFKILL_CLASS=${B6_RFKILL_CLASS:-/sys/class/rfkill}
+BT=${B6_BT_CLASS:-/sys/class/bluetooth}
+T=${B6_BT_TIMEOUT:-10}
+
+die() { echo "b6-bluetooth: $*" >&2; exit 1; }
+rfk() {
+	for r in "$RFKILL_CLASS"/rfkill*; do
+		[ "$(cat "$r/name" 2>/dev/null)" = b6-consys-bt ] && { echo "$r"; return 0; }
+	done
+	return 1
+}
+address() {
+	[ -w "$DEV/bt_address" ] || die "no Bluetooth in this kernel"
+	if [ ! -s "$ADDRFILE" ]; then
+		mkdir -p "$(dirname "$ADDRFILE")"
+		(umask 077; printf '02:%02x:%02x:%02x:%02x:%02x\n' $(od -An -N5 -tu1 /dev/urandom) > "$ADDRFILE")
+	fi
+	cat "$ADDRFILE" > "$DEV/bt_address"
+}
+
+case ${1:-} in
+address) address ;;
+on)
+	r=$(rfk) || die "no Bluetooth in this kernel"
+	address
+	[ "$(cat "$r/soft")" = 0 ] || echo 0 > "$r/soft"
+	i=0
+	while [ ! -e "$BT/hci0" ]; do
+		# a failed start blocks the switch again
+		[ "$(cat "$r/soft")" = 0 ] || die "start failed (dmesg, b6-consys)"
+		[ $i -lt $((T * 10)) ] || die "no hci0"
+		sleep 0.1
+		i=$((i + 1))
+	done
+	# hci0's own switch follows the global Bluetooth state when it appears: unblock it too
+	for w in "$RFKILL_CLASS"/rfkill*; do
+		if [ "$(cat "$w/type" 2>/dev/null)" = bluetooth ] && [ "$(cat "$w/soft" 2>/dev/null)" = 1 ]; then
+			echo 0 > "$w/soft" || true
+		fi
+	done ;;
+off)
+	r=$(rfk) || exit 0
+	echo 1 > "$r/soft"
+	i=0
+	while [ -e "$BT/hci0" ] && [ $i -lt $((T * 10)) ]; do sleep 0.1; i=$((i + 1)); done ;;
+status)
+	r=$(rfk) || { echo "no Bluetooth in this kernel"; exit 0; }
+	if [ -e "$BT/hci0" ]; then echo "on"; elif [ "$(cat "$r/soft")" = 0 ]; then echo "starting"; else echo "off"; fi ;;
+*) echo "usage: b6-bluetooth on|off|status|address" >&2; exit 2 ;;
+esac

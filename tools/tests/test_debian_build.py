@@ -38,7 +38,7 @@ def main():
     # Q3: the Qt overlay replaces the LVGL one; root actions only through the polkit rule (exact units and verbs)
     assert "b6-overlay" not in build and " polkitd " in build and "etc/polkit-1/*" in build
     rules = open(os.path.join(OVL, "etc/polkit-1/rules.d/50-b6.rules")).read()
-    assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 7
+    assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 8
     assert "b6-power@(shutdown|empty|reboot|fastboot)" in rules and "slot" not in rules
     assert "org.freedesktop.timedate1.set-timezone" in rules and "org.freedesktop.locale1.set-locale" in rules
     # Settings: Qt app as user b6, root side = socket-activated helper (group b6 only)
@@ -56,7 +56,7 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data", "b6-sdcard"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data", "b6-sdcard", "b6-bluetooth"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert 'rootfs/overlay/usr/local/sbin/b6-koreader" "$K/usr/local/sbin/b6-koreader"' in build   # its own package
     assert m and set(m.group(1).split()) | {"b6-koreader"} == shared, m and m.group(1)
@@ -64,8 +64,8 @@ def main():
     enabled = " ".join(re.findall(r'UNITS_[a-z]+="([^"]*)"', build, re.S)).split()     # per package
     for name, text in units().items():
         # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit),
-        # b6-settings (launcher), b6-settings-helper@ (per connection of its socket), b6-gauge-save (b6-gauge.timer), b6-sdcard@ (udev)
-        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service")), "%s enabled state" % name
+        # b6-settings (launcher), b6-settings-helper@ (per connection of its socket), b6-gauge-save (b6-gauge.timer), b6-sdcard@ (udev), b6-bluetooth (switched on by hand)
+        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service", "b6-bluetooth.service")), "%s enabled state" % name
         for cmd in re.findall(r"^Exec(?:Start|Stop|StartPre|StartPost)=(\S+)", text, re.M):
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
@@ -78,7 +78,7 @@ def main():
                 assert os.access(os.path.join(OVL, cmd[1:]), os.X_OK), cmd
             else:
                 assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm", "/bin/sleep", "/bin/sync"), cmd
-        if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service"):
+        if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service", "b6-bluetooth.service"):
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled
