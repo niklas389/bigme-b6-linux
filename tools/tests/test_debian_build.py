@@ -84,6 +84,7 @@ def main():
     for u in ("b6-panel-data", "einkd", "b6-launcher", "b6-system", "b6-pm"):
         t = units()[u + ".service"]
         assert "DefaultDependencies=no" in t and "Conflicts=shutdown.target" in t and "Before=shutdown.target" in t, u
+        assert not re.search(r"^After=.*einkd\.service", t, re.M), u    # the Qt plugin waits for its socket
         assert not re.search(r"^(After|Requires|Wants)=.*(udev|basic\.target|local-fs\.target|einkterm)", t, re.M), u
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled

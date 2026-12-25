@@ -413,8 +413,28 @@ QEinkdIntegration::~QEinkdIntegration()
     delete m_native;
 }
 
+// At boot the home screen and the status bar start together with einkd (their units do not wait for it: systemd
+// is busy for 2 s then). Returns as soon as einkd accepts connections; after 5 s the windows report the failure.
+static void waitForEinkd()
+{
+    const QByteArray path = qEnvironmentVariableIsEmpty("EINKD_SOCK") ? QByteArray(EINKD_SOCK_PATH)
+                                                                       : qgetenv("EINKD_SOCK");
+    sockaddr_un a = {};
+    a.sun_family = AF_UNIX;
+    if (path.size() >= int(sizeof a.sun_path)) return;
+    memcpy(a.sun_path, path.constData(), path.size());
+    for (int i = 0; i < 250; ++i) {
+        const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        const bool ok = fd >= 0 && ::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
+        if (fd >= 0) ::close(fd);
+        if (ok) return;
+        usleep(20000);
+    }
+}
+
 void QEinkdIntegration::initialize()
 {
+    waitForEinkd();
     m_screen = new QEinkdScreen;
     g_screen = m_screen;
     QWindowSystemInterface::handleScreenAdded(m_screen, true);

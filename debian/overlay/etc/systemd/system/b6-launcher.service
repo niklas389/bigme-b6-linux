@@ -8,7 +8,8 @@ BindsTo=einkd.service
 DefaultDependencies=no
 Conflicts=shutdown.target
 Before=shutdown.target
-After=systemd-remount-fs.service systemd-tmpfiles-setup.service einkd.service
+After=systemd-remount-fs.service systemd-tmpfiles-setup.service
+# not After=einkd.service: the Qt plugin waits for its socket (qt/qpa), systemd would add up to 2 s
 # keeps crashing (5 starts in 30 s): the terminal instead of an empty screen
 OnFailure=einkterm.service
 StartLimitIntervalSec=30

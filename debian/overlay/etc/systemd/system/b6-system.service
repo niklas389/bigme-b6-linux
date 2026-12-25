@@ -9,7 +9,8 @@ BindsTo=einkd.service
 DefaultDependencies=no
 Conflicts=shutdown.target
 Before=shutdown.target
-After=systemd-remount-fs.service systemd-tmpfiles-setup.service einkd.service
+After=systemd-remount-fs.service systemd-tmpfiles-setup.service
+# not After=einkd.service: the Qt plugin waits for its socket (qt/qpa), systemd would add up to 2 s
 
 [Service]
 User=b6

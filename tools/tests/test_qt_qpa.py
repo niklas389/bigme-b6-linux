@@ -75,10 +75,11 @@ def live(sdk):
     exe, ctl = os.path.join(tmp, "einkd"), os.path.join(tmp, "einkctl")
     E.cc(exe, "einkd.c")
     E.cc(ctl, "einkctl.c")
+    app = App(sdk, "/work/qt/t/display.sock")                      # before einkd, as at boot: the plugin waits
+    time.sleep(1.5)
+    assert app.p.poll() is None, app.lines
     srv = E.Server(exe, tmp, shm_dir="/dev/shm")
-    app = None
     try:
-        app = App(sdk, "/work/qt/t/display.sock")
         u = srv.gc16(timeout=20)                                   # first frame: focus GC16
         scr = srv.screen()
         px = lambda x, y: scr[(BAR + y) * W + x]                   # app coordinates (surface below the bar)
@@ -119,7 +120,7 @@ def live(sdk):
             os.killpg(app.p.pid, signal.SIGKILL)   # the app runs inside unshare's namespaces
         err = srv.stop()
     assert "qeinkd:" not in " ".join(app.lines), app.lines
-    print("  plugin on host einkd ok (%d app lines)" % len(app.lines))
+    print("  plugin on host einkd (started after the app) ok (%d app lines)" % len(app.lines))
 
 
 static()
