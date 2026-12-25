@@ -3,8 +3,8 @@
 State (2026-12-25, kernel #233): **works on the reader** as far as tried: start, controller powered, a 12 s scan (23
 devices), WiFi connected at the same time, WiFi off and on while Bluetooth stays on; no repeated frames, no bad packets
 (certain). A Bluetooth LE keyboard pairs,
-is bonded and its key presses arrive as an input device (kernel #235, 2026-12-26, certain). Not tried: reconnection
-after a sleep, headphones, idle current. Open: single connection attempts fail with reason 0x3e (nothing heard after the
+is bonded and its key presses arrive as an input device (kernel #235, 2026-12-26, certain). It reconnects by itself about 3 s
+after a wake (two sleeps) and stays connected through WiFi off/on. Not tried: headphones, idle current. Open: single connection attempts fail with reason 0x3e (nothing heard after the
 connection request; three seen, one of them with the command list fix); the next attempt worked.
 
 ## How it works
@@ -58,7 +58,7 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 
 ## Open
 
-1. Reconnection of a paired keyboard after a system sleep and after WiFi off/on; the apps do not use a keyboard yet.
+1. The apps do not use a keyboard yet.
 2. Current drawn while Bluetooth is on and idle (the chip's sleep protocol PSM is not used).
 3. Switch in the quick menu, pairing page in Settings, status bar icon.
 4. Audio: A2DP needs a sound server; the headset microphone (SCO) goes over the chip's PCM lines and is a separate step.
