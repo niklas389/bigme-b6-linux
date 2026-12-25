@@ -15,7 +15,8 @@ while [ ! -e "$P" ] && [ $i -lt "${B6_PART_WAIT:-100}" ]; do sleep 0.1; i=$((i +
 [ -e "$P" ] || { echo "b6-panel-data: no waveform partition ($P)" >&2; exit 1; }
 want=$(wc -c < "$P" 2>/dev/null) || want=
 [ -b "$P" ] && want=$(blockdev --getsize64 "$P")
-have=$(wc -c < "$D/waveform.bin" 2>/dev/null) || have=
+have=
+[ -f "$D/waveform.bin" ] && have=$(wc -c < "$D/waveform.bin")
 [ -n "$want" ] && [ "$want" -gt 0 ] || { echo "b6-panel-data: waveform partition unreadable" >&2; exit 1; }
 [ "$have" = "$want" ] && exit 0
 mkdir -p "$D"

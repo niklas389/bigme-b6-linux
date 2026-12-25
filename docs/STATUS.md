@@ -48,7 +48,15 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   the next days. Later: SD card slot (stock DT: msdc1 enabled, 4 bit, card detect GPIO12), Bluetooth, audio
   (microphone with a switch that blocks all access). Not wanted: USB host mode. GPS: treated as absent (the
   CONNSYS chip could do it and the stock image declares it, as it declares telephony; no sign of an antenna).
-  Later: packages of our programs and the kernel from GitHub Actions through an APT repository.
+  **Packages from GitHub Actions through an APT repository: in work (2026-12-25).** Decisions (Niklas): the
+  repo becomes public (archive on its GitHub Pages), the kernel is part of the pipeline, publishing on version
+  tags (every push only builds and tests). Done: boot image without panel data (#228: the engine loads
+  waveform and dither map from `/lib/firmware/b6/` at the first modeset; `b6-panel-data` copies the reader's
+  own `waveform` partition; build without the stock dump, `tools/boot_template.py`); on the reader since
+  2026-12-25 ("waveform v5 loaded" 7.3 s after boot, updates run). History audit for going public: no device
+  identifiers, keys or large binaries in 432 commits. Open: licence files, packages (`b6-kernel`, `b6-base`,
+  `b6-einkd`, `b6-ui`, `b6-koreader-port`), workflow, signing key (Niklas, GitHub secret), image build from
+  the packages, rescue root needs `b6-panel-data` too (it has no display with a kernel from #228 on).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
   sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply
