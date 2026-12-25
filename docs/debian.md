@@ -156,3 +156,23 @@ and German.
 - Boot time with systemd on this eMMC (HS200): measure at D1.
 - Endurance finding (2026-12-12): USB does not re-enumerate after an SPM wake with a host connected (kernel item,
   independent of the root).
+
+## Boot order (2026-12-25)
+
+Times since the kernel start, one boot each, from the journal and `b6eink/trace` (certain).
+
+| | before | now |
+|---|---|---|
+| einkd ready | 7.15 s | 5.0 s |
+| terminal on the panel | 8.8 s | never |
+| home screen's update starts | 9.6 s | 7.5 s |
+
+- `einkterm.service` is not started at boot any more: the Terminal app starts it, and the launcher's `OnFailure` (5 crashes
+  in 30 s).
+- einkd clears the panel at once (the driver has to: INIT) and then holds back every update until the first app and the
+  status bar have drawn (`EINKD_START_HOLD`, 8000 ms at most, set in its unit; 1 s for the bar after the app's frame).
+- `basic.target` comes 2 s after `sysinit.target`, because systemd handles the device events of about 60 eMMC partitions
+  first. `b6-panel-data`, `einkd`, `b6-launcher`, `b6-system` and `b6-pm` therefore have `DefaultDependencies=no`; the
+  two UI services do not wait for einkd in systemd, the Qt plugin waits for its socket (`qt/qpa`, up to 5 s).
+- `b6-clockfont` runs 5 s later.
+- What is left: kernel and init 2.9 s, systemd until the UI services 1.9 s, the launcher's own start 2.2 s.

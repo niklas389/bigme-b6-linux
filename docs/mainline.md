@@ -288,7 +288,7 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
 | LK log shows an overlay/DTB error | adjust the DTB (labels, `__symbols__`) |
 | boot loop, warning screen invisible | watchdog timeout: right-most soft key at power-on, then `para`+0x1000 = 1 |
 
-## SD card (2026-12-25, not yet tried on the reader)
+## SD card (2026-12-25, slot in the running kernel, no card tried yet)
 
 Stock device tree (certain): msdc1 0x11240000 (top block 0x11c90000), SPI 80, 4 bit, up to SDR104, pins GPIO 29-34 in
 function 1, card detect GPIO12, supplies VMCH and VMC. Mainline: `&mmc1` with the same data, VMCH fixed at

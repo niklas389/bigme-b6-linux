@@ -1,7 +1,8 @@
 # Bluetooth on mainline
 
-State (2026-12-25): driver, address, on/off unit written; **not yet tried on the reader**. Nothing here is verified
-unless marked so.
+State (2026-12-25, kernel #233): **works on the reader** as far as tried: start, controller powered, a 12 s scan (23
+devices), WiFi connected at the same time, WiFi off and on while Bluetooth stays on; no repeated frames, no bad packets
+(certain). Not tried: pairing, a keyboard or headphones, system sleep, idle current.
 
 ## How it works
 
@@ -28,13 +29,18 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 
 **Together with WiFi.**
 - CONNSYS stays powered while WiFi or Bluetooth uses it.
-- WiFi switched off and on again while Bluetooth is on: mt76 cannot load its firmware into a running WiFi MCU, so the
-  driver power-cycles CONNSYS; Bluetooth connections are lost for some seconds. Open: the stock WiFi function off/on.
+- WiFi off stops the WiFi firmware as gen4m does (command NIC_POWER_CTRL 0x04, power mode 1, then the ready bit
+  `MT_CONN_ON_MISC` bit 2 clears; `mt6765_mcu_power_off` in patch 0020). With Bluetooth on, CONNSYS stays powered and the
+  next WiFi start loads the firmware again; `hci0` stays (tried twice in a row, 2026-12-25). Only if the ready bit does
+  not clear, the driver power-cycles CONNSYS and Bluetooth connections are lost for some seconds.
 - System sleep: Bluetooth goes off before it and comes back after it, as WiFi.
 
 ## Use
 
 - `systemctl start|stop b6-bluetooth` (`b6-bluetooth on|off|status`); off after every boot unless enabled.
+- The driver does not start Bluetooth before an address was written: systemd-rfkill restores the switch's last state
+  early at boot, and a controller without an address is "unconfigured" for BlueZ.
+- The chip reports connectionless broadcast features but rejects their command 0x0c77: the driver clears these bits.
 - Address: random, fixed, made on the first use (`/var/lib/b6/bluetooth-address`), handed over through
   `/sys/bus/platform/devices/18002000.wifi-consys/bt_address` before the start.
 - Pairing for now: `bluetoothctl` (`scan on`, `pair`, `trust`, `connect`).
@@ -43,7 +49,7 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 
 ## Open
 
-1. First trial: DMA receive with WiFi, then `hci0`, scan, pairing, keyboard or page turner.
+1. Pairing, keyboard or page turner; Bluetooth across a system sleep.
 2. Current drawn while Bluetooth is on and idle (the chip's sleep protocol PSM is not used).
 3. Switch in the quick menu, pairing page in Settings, status bar icon.
 4. Audio: A2DP needs a sound server; the headset microphone (SCO) goes over the chip's PCM lines and is a separate step.

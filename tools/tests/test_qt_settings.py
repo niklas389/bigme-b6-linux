@@ -543,8 +543,8 @@ def app(exe):
         if os.path.exists(os.path.join(T, "apt.log")):
             os.unlink(os.path.join(T, "apt.log"))
         run_app("Top", ["obj:top-update", "texts:%s/upd0.txt" % TT, "obj:check", "wait1500", "texts:%s/upd1.txt" % TT,
-                        "shot:%s/upd1.png" % TT, "obj:install", "wait1500", "texts:%s/upd2.txt" % TT,
-                        "shot:%s/upd2.png" % TT, "wait3200", "texts:%s/upd3.txt" % TT, "shot:%s/upd3.png" % TT,
+                        "shot:%s/upd1.png" % TT, "obj:install", "wait1800", "texts:%s/upd2.txt" % TT,
+                        "shot:%s/upd2.png" % TT, "wait2900", "texts:%s/upd3.txt" % TT, "shot:%s/upd3.png" % TT,
                         "obj:details", "texts:%s/upd4.txt" % TT, "shot:%s/upd4.png" % TT, "back",
                         "texts:%s/upd5.txt" % TT], sock=sock)
         t = texts("upd0")
