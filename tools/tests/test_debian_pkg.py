@@ -110,6 +110,14 @@ def built():
                     ("usr/local/sbin/b6-koreader", "b6-koreader-port"),
                     ("usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so", "b6-ui")):
         assert seen.get(path) == n, (path, seen.get(path))
+    key = os.path.join(REPO, "debian", "b6-archive.asc")    # public half only; with it the APT source is packaged
+    if os.path.exists(key):
+        assert "PRIVATE KEY" not in open(key).read() and "BEGIN PGP PUBLIC KEY BLOCK" in open(key).read()
+        base = members(debs["b6-base"])[0]
+        assert base.extractfile("./usr/share/keyrings/b6-archive.asc").read() == open(key, "rb").read()
+        src = base.extractfile("./etc/apt/sources.list.d/b6.sources").read().decode()
+        assert "Signed-By: /usr/share/keyrings/b6-archive.asc\n" in src and "URIs: https://" in src
+        assert "Suites: stable\n" in src and "Architectures: arm64\n" in src
     ui = aptrepo.fields(debs["b6-ui"])
     assert "b6-einkd (= %s)" % v in ui and "qml6-module-qtquick" in ui
     how = "packages %s" % v

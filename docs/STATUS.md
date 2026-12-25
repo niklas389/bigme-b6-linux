@@ -60,8 +60,9 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   `.github/workflows/packages.yml`. Verified locally (certain): the image built from the packages equals the
   previous image file for file (paths, modes, owners); the workflow's build steps run in a clean copy of the
   repository without any dump (tool root, Qt SDK roots, kernel, packages: 39 min on the laptop); apt in the tool
-  root accepts the signed archive and refuses another key; 101 self-tests pass. Not yet done: first run on
-  GitHub (nothing pushed), archive key + secret, repository public, Pages (steps for Niklas in
+  root accepts the signed archive and refuses another key; 101 self-tests pass. Archive key created by Niklas
+  2026-12-25 (public half in `debian/b6-archive.asc`, secret set on GitHub). Not yet done: first run on
+  GitHub (nothing pushed), repository public, Pages (steps for Niklas in
   `docs/packages.md`), moving the reader to the packages (`dpkg -i --force-confold`, reader was asleep),
   rescue root (needs `b6-panel-data`: no display there with a kernel from #228 on).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own

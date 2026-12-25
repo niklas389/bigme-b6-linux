@@ -1,7 +1,8 @@
 # Packages, APT archive, CI
 
-State 2026-12-25: built and tested locally; the workflow has not run on GitHub yet (nothing is pushed), the
-archive key does not exist yet. Decisions (Niklas, 2026-12-25): public repository, archive on GitHub Pages,
+State 2026-12-25: built and tested locally; the workflow has not run on GitHub yet (nothing is pushed). The
+archive key exists since 2026-12-25 (ed25519, no expiry; public half `debian/b6-archive.asc`, secret
+`APT_SIGNING_KEY` set). Decisions (Niklas, 2026-12-25): public repository, archive on GitHub Pages,
 kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
 
 ## What is built
