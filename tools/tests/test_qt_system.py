@@ -59,6 +59,10 @@ def static():
         for k, n in want.items():
             assert cps[k] == table[n], (k, cps[k], table[n])
         assert bars == [table["battery_android_frame_%d" % i] for i in range(1, 7)], bars
+    # a notice opens the overlay only after its page has been drawn (else einkd shows the quick menu first)
+    ovq = rd(REPO, "qt", "system", "Overlay.qml")
+    assert ovq.count("Act.openOverlay()") == 1 and "onFrameSwapped: openNow()" in ovq
+    assert ovq.count("else openDrawn()") == 2
     assert [battery_icon(c, False) for c in (-1, 0, 4, 5, 15, 16, 47, 48, 94, 95, 100)] == \
         ["", "alert", "alert", "bar1", "bar1", "bar2", "bar3", "bar4", "bar6", "full", "full"]
     for d in (SYS, COMMON):

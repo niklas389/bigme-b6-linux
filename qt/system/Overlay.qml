@@ -76,15 +76,28 @@ Window {
         if (!Sys.wifiFault) { faultPending = false; return }    // over before it was shown
         if (b6Visible && page !== 4 && page !== 0) return        // a menu or the battery notice: later
         page = 4
-        if (b6Visible) faultPending = false; else Act.openOverlay()
+        if (b6Visible) faultPending = false; else openDrawn()
     }
     property int noticeShown: -1
     function showNotice() {
         if (b6Visible && page !== 3 && page !== 0) return   // the user is busy in a menu: later
         noticeShown = noticeLevel
         page = 3
-        if (b6Visible) noticeLevel = -1; else Act.openOverlay()
+        if (b6Visible) noticeLevel = -1; else openDrawn()
     }
+    // A closed overlay still holds the quick menu's picture: einkd would show that first (seen on the reader
+    // 2026-12-25). So the overlay opens when the notice page has been drawn (next frame; 300 ms at the latest,
+    // in case nothing had to be redrawn).
+    property bool openPending: false
+    function openDrawn() { openPending = true; openLate.restart() }
+    function openNow() {
+        if (!openPending) return
+        openPending = false
+        openLate.stop()
+        if (!b6Visible && (page === 3 || page === 4)) Act.openOverlay()
+    }
+    onFrameSwapped: openNow()
+    Timer { id: openLate; interval: 300; onTriggered: ov.openNow() }
 
     function pv(k) { return Act.policy[k] !== undefined ? String(Act.policy[k]) : "" }
 

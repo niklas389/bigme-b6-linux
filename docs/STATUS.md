@@ -68,7 +68,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   reproduced by 20-s and 10-min VMODEM-off sleeps). #226: `b6-consys` keeps the power state of the
   first such fault (debugfs `b6consys/fault`, `b6-suspend` saves it to `/var/log/b6-consys-fault.log`) and
   no longer floods the journal; tested by fault injection. #227: the user is told (status bar warning icon,
-  notice with Restart / Later, warning on Settings → WiFi; no automatic reboot, Niklas's decision). No cure
+  notice with Restart / Later, warning on Settings → WiFi; no automatic reboot, Niklas's decision; seen
+  on the panel with an injected fault, Niklas 2026-12-25). No cure
   yet: needs one recorded occurrence.
   Clock cost on #225 therefore still unmeasured. Kernel
   slots (2026-12-21): A = #209 (active), B = #208.

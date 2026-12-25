@@ -274,6 +274,10 @@ cannot act while the system sleeps).
 stuck"): warning icon (`Icons.wifiFault`) in the status bar while it stands; one notice when it begins (overlay
 page 4 "WiFi does not start": Restart = `b6-power@reboot`, Later closes; shown after the battery notice or a
 sleep if it could not open at once); Settings → WiFi shows the same warning as text. No automatic reboot.
+Notices (battery, WiFi fault) open the overlay only after their page has been drawn (`onFrameSwapped`, 300 ms
+at the latest): a closed overlay holds the quick menu's picture and einkd showed that first. Checked on the
+reader 2026-12-25 with an injected fault (Niklas): notice opens directly, status bar icon and Settings warning
+correct, all gone when the fault ends.
 
 **Q6 rotation 2026-12-13 (panel check by Niklas: works; a turn between the two landscapes kept blank surfaces at
 first: einkd now keeps surfaces when the size stays, only ORIENT).** Decisions (Niklas 2026-12-13): portrait and both
