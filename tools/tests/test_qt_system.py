@@ -152,6 +152,13 @@ def live(sdk):
         write(fs, "/sys/class/net/wlan0/operstate", "up")
         b1 = settle()
         assert dark(b1, 700, W) > right0 + 100, "WiFi icon missing"
+        os.makedirs(os.path.join(fs, "sys/class/bluetooth/hci0"))
+        bt1 = settle()
+        assert dark(bt1, 600, W) > dark(b1, 600, W) + 50, "Bluetooth icon missing"
+        os.makedirs(os.path.join(fs, "sys/class/bluetooth/hci0:16"))
+        assert settle() != bt1, "no other icon with a connected device"
+        shutil.rmtree(os.path.join(fs, "sys/class/bluetooth"))
+        assert settle() == b1, "Bluetooth icon stays"
         write(fs, "/sys/class/power_supply/battery/status", "Charging")
         b2 = settle()
         assert b2[:BAR * W] != b1[:BAR * W], "charging glyph equals the plain battery glyph"
@@ -204,18 +211,25 @@ def overlay(srv, ctl, tmp, calls):
     changed = sum(1 for i in range(BAR * W, (BAR + 880) * W, 97) if scr[i] != before[i])
     assert changed > 100 and ovl_open(), "quick menu not drawn"
     shot("quick.pgm")
-    # German (LANG=de_DE): "Vollbild-Refresh" under the fourth toggle is wider than "Full refresh" (x 844..1000)
-    assert sum(1 for y in range(BAR + 170, BAR + 206) for x in range(791, 838) if scr[y * W + x] < 128) > 20, \
+    # German (LANG=de_DE): "Vollbild-Refresh" under the fourth toggle is wider than "Full refresh" (x 872..1028)
+    assert sum(1 for y in range(BAR + 170, BAR + 206) for x in range(846, 866) if scr[y * W + x] < 128) > 20, \
         "no German translation"
-    # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 84..212, y 32..160) stays white
-    assert scr[(BAR + 36) * W + 88] == 255 and scr[(BAR + 156) * W + 208] == 255, "black corners"
-    tap(148, 96)
+    # rounded shapes: the corner outside the WiFi ring (disc 128 px at x 58..186, y 32..160) stays white
+    assert scr[(BAR + 36) * W + 62] == 255 and scr[(BAR + 156) * W + 182] == 255, "black corners"
+    tap(122, 96)
     assert "systemctl start b6-wifi.service" in log(), log()
+    tap(329, 96)
+    assert "systemctl restart b6-bluetooth.service" in log(), log()
+    os.makedirs(os.path.join(tmp, "sys", "sys", "class", "bluetooth", "hci0"))
+    time.sleep(0.8)
+    tap(329, 96)                                                # on now: the next tap switches it off
+    assert "systemctl stop b6-bluetooth.service" in log(), log()
+    os.rmdir(os.path.join(tmp, "sys", "sys", "class", "bluetooth", "hci0"))
     # Auto-rotate (Q7, sensor present): the toggle switches it on (state file); turning the device to the
     # right edge down (device x < 0 = raw x > 0) rotates to keys-left landscape after 3 reads; the overlay closes,
     # the Qt surfaces get the new size
     fs = os.path.join(tmp, "sys")
-    tap(406, 96)
+    tap(536, 96)
     assert os.path.exists(os.path.join(tmp, "state", "auto-rotate")), "auto-rotate state"
     time.sleep(0.5)
     assert einkctl("rotate").strip() == "0", "rotated while upright"
@@ -237,7 +251,7 @@ def overlay(srv, ctl, tmp, calls):
     with open(os.path.join(tmp, "landscape.pgm"), "wb") as f:   # the screen as seen in landscape
         f.write(b"P5 %d %d 255\n" % (E.H, W) + bytes(scr[(E.H - 1 - lx) * W + ly] for ly in range(W)
                                                       for lx in range(E.H)))
-    srv.tap(BAR + 96, E.H - 1 - 1224)                           # landscape Full refresh toggle (x 1224)
+    srv.tap(BAR + 96, E.H - 1 - 1288)                           # landscape Full refresh toggle (x 1288)
     time.sleep(0.4)
     assert not ovl_open(), "landscape touch did not reach the overlay"
     accel(fs, -1000, 0, 0)                                      # the other landscape (keys right)
@@ -253,12 +267,12 @@ def overlay(srv, ctl, tmp, calls):
     assert any(" statusbar " in l and "%dx%d+0+0" % (W, BAR) in l for l in einkctl("list").splitlines())
     einkctl("overlay", "open")
     srv.drain(0.8)
-    tap(406, 96)                                                # auto-rotate off: the orientation stays
+    tap(536, 96)                                                # auto-rotate off: the orientation stays
     assert not os.path.exists(os.path.join(tmp, "state", "auto-rotate"))
     accel(fs, 1000, 0, 0)
     time.sleep(0.8)
     assert einkctl("rotate").strip() == "0", "rotated with auto-rotate off"
-    tap(664, 96)
+    tap(743, 96)
     assert os.path.exists(os.path.join(tmp, "state", "usb-off")), "USB off flag"
     assert "systemctl restart b6-usb.service" in log(), log()
     tap(98, 310)                                                # light icon: off -> on at the kept level

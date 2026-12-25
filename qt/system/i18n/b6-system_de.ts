@@ -4,6 +4,10 @@
 <context>
     <name>Overlay</name>
     <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
         <source>WiFi</source>
         <translation>WLAN</translation>
     </message>

@@ -2,8 +2,8 @@
 // focused app, power menu. einkd opens it on a tap on the status bar or a swipe down (quick menu) and on a 1.5 s
 // power-key hold (PAGE power); a touch outside or Back closes it. Shown height per page (CTL_OVERLAY_HEIGHT).
 // Fixed positions (surface coordinates; tools/tests/test_qt_system.py taps them):
-//   quick menu  toggles centred at x 148 / 406 / 664 / 922 (y 96: WiFi, Rotate, USB, Full refresh; landscape
-//               224 / 557 / 891 / 1224); brightness y 310, warmth y 420 (icon x 48..148);
+//   quick menu  toggles centred at x 122 / 329 / 536 / 743 / 950 (y 96: WiFi, Bluetooth, Rotate, USB, Full
+//               refresh; landscape 160 / 442 / 724 / 1006 / 1288); brightness y 310, warmth y 420 (icon x 48..148);
 //               light presets y 528 (4 pills over 48..1024); refresh modes y 690 (5 pills over 48..1024);
 //               bottom row y 822: Advanced refresh left, Settings right; 2 px edge at the bottom of each page
 //   advanced    back arrow x 0..112 y 0..112; row i centred at y 160 + 80 i (landscape 150 + 70 i), pills from x 310
@@ -109,11 +109,16 @@ Window {
         Row {
             y: 32
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: (ov.width - 4 * 220) / 5
+            spacing: ov.landscape ? 62 : -13        // labels are narrower than the 220 px items
             RoundToggle {
                 label: qsTr("WiFi"); icon: Act.wifiOn ? Icons.wifi : Icons.wifiOff
                 on: Act.wifiOn; busy: Act.wifiBusy
                 onClicked: Act.toggleWifi()
+            }
+            RoundToggle {
+                label: qsTr("Bluetooth"); icon: Act.btOn ? Icons.bluetooth : Icons.bluetoothOff
+                on: Act.btOn; busy: Act.btBusy
+                onClicked: Act.toggleBt()
             }
             RoundToggle {                      // Q7 with a sensor: auto-rotate on/off (off keeps the current orientation)
                 visible: AutoRot.available

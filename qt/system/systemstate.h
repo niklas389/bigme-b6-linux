@@ -2,6 +2,7 @@
 //   battery %, charging   /sys/class/power_supply/battery (our gauge sends a uevent on every change)
 //   USB to a computer     /sys/class/udc/*/state == "configured" (sysfs_notify -> POLLPRI)
 //   WiFi                  /sys/class/net/wlan0/operstate == "up" (rtnetlink RTMGRP_LINK)
+//   Bluetooth             /sys/class/bluetooth/hci0 = on, hci0:HANDLE = a connected device (uevents "bluetooth")
 //   WiFi fault            /sys/bus/platform/devices/18002000.wifi-consys/fault == "1" (b6-consys: the chip does
 //                         not power on; change uevent of that device); wifiFaultNotice() once when it begins
 //   clock                 timerfd on CLOCK_REALTIME at the next minute (absolute: fires at once after a sleep;
@@ -31,6 +32,8 @@ class SystemState : public QObject
     Q_PROPERTY(bool charging READ charging NOTIFY changed)
     Q_PROPERTY(bool usb READ usb NOTIFY changed)
     Q_PROPERTY(bool wifi READ wifi NOTIFY changed)
+    Q_PROPERTY(bool bluetooth READ bluetooth NOTIFY changed)
+    Q_PROPERTY(bool btConnected READ btConnected NOTIFY changed)
     Q_PROPERTY(bool wifiFault READ wifiFault NOTIFY changed)
     Q_PROPERTY(QString iconFamily READ iconFamily CONSTANT)
 
@@ -42,6 +45,8 @@ public:
     bool charging() const { return m_charging; }
     bool usb() const { return m_usb; }
     bool wifi() const { return m_wifi; }
+    bool bluetooth() const { return m_bt; }
+    bool btConnected() const { return m_btConnected; }
     bool wifiFault() const { return m_wifiFault; }
     QString iconFamily() const { return m_iconFamily; }
     static constexpr int NoticeHigh = 15, NoticeLow = 5, EmptyPercent = 2, FloorMv = 3450;
@@ -67,7 +72,7 @@ private:
 
     QString m_sys, m_clock, m_iconFamily;
     int m_battery = -1;
-    bool m_charging = false, m_usb = false, m_wifi = false, m_wifiFault = false;
+    bool m_charging = false, m_usb = false, m_wifi = false, m_wifiFault = false, m_bt = false, m_btConnected = false;
     int m_clockFd = -1, m_ueventFd = -1, m_routeFd = -1;
     QList<int> m_udcFds;
     QList<QSocketNotifier *> m_notifiers;

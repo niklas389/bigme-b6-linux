@@ -295,7 +295,7 @@ landscapes (no upside-down in the UI; einkd supports it), one system-wide settin
   path), re-applied when a book opens (a book restores its own rotation); its rotation map for keys is disabled
   (soft keys keep their meaning).
 - Qt plugin: screen geometry and orientation follow `ORIENT`, windows the new CONFIGURE; property `b6Rotation`.
-- Quick menu: Rotate toggle (second of four; on in landscape; taps cycle portrait → keys left → keys right →
+- Quick menu: Rotate toggle (third of five since the Bluetooth toggle, 2026-12-26; on in landscape; taps cycle portrait → keys left → keys right →
   portrait). Advanced refresh rows 70 px apart in landscape (page 970 px).
 - Tests: `test_einkd.py` (`test_rotation`: CONFIGURE/ORIENT, pixel mapping and update areas for 1/2/3, touch,
   storage, FL_ROTATES), `test_koreader_b6.py` (ORIENT reaches KOReader, surface stays portrait),

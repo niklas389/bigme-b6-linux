@@ -622,6 +622,10 @@
 <context>
     <name>TopPage</name>
     <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
         <source>WiFi</source>
         <translation>WLAN</translation>
     </message>
@@ -975,6 +979,183 @@
     <message>
         <source>open</source>
         <translation>offen</translation>
+    </message>
+</context>
+<context>
+    <name>Bluetooth</name>
+    <message>
+        <source>Bluetooth did not start.</source>
+        <translation>Bluetooth ist nicht gestartet.</translation>
+    </message>
+    <message>
+        <source>Bluetooth could not be switched off.</source>
+        <translation>Bluetooth ließ sich nicht ausschalten.</translation>
+    </message>
+    <message>
+        <source>The search did not start.</source>
+        <translation>Die Suche ist nicht gestartet.</translation>
+    </message>
+    <message>
+        <source>Pairing cancelled.</source>
+        <translation>Koppeln abgebrochen.</translation>
+    </message>
+    <message>
+        <source>The device did not accept the pairing.</source>
+        <translation>Das Gerät hat das Koppeln abgelehnt.</translation>
+    </message>
+    <message>
+        <source>Pairing failed. Is the device in pairing mode and close by?</source>
+        <translation>Koppeln fehlgeschlagen. Ist das Gerät im Kopplungsmodus und in der Nähe?</translation>
+    </message>
+    <message>
+        <source>No connection. Is the device switched on and close by?</source>
+        <translation>Keine Verbindung. Ist das Gerät eingeschaltet und in der Nähe?</translation>
+    </message>
+    <message>
+        <source>The device could not be removed.</source>
+        <translation>Das Gerät ließ sich nicht entfernen.</translation>
+    </message>
+</context>
+<context>
+    <name>BluetoothPage</name>
+    <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>Bluetooth is off.</source>
+        <translation>Bluetooth ist aus.</translation>
+    </message>
+    <message>
+        <source>One moment …</source>
+        <translation>Einen Moment …</translation>
+    </message>
+    <message>
+        <source>To add a device, switch it to pairing mode and tap it in the list.</source>
+        <translation>Zum Hinzufügen das Gerät in den Kopplungsmodus bringen und in der Liste antippen.</translation>
+    </message>
+    <message>
+        <source>Devices</source>
+        <translation>Geräte</translation>
+    </message>
+    <message>
+        <source>Searching …</source>
+        <translation>Suche läuft …</translation>
+    </message>
+    <message>
+        <source>connected · %1 %</source>
+        <translation>verbunden · %1 %</translation>
+    </message>
+    <message>
+        <source>connected</source>
+        <translation>verbunden</translation>
+    </message>
+    <message>
+        <source>paired</source>
+        <translation>gekoppelt</translation>
+    </message>
+</context>
+<context>
+    <name>BluetoothDevicePage</name>
+    <message>
+        <source>Not found any more. Go back and search again.</source>
+        <translation>Nicht mehr gefunden. Bitte zurückgehen und erneut suchen.</translation>
+    </message>
+    <message>
+        <source>Pairing …</source>
+        <translation>Wird gekoppelt …</translation>
+    </message>
+    <message>
+        <source>Connecting …</source>
+        <translation>Verbinde …</translation>
+    </message>
+    <message>
+        <source>Connected</source>
+        <translation>Verbunden</translation>
+    </message>
+    <message>
+        <source>Paired, not connected</source>
+        <translation>Gekoppelt, nicht verbunden</translation>
+    </message>
+    <message>
+        <source>Not paired</source>
+        <translation>Nicht gekoppelt</translation>
+    </message>
+    <message>
+        <source>Does the device show the same code?</source>
+        <translation>Zeigt das Gerät denselben Code?</translation>
+    </message>
+    <message>
+        <source>Type this code on the device, then press Enter:</source>
+        <translation>Diesen Code auf dem Gerät eingeben, dann Enter drücken:</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>Ja</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>Nein</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Pair</source>
+        <translation>Koppeln</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Trennen</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Verbinden</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Entfernen</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Art</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>Akku</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adresse</translation>
+    </message>
+    <message>
+        <source>Keyboard</source>
+        <translation>Tastatur</translation>
+    </message>
+    <message>
+        <source>Mouse or pen</source>
+        <translation>Maus oder Stift</translation>
+    </message>
+    <message>
+        <source>Game controller</source>
+        <translation>Gamecontroller</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Audio</translation>
+    </message>
+    <message>
+        <source>Phone</source>
+        <translation>Telefon</translation>
+    </message>
+    <message>
+        <source>Computer</source>
+        <translation>Computer</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>Andere</translation>
     </message>
 </context>
 </TS>

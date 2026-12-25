@@ -4,6 +4,7 @@
 // "x,y" tap, "obj:NAME" tap on the centre of the visible item with that objectName, "back" Back key,
 // "shot:PATH" screenshot, "texts:PATH" the visible texts (one per line), "type:TEXT" text into the focused field,
 // "waitMS" an extra pause; the app quits after the last step.
+#include "bluetooth.h"
 #include "helper.h"
 #include "settings.h"
 #include "wifi.h"
@@ -111,8 +112,10 @@ int main(int argc, char **argv)
     Helper helper;
     Settings settings(&helper);
     Wifi wifi(&helper);
+    Bluetooth bluetooth;
     qmlRegisterSingletonInstance("B6Settings", 1, 0, "S", &settings);
     qmlRegisterSingletonInstance("B6Settings", 1, 0, "Wifi", &wifi);
+    qmlRegisterSingletonInstance("B6Settings", 1, 0, "Bt", &bluetooth);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"), qEnvironmentVariable("SETTINGS_PAGE"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,

@@ -60,5 +60,9 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 
 1. The apps do not use a keyboard yet.
 2. Current drawn while Bluetooth is on and idle (the chip's sleep protocol PSM is not used).
-3. Switch in the quick menu, pairing page in Settings, status bar icon.
+3. Quick-menu switch, status bar icon (dots = a device is connected; from the kernel's uevents and
+   `/sys/class/bluetooth`) and Settings → Bluetooth (`qt/settings/bluetooth.*`: BlueZ over D-Bus as user b6, own
+   pairing agent only while the page is shown, pairable only during a pairing, never discoverable; a failed first
+   connection is repeated once). Tested against a stand-in BlueZ (`tools/tests/fake_bluez.py`,
+   `test_qt_bluetooth.py`). Bluetooth is off after a boot until it is switched on.
 4. Audio: A2DP needs a sound server; the headset microphone (SCO) goes over the chip's PCM lines and is a separate step.

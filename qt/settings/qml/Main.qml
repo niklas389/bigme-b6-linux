@@ -1,7 +1,7 @@
 // Settings (docs/system-app.md "Settings"): a page stack. Header: Back arrow (below the top page) and the title;
 // the Back soft key does the same. Pages are files <Name>Page.qml, loaded with the stack entry's arg
 // (win.top.arg). A page may offer header actions: a constant property var actions = [{ name, icon }] with the
-// functions actionEnabled(name) and action(name), drawn as icon buttons right in the header. The pages talk to S (settings.h), Wifi (wifi.h) and Frontlight (B6Ui).
+// functions actionEnabled(name) and action(name), drawn as icon buttons right in the header. The pages talk to S (settings.h), Wifi (wifi.h), Bt (bluetooth.h) and Frontlight (B6Ui).
 import QtQuick
 import QtQuick.Window
 import B6Ui

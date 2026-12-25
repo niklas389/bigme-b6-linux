@@ -80,12 +80,18 @@ void SystemState::refresh()
     const QDir udc(m_sys + QStringLiteral("/sys/class/udc"));
     for (const QString &d : udc.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
         usb |= readSys(QStringLiteral("/sys/class/udc/") + d + QStringLiteral("/state")) == "configured";
-    if (cap != m_battery || charging != m_charging || wifi != m_wifi || usb != m_usb || fault != m_wifiFault) {
+    const QStringList bts = QDir(m_sys + QStringLiteral("/sys/class/bluetooth"))
+                                .entryList({ QStringLiteral("hci0*") }, QDir::AllEntries | QDir::System);
+    const bool bt = !bts.isEmpty();
+    const bool btConnected = bts.size() > 1;
+    if (bt != m_bt || btConnected != m_btConnected || cap != m_battery || charging != m_charging || wifi != m_wifi || usb != m_usb || fault != m_wifiFault) {
         m_battery = cap;
         m_charging = charging;
         m_wifi = wifi;
         m_usb = usb;
         m_wifiFault = fault;
+        m_bt = bt;
+        m_btConnected = btConnected;
         emit changed();
     }
     if (faultBegins) emit wifiFaultNotice();
@@ -160,7 +166,8 @@ void SystemState::setupEvents()
         });
         m_notifiers.append(n);
     }
-    // kernel uevents: power_supply (battery %, charging, charger plug), b6-consys (WiFi fault begins / ends)
+    // kernel uevents: power_supply (battery %, charging, charger plug), b6-consys (WiFi fault begins / ends),
+    // bluetooth (hci0 and its connections come and go)
     m_ueventFd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
     sockaddr_nl a = {};
     a.nl_family = AF_NETLINK;
@@ -173,7 +180,8 @@ void SystemState::setupEvents()
             while ((k = ::recv(m_ueventFd, buf, sizeof buf - 1, 0)) > 0) {
                 buf[k] = 0;
                 const QByteArray ev = QByteArray::fromRawData(buf, int(k));
-                if (ev.contains("SUBSYSTEM=power_supply") || ev.contains("B6_CONSYS_FAULT=")) m_debounce.start();
+                if (ev.contains("SUBSYSTEM=power_supply") || ev.contains("B6_CONSYS_FAULT=") ||
+                    ev.contains("SUBSYSTEM=bluetooth")) m_debounce.start();
             }
         });
         m_notifiers.append(n);

@@ -24,12 +24,18 @@ Actions::Actions(QObject *parent) : QObject(parent)
         readWifi();
         if (m_wifiWant < 0) m_wifiPoll.stop();
     });
+    m_btPoll.setInterval(500);
+    connect(&m_btPoll, &QTimer::timeout, this, [this] {
+        readBt();
+        if (m_btWant < 0) m_btPoll.stop();
+    });
     refresh();
 }
 
 void Actions::refresh()
 {
     readWifi();
+    readBt();
     readUsb();
     readPolicy();
 }
@@ -123,6 +129,29 @@ void Actions::readWifi()
         m_wifiOn = on;
         emit wifiChanged();
     }
+}
+
+void Actions::readBt()
+{
+    const bool on = QFile::exists(qEnvironmentVariable("B6_SYS") + QStringLiteral("/sys/class/bluetooth/hci0"));
+    const bool was = btBusy();
+    if (m_btWant >= 0 && int(on) == m_btWant) m_btWant = -1;
+    if (on != m_btOn || was != btBusy()) {
+        m_btOn = on;
+        emit btChanged();
+    }
+}
+
+void Actions::toggleBt()
+{
+    if (m_btWant >= 0) return;                         // still switching
+    m_btWant = m_btOn ? 0 : 1;
+    emit btChanged();
+    systemctl({ m_btWant ? QStringLiteral("restart") : QStringLiteral("stop"), QStringLiteral("b6-bluetooth.service") });
+    m_btPoll.start();
+    QTimer::singleShot(15000, this, [this] {
+        if (m_btWant >= 0) { m_btWant = -1; emit btChanged(); }
+    });
 }
 
 void Actions::toggleWifi()

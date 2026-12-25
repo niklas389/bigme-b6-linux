@@ -2,14 +2,19 @@ import QtQuick
 import B6Ui
 
 Column {
-    Component.onCompleted: { Wifi.update(); S.readTime() }
-    Connections { target: win; function onShown() { Wifi.update(); S.readTime() } }
+    Component.onCompleted: { Wifi.update(); Bt.update(); S.readTime() }
+    Connections { target: win; function onShown() { Wifi.update(); Bt.update(); S.readTime() } }
 
     NavRow {
         objectName: "top-wifi"
         icon: Icons.wifi; label: qsTr("WiFi")
         value: Wifi.on ? (Wifi.networks.length && Wifi.networks[0].current ? Wifi.networks[0].name : qsTr("On")) : qsTr("Off")
         onClicked: win.push("Wifi", qsTr("WiFi"))
+    }
+    NavRow {
+        objectName: "top-bluetooth"
+        icon: Icons.bluetooth; label: qsTr("Bluetooth"); value: Bt.on ? qsTr("On") : qsTr("Off")
+        onClicked: win.push("Bluetooth", qsTr("Bluetooth"))
     }
     NavRow { objectName: "top-display"; icon: Icons.brightness; label: qsTr("Display and light"); onClicked: win.push("Display", qsTr("Display and light")) }
     NavRow { objectName: "top-power"; icon: Icons.powerOff; label: qsTr("Sleep and power"); onClicked: win.push("Power", qsTr("Sleep and power")) }
