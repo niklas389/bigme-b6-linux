@@ -74,17 +74,21 @@ void SystemState::refresh()
     const int uv = readSys(QStringLiteral("/sys/class/power_supply/battery/voltage_now")).toInt(&ok);
     watchBattery(cap, status == "Discharging", ok && uv > 0 ? uv / 1000 : 0);
     const bool wifi = readSys(QStringLiteral("/sys/class/net/wlan0/operstate")) == "up";
+    const bool fault = readSys(QStringLiteral("/sys/bus/platform/devices/18002000.wifi-consys/fault")) == "1";
+    const bool faultBegins = fault && !m_wifiFault;
     bool usb = false;
     const QDir udc(m_sys + QStringLiteral("/sys/class/udc"));
     for (const QString &d : udc.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
         usb |= readSys(QStringLiteral("/sys/class/udc/") + d + QStringLiteral("/state")) == "configured";
-    if (cap != m_battery || charging != m_charging || wifi != m_wifi || usb != m_usb) {
+    if (cap != m_battery || charging != m_charging || wifi != m_wifi || usb != m_usb || fault != m_wifiFault) {
         m_battery = cap;
         m_charging = charging;
         m_wifi = wifi;
         m_usb = usb;
+        m_wifiFault = fault;
         emit changed();
     }
+    if (faultBegins) emit wifiFaultNotice();
     updateClock();      // after a sleep or a time zone change: right away, not at the next minute
 }
 
@@ -156,7 +160,7 @@ void SystemState::setupEvents()
         });
         m_notifiers.append(n);
     }
-    // kernel uevents: power_supply (battery %, charging, charger plug)
+    // kernel uevents: power_supply (battery %, charging, charger plug), b6-consys (WiFi fault begins / ends)
     m_ueventFd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
     sockaddr_nl a = {};
     a.nl_family = AF_NETLINK;
@@ -168,7 +172,8 @@ void SystemState::setupEvents()
             ssize_t k;
             while ((k = ::recv(m_ueventFd, buf, sizeof buf - 1, 0)) > 0) {
                 buf[k] = 0;
-                if (QByteArray::fromRawData(buf, int(k)).contains("SUBSYSTEM=power_supply")) m_debounce.start();
+                const QByteArray ev = QByteArray::fromRawData(buf, int(k));
+                if (ev.contains("SUBSYSTEM=power_supply") || ev.contains("B6_CONSYS_FAULT=")) m_debounce.start();
             }
         });
         m_notifiers.append(n);

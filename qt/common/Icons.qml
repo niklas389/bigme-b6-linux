@@ -7,6 +7,7 @@ QtObject {
     readonly property string wifi: "\ue63e"
     readonly property string usb: "\ue1e0"
     readonly property string wifiOff: "\ue648"
+    readonly property string wifiFault: "\uf064"          // signal_wifi_bad: the WiFi chip does not start
     readonly property string usbOff: "\ue4fa"
     readonly property string rotate: "\uf2d5"
     readonly property string rotateLock: "\ue1c0"     // screen_lock_rotation

@@ -54,7 +54,8 @@ def static():
             n, c = line.split()
             table.setdefault(n, c)
         want = {"wifi": "wifi", "usb": "usb", "batteryFull": "battery_android_frame_full",
-                "batteryBolt": "battery_android_frame_bolt", "batteryAlert": "battery_android_frame_alert"}
+                "batteryBolt": "battery_android_frame_bolt", "batteryAlert": "battery_android_frame_alert",
+                "wifiFault": "signal_wifi_bad"}
         for k, n in want.items():
             assert cps[k] == table[n], (k, cps[k], table[n])
         assert bars == [table["battery_android_frame_%d" % i] for i in range(1, 7)], bars
@@ -285,7 +286,46 @@ def overlay(srv, ctl, tmp, calls):
     tap(536, 498)                                               # Cancel
     assert not ovl_open()
     print("  overlay: quick menu, advanced refresh, power menu ok")
+    wifi_fault(srv, einkctl, tmp, tap, log, shot, ovl_open)
     battery(srv, tmp, tap, log, shot, ovl_open)
+
+
+def wifi_fault(srv, einkctl, tmp, tap, log, shot, ovl_open):
+    """b6-consys fault (the WiFi chip does not power on): warning icon in the bar, one notice (overlay page 4)
+    with Restart / Later; Later keeps the icon and does not ask again; a new fault asks again; Restart reboots."""
+    fs = os.path.join(tmp, "sys")
+    fault = "/sys/bus/platform/devices/18002000.wifi-consys/fault"
+
+    def bar_right():
+        scr = srv.screen()
+        return sum(1 for y in range(BAR) for x in range(740, W) if scr[y * W + x] < 128)
+    write(fs, fault, "0")
+    srv.drain(0.8)
+    assert not ovl_open()
+    b0 = bar_right()
+    write(fs, fault, "1")
+    srv.drain(1.2)
+    assert ovl_open(), "no notice for the WiFi fault"
+    shot("wififault.pgm")
+    tap(706, 400)                                               # Later
+    assert not ovl_open()
+    srv.drain(0.8)
+    assert bar_right() > b0 + 30, ("no warning icon in the bar", b0, bar_right())
+    assert not ovl_open(), "asked again while the fault stands"
+    assert not any("b6-power@reboot" in l for l in log())
+    write(fs, fault, "0")
+    srv.drain(0.8)
+    assert bar_right() == b0, "warning icon stays after the fault"
+    write(fs, fault, "1")
+    srv.drain(1.2)
+    assert ovl_open(), "no notice for a second fault"
+    tap(366, 400)                                               # Restart
+    assert "systemctl start --no-block b6-power@reboot.service" in log(), log()
+    write(fs, fault, "0")
+    einkctl("overlay", "close")
+    srv.drain(0.8)
+    assert not ovl_open()
+    print("  WiFi fault: bar icon, notice with Restart / Later ok")
 
 
 def battery(srv, tmp, tap, log, shot, ovl_open):

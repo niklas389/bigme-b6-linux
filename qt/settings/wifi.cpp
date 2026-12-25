@@ -70,6 +70,8 @@ void Wifi::update()
 {
     m_on = QFile::exists(env("B6_SYS", "") + QStringLiteral("/run/openrc/started/b6-wifi"));
     if (m_want >= 0 && m_on == bool(m_want)) m_want = -1;
+    QFile ff(env("B6_SYS", "") + QStringLiteral("/sys/bus/platform/devices/18002000.wifi-consys/fault"));
+    m_fault = ff.open(QIODevice::ReadOnly) && ff.readAll().trimmed() == "1";
     QByteArray st;
     m_up = m_on && wpa(QStringLiteral("STATUS"), &st);
     const QString state = field(st, "wpa_state"), ssid = field(st, "ssid"), ip = field(st, "ip_address"),

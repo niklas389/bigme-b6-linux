@@ -941,6 +941,10 @@
 <context>
     <name>WifiPage</name>
     <message>
+        <source>The WiFi chip does not respond. Restart the reader (hold the power key): until then there is no WiFi, and the reader uses about three times as much battery while asleep.</source>
+        <translation>Der WLAN-Chip antwortet nicht. Bitte den Reader neu starten (Ein/Aus-Taste halten): Bis dahin gibt es kein WLAN, und der Reader verbraucht im Standby etwa dreimal so viel Akku.</translation>
+    </message>
+    <message>
         <source>WiFi</source>
         <translation>WLAN</translation>
     </message>

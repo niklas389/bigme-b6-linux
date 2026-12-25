@@ -1,4 +1,5 @@
-// Status bar (einkd role statusbar, 1072 x 64 at the top): clock left, focused app's title centre, WiFi, USB,
+// Status bar (einkd role statusbar, 1072 x 64 at the top): clock left, focused app's title centre, WiFi (or its
+// fault warning: the chip does not start), USB,
 // battery and percent right, 2 px line below. Only changed items redraw (each redraw is a panel update).
 import QtQuick
 import QtQuick.Window
@@ -54,6 +55,7 @@ Window {
             font.variableAxes: Style.iconAxes
             anchors.verticalCenter: parent.verticalCenter
         }
+        Icon { objectName: "wififault"; text: Icons.wifiFault; visible: Sys.wifiFault }
         Icon { objectName: "wifi"; text: Icons.wifi; visible: Sys.wifi }
         Icon { objectName: "usb"; text: Icons.usb; visible: Sys.usb }
         Icon { objectName: "battery"; text: Icons.battery(Sys.battery, Sys.charging); visible: text !== "" }

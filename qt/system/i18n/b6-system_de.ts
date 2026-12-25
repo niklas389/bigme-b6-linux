@@ -172,6 +172,18 @@
         <translation>Abbrechen</translation>
     </message>
     <message>
+        <source>WiFi does not start</source>
+        <translation>WLAN startet nicht</translation>
+    </message>
+    <message>
+        <source>The WiFi chip does not respond. Until a restart there is no WiFi, and the reader uses about three times as much battery while asleep.</source>
+        <translation>Der WLAN-Chip antwortet nicht. Bis zu einem Neustart gibt es kein WLAN, und der Reader verbraucht im Standby etwa dreimal so viel Akku.</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Später</translation>
+    </message>
+    <message>
         <source>Battery low</source>
         <translation>Akku schwach</translation>
     </message>

@@ -841,6 +841,22 @@ static void consys_diag(struct b6_consys *c, char *t, bool chip)
 			  c->hw_id, c->fw_id);
 }
 
+/* for user space (status bar, Settings): sysfs attribute "fault" 0/1, a change uevent when it flips */
+static ssize_t fault_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct b6_consys *c = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", READ_ONCE(c->id_fails) >= 2);
+}
+static DEVICE_ATTR_RO(fault);
+
+static void consys_fault_event(struct b6_consys *c, bool fault)
+{
+	char *env[] = { fault ? "B6_CONSYS_FAULT=1" : "B6_CONSYS_FAULT=0", NULL };
+
+	kobject_uevent_env(&c->dev->kobj, KOBJ_CHANGE, env);
+}
+
 /* after every chip ID read of a power-on */
 static void consys_id_result(struct b6_consys *c, bool ok)
 {
@@ -848,6 +864,8 @@ static void consys_id_result(struct b6_consys *c, bool ok)
 		if (c->id_fails >= 2) {
 			c->fault_end = ktime_get_real_seconds();
 			dev_warn(c->dev, "chip ID back after %u failed power-ons\n", c->id_fails);
+			WRITE_ONCE(c->id_fails, 0);
+			consys_fault_event(c, false);
 		}
 		c->id_fails = 0;
 		return;
@@ -863,6 +881,7 @@ static void consys_id_result(struct b6_consys *c, bool ok)
 			c->fault[1][0] = 0;
 		}
 		dev_err(c->dev, "chip ID failed twice in a row: debugfs b6consys/fault\n");
+		consys_fault_event(c, true);
 	}
 }
 
@@ -1502,6 +1521,9 @@ static int btif_setup(struct platform_device *pdev, struct b6_consys *c)
 	return 0;
 }
 
+static struct attribute *consys_attrs[] = { &dev_attr_fault.attr, NULL };
+static const struct attribute_group consys_group = { .attrs = consys_attrs };
+
 static void __iomem *consys_map(struct platform_device *pdev, const char *name)
 {
 	struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
@@ -1579,6 +1601,9 @@ static int b6_consys_probe(struct platform_device *pdev)
 	c->infra = devm_ioremap(dev, DIAG_INFRA, DIAG_SIZE);
 	c->rgu = devm_ioremap(dev, DIAG_RGU, DIAG_SIZE);
 	debugfs_create_file("fault", 0400, c->dbg, c, &fault_fops);
+	ret = devm_device_add_group(dev, &consys_group);
+	if (ret)
+		return ret;
 	if (c->btif) {
 		debugfs_create_file("btif_irq", 0200, c->dbg, c, &btif_irq_fops);
 		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);

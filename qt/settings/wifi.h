@@ -29,6 +29,7 @@ class Wifi : public QObject
     Q_PROPERTY(bool on READ on NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool up READ up NOTIFY changed)
+    Q_PROPERTY(bool fault READ fault NOTIFY changed)     // b6-consys: the WiFi chip does not power on
     Q_PROPERTY(bool scanning READ scanning NOTIFY changed)
     Q_PROPERTY(bool connecting READ connecting NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
@@ -45,6 +46,7 @@ public:
     bool on() const { return m_on; }
     bool busy() const { return m_want >= 0; }
     bool up() const { return m_up; }
+    bool fault() const { return m_fault; }
     bool scanning() const { return m_scanUntil > 0; }
     bool connecting() const { return m_pending >= 0; }
     QString state() const { return m_state; }
@@ -83,7 +85,7 @@ private:
 
     Helper *m_helper;
     QTimer m_poll;
-    bool m_active = false, m_on = false, m_up = false, m_wasUp = false, m_countryAuto = true, m_powerSave = false;
+    bool m_active = false, m_on = false, m_up = false, m_fault = false, m_wasUp = false, m_countryAuto = true, m_powerSave = false;
     int m_want = -1, m_pending = -1;
     bool m_pendingNew = false;
     qint64 m_pendingUntil = 0, m_scanUntil = 0;

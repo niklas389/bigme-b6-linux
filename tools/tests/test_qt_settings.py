@@ -76,6 +76,11 @@ def static():
     wp = rd(Q, "qml", "WifiPage.qml")
     al = re.search(r"readonly property var actions: (\[.*?\])\n", wp).group(1)
     assert "Wifi." not in al and "function" not in al, al
+    # b6-consys fault (the chip does not power on): warning on the WiFi page, from the driver's sysfs attribute
+    assert 'objectName: "wifi-fault"' in wp and "visible: Wifi.fault" in wp and "Icons.wifiFault" in wp
+    wc = rd(Q, "wifi.cpp")
+    assert '/sys/bus/platform/devices/18002000.wifi-consys/fault' in wc and 'trimmed() == "1"' in wc
+    assert "Der WLAN-Chip antwortet nicht" in rd(Q, "i18n", "b6-settings_de.ts")
     h = rd(Q, "helper", "b6-settings-helper.c")
     unit = rd(REPO, "debian", "overlay", "etc", "systemd", "system", "b6-settings-helper@.service")
     assert "B6_HELPER_ANY_PEER" not in unit and "Environment" not in unit

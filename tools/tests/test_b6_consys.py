@@ -139,6 +139,10 @@ def main():
     idr = code[code.index("static void consys_id_result"):code.index("static void consys_off")]
     assert "c->id_fails = 0" in idr and "c->id_fails < 2" in idr and "c->fault_total == 1" in idr
     assert "consys_id_result(c, c->ip_ver == IP_VER_MT6765)" in on
+    # user space: sysfs attribute "fault" + change uevent at the fault's begin and end
+    assert "DEVICE_ATTR_RO(fault)" in code and "&dev_attr_fault.attr" in code
+    assert idr.count("consys_fault_event(c, false)") == 1 and idr.count("consys_fault_event(c, true)") == 1
+    assert "kobject_uevent_env(&c->dev->kobj, KOBJ_CHANGE, env)" in code
     assert 'debugfs_create_file("fault", 0400' in code and "module_param(id_fail_test, bool, 0644)" in code
     # the resume path repeats a power-on without the chip ID once; a standing fault gets one attempt per wake
     nt = code[code.index("case PM_POST_SUSPEND"):]

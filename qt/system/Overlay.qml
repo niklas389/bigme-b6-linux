@@ -9,6 +9,8 @@
 //   advanced    back arrow x 0..112 y 0..112; row i centred at y 160 + 80 i (landscape 150 + 70 i), pills from x 310
 //   power       toggles at x 196 / 536 / 876 (y 214): Power off, Restart, Fastboot; Cancel y 498
 //   notice      battery low (Q5): icon, title, text, OK pill centred at y 400 (x 386..686)
+//   wifi fault  the WiFi chip does not start (b6-consys fault): icon, title, text, Restart pill centred at
+//               x 366, Later at x 706 (y 400); Later leaves the warning in the status bar
 import QtQuick
 import QtQuick.Window
 import B6Ui
@@ -34,8 +36,9 @@ Window {
     onB6RotationChanged: AutoRot.setCurrent(b6Rotation)
     readonly property bool landscape: width > 1200
 
-    property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice
-    readonly property var heights: [890, landscape ? 970 : 1090, 570, 470]   // landscape: at most 1008
+    property int page: 0                       // 0 quick menu, 1 advanced refresh, 2 power, 3 notice, 4 wifi fault
+    readonly property var heights: [890, landscape ? 970 : 1090, 570, 470, 470]   // landscape: at most 1008
+    property bool faultPending: false          // WiFi fault notice not shown yet (einkd asleep, menu open: retried)
     property int noticeLevel: -1               // battery % of a notice not shown yet (einkd asleep: retried)
     readonly property string appTitle: b6FocusRole ? Sys.appTitle(b6FocusName, b6FocusRole) : ""
     property string powerPending: ""
@@ -47,6 +50,7 @@ Window {
     onB6VisibleChanged: {
         if (b6Visible) {
             if (page === 3) noticeLevel = -1   // shown
+            if (page === 4) faultPending = false
             Act.refresh()
             Frontlight.read()
             return
@@ -62,7 +66,17 @@ Window {
         target: Sys
         function onBatteryNotice(level) { ov.noticeLevel = level; ov.showNotice() }
         function onBatteryEmpty() { Act.power("empty") }
-        function onClockChanged() { if (ov.noticeLevel >= 0) ov.showNotice() }   // retry after a sleep
+        function onWifiFaultNotice() { ov.faultPending = true; ov.showFault() }
+        function onClockChanged() {                              // retry after a sleep
+            if (ov.noticeLevel >= 0) ov.showNotice()
+            else if (ov.faultPending) ov.showFault()
+        }
+    }
+    function showFault() {
+        if (!Sys.wifiFault) { faultPending = false; return }    // over before it was shown
+        if (b6Visible && page !== 4 && page !== 0) return        // a menu or the battery notice: later
+        page = 4
+        if (b6Visible) faultPending = false; else Act.openOverlay()
     }
     property int noticeShown: -1
     function showNotice() {
@@ -329,6 +343,46 @@ Window {
             radius: height / 2
             color: "black"
             Text { anchors.centerIn: parent; text: qsTr("OK"); color: "white"; font.family: Style.font; font.pixelSize: Style.small }
+            TapHandler { onTapped: Act.closeOverlay() }
+        }
+    }
+
+    // ------------------------------------------------------------ WiFi fault (the chip does not start)
+    Item {
+        anchors.fill: parent
+        visible: ov.page === 4
+
+        Icon {
+            x: Style.margin; y: 40
+            text: Icons.wifiFault; size: 96
+        }
+        Text {
+            x: Style.margin + 130; y: 40; width: parent.width - x - Style.margin
+            text: qsTr("WiFi does not start")
+            font.family: Style.font
+            font.pixelSize: Style.text
+            font.weight: Font.Bold
+        }
+        Text {
+            x: Style.margin + 130; y: 100; width: parent.width - x - Style.margin
+            wrapMode: Text.WordWrap
+            text: ov.powerBusy ? qsTr("One moment …")
+                : qsTr("The WiFi chip does not respond. Until a restart there is no WiFi, and the reader uses about three times as much battery while asleep.")
+            font.family: Style.font
+            font.pixelSize: Style.small
+        }
+        Rectangle {
+            x: 366 - width / 2; y: 400 - height / 2; width: 300; height: Style.pill
+            radius: height / 2
+            color: "black"
+            Text { anchors.centerIn: parent; text: qsTr("Restart"); color: "white"; font.family: Style.font; font.pixelSize: Style.small }
+            TapHandler { onTapped: ov.powerAction("reboot") }
+        }
+        Rectangle {
+            x: 706 - width / 2; y: 400 - height / 2; width: 300; height: Style.pill
+            radius: height / 2
+            color: "white"; border.color: "black"; border.width: Style.line
+            Text { anchors.centerIn: parent; text: qsTr("Later"); font.family: Style.font; font.pixelSize: Style.small }
             TapHandler { onTapped: Act.closeOverlay() }
         }
     }

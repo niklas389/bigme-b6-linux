@@ -269,6 +269,12 @@ LVGL until their Qt versions. Not on the panel yet: the notice and the power-off
 "charging complete" notice from the table in section 2, and a wake from system sleep at low battery (the app
 cannot act while the system sleeps).
 
+**WiFi fault (2026-12-25, kernel #227).** `b6-consys` reports a WiFi chip that does not power on (sysfs
+`/sys/bus/platform/devices/18002000.wifi-consys/fault` 1, change uevent; `docs/power-mainline.md` "CONNSYS
+stuck"): warning icon (`Icons.wifiFault`) in the status bar while it stands; one notice when it begins (overlay
+page 4 "WiFi does not start": Restart = `b6-power@reboot`, Later closes; shown after the battery notice or a
+sleep if it could not open at once); Settings → WiFi shows the same warning as text. No automatic reboot.
+
 **Q6 rotation 2026-12-13 (panel check by Niklas: works; a turn between the two landscapes kept blank surfaces at
 first: einkd now keeps surfaces when the size stays, only ORIENT).** Decisions (Niklas 2026-12-13): portrait and both
 landscapes (no upside-down in the UI; einkd supports it), one system-wide setting, KOReader follows it.

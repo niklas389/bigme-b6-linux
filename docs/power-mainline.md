@@ -825,7 +825,12 @@ cure (WiFi starts already power-cycle and retry: that failed for two days). So `
 - the resume path repeats a power-on without the chip ID once; while a fault stands, one attempt per wake and
   no "on:"/"off" lines (they filled the journal until the fault's begin was rotated away);
 - `b6-suspend` copies the record once per boot to `/var/log/b6-consys-fault.log` and writes a journal line;
-- no automatic reboot (Niklas's decision open): a standing fault still costs the ~19 mA until someone looks.
+- no automatic reboot (Niklas 2026-12-25: "Show a message and let the user decide. Also show a warning in
+  the statusbar and wifi settings"). #227: sysfs attribute `fault` (0/1, world-readable) on the device
+  `18002000.wifi-consys` and a change uevent (`B6_CONSYS_FAULT=1|0`) when a fault begins or ends. `b6-system`
+  shows a warning icon in the status bar while it stands and one notice when it begins (overlay page 4:
+  Restart / Later; Later keeps the icon and does not ask again for this fault); Settings → WiFi shows a
+  warning text. Host test: `test_qt_system.py` `wifi_fault`.
 Test (certain, `work/device/2026-12-25_consysfault/faulttest.log`): parameter `id_fail_test`
 (`/sys/module/b6_consys/parameters/`) treats every chip ID read as failed: record written at the second
 failure, WiFi start fails, log quiet; with the test off "chip ID back after 6 failed power-ons", WiFi up.

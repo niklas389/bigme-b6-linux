@@ -22,6 +22,20 @@ Item {
             onToggled: (on) => Wifi.setOn(on)
         }
         Item { width: 1; height: 16 }
+        Row {
+            objectName: "wifi-fault"
+            visible: Wifi.fault
+            x: Style.margin; spacing: 20
+            Text {
+                text: Icons.wifiFault
+                font.family: Style.iconFont; font.pixelSize: 56; font.variableAxes: Style.iconAxes
+            }
+            Note {
+                x: 0; width: head.width - 2 * Style.margin - 76
+                text: qsTr("The WiFi chip does not respond. Restart the reader (hold the power key): until then there is no WiFi, and the reader uses about three times as much battery while asleep.")
+            }
+        }
+        Item { width: 1; height: Wifi.fault ? 16 : 0 }
         Note { text: Wifi.state + (Wifi.message && !Wifi.connecting ? "\n" + Wifi.message : "") }
         Item {
             width: parent.width; height: 88
