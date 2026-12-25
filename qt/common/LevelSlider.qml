@@ -56,9 +56,9 @@ Item {
             onPressed: (m) => { s.dragging = true; s.dragValue = at(m.x); s.Window.window.b6Refresh = "a2" }
             onPositionChanged: (m) => { if (s.dragging) s.dragValue = at(m.x) }
             onReleased: (m) => {
-                s.dragging = false
                 s.Window.window.b6Refresh = "ui"
-                s.released(at(m.x))
+                s.released(at(m.x))              // first: the owner takes the value over, then the knob
+                s.dragging = false               // follows `value` again (else one frame at the old one)
             }
             onCanceled: { s.dragging = false; s.Window.window.b6Refresh = "ui" }
         }

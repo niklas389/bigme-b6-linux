@@ -2,6 +2,7 @@
 #pragma once
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 class Frontlight : public QObject
@@ -36,4 +37,6 @@ private:
     bool m_on = false;
     int m_level = 21, m_warmth = 50;
     QString m_preset;
+    bool m_busy = false;                                     // b6light runs
+    QList<QStringList> m_queue;                              // calls waiting for its end
 };

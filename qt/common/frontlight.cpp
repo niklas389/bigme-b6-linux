@@ -32,6 +32,12 @@ static int lightPctOf(int level)
     }
     return best;
 }
+static void pairOf(int level, int warmth, int *cold, int *warm)
+{
+    const int b = lightLevelOf(level);
+    *cold = warmth <= 50 ? b : (b * (100 - warmth) * 2 + 50) / 100;
+    *warm = warmth >= 50 ? b : (b * warmth * 2 + 50) / 100;
+}
 static bool readPair(const QString &path, int *c, int *w)
 {
     QFile f(path);
@@ -48,6 +54,7 @@ Frontlight::Frontlight(QObject *parent) : QObject(parent) { read(); }
 
 void Frontlight::read()
 {
+    if (m_busy) return;                     // b6light still fades: its end reads the state
     const QString st = qEnvironmentVariable("B6LIGHT_STATE");
     const QString state = st.isEmpty() ? QStringLiteral("/run/b6light") : st;
     const QString on = st.isEmpty() ? QStringLiteral("/var/lib/b6light/on") : st + QStringLiteral(".on");
@@ -55,6 +62,10 @@ void Frontlight::read()
     int c = 0, w = 0, level = 21, warmth = 50;
     bool lit = false;
     auto to = [&](int cold, int warm) {
+        // several percent values share one LED level: keep the one shown when it is what is set
+        int mc = 0, mw = 0;
+        pairOf(m_level, m_warmth, &mc, &mw);
+        if (cold == mc && warm == mw) { level = m_level; warmth = m_warmth; return; }
         const int b = qMax(cold, warm);
         level = lightPctOf(b);
         if (b <= 0) return;
@@ -76,20 +87,44 @@ void Frontlight::read()
     }
 }
 
+// One b6light at a time (it fades for up to 0.2 s); of several waiting "set" only the last one counts.
 void Frontlight::run(const QStringList &args)
 {
+    if (m_busy) {
+        if (!m_queue.isEmpty() && args.first() == QLatin1String("set") && m_queue.last().first() == args.first())
+            m_queue.removeLast();
+        m_queue.append(args);
+        return;
+    }
+    m_busy = true;
     auto *p = new QProcess(this);
-    connect(p, &QProcess::finished, this, [this, p] { p->deleteLater(); read(); });
+    auto done = [this, p] {
+        p->deleteLater();
+        m_busy = false;
+        if (m_queue.isEmpty()) read();
+        else run(m_queue.takeFirst());
+    };
+    connect(p, &QProcess::finished, this, done);
+    connect(p, &QProcess::errorOccurred, this, [done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) done();       // no "finished" then
+    });
     p->start(env("B6_LIGHT", "/usr/local/bin/b6light"), args);
 }
 
+// The new values count at once (a slider released there must not go back to the old value while b6light
+// fades); the state read after b6light's end corrects them if it failed.
 void Frontlight::lightSet(int level, int warmth)
 {
-    level = qBound(0, level, 100);
+    level = qBound(1, level, 100);
     warmth = qBound(0, warmth, 100);
-    const int b = lightLevelOf(level);
-    const int cold = warmth <= 50 ? b : (b * (100 - warmth) * 2 + 50) / 100;
-    const int warm = warmth >= 50 ? b : (b * warmth * 2 + 50) / 100;
+    int cold = 0, warm = 0;
+    pairOf(level, warmth, &cold, &warm);
+    if (!m_on || level != m_level || warmth != m_warmth) {
+        m_on = true;
+        m_level = level;
+        m_warmth = warmth;
+        emit changed();
+    }
     run({ QStringLiteral("set"), QString::number(cold), QString::number(warm) });
 }
 
@@ -101,8 +136,10 @@ void Frontlight::toggle()
 
 void Frontlight::setLevel(int level)
 {
-    if (level < 1) run({ QStringLiteral("off") });
-    else lightSet(level, m_warmth);
+    if (level < 1) {
+        if (m_on) { m_on = false; emit changed(); }
+        run({ QStringLiteral("off") });
+    } else lightSet(level, m_warmth);
 }
 
 void Frontlight::setWarmth(int warmth) { lightSet(qMax(1, m_level), warmth); }

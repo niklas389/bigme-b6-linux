@@ -266,6 +266,41 @@ def overlay(srv, ctl, tmp, calls):
     tap(622, 528)
     assert "b6light preset night" in log(), log()
     srv.drain(0.5)
+    # slider released: the new value is shown while b6light still fades (here 1.2 s), and stays
+    light = os.path.join(tmp, "bin", "b6light")
+    with open(light) as f:
+        logging = f.read()
+    write(tmp, "/bin/b6light", logging + '[ "$1" = set ] && { sleep 1.2; echo "$2 $3" > /work/qt/t2/light; }\n')
+    os.chmod(light, 0o755)
+
+    def slider():
+        img = srv.screen()
+        return b"".join(bytes(img[y * W + 150:y * W + W]) for y in range(BAR + 262, BAR + 358))
+    before = slider()
+    tap(800, 310)
+    srv.drain(0.7)
+    assert open(os.path.join(tmp, "light")).read().split() == ["0", "0"], "b6light already done"
+    moved = slider()
+    assert moved != before, "the slider went back to the old value"
+    srv.drain(1.4)
+    assert open(os.path.join(tmp, "light")).read().split() != ["0", "0"] and slider() == moved, "the slider moved again"
+    # three more in quick succession: one b6light at a time, waiting ones may be skipped, the last one wins
+    n = log().count("b6light set")
+    for x in (400, 500, 700):
+        tap(x, 310)
+        time.sleep(0.1)
+    first = open(light[:-len("bin/b6light")] + "light").read()
+    for _ in range(80):                                         # both runs end (1.2 s each)
+        time.sleep(0.1)
+        now = open(os.path.join(tmp, "light")).read()
+        if log().count("b6light set") > n + 1 and now != first and \
+                now.split() == [l for l in log() if l.startswith("b6light set")][-1].split()[2:]:
+            break
+    sets = [l for l in log() if l.startswith("b6light set")]
+    assert n + 2 <= len(sets) <= n + 3 and now.split() == sets[-1].split()[2:], (sets, now)
+    srv.drain(0.5)
+    write(tmp, "/bin/b6light", logging)
+    os.chmod(light, 0o755)
     tap(200, 822)                                               # Advanced refresh
     srv.drain(0.5)
     shot("advanced.pgm")
