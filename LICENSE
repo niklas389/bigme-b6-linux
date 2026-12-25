@@ -2,8 +2,9 @@ bigme-b6-linux: licences
 
 This repository holds parts under three licences. The directory decides.
 
-1. MIT (below): everything that is not named under 2 to 4: einkd, the Qt apps and platform plugin, the
-   scripts, the tools and their tests, the root file system and package build, the documentation.
+1. GPL-3.0-or-later (LICENSES/GPL-3.0.txt): everything that is not named under 2 or 3: einkd, the Qt apps and
+   platform plugin, the scripts, the tools and their tests, the root file system and package build, the
+   documentation, the patches to uMTP-Responder (rootfs/umtp/).
 
 2. GPL-2.0-only (LICENSES/GPL-2.0.txt): the Linux kernel parts.
      mainline/drivers/   mainline/patches/   mainline/dts/   mainline/eink/   kmod/
@@ -12,33 +13,16 @@ This repository holds parts under three licences. The directory decides.
 3. AGPL-3.0-or-later (LICENSES/AGPL-3.0.txt): the KOReader port, which changes and extends KOReader.
      koreader/
 
-4. GPL-3.0-or-later (LICENSES/GPL-3.0.txt): the patches to uMTP-Responder.
-     rootfs/umtp/*.patch
+Whoever distributes this software or a changed version of it, also built into a device, must offer the
+corresponding source under the same licence.
 
 Third-party material keeps its own terms: the Material Symbols icon font (Apache-2.0, fetched at build time),
 KOReader (AGPL-3.0, repackaged from its official release), Debian packages. Firmware, waveform data, fonts and
 artwork that may not be redistributed are not part of this repository or of the packages built from it.
 
-------------------------------------------------------------------------------------------------------------
-
-MIT License
-
 Copyright (c) 2026 the bigme-b6-linux authors
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This program is free software: you can redistribute it and/or modify it under the terms of the licences named
+above, as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See the licence texts in LICENSES/ for details.
