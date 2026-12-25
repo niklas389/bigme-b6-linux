@@ -1,0 +1,14 @@
+# Panel data for the kernel's e-ink engine (b6-panel-data): the device's own waveform partition copied to
+# /lib/firmware/b6/ when missing; the engine loads it at einkd's first modeset.
+[Unit]
+Description=E-ink panel data from the device's waveform partition
+After=local-fs.target systemd-udevd.service
+Before=einkd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-panel-data
+
+[Install]
+WantedBy=multi-user.target

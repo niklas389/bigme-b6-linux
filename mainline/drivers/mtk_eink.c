@@ -75,7 +75,13 @@
 #error "e-ink fault injection must never be in a build that can power the panel"
 #endif
 
+/*
+ * Panel data is not part of the boot image (it must not be distributed): the waveform is the device's own
+ * `waveform` partition, copied to /lib/firmware/b6/ on the root file system by b6-panel-data. So it is loaded
+ * when user space first asks for the display (modeset or plane check), not when the driver binds.
+ */
 #define EINK_FW_NAME	"b6/waveform.bin"
+#define EINK_FW_MAX	SZ_8M		/* size of the waveform partition */
 /* Stock dither type 2's 512x512 threshold map (from the stock kernel Image, tools/b6_dither2.py; Bigme
  * data, never in git). Optional: without it the plane refuses dither 2. */
 #define EINK_DITHER2_NAME "b6/dither2.bin"
@@ -194,6 +200,9 @@ struct mtk_eink {
 	struct dentry *dir;
 	struct drm_display_mode hw;
 	const struct firmware *fw;
+	u8 *wfbuf;			/* the waveform file, EINK_FW_MAX */
+	struct mutex fw_lock;
+	bool fw_ok;			/* waveform parsed and checked: wf valid */
 	struct eink_wf wf;
 	u8 *dmap;			/* dither type 2 map, NULL if not installed */
 	u8 *ctrl;
@@ -582,8 +591,8 @@ static int eink_scan_ready(struct mtk_eink *e)
 
 /* The type 2 map is a permutation: each value 0..255 exactly 1024 times (checked, else not used).
  * Loaded straight into our buffer (request_firmware_into_buf: no firmware cache entry). A cached name is loaded
- * again by the PM core at every suspend, and the file exists only in the initramfs: "(NULL device *): Direct
- * firmware load for b6/dither2.bin failed" in each sleep (2026-12-13 … 12-18). */
+ * again by the PM core at every suspend: while the file was only in the initramfs that gave "(NULL device *):
+ * Direct firmware load for b6/dither2.bin failed" in each sleep (2026-12-13 … 12-18). */
 static void eink_dither2_load(struct mtk_eink *e)
 {
 	const struct firmware *fw;
@@ -618,11 +627,58 @@ static void eink_dither2_load(struct mtk_eink *e)
 	release_firmware(fw);
 }
 
+/*
+ * Waveform and dither map, once. Into our own buffer as the dither map: no firmware cache entry (the PM core
+ * loads cached names again at every suspend: 8 MiB from the eMMC). Without the file every modeset and every
+ * commit with a framebuffer fails; nothing is driven.
+ */
+static int eink_fw_load(struct mtk_eink *e)
+{
+	int r = 0;
+
+	if (READ_ONCE(e->fw_ok))
+		return 0;
+	mutex_lock(&e->fw_lock);
+	if (e->fw_ok)
+		goto out;
+	if (!e->wfbuf)
+		e->wfbuf = vmalloc(EINK_FW_MAX);
+	if (!e->wfbuf) {
+		r = -ENOMEM;
+		goto out;
+	}
+	r = request_firmware_into_buf(&e->fw, EINK_FW_NAME, e->drm->dev, e->wfbuf, EINK_FW_MAX);
+	if (r) {
+		e->fw = NULL;
+		drm_err_ratelimited(e->drm, "eink: no %s (%d): no display\n", EINK_FW_NAME, r);
+		goto out;
+	}
+	r = eink_wf_parse(&e->wf, e->fw->data, e->fw->size);
+	if (!r)
+		r = eink_wf_check(&e->wf);	/* every drive value 0..2 */
+	if (r) {
+		drm_err_ratelimited(e->drm, "eink: %s rejected (%d): no display\n", EINK_FW_NAME, r);
+		release_firmware(e->fw);
+		e->fw = NULL;
+		memset(&e->wf, 0, sizeof(e->wf));
+		r = -EINVAL;
+		goto out;
+	}
+	eink_dither2_load(e);
+	WRITE_ONCE(e->fw_ok, true);
+	drm_info(e->drm, "b6eink: waveform v%d loaded\n", e->wf.version);
+out:
+	mutex_unlock(&e->fw_lock);
+	return r;
+}
+
 static bool eink_mode_fixup(void *ctx, const struct drm_display_mode *mode, struct drm_display_mode *adj)
 {
 	struct mtk_eink *e = ctx;
 
 	if (mode->hdisplay != SW || mode->vdisplay != SH)
+		return false;
+	if (eink_fw_load(e))
 		return false;
 	drm_mode_copy(adj, &e->hw);
 	drm_mode_set_crtcinfo(adj, 0);		/* crtc_* timing: vblank timestamps (trial E2a run 1: dotclock = 0) */
@@ -636,6 +692,8 @@ static int eink_plane_check(void *ctx, struct mtk_plane_state *ms)
 
 	if (!s->fb)
 		return 0;
+	if (eink_fw_load(ctx))
+		return -ENOENT;
 	if (s->crtc_x || s->crtc_y || s->crtc_w != SW || s->crtc_h != SH || s->src_x || s->src_y ||
 	    s->src_w != SW << 16 || s->src_h != SH << 16)
 		return -EINVAL;			/* one full-screen plane, no offsets, no scaling */
@@ -2030,6 +2088,7 @@ static void eink_free(struct mtk_eink *e)
 	kvfree(e->row);
 	kvfree(e->tr);
 	release_firmware(e->fw);
+	vfree(e->wfbuf);
 	kfree(e);
 }
 
@@ -2049,6 +2108,7 @@ int mtk_eink_init(struct drm_device *drm)
 	e->plane = crtc->primary;
 	e->dma_dev = mtk_crtc_dma_dev_get(crtc);
 	mutex_init(&e->img_lock);
+	mutex_init(&e->fw_lock);
 	mutex_init(&e->run_lock);
 	mutex_init(&e->rep_lock);
 	mutex_init(&e->built_lock);
@@ -2070,17 +2130,6 @@ int mtk_eink_init(struct drm_device *drm)
 	r = b6_eink_panel_hw_mode(&e->hw);
 	if (r)
 		goto fail;
-	r = request_firmware(&e->fw, EINK_FW_NAME, drm->dev);
-	if (r)
-		goto fail;
-	r = eink_wf_parse(&e->wf, e->fw->data, e->fw->size);
-	if (!r)
-		r = eink_wf_check(&e->wf);	/* every drive value 0..2 */
-	if (r) {
-		r = -EINVAL;
-		goto fail;
-	}
-
 	r = -ENOMEM;
 	e->ctrl = vmalloc(EINK_FW * EINK_FH);
 	e->cur = vmalloc(PIXELS);
@@ -2094,7 +2143,6 @@ int mtk_eink_init(struct drm_device *drm)
 	memset(e->cur, 0xff, PIXELS);
 	memset(e->last, 0xf0, PIXELS);
 	eink_stock_init(&e->stock, e->stock_mem, e->last);
-	eink_dither2_load(e);
 	for (int i = 0; i <= RING; i++) {
 		e->buf[i] = dma_alloc_wc(e->dma_dev, EINK_FRAME_SIZE, &e->dma[i], GFP_KERNEL);
 		if (!e->buf[i])
@@ -2160,8 +2208,8 @@ int mtk_eink_init(struct drm_device *drm)
 	debugfs_create_file("fault", 0200, e->dir, e, &eink_fault_fops);
 #endif
 	the_eink = e;
-	drm_info(drm, "b6eink: e-ink engine on CRTC %d: panel %dx%d, hardware %dx%d, waveform v%d, %s\n",
-		 drm_crtc_index(crtc), SW, SH, e->hw.hdisplay, e->hw.vdisplay, e->wf.version,
+	drm_info(drm, "b6eink: e-ink engine on CRTC %d: panel %dx%d, hardware %dx%d, %s\n",
+		 drm_crtc_index(crtc), SW, SH, e->hw.hdisplay, e->hw.vdisplay,
 		 IS_ENABLED(CONFIG_B6_EPD_PMIC_POWER) ? "panel power on" : "power stub (rails stay off)");
 	return 0;
 fail:

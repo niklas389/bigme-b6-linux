@@ -276,7 +276,20 @@ def check_engine():
     assert "== 2 && !((struct mtk_eink *)ctx)->dmap" in body(code, "eink_plane_check")
     dl = body(code, "eink_dither2_load")
     assert "fw->size == EINK_DITHER2_MAP" in dl and "cnt[v] == EINK_DITHER2_MAP / 256" in dl
-    # no firmware-cache entry: a cached name is reloaded at every suspend, and the file is only in the initramfs
+    # panel data from the root file system, not from the boot image: loaded at the first modeset / plane check
+    # (user space is up then), never at init; without it no modeset and no commit with a framebuffer
+    fl = body(code, "eink_fw_load")
+    assert "request_firmware_into_buf(&e->fw, EINK_FW_NAME, e->drm->dev, e->wfbuf, EINK_FW_MAX)" in fl
+    assert fl.index("eink_wf_parse(") < fl.index("eink_wf_check(") < fl.index("eink_dither2_load(e)") < fl.index(
+        "WRITE_ONCE(e->fw_ok, true)")
+    assert "request_firmware(" not in fl and re.search(r"#define EINK_FW_MAX\s+SZ_8M\b", code)
+    ini = body(code, "mtk_eink_init")
+    assert "request_firmware" not in ini and "eink_fw_load" not in ini and "eink_dither2_load" not in ini
+    pc = body(code, "eink_plane_check")
+    assert pc.index("if (!s->fb)") < pc.index("if (eink_fw_load(ctx))") < pc.index("->dmap")
+    assert "if (eink_fw_load(e))\n\t\treturn false;" in body(code, "eink_mode_fixup")
+    assert code.count("eink_fw_load(") == 3
+    # no firmware-cache entry: a cached name is reloaded at every suspend
     assert "request_firmware_into_buf(&fw, EINK_DITHER2_NAME, e->drm->dev, map, EINK_DITHER2_MAP)" in dl
     assert "firmware_request_nowarn" not in dl and "request_firmware(" not in dl
     assert re.search(r"if \(!ok\) \{[^}]*prep_requeue\(e, nx\);", up)        # next was indexed on a failed target
@@ -289,7 +302,7 @@ def check_engine():
     dis0 = body(code, "eink_disable")
     assert dis0.index("WRITE_ONCE(e->draining, true)") < dis0.index("mutex_lock(&e->run_lock)")
     # waveform drive values checked at load
-    assert "eink_wf_check(&e->wf)" in body(code, "mtk_eink_init")
+    assert "eink_wf_check(&e->wf)" in body(code, "eink_fw_load")
     assert "upper_32_bits" in code
     # CRTC disable: waits for the running update, then powers off; vblank reference for the enabled time
     dis = body(code, "eink_disable")

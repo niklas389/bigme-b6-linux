@@ -55,7 +55,7 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert m and set(m.group(1).split()) == shared, m and m.group(1)
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())

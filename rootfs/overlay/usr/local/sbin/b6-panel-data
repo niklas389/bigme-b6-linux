@@ -1,0 +1,27 @@
+#!/bin/sh
+# b6-panel-data: panel data for the kernel's e-ink engine on the root file system (before einkd starts).
+# The boot image carries none (it is built by CI and published): the engine loads /lib/firmware/b6/waveform.bin
+# when einkd first asks for the display. That file is this device's own `waveform` partition (stock layout: a
+# 0x200-byte MediaTek header, then the .awf file; the engine parses the partition image as it is), copied here
+# when it is missing or differs in size. Nothing is downloaded and nothing leaves the device.
+# The optional dither type 2 map (b6/dither2.bin, from the stock kernel) is device-local too: debian/install.sh
+# copies it from the running root.
+# Env (tests): B6_FW_DIR, B6_WAVEFORM_PART, B6_PART_WAIT (rounds of 0.1 s).
+set -u
+D=${B6_FW_DIR:-/lib/firmware/b6}
+P=${B6_WAVEFORM_PART:-/dev/disk/by-partlabel/waveform}
+i=0
+while [ ! -e "$P" ] && [ $i -lt "${B6_PART_WAIT:-100}" ]; do sleep 0.1; i=$((i + 1)); done
+[ -e "$P" ] || { echo "b6-panel-data: no waveform partition ($P)" >&2; exit 1; }
+want=$(wc -c < "$P" 2>/dev/null) || want=
+[ -b "$P" ] && want=$(blockdev --getsize64 "$P")
+have=$(wc -c < "$D/waveform.bin" 2>/dev/null) || have=
+[ -n "$want" ] && [ "$want" -gt 0 ] || { echo "b6-panel-data: waveform partition unreadable" >&2; exit 1; }
+[ "$have" = "$want" ] && exit 0
+mkdir -p "$D"
+cat "$P" > "$D/waveform.bin.new" && [ "$(wc -c < "$D/waveform.bin.new")" = "$want" ] ||
+	{ rm -f "$D/waveform.bin.new"; echo "b6-panel-data: copy failed" >&2; exit 1; }
+chmod 0644 "$D/waveform.bin.new"
+mv "$D/waveform.bin.new" "$D/waveform.bin"
+sync
+echo "b6-panel-data: waveform copied from the device's partition ($want bytes)"

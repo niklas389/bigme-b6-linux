@@ -45,6 +45,8 @@ chmod 0600 $W
 for f in var/lib/b6-wifi/mac etc/b6-cpufreq-volt etc/b6-power.conf etc/b6-wifi.conf etc/b6-pm.conf; do
 	if [ -e /$f ]; then mkdir -p $T/${f%/*}; cp -p /$f $T/$f; fi
 done
+# panel data of the e-ink engine (device-local; the waveform also comes back from its partition at boot)
+if [ -d /usr/lib/firmware/b6 ]; then mkdir -p $T/usr/lib/firmware/b6; cp -p /usr/lib/firmware/b6/*.bin $T/usr/lib/firmware/b6/ 2>/dev/null || true; fi
 if [ ! -e $T/usr/share/doc/b6-connsys-firmware/copyright ]; then
 	mkdir -p $T/usr/lib/firmware
 	for f in /usr/lib/firmware/soc1_0_* /usr/lib/firmware/WIFI_RAM_CODE_* /usr/lib/firmware/WMT_SOC.cfg; do
