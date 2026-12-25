@@ -121,8 +121,19 @@ def built():
         ps = struct.unpack_from("<I", img, 36)[0]
         ro = ps + (ks + ps - 1) // ps * ps
         cpio = gzip.decompress(img[ro:ro + rs])
-        for bad in (b"lib/firmware", b"waveform", b"dither2", b"du_seq", b"frames/play"):
-            assert bad not in cpio, bad
+        names, o = [], 0                                   # newc entries: names and sizes
+        while cpio[o:o + 6] == b"070701":
+            f = [int(cpio[o + 6 + i * 8:o + 14 + i * 8], 16) for i in range(13)]
+            names.append((cpio[o + 110:o + 110 + f[11] - 1].decode(), f[6]))
+            o = (o + 110 + f[11] + 3) & ~3
+            o = (o + f[6] + 3) & ~3
+        assert len(names) > 10 and names[-1][0] == "TRAILER!!!", names[-3:]
+        # no panel data files (programs may name the path); frames/: only the three the generator makes
+        # without the waveform (timing template, plain drive squares)
+        plain = {"frames", "frames/template.raw", "frames/du_black.raw", "frames/du_white.raw"}
+        for n, size in names:
+            assert n in plain or not re.search(r"firmware|waveform|dither|\.bin$|frames|du_seq|\.wbf", n), n
+        assert len(img) < 30 << 20
         assert b"postinst" in b"".join(n.encode() for n in ctl.getnames())
         how += ", kernel image without panel data"
     return how

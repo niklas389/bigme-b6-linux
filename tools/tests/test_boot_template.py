@@ -81,7 +81,8 @@ def static():
     assert "Before=einkd.service" in unit and "ExecStart=/usr/local/sbin/b6-panel-data" in unit
     assert "b6-panel-data.service" in rd("debian", "overlay", "etc", "systemd", "system", "einkd.service")
     db = rd("debian", "build.sh")
-    assert re.search(r"for f in [^;]*\bb6-panel-data;", db) and 'UNITS="b6-panel-data.service' in db
+    pk = open(os.path.join(REPO, "debian", "pkg.sh")).read()      # the stage is built as packages
+    assert re.search(r"for f in [^;]*\bb6-panel-data;", pk) and 'UNITS_base="b6-panel-data.service' in pk
     assert "/usr/lib/firmware/b6/*.bin" in rd("debian", "install.sh")
 
 
