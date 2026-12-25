@@ -1,6 +1,10 @@
 # Mainline power setup (b6-pm up): SPM firmware, deep sleep default, idle states, CPU DVFS (docs/power-mainline.md)
 [Unit]
 Description=B6 power setup (SPM, idle states, cpufreq)
+# Early: the default dependencies (basic.target) come 2 s later, behind systemd's work on the eMMC's 60 device units
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
 After=sys-kernel-debug.mount
 Requires=sys-kernel-debug.mount
 

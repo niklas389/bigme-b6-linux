@@ -80,6 +80,11 @@ def main():
                 assert cmd in ("/bin/sh", "/bin/touch", "/bin/rm", "/bin/sleep", "/bin/sync"), cmd
         if name not in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service", "b6-bluetooth.service", "einkterm.service"):
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
+    # the home screen does not wait for basic.target (udev's partition events, 2 s): these start early
+    for u in ("b6-panel-data", "einkd", "b6-launcher", "b6-system", "b6-pm"):
+        t = units()[u + ".service"]
+        assert "DefaultDependencies=no" in t and "Conflicts=shutdown.target" in t and "Before=shutdown.target" in t, u
+        assert not re.search(r"^(After|Requires|Wants)=.*(udev|basic\.target|local-fs\.target|einkterm)", t, re.M), u
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled
     assert "systemd-networkd-wait-online.service" in re.search(r'MASK_base="([^"]+)"', build).group(1)

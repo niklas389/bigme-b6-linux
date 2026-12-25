@@ -4,9 +4,15 @@
 [Unit]
 Description=Launcher (home screen)
 BindsTo=einkd.service
-After=einkd.service
-# keeps crashing (5 starts in 10 s): the terminal instead of an empty screen
+# Early: the default dependencies (basic.target) come 2 s later, behind systemd's work on the eMMC's 60 device units
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=systemd-remount-fs.service systemd-tmpfiles-setup.service einkd.service
+# keeps crashing (5 starts in 30 s): the terminal instead of an empty screen
 OnFailure=einkterm.service
+StartLimitIntervalSec=30
+StartLimitBurst=5
 
 [Service]
 User=b6

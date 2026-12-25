@@ -9,7 +9,13 @@
 # Env (tests): B6_FW_DIR, B6_WAVEFORM_PART, B6_PART_WAIT (rounds of 0.1 s).
 set -u
 D=${B6_FW_DIR:-/lib/firmware/b6}
-P=${B6_WAVEFORM_PART:-/dev/disk/by-partlabel/waveform}
+P=${B6_WAVEFORM_PART:-}
+if [ -z "$P" ]; then            # from sysfs: udev's by-partlabel links come later in the boot
+	for u in /sys/class/block/mmcblk0p*/uevent; do
+		grep -qx PARTNAME=waveform "$u" 2>/dev/null && { P=${u%/uevent}; P=/dev/${P##*/}; break; }
+	done
+	P=${P:-/dev/disk/by-partlabel/waveform}
+fi
 i=0
 while [ ! -e "$P" ] && [ $i -lt "${B6_PART_WAIT:-100}" ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$P" ] || { echo "b6-panel-data: no waveform partition ($P)" >&2; exit 1; }

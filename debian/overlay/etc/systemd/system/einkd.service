@@ -2,7 +2,11 @@
 # /run/einkd/display.sock (mode 0666). Ready once the socket exists. Options: /etc/default/einkd.
 [Unit]
 Description=E-ink display server
-After=systemd-udevd.service systemd-udev-settle.service b6-panel-data.service
+# Early: the default dependencies (basic.target) come 2 s later, behind systemd's work on the eMMC's 60 device units
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=systemd-remount-fs.service systemd-tmpfiles-setup.service b6-panel-data.service
 Wants=b6-panel-data.service
 
 [Service]
