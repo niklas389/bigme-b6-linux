@@ -55,8 +55,8 @@ static void say(const char *fmt, ...)
 	va_end(ap);
 	if (n > (int)sizeof b - 1)
 		n = sizeof b - 1;
-	if (kmsg >= 0)
-		write(kmsg, b, n);
+	if (kmsg >= 0 && write(kmsg, b, n) < 0)
+		return;		/* nowhere left to report to */
 }
 
 /* each line of a text file, prefixed with tag */
@@ -231,8 +231,10 @@ static int gadget(char *udc, size_t len)
 	wr(G "/strings/0x409/product", "B6");
 	wr(G "/strings/0x409/serialnumber", "b6-mainline");
 	wr(G "/configs/c.1/strings/0x409/configuration", "acm");
-	symlink(G "/functions/acm.GS0", G "/configs/c.1/acm.GS0");
-	symlink(G "/functions/acm.GS1", G "/configs/c.1/acm.GS1");	/* E3b: b6net */
+	if (symlink(G "/functions/acm.GS0", G "/configs/c.1/acm.GS0") && errno != EEXIST)
+		say("gadget: acm.GS0: %s\n", strerror(errno));
+	if (symlink(G "/functions/acm.GS1", G "/configs/c.1/acm.GS1") && errno != EEXIST)	/* E3b: b6net */
+		say("gadget: acm.GS1: %s\n", strerror(errno));
 	if (wr(G "/UDC", udc))
 		return -1;
 	say("gadget: CDC ACM bound to %s\n", udc);

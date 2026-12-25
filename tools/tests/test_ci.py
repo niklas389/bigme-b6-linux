@@ -3,6 +3,7 @@
 tools/ci_publish.sh (a real run with a throw-away key: first publication, a second one that keeps the first's
 packages, refusal of a signing key that is not the committed one) and tools/ci_cache.sh (with the Debian tool
 root: a tree with foreign owners survives save and restore)."""
+import concurrent.futures
 import os
 import re
 import shutil
@@ -138,6 +139,26 @@ def runner(t):
     assert r.returncode == 1 and "FAILED test_bad" in r.stdout and "why it fails" in r.stdout and "1 failed" in r.stdout, r
 
 
+def fortify():
+    """our user-space programs compile without warnings at Ubuntu's default (_FORTIFY_SOURCE=3 when optimizing):
+    CI builds with it, Arch's compiler does not set it"""
+    cc = shutil.which("aarch64-linux-gnu-gcc")
+    if not cc:
+        return False
+    files = [f for f in run("git", "ls-files", "*.c", cwd=REPO).stdout.split()
+             if not f.startswith(("mainline/drivers/", "kmod/", "ui/"))]        # kernel code; LVGL sources
+    assert "mainline/init-test.c" in files and "einkd/einkd.c" in files and len(files) > 20, files
+
+    def one(f):
+        r = run(cc, "-Os", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=3", "-Wall", "-Wextra", "-Werror",
+                "-Imainline/eink", "-c", "-o", "/dev/null", f, cwd=REPO)
+        return f, r.returncode, r.stderr
+    with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as ex:
+        for f, rc, err in ex.map(one, files):
+            assert rc == 0, (f, err[:600])
+    return True
+
+
 def cache(t):
     def tr(cmd):
         return run(sys.executable, os.path.join(REPO, "tools", "debian_toolroot.py"), "run", TR, "sh", "-c", cmd)
@@ -170,6 +191,8 @@ def main():
     how = []
     try:
         runner(t)
+        if fortify():
+            how.append("programs at Ubuntu's fortify level")
         if shutil.which("gpg"):
             publish(t)
             how.append("publish run")
