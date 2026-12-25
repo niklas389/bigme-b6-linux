@@ -168,6 +168,10 @@ def main():
     assert code[code.index("static ssize_t ids_read"):].count("readl(") == stop.count("readl(") == 1
     # WiFi off with Bluetooth on: the firmware's ready bit decides about the power cycle, read only while on
     assert "if (c->on && c->wifi_used && c->conn_on) {" in stop and "c->wifi_used = v & CONN_ON_MISC_N9_RDY;" in stop
+    # LE commands the chip has but does not list (Linux's LE event mask depends on them)
+    ff = code[code.index("static void bt_fix_features"):]
+    ff = ff[:ff.index("\n}\n")]
+    assert "case HCI_OP_READ_LOCAL_COMMANDS:" in ff and "rc->commands[27] |= 0xff;" in ff and "len >= sizeof(*rc)" in ff
     # no Bluetooth start without an address; writing one starts what waited for it
     assert "!c->bt_on && bacmp(&c->bdaddr, BDADDR_ANY)" in code
     st = code[code.index("static ssize_t bt_address_store"):]
@@ -347,7 +351,7 @@ def check_bt(src, dts):
     assert "if (!READ_ONCE(c->bt_block))" in pn
     assert 'c->bt_block = true;' in src and "DEVICE_ATTR(bt_address, 0600" in src and "pr_info" not in src
     # features the chip reports but rejects the commands for; the mode change needs its pause
-    assert "HCI_OP_READ_LOCAL_EXT_FEATURES && !rp->status && rp->page == 2" in src
+    assert "case HCI_OP_READ_LOCAL_EXT_FEATURES:" in src and "!rp->status && rp->page == 2" in src
     assert re.search(r"c->stp_full = true;\n\tmsleep\(10\);", src)
     # WiFi again while Bluetooth kept the chip on: power cycle first
     ws = src[src.index("static int wifi_start_locked("):src.index("static int bt_start_locked(")]

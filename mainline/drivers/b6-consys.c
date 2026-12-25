@@ -1104,14 +1104,36 @@ static int bt_func(struct b6_consys *c, bool on)
 static void bt_fix_features(struct sk_buff *skb)
 {
 	struct hci_rp_read_local_ext_features *rp;
+	struct hci_rp_read_local_commands *rc;
 	struct hci_ev_cmd_complete *cc;
+	void *reply;
+	int len = skb->len - HCI_EVENT_HDR_SIZE - (int)sizeof(*cc);
 
-	if (skb->len < HCI_EVENT_HDR_SIZE + sizeof(*cc) + sizeof(*rp) || skb->data[0] != HCI_EV_CMD_COMPLETE)
+	if (len < 1 || skb->data[0] != HCI_EV_CMD_COMPLETE)
 		return;
 	cc = (void *)(skb->data + HCI_EVENT_HDR_SIZE);
-	rp = (void *)(cc + 1);
-	if (le16_to_cpu(cc->opcode) == HCI_OP_READ_LOCAL_EXT_FEATURES && !rp->status && rp->page == 2)
-		rp->features[0] &= ~(LMP_CPB_CENTRAL | LMP_CPB_PERIPHERAL | LMP_SYNC_TRAIN | LMP_SYNC_SCAN);
+	reply = cc + 1;
+	switch (le16_to_cpu(cc->opcode)) {
+	case HCI_OP_READ_LOCAL_EXT_FEATURES:
+		rp = reply;
+		if (len >= sizeof(*rp) && !rp->status && rp->page == 2)
+			rp->features[0] &= ~(LMP_CPB_CENTRAL | LMP_CPB_PERIPHERAL | LMP_SYNC_TRAIN | LMP_SYNC_SCAN);
+		break;
+	case HCI_OP_READ_LOCAL_COMMANDS:
+		/*
+		 * The chip leaves out the LE commands of Bluetooth 4.0 (octets 25-28 are 0) but has them. Linux
+		 * takes the LE event mask from this list: without "remote features complete" every LE connection
+		 * waited for that event and no data was sent (2026-12-26).
+		 */
+		rc = reply;
+		if (len >= sizeof(*rc) && !rc->status) {
+			rc->commands[25] |= 0xf7;
+			rc->commands[26] |= 0xff;
+			rc->commands[27] |= 0xff;
+			rc->commands[28] |= 0x7f;
+		}
+		break;
+	}
 }
 
 /* H4 stream out of the STP payloads: a packet may span frames, a frame may hold several packets */
