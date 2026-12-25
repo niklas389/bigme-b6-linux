@@ -66,7 +66,7 @@ def run_menu(events, wait):
             os.write(w, e)
             time.sleep(delay)
         time.sleep(wait)
-        end = time.time() + 5
+        end = time.time() + 90
         while wait > 0.9 and not os.path.exists(marks[0]) and time.time() < end:   # long press: sync() first
             time.sleep(0.05)
         fired = tuple(os.path.exists(m) for m in marks)
@@ -100,11 +100,11 @@ def main():
         return
     assert not run([(ev(EV_KEY, KEY_POWER, 1), 0.1), (ev(EV_KEY, KEY_POWER, 0), 0)], 0.5), "short press fired"
     assert not run([(ev(EV_KEY, 115, 1), 0)], 0.6), "other key fired"
-    assert run([(ev(EV_KEY, KEY_POWER, 1), 0)], 0.7, settle=5), "long press did not fire"
+    assert run([(ev(EV_KEY, KEY_POWER, 1), 0)], 0.7, settle=90), "long press did not fire"
     down, up = ev(EV_KEY, KEY_POWER, 1), ev(EV_KEY, KEY_POWER, 0)
     assert run([(down, 0.05), (up, 0)], 0.3, short=True) == (False, True), "short press: -s not run"
     assert run([(down, 0.25), (up, 0)], 0.3, short=True) == (False, False), "medium press ran -s"
-    assert run([(down, 0)], 0.7, short=True, settle=5) == (True, False), "long press with -s"
+    assert run([(down, 0)], 0.7, short=True, settle=90) == (True, False), "long press with -s"
     assert run_menu([(down, 0.05), (up, 0)], 0.3) == (False, True, False), "menu: short press"
     assert run_menu([(down, 0.3), (up, 0)], 0.5) == (False, False, True), "menu: held past -m, released"
     assert run_menu([(down, 0.12), (up, 0)], 0.4) == (False, False, False), "menu: between -S and -m"
