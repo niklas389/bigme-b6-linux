@@ -781,8 +781,40 @@ Difference to the two neighbouring stock-state sleeps (mean of 4, standard error
   current: guess, no measurement can separate them without opening the device).
 - **Modem rail (#225, `vmodem off|lp`)**: function check 2026-12-23 (`check3.log`, 20-s sleeps on USB): with
   VMODEM off, alone and together with the four above, the reader slept fully and woke by the timer, no kernel
-  errors, eMMC, accelerometer and thermal sensor work afterwards. Current not yet measured.
+  errors, eMMC, accelerometer and thermal sensor work afterwards.
 
+**Confirmation run (2026-12-23, #225, `work/device/2026-12-23_standby2/confirm.log`): nothing to gain
+(certain for these switches).** 30 sleeps of 600 s on battery, stock state every second slot, all with
+`debug_flag` 0x110ff:
+
+| configuration | sleeps | mean |
+|---|---|---|
+| stock state | 15 | 5.65 mA |
+| `sum`: VIO28 + VAUX18 + VEMC off, backlight block off | 5 | 5.61 mA |
+| VMODEM off | 5 | **8.69 mA** |
+| `all`: `sum` + VMODEM off | 5 | 8.58 mA |
+
+- The four small ones together save 0.04 mA (standard error 0.1 mA): the night's −0.1…−0.2 mA were scatter.
+  Nothing is made permanent; the rails, the backlight block and the pins stay as LK and MediaTek leave them.
+- **VMODEM off costs 3 mA.** MediaTek's choice to keep the modem rail is right on this board too (cause
+  unknown; guess: with the rail gone the isolated modem domain's inputs float, or another block hangs on it).
+- **The 5.65 mA is the floor of this board with these means** (SoC sleep state as MediaTek defines it, all
+  known board consumers off). What can still lengthen standby is time asleep, not current: the clock's
+  minute wake, and a power-off after N days asleep.
+
+**CONNSYS stuck after this run (2026-12-23 → 25, open, `wifi-fail.txt`, `conn-state.txt`).** From the run's
+end (or some time after it: the kernel journal before 2026-12-24 08:46 was rotated away) every CONNSYS
+power-on read chip ID 0 (`on: ip_ver 0x00000000 (10 tries)`), about 1860 times: once per clock wake (the
+power-on-and-off that `b6-consys` does after every resume to get the CONN domain off) and at every WiFi
+start. Consequences: no WiFi; the CONN domain stayed on (`pm_genpd_summary` conn "on"), the sleeps ran at
+`debug_flag` 0x110fc with `r13` 0x6046000 (CONNSYS holds its 26 MHz request), the known ~20 mA state: the
+battery went from 96 % to 53 % in 47 h (≈ 19 mA). The PMIC was not the cause (register dump against the one
+of 2026-12-22: only the CONNSYS LDOs off and DVFS voltages differ; VMODEM in its stock state). A reboot
+cured it. Not reproduced by one 20-s VMODEM-off sleep followed by a WiFi start. So the clock cost on #225
+could not be measured in these two days. Also not reproduced by one 10-minute VMODEM-off sleep on USB
+(2026-12-25: chip ID read at the second try as always, WiFi up, `debug_flag` 0x110ff).
+Open: the trigger (the run's last sleep was a 10-minute VMODEM-off sleep: suspect, not shown), and the
+missing defence: a power-on that fails leaves the domain on and is repeated unchanged at every wake.
 
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 

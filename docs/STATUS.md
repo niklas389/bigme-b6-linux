@@ -61,7 +61,12 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   the SoC sleeps as deep as MediaTek defines; a night of 60 sleeps with single switches (unclaimed pins,
   PMIC rails off in sleep, MT6371 backlight block) found no large one (stock state 5.72 mA; VIO28 −0.19,
   VAUX18 −0.16, VEMC −0.07, backlight block −0.09 mA, pins nothing; VAUD28 must stay: the gauge stops
-  counting without it). Open: the sum of the small ones and the modem rail as confirmation run. Kernel
+  counting without it). Confirmation run 2026-12-23 (#225, 30 sleeps): the small ones together save
+  nothing (5.61 against 5.65 mA), VMODEM off costs 3 mA: **5.65 mA is the floor, nothing is changed**.
+  **Open (found 2026-12-25): CONNSYS stuck after that run** (every power-on read chip ID 0 for two days:
+  no WiFi, CONN domain on, sleeps at ~19 mA, battery 96 → 53 %; a reboot cured it; trigger not found, not
+  reproduced by 20-s and 10-min VMODEM-off sleeps; `b6-consys` has no defence against a failing power-on).
+  Clock cost on #225 therefore still unmeasured. Kernel
   slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,
