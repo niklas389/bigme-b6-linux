@@ -291,12 +291,12 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
 ## SD card (2026-12-25, not yet tried on the reader)
 
 Stock device tree (certain): msdc1 0x11240000 (top block 0x11c90000), SPI 80, 4 bit, up to SDR104, pins GPIO 29-34 in
-function 1, card detect GPIO12 (low = card), supplies VMCH and VMC. Mainline: `&mmc1` with the same data, VMCH fixed at
+function 1, card detect GPIO12, supplies VMCH and VMC. Mainline: `&mmc1` with the same data, VMCH fixed at
 3.0 V, VMC 1.8-3.0 V; aliases keep the internal storage `mmcblk0` and the card `mmcblk1`; the init looks for the root
 only on `mmcblk0`.
 
-Open: GPIO12 read low on the reader with an unknown slot state, so either a card was in it or the switch works the
-other way round.
+Card detect: GPIO12 reads low with an empty slot (certain, reader 2026-12-25), so the device tree has it active high;
+the stock `cd_level` 0 therefore does not mean "low = card". A card inserted = high is still to be seen.
 
 User space: udev starts `b6-sdcard@.service`, `b6-sdcard` mounts the first file system (FAT, exFAT, ext4) at
 `/media/sdcard` (nosuid, nodev, noexec; FAT and exFAT owned by user `b6`) and links it as "SD card" into the books

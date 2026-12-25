@@ -33,7 +33,7 @@ def dts():
     al = node(b, "aliases {")
     assert "mmc0 = &mmc0;" in al and "mmc1 = &mmc1;" in al
     n = node(b, "&mmc1 {")
-    for p in ("bus-width = <4>;", "no-mmc;", "no-sdio;", "cd-gpios = <&pio 12 GPIO_ACTIVE_LOW>;",
+    for p in ("bus-width = <4>;", "no-mmc;", "no-sdio;", "cd-gpios = <&pio 12 GPIO_ACTIVE_HIGH>;",
               "vmmc-supply = <&mt6357_vmch_reg>;", "vqmmc-supply = <&mt6357_vmc_reg>;", 'status = "okay";'):
         assert p in n, p
     assert "non-removable" not in n and "regulator-always-on" not in node(b, "mt6357_vmch_reg: ldo-vmch {")

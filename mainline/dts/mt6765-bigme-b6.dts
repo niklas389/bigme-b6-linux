@@ -160,7 +160,7 @@
 	sd-uhs-ddr50;
 	no-mmc;
 	no-sdio;
-	cd-gpios = <&pio 12 GPIO_ACTIVE_LOW>;
+	cd-gpios = <&pio 12 GPIO_ACTIVE_HIGH>;	/* low without a card (reader, 2026-12-25) */
 	vmmc-supply = <&mt6357_vmch_reg>;
 	vqmmc-supply = <&mt6357_vmc_reg>;
 	status = "okay";
