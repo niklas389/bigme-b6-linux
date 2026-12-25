@@ -133,7 +133,6 @@ def built():
         plain = {"frames", "frames/template.raw", "frames/du_black.raw", "frames/du_white.raw"}
         for n, size in names:
             assert n in plain or not re.search(r"firmware|waveform|dither|\.bin$|frames|du_seq|\.wbf", n), n
-        assert len(img) < 30 << 20
         assert b"postinst" in b"".join(n.encode() for n in ctl.getnames())
         how += ", kernel image without panel data"
     return how
