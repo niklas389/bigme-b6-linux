@@ -2,7 +2,7 @@
 
 Analysis 2026-12-07. Sources: `koreader/koreader` 37c3f53 and `koreader/koreader-base` a5adbb4 (2026-12-06,
 read-only clones in `work/src/`), Alpine edge package `koreader-2026.07.2-r0` (aarch64, unpacked in
-`work/src/apk-koreader/`). Decided by Niklas: KOReader as the reader app, option a (KOReader talks to our
+`work/src/apk-koreader/`). Decided by the owner: KOReader as the reader app, option a (KOReader talks to our
 display service); later a launcher and basic apps (settings, file manager, SSH, …) with a system status bar
 and navigation.
 
@@ -50,7 +50,7 @@ already supports, gives the target:
 3. Soft-key assignment (proposal: Home → launcher, Back/Menu → app, Vol± → page turn in KOReader).
 4. Power-key ownership with KOReader (system policy + prepare-for-sleep message, as above).
 
-## Decisions (Niklas, 2026-12-07)
+## Decisions (owner, 2026-12-07)
 
 1. einkd becomes a display server (surfaces, composition, input routing, status bar).
 2. LVGL for launcher, status bar, settings, file manager (not packaged in Alpine: pinned source, built by us).
@@ -62,12 +62,12 @@ already supports, gives the target:
    keyboard input to the focused app.
 6. Status bar about 64 px (height to be tried on the panel); only one app visible at a time.
 
-## Target architecture (Niklas, 2026-12-08)
+## Target architecture (owner, 2026-12-08)
 
 The long-term user space follows PocketBook's model (`docs/eink-engine.md` "Target architecture"): einkd as the
 e-ink display service on both kernels, **Qt 6 apps through an own Qt platform plugin for einkd** (launcher,
 system apps, browser on Qt WebEngine, games), KOReader through its einkd backend, Debian as the distribution; no
-Wayland. The LVGL status bar and launcher below stay on V1 until the Qt apps replace them. Niklas's own
+Wayland. The LVGL status bar and launcher below stay on V1 until the Qt apps replace them. The owner's own
 PocketBook apps and custom launcher are candidates for reuse. Order: mainline first, then this app track.
 
 ## Design draft: einkd display server (approved 2026-12-07; as built: "einkd v2" below)
@@ -124,7 +124,7 @@ the focused app; mapping in `/etc/einkd.conf`. The power key stays with `b6keys`
 einkterm + einkkbd become one terminal app (keyboard inside the app at first, system `osk` later); `einkctl`
 and `eink-test` speak the new protocol; the old datagram socket is dropped.
 
-Decisions for step 3 (Niklas, 2026-12-07):
+Decisions for step 3 (owner, 2026-12-07):
 
 7. Status bar and launcher are two programs (`b6-statusbar`, `b6-launcher`), each its own einkd client.
 8. Launcher: grid of large tiles, 2 columns (icon + name).
@@ -169,7 +169,7 @@ from a FIFO, Python protocol client). Service options: `/etc/conf.d/einkd`.
 | Control | `einkctl` with `profile P`, `clean`, `sleep`, `resume`, `list`, `home`, `focus ID`; `einkctl show [-F] VALUE` or `FILE.pgm` is a test app |
 | Terminal | `einkterm`: one app = terminal + on-screen keyboard (bottom 416 px of its surface); 67 × 30 at scale 2 below the bar, `-F` full screen; soft keys Esc, Tab (Home while no launcher runs), Up, Down, Ctrl-C |
 
-Verified on the panel 2026-12-07 (Niklas; log `work/device/2026-12-07_alpine/einkd2_deploy.txt`), certain:
+Verified on the panel 2026-12-07 (the owner; log `work/device/2026-12-07_alpine/einkd2_deploy.txt`), certain:
 layout (blank 64 px bar area, terminal 67 × 30, keyboard at the bottom); typing on the on-screen keyboard and
 soft keys (Back = Up recalls history, right-most = Ctrl-C) via einkd's input routing; power key on USB switches
 screen and frontlight off and on with the terminal intact (sleep handshake + hold); a full-screen app
@@ -239,7 +239,7 @@ Open: ghosting of Video vs Default with moving content; PDF/DjVu default (now th
 
 ## Soft keys (2026-12-07)
 
-Niklas: page turns on Vol± are not needed; keys 4 and 5 carry "Apps" and "Settings" icons, so they should
+The owner: page turns on Vol± are not needed; keys 4 and 5 carry "Apps" and "Settings" icons, so they should
 be configurable, not volume keys. Decided: all five keys configurable; defaults 1 menu, 2 home, 3 back,
 4 home (launcher), 5 overlay (Eink Center); config file plus an overlay page; actions System, page turns,
 start an app, frontlight, KOReader actions.
@@ -268,7 +268,7 @@ start an app, frontlight, KOReader actions.
   it (its frontlight dialog may show the old level until changed there).
 - The keys page moved to the Settings app (2026-12-07, `docs/settings-app.md` step 2).
 - Self-tests: `test_einkd.py` (test_keys), `test_ui.py` (Keys page, app key), `test_koreader_b6.py` (keys
-  under qemu, b6keys plugin with host Lua), `test_b6light.py` (toggle). Deployed and verified on the panel 2026-12-07 (Niklas: "Works").
+  under qemu, b6keys plugin with host Lua), `test_b6light.py` (toggle). Deployed and verified on the panel 2026-12-07 (owner: "Works").
 
 ## KOReader port (2026-12-07)
 
@@ -303,5 +303,5 @@ build machine with ARMv8.1+. Log: `work/device/2026-12-07_alpine/koreader1_sigil
 as `2026.07.2-r100` in an Alpine aarch64 chroot under qemu (about 50 min on the laptop, tests off).
 `tools/armv80_check.py` on the result: 45 ELF files, 0 unguarded ARMv8.1+ instructions (Alpine's package:
 2680). Installed from the local repository `/var/lib/b6-apk/koreader` with the tag `@b6`, so Alpine's
-package never replaces it. Verified on the panel (Niklas, certain): KOReader starts, file browser, opening a
+package never replaces it. Verified on the panel (owner, certain): KOReader starts, file browser, opening a
 book. Not yet reported: page turns (tap, Vol±), frontlight, sleep screen via the power key.

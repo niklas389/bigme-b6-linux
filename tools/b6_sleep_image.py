@@ -5,7 +5,7 @@ Usage: tools/b6_sleep_image.py [-o OUT.pam] [--scale S] [--pgm PREVIEW.pgm]
 
 einkd shows the screen blurred and faded while the reader sleeps and puts this picture at the bottom right
 (einkd/einkd.c "einkd's own sleep screen"; installed as /usr/share/b6/sleep.pam by debian/build.sh, other path:
-EINKD_SLEEP_IMAGE). Output: PAM (P7), GRAYSCALE_ALPHA, 8 bit; alpha 0 wherever nothing is drawn (Niklas
+EINKD_SLEEP_IMAGE). Output: PAM (P7), GRAYSCALE_ALPHA, 8 bit; alpha 0 wherever nothing is drawn (the owner
 2026-12-21: no card behind it), so the reader (white body) and the letters lie directly on the faded screen.
 --pgm writes the picture over mid grey as a PGM, to look at it. Shapes are signed distances, edges are
 anti-aliased from the distance (no supersampling), so the output is the same on every host.

@@ -6,7 +6,7 @@
  *
  * ICON: a Tabler Icons code point in hex (default eb0d, power; ui/style.h). IMAGE: a PNG shown alone instead of icon
  * and text, scaled to fit the screen (aspect kept, white around it); if it cannot be read, the text is
- * shown (the off screen after Shutdown, Niklas 2026-12-07; set in KOReader, plugins/b6offscreen).
+ * shown (the off screen after Shutdown, the owner 2026-12-07; set in KOReader, plugins/b6offscreen).
  * einkd's focus refresh waits for the first frame, so the screen goes out as one full refresh (GC16).
  * Runs until killed; b6-power then holds the panel with "einkctl sleep".
  * Env: B6_FONT_DIR, EINKD_SOCK.

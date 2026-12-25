@@ -2,9 +2,9 @@
 
 State 2026-12-25: repository public, Pages set up, archive key made (ed25519, no expiry; public half
 `debian/b6-archive.asc`, secret `APT_SIGNING_KEY`), the workflow runs on every push. Nothing is published yet
-(no tag). Niklas's reader runs on the packages (all five, `0~git442`).
+(no tag). The owner's reader runs on the packages (all five, `0~git442`).
 
-Decisions (Niklas, 2026-12-25): public repository, archive on GitHub Pages, kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
+Decisions (owner, 2026-12-25): public repository, archive on GitHub Pages, kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
 
 ## What is built
 
@@ -53,7 +53,7 @@ published is never replaced. The reader's source (`/etc/apt/sources.list.d/b6.so
 file exists) trusts only that key (`Signed-By`).
 
 Trust: whoever holds the archive's secret key can install software as root on every reader that uses the
-archive. The secret key exists in two places only: Niklas's own storage and the repository secret
+archive. The secret key exists in two places only: the owner's own storage and the repository secret
 `APT_SIGNING_KEY`. Only the `publish` job reads it, only for tags and manual runs; pull requests never see it.
 
 ## CI (`.github/workflows/packages.yml`)
@@ -67,7 +67,7 @@ workflow artifact (30 days). A tag `v[0-9]*` or a manual run with "publish" addi
 The boot image is signed with a test key made in the run (the unlocked boot loader accepts any key; the AVB
 footer only has to exist, `docs/first-boot.md`).
 
-## One-time setup (Niklas)
+## One-time setup (owner)
 
 1. Archive key (on the laptop; no passphrase, because CI must use it unattended; no expiry, because a reader
    with an expired key cannot fetch the update that would bring a new one):
@@ -94,7 +94,7 @@ A reader installed before the packages existed has the same files without an own
 (`koreader` is already a package there.) Existing configuration stays; from then on Settings → System updates
 brings new versions. `b6-kernel` is installed the same way and writes the other boot slot.
 
-Done on Niklas's reader 2026-12-25 (certain): local settings unchanged (the package's versions lie beside them as
+Done on the owner's reader 2026-12-25 (certain): local settings unchanged (the package's versions lie beside them as
 `*.dpkg-dist`), no service restarted, `b6-kernel` wrote slot a, trial boot marked good. Backup of the replaced
 files: `/root/b6-pkgs/before.tar.gz`.
 

@@ -6,7 +6,7 @@ device/b6/device.lua (like the Kindle port, where the system owns the power key)
 PROFILE (the user chose a refresh mode in the overlay) becomes the event B6EinkProfile(name),
 handled by plugins/b6einkmode.koplugin (per book or app default).
 ORIENT (the system rotation, docs/system-app.md Q6) sets KOReader's rotation: KOReader follows the
-system (Niklas 2026-12-13); einkd's values are KOReader's DEVICE_ROTATED_* modes.
+system (the owner 2026-12-13); einkd's values are KOReader's DEVICE_ROTATED_* modes.
 
 @module device.b6.input_einkd
 ]]

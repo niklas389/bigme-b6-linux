@@ -16,7 +16,7 @@ Source: `lk_a.bin` strings and image headers, `boot_a.bin` tail.
 ## Device check 2026-12-06 (Android + fastboot, read-only)
 
 Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastboot oem dump_pllk_log`
-(logs in `work/device/`, local only). Android had been factory-reset by Niklas just before (SystemUI crash loop).
+(logs in `work/device/`, local only). Android had been factory-reset by the owner just before (SystemUI crash loop).
 
 | Finding | Confidence |
 |---|---|
@@ -37,7 +37,7 @@ Source: `tools/device_check.sh` (adb and fastboot), `adb shell getprop`, `fastbo
 | After the `userdata` split a fallback to A ends in recovery "Can't load Android system" until Android's (smaller) `userdata` is formatted. Factory reset there formats only p47 `userdata`, not p50 `linux` (done 2026-12-06, Android boots with 14 GiB `/data`) | certain |
 | `fastboot flashing get_unlock_ability` = 16777216 (allowed); **`fastboot flashing unlock` done 2026-12-06** after on-device key confirmation → `unlocked: yes` | certain |
 
-## Buttons (confirmed by Niklas 2026-12-06)
+## Buttons (confirmed by the owner 2026-12-06)
 
 - "Vol-Down" in these docs = the **right-most key of the soft-button bar below the screen**. Holding it during
   power-on avoids the loop and boots Android.
@@ -71,7 +71,7 @@ lines from different boots interleave, so mapping a line to "the current loop" i
 
 | Finding | Confidence |
 |---|---|
-| Bootloader was **relocked** by Niklas after unrooting; loop persists while locked → unlocked state is not the cause | certain (Niklas) / strong evidence |
+| Bootloader was **relocked** by the owner after unrooting; loop persists while locked → unlocked state is not the cause | certain (owner) / strong evidence |
 | Reset cause recorded by ATF: **hardware watchdog** (`RGU-ATF … HW_WDT`, "wait for system reset") at 22.1 s; next preloader: `BOOT_REASON: 4`, `RAM_CONSOLE detect abnormal boot wdt_status:0x6`, PMIC `[pmic_check_rst] AP Watchdog` | certain (for that record) |
 | At the watchdog the CPU was in **32-bit SVC mode, pc 0x4804ce82, lr 0x4804cfbb** → inside LK (loaded at `0x48000000`, `[BLDR] jump to 0x48000000`) → LK image offset ≈ 0x4ce82 | strong evidence |
 | Last ATF line before the hang: `unknown 32b LK SMC(0x82000400)` at 7.0 s | certain (that it is logged); causal link = guess |
@@ -107,7 +107,7 @@ and isolate the newest boot record in `expdb`.
 
 ### mtkclient target config
 
-Source: mtkclient `.state` file written during the partition dump (dumps were taken with mtkclient, confirmed by Niklas).
+Source: mtkclient `.state` file written during the partition dump (dumps were taken with mtkclient, confirmed by the owner).
 
 | Field | Value | Confidence |
 |---|---|---|
@@ -151,11 +151,11 @@ old data, no kernel error. Cause (certain, LK log): right before the kernel LK s
   register reads 0x40002000 (mode bits 0); whether the preloader cleared it or ignored it is open. Mainline
   restarts through PSCI SYSTEM_RESET (priority 129 before mtk_wdt 128); the stock 4.19 kernel does the same
   (`arm_pm_restart = psci_sys_reset`). Strong evidence that the write happens, cause open.
-- The right-most soft key at power-on does not enter fastboot (Niklas, 2026-12-13).
+- The right-most soft key at power-on does not enter fastboot (owner, 2026-12-13).
 - **Works:** the preloader's tool handshake (strings in `boot1`: `FASTBOOT`, reply `TOOBTSAF`; certain).
   `tools/b6_fastboot.py` waits for the preloader port 0e8d:2000 (about 1 s per boot), sends `FASTBOOT`, LK starts
   in fastboot (0e8d:201c). After a mainline reboot it must answer twice: LK's crash-dump pass reboots once more
-  and the first request is lost. Host: udev `TAG+="uaccess"` for tty and usb devices of vendor 0e8d (Niklas's
+  and the first request is lost. Host: udev `TAG+="uaccess"` for tty and usb devices of vendor 0e8d (the owner's
   `/etc/udev/rules.d/70-bigme-b6.rules`).
 
 ### Fixed 2026-12-18 (kernel #163): `reboot bootloader` reaches fastboot

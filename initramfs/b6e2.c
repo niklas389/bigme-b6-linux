@@ -13,7 +13,7 @@
  *
  *   b6e2 [run]               E2a: the script on /dev/dri/card0 (power-stub builds only); exit 0 = all passed
  *   b6e2 model TEMP          the script's expected updates without KMS (host self-test)
- *   b6e2 steps STEP...       E2b (rails on, Niklas watching): one update per step in one process; before every
+ *   b6e2 steps STEP...       E2b (rails on, the owner watching): one update per step in one process; before every
  *                            step after the first it waits for the file B6E2_GO (/tmp/b6e2.go, deleted when
  *                            taken), after the last one for a final go, then exits (the CRTC is disabled with the
  *                            frame buffer). Steps: init white ramp (full screen; the first step must be one of
@@ -684,7 +684,7 @@ static int model_only(int temp)
 struct estep {
 	const char *name;
 	int x1, y1, x2, y2, kind, wf, fullscreen;
-	const char *expect;	/* what Niklas should see */
+	const char *expect;	/* what the owner should see */
 };
 
 static const struct estep esteps[] = {

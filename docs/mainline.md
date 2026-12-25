@@ -1,6 +1,6 @@
 # Mainline Linux on the B6 (path C)
 
-Decision (Niklas, 2026-12-08): path C, a recent kernel.org kernel instead of the EOL 4.19 vendor kernel.
+Decision (owner, 2026-12-08): path C, a recent kernel.org kernel instead of the EOL 4.19 vendor kernel.
 Base: **latest kernel.org stable** (7.3.8 at the start, 7.4 since 2026-12-22) + our own MT6765/B6 device tree + only the patches we need.
 No UART: early bring-up works through ramoops and the automatic slot fallback (below). Slot A is the test slot,
 slot B keeps the working V1 system.
@@ -151,7 +151,7 @@ shell has the Alpine tools) is worth more than further reports.
   `frontlight-warm` (bank B), 0..255, start at 0. Registers after init: CTRL 0xc6, CONFIG 0x18, BOOST 0x38 (stock
   0x78: differs in bit 6, by the datasheet the over-voltage select; to check), BRT 0/0, I_A/I_B 0x1f (= stock),
   FILTER 0x03. Boost now the stock 0x78 (`mainline/patches/0005`, `ti,boost-ctrl`). **Verified visually (M3e-1,
-  Niklas)**: cold 64/128/255 dim → brighter → very bright, warm the same, both at 128 a mix: bank A = cold,
+  the owner)**: cold 64/128/255 dim → brighter → very bright, warm the same, both at 128 a mix: bank A = cold,
   bank B = warm (certain), full range works.
 - `b6i2cget` (`initramfs/b6i2cget.c`, in the mainline initramfs at `/run/b6bin` in the chroot): read-only SMBus
   byte dump; refuses 0x68/0x62 and any bus whose controller is 0x11008000 (display bus) or cannot be resolved.
@@ -159,7 +159,7 @@ shell has the Alpine tools) is worth more than further reports.
   real controllers are labelled `i2c_apN`, the `i2cN` labels stay on sink nodes, bus settings copied (i2c0:
   400 kHz, push-pull).
 - **Touch**: FT5x46 = `focaltech,ft5426` (edt-ft5x06), EINT 0 / GPIO0 level low, reset GPIO90; touch area
-  1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. **Verified (M3e, Niklas
+  1072 x 1520, the five soft keys below the display (y >= 1448) arrive as touches. **Verified (M3e, the owner
   tapping in a known order)**: raw axes are reversed (`touchscreen-inverted-x/y`); afterwards corners TL (106,57),
   TR (1008,85), BL (87,1398), BR (996,1411); soft keys at y 1498..1519, x centres 160 / 352 / 562 / 739 / 970
   left to right. Soft-key keycodes are left to userspace (einkd); stock maps 0x8B, 0x66, 0x9E, 0x72, 0x73 (order
@@ -202,7 +202,7 @@ against what mainline writes at probe:
   the USB shell (guess; the init's 120 s fallback covers a lost gadget). The RT9465 slave charger (i2c3) has no
   mainline driver and stays as LK left it. If the stock driver armed the charger watchdog, the registers fall back
   to hardware defaults without a kick (guess; safe direction).
-- Separate step with Niklas's approval; first trial with the charger cable as only power source change, values
+- Separate step with the owner's approval; first trial with the charger cable as only power source change, values
   read back via `power_supply` sysfs.
 
 ### Charger result (M3e-1, 2026-12-08)
@@ -242,7 +242,7 @@ Procedure (done by hand; the model for the later automated build):
    b6pm count 1 failed 0) with WiFi back, wake update. Not checked on 7.4: MTP, long sleeps, the gauge across a
    charge, the cover sensor. Last 7.3.8 image: `work/mainline/b6-mainline-7.3.8-219.img`.
 
-## Kernel updates: automation (plan, Niklas 2026-12-12, not built)
+## Kernel updates: automation (plan, the owner 2026-12-12, not built)
 
 Goal: kernel updates without manual flashing, for the later Debian base system (V1 and Alpine unchanged).
 - **CI** (GitHub Actions on the repo; Forgejo Actions works the same way): on a tag, build `mainline/build.sh`
@@ -256,7 +256,7 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
 - Before: the watchdog must run from early boot in every image (a hanging trial must reset), and the hook must
   pre-arm `para` like the manual procedure.
 
-## Trial-boot procedure (each device-changing step approved by Niklas when it runs)
+## Trial-boot procedure (each device-changing step approved by the owner when it runs)
 
 1. `mainline/build.sh` → `work/mainline/b6-mainline.img`. One-off debug build: `B6_EXTRA_CONFIG=FILE` appends a
    config fragment (not checked like `b6.config`), e.g. `CONFIG_FTRACE=y` + `CONFIG_DYNAMIC_DEBUG=y` gives tracefs

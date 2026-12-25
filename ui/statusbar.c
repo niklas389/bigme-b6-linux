@@ -164,7 +164,7 @@ int main(void)
 	lv_obj_set_scrollable(scr, false);
 
 	clock_l = st_label(scr, ST_BOLD, h * 17 / 32, "");
-	/* content 4 px below the middle: more room to the top screen edge (Niklas 2026-12-07) */
+	/* content 4 px below the middle: more room to the top screen edge (the owner 2026-12-07) */
 	lv_obj_align(clock_l, LV_ALIGN_LEFT_MID, ST_MARGIN - 12, 3);
 
 	title_l = st_label(scr, ST_TEXT, h * 15 / 32, "");

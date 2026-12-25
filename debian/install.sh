@@ -1,6 +1,6 @@
 #!/bin/sh
 # debian/install.sh main|rescue --erase [HOST]: fresh Debian root from work/debian/b6-debian.tar (docs/debian.md
-# "One root"). Runs from the host over SSH (work/ssh/b6 HOST, default 192.168.1.26) against a running Debian on
+# "One root"). Runs from the host over SSH (work/ssh/b6 HOST, default 172.16.42.1) against a running Debian on
 # the device: main = partition "linux" (p50), rescue = "super" (p42). The target must not be the running root.
 # FORMATS the target (mkfs.ext4, label b6root / b6rescue; --erase is required), unpacks the image (numeric owners)
 # and copies only the device-local files, on the device itself (never through the host): SSH host keys, WiFi
@@ -14,7 +14,7 @@ case ${1:-} in main) PART=linux; LABEL=b6root ;; rescue) PART=super; LABEL=b6res
 	*) echo "usage: debian/install.sh main|rescue --erase [HOST]" >&2; exit 1 ;; esac
 KIND=$1
 [ "${2:-}" = --erase ] || { echo "debian/install.sh: --erase required (formats partition $PART)" >&2; exit 1; }
-HOST=${3:-192.168.1.26}
+HOST=${3:-172.16.42.1}
 SSH="$REPO/work/ssh/b6 $HOST"
 [ -s "$TAR" ] || { echo "no $TAR (debian/build.sh)" >&2; exit 1; }
 

@@ -1,9 +1,9 @@
 # WiFi on mainline: feasibility study (2026-12-09)
 
-**Decision (Niklas, 2026-12-09): route B** (lean own stack, mt76 for the MAC). Power optimisation is a goal
+**Decision (owner, 2026-12-09): route B** (lean own stack, mt76 for the MAC). Power optimisation is a goal
 after the bring-up: the reader should beat Android on battery life.
 
-Decision context (Niklas, 2026-12-09): native WiFi on mainline, no Android components; study before code.
+Decision context (owner, 2026-12-09): native WiFi on mainline, no Android components; study before code.
 Sources: MediaTek connectivity module for 4.19 (`rsuntkOrgs/mtk_connectivity_module`, branch staging-4.19:
 `common/` = WMT/STP, `wlan/core/gen4m`, `wlan/adaptor`; copy in `work/src/mtk-gpl/connectivity`, not committed),
 stock DTB (`analysis/boot_a-dtb.dts`), mainline 7.3.8, V1 WiFi bring-up (`docs/hardware.md`).
@@ -135,7 +135,7 @@ stays awake while on), no retransmission. Next W4: the WiFi MAC over WFDMA (mt76
 
 ## W4a: mt76 on the WiFi MAC (2026-12-09, kernel #53, image 35dc3fb668b3d8da…): **in progress**
 
-Design (Niklas: mt76 variant, option A = mt76 defaults, NVRAM later):
+Design (owner: mt76 variant, option A = mt76 defaults, NVRAM later):
 - `mainline/patches/0020-wifi-mt76-mt7615-mt6765-wmac.patch`: compatible `mediatek,mt6765-wmac` in the MT7622 SoC
   glue, MT7663 register map, chip id 0x6632 handled as 0x7663; gated by `soc_mt6765`: no PCIe doorbell write, no
   ROM patch (done by WMT), no "Reset RGU" pulse, no efuse (default EEPROM: chip id, 1 TX chain; random MAC);
@@ -211,7 +211,7 @@ Trials (`work/device/w4a/`):
    evidence): the firmware acknowledges the EXT channel switch without tuning; the V2 software-scan model
    does not fit this firmware. Logs `work/device/w4a/run9*.txt`, `/root/dmesg-w4a-9.txt` on p42.
 
-**Mixed mode, step 1 (Niklas 2026-12-09): firmware-run scan on the V2 command set.** Quirk bit 6
+**Mixed mode, step 1 (the owner 2026-12-09): firmware-run scan on the V2 command set.** Quirk bit 6
 `MT6765_FW_SCAN` (default on; default mask 0x6b, trial mask 0x6f): mac80211 hardware scan through
 mt76's CE START_HW_SCAN (same ID 0x03 and layout as gen4m CMD_SCAN_REQ_V2; scan-done event 0x0d in both);
 on interface add the gen4m commands BSS_ACTIVATE_CTRL 0x11 (bss 0, AIS, own-MAC index 1 as gen4m's
@@ -267,7 +267,7 @@ firmware defaults instead of mt76's 60 ms). Not sent yet: WMM 0x1d, 0x7f, ROAMIN
     SME one-channel scan returns no fresh BSS entry; guess). `iw scan freq 2437` then `iw auth … open`:
     **first authentication on mainline**: channel 6 granted (token 1), auth frame sent (try 1/3), AP answered
     status 0 within 5 ms. Association not tried: the AP is WPA2, assoc needs wpa_supplicant + PSK on the
-    mainline root (Niklas's decision). Logs `work/device/w4b/run12*.txt`, `run13*.txt`,
+    mainline root (the owner's decision). Logs `work/device/w4b/run12*.txt`, `run13*.txt`,
     `/root/dmesg-w4b-12.txt`, `/root/dmesg-w4b-13-auth.txt` on p42.
 14. Trial 14 (kernel #65, WPA2, wpa_supplicant with V1's config copied to p42, mode 600, not in git or logs):
     association works on 2.4 and 5 GHz (status 0, aid, station record state 2 answered); 4-way handshake
@@ -459,7 +459,7 @@ firmware in sync only the first ≈ 12 after an association, and about 2 per sec
 **Open:** (a) the current that power save saves is not measured (needs the reader on battery); (b) a
 BIP-protected broadcast deauthentication with the IGTK in the firmware is not tested (no way to trigger one
 here; the unicast case passed: "Reconnect" in the UniFi controller on the PMF connection, #190, WiFi back
-after a couple of seconds, Niklas 2026-12-20); (c) a DELBA event that overtakes its ADDBA inside mac80211's work item would leave the host without a
+after a couple of seconds, the owner 2026-12-20); (c) a DELBA event that overtakes its ADDBA inside mac80211's work item would leave the host without a
 session until the next request (not seen); (d) during a full scan pings are held for more than 1 s; (e) at WiFi
 restarts the access point sometimes answers "rejected temporarily" (status 30) and the association takes up to
 about 10 s; (f) one session on #187 reached full throughput with PMF although its agreements were deleted in the

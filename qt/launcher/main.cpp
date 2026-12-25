@@ -1,5 +1,5 @@
 // b6-launcher: home screen of the B6 (einkd role launcher; the Home key brings it to the front). Qt port of
-// Niklas's inkpad-office launcher (device/launcher, commit 98c2509), docs/system-app.md "Launcher".
+// the owner's inkpad-office launcher (device/launcher, commit 98c2509), docs/system-app.md "Launcher".
 // Runs as user b6 (unit b6-launcher); data in $HOME/.config/b6-launcher (env B6_LAUNCHER_DIR).
 // Tests: QT_QPA_PLATFORM=offscreen with LAUNCHER_SCREENSHOT=FILE (+ LAUNCHER_PAGE, LAUNCHER_TAP=x,y;...) saves
 // the window and quits, as in inkpad-office.

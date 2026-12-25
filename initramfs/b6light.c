@@ -12,7 +12,7 @@
  * scale assumed as the stock ioctl (both 8-bit brightness register; stock mapping: guess, docs/hardware.md).
  * Env B6LIGHT_SYSFS: other backlight class directory (self-test).
  *
- * Fade (Niklas 2026-12-08: Bigme fades between levels): a change steps linearly from the current levels
+ * Fade (the owner 2026-12-08: Bigme fades between levels): a change steps linearly from the current levels
  * (/run/b6light) to the new ones, one step per FADE_STEP_MS, at most FADE_STEPS steps (~0.2 s for a large
  * change; small slider steps are short). No fade when the current levels are unknown (first set after boot),
  * with -n (dry run) or with -i (immediate). Env B6LIGHT_TRACE: print each step to stderr (self-test).
@@ -25,9 +25,9 @@
  * Every change to a level above 0 is also kept as the "on" level in /var/lib/b6light/on (survives a
  * reboot; "status" prints it as "on C W" while the light is off), so every user restores the same.
  * The current values are also kept in /var/lib/b6light/last (unless -t), and "restore" sets them at
- * boot (service b6light): the light comes back as it was before a reboot or shutdown (Niklas
+ * boot (service b6light): the light comes back as it was before a reboot or shutdown (the owner
  * 2026-12-07: off after every boot). "restore" does nothing once the light was set since boot.
- * Presets (Bigme's light presets, docs/settings-app.md; Niklas 2026-12-08): day, evening, night, custom,
+ * Presets (Bigme's light presets, docs/settings-app.md; the owner 2026-12-08): day, evening, night, custom,
  * each a channel pair, kept in /var/lib/b6light/presets with the active one ("active NAME" line).
  * "preset NAME" sets it and makes it active; every later change to a level above 0 (set, cold, warm,
  * toggle; not with -t, not "off") is stored into the active preset, so a preset remembers its

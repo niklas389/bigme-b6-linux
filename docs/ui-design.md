@@ -1,7 +1,7 @@
 # System apps: visual design
 
-Decided 2026-12-07 (Niklas): the system apps (status bar, launcher, overlay with quick panel and power
-menu, Settings, b6-screen) follow the look of PocketBook's "Line" theme (his PB1030); the home screen
+Decided 2026-12-07 (owner): the system apps (status bar, launcher, overlay with quick panel and power
+menu, Settings, b6-screen) follow the look of PocketBook's "Line" theme (PB1030); the home screen
 shows the last book above the app grid; plan and host screenshots first, then the apps on the device.
 References: `memory`/docs list CrossPoint and PocketBook; findings below.
 
@@ -82,14 +82,14 @@ Not in scope now: einkterm's keyboard (einkd, not LVGL), KOReader's own UI.
 
 ## Status
 
-- 2026-12-08 (Niklas): WiFi list rows show the state as text only ("connected", "saved", "unsupported
+- 2026-12-08 (owner): WiFi list rows show the state as text only ("connected", "saved", "unsupported
   security"), security as `lock` / `lock-open`, signal as `antenna-bars-1..5` (quality < 20 / 40 / 60 / 80 /
   above; out of range `antenna-bars-off`). Sliders: touch band 40 px around the track (`st_slider`), the
   default made them hard to grab. Quick panel: warmth row (`snowflake` / `flame`), light presets.
 - 2026-12-07: deployed to the device (binaries, Tabler fonts in `/usr/share/fonts/tabler`, Noto link,
   KOReader port with `b6home`); `rootfs/build.sh` installs the fonts. The on-screen keyboard keeps no
   pressed style (`st_choice_ex(m, 0)`): with one, every key press redrew the whole keyboard.
-- 2026-12-07 review (Niklas): choices rounded (pills), On/Off as switches, soft keys as list rows; the
+- 2026-12-07 review (owner): choices rounded (pills), On/Off as switches, soft keys as list rows; the
   rest approved ("looks much better").
 - 2026-12-07: references studied, tokens and screens above; host screenshots via `tools/ui_shots.py`
-  (`work/ui-shots/before/`, `work/ui-shots/after/`). Waiting for Niklas's review before the device.
+  (`work/ui-shots/before/`, `work/ui-shots/after/`). Waiting for the owner's review before the device.

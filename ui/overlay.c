@@ -14,7 +14,7 @@
  *   [Default][Magazine][Comic][Video][Custom]       preset: applies it and closes the overlay
  *   Advanced                                   >
  *
- * Advanced page (Niklas 2026-12-07: advanced settings on a sub page):
+ * Advanced page (the owner 2026-12-07: advanced settings on a sub page):
  *   Display: <app> - Advanced
  *   Waveform        [Fast][A2][HD][Regal]           settings: the app's Custom values; a change
  *   Auto clean      [Off][On]                       selects Custom and keeps the overlay open

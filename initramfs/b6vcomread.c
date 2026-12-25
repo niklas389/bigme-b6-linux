@@ -1,7 +1,7 @@
 /*
  * b6vcomread: one-time read of the VCOM value stored in the TPS65185 EEPROM (mainline test init only).
  *
- * Approved exception to the EPD-PMIC rule (Niklas 2026-12-08, docs/m4-display-safety.md F10): the stored value is
+ * Approved exception to the EPD-PMIC rule (the owner 2026-12-08, docs/m4-display-safety.md F10): the stored value is
  * only visible after the chip reloads its registers, i.e. after SLEEP (datasheet SLVSAQ8G 8.3.1, 8.3.7.2).
  * The tool writes NOTHING to the chip; it only toggles WAKEUP (GPIO45) low -> high with PWRUP (GPIO19) low.
  *

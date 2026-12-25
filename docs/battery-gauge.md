@@ -1,6 +1,6 @@
 # Battery gauge on mainline (MT6357 coulomb counter)
 
-Decision (Niklas, 2026-12-09): coulomb counter, no Android components; study how MediaTek applies its tuning,
+Decision (owner, 2026-12-09): coulomb counter, no Android components; study how MediaTek applies its tuning,
 then build a compact driver in upstream style. Sources: MediaTek GPL stack from the Volla MT6789 5.10 tree
 (`drivers/power/supply/mt6357-gauge.c`, `mtk_battery.c`, `mtk_battery_algo.c`, `include/linux/mfd/mt6357/registers.h`;
 copies in `work/src/mtk-gpl/`, not committed), stock B6 DT node `mtk_gauge` (`analysis/boot_a-dtb.dts`), stock
@@ -97,10 +97,10 @@ plugged + Full: -45..-57 mA (charger terminated, system partly from the battery)
 Observations: idle draw on battery ~175 mA on mainline (no idle/suspend work yet; guess: CPU idle states);
 coulomb count not yet validated (needs a long discharge; capacity 2162 mAh vs stock `charge_full` 2946 mAh open).
 
-Capacity (Niklas, 2026-12-09): the battery is 2100 mAh. Fits the profile's Qmax 2162 mAh at 25 C (rated
+Capacity (owner, 2026-12-09): the battery is 2100 mAh. Fits the profile's Qmax 2162 mAh at 25 C (rated
 capacity is usually a little below Qmax); the stock `charge_full` 2946 mAh is therefore not the real capacity.
 The driver keeps 2162 mAh (MediaTek's Qmax, the value its OCV tables are built on); the discharge run checks it.
-Status bar showed 100 % on mainline (Niklas, 2026-12-09).
+Status bar showed 100 % on mainline (owner, 2026-12-09).
 
 Discharge run tool: `tools/b6_drainlog.sh` (one synced line per minute to `/var/log/b6-drain.log`; below 3.40 V for
 3 samples while discharging: stops einkd, powers off). Test `tools/tests/test_b6_drainlog.py`.
@@ -124,7 +124,7 @@ Discharge run tool: `tools/b6_drainlog.sh` (one synced line per minute to `/var/
 
 ## Full point and state across boots (2026-12-21, kernel #194, `work/device/2026-12-21_gauge/`)
 
-Symptom (Niklas, night 2026-12-21): 100 % before a reboot, 87–88 % after it.
+Symptom (owner, night 2026-12-21): 100 % before a reboot, 87–88 % after it.
 
 Two causes (certain, driver source + logs):
 
@@ -172,7 +172,7 @@ value after unplugging.
 
 ## Stock charging profile (2026-12-21, kernel #198, `work/device/2026-12-21_gauge/`)
 
-Niklas 2026-12-21: change to the stock charging profile. Is the battery smaller than advertised? No sign of
+The owner 2026-12-21: change to the stock charging profile. Is the battery smaller than advertised? No sign of
 that: the cell is rated 2100 mAh, the profile's Qmax is 2162 mAh, and the 1924 mAh above was the charger stopping
 early, not the cell. The real capacity is still unmeasured: the full discharge run gives it.
 
@@ -210,7 +210,7 @@ USB gadget stays configured throughout; 95.0 refused. State restore with a real 
 
 ### Awake while charging, charge currents (2026-12-21, kernel #201)
 
-Niklas 2026-12-21: keep the reader awake while charging so that the temperature protection keeps working; charge
+The owner 2026-12-21: keep the reader awake while charging so that the temperature protection keeps working; charge
 at stock speed.
 
 The temperature window above is checked at the 30 s poll, which is frozen while the system sleeps. (Stock, certain,
@@ -263,7 +263,7 @@ stock (`temperature < max_charge_temp_minus_x_degree`; #201 had ≤ 47 C).
 
 ### Living off the charger (2026-12-21, #204, computer port, `204-restmeas.log`, `204-loadtest.log`)
 
-Question (Niklas): does a full, resting reader on a charger lose charge, and can it live off the charger?
+Question (owner): does a full, resting reader on a charger lose charge, and can it live off the charger?
 
 | State (full, charging stopped, USB power) | Battery current (gauge) |
 |---|---|
@@ -283,7 +283,7 @@ Question (Niklas): does a full, resting reader on a charger lose charge, and can
   is to keep charging enabled without termination (float at 4.40 V), which ages the cell more than these
   2 % cycles. Not done.
 
-**Awake while charging or a wake every 10 s** (Niklas's second question): kept awake. The stock way (alarm
+**Awake while charging or a wake every 10 s** (the owner's second question): kept awake. The stock way (alarm
 every 10 s, above) would mean about 8600 suspend/resume cycles per day on a charger, each about 1 s awake, each
 through the SPM sleep entry; the energy saved comes from the charger, not the battery; charging itself would
 have to continue during the sleep, unwatched between the wakes. The cost of staying awake: on a 0.5 A computer
@@ -300,13 +300,13 @@ Gaps:
   watchdog are not set; what the chip runs with for those was not read.
 - Stock's non-standard adapters (1.5 A) are an SDP for the mainline charger driver: 0.5 A input.
 - The wall-charger currents and the awake-while-charging rule on a wall charger are not yet run on the reader
-  (only a computer port was at hand): to do with Niklas.
+  (only a computer port was at hand): to do with the owner.
 - Someone writing `charge_behaviour` by hand is overruled at the next poll.
 
 ## 100 % held after "Full" (2026-12-22, #219)
 
 A battery that rests full on the charger (charging stopped until 2 % below the full point) is shown as 100 %
-whatever the counter says; unplugged, the display fell to the counter's value at once (99 %, Niklas: "feels
+whatever the counter says; unplugged, the display fell to the counter's value at once (99 %, the owner: "feels
 like something is wrong"). Now 100 % stays shown until the SOC is 1 % of the full point below it
 (`FULL_HOLD`, `fg_full_holds`), then the display continues at 99 %. Not kept across a reboot. Static test in
 `tools/tests/test_mt6357_fg.py`; not yet seen on the reader (needs an unplug after a rest). Open: whether the

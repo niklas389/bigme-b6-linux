@@ -3,9 +3,9 @@
 # today b6-power-key, later elogind). docs/rootfs.md "Power".
 #
 # Usage: b6-suspend [now|auto|pre|post|watch|usb-online|usb-host]
-#   pre         "screen off": the frontlight fades out (setting saved; Niklas 2026-12-21: keep the fade) while
+#   pre         "screen off": the frontlight fades out (setting saved; the owner 2026-12-21: keep the fade) while
 #               einkd lets the focused app draw its sleep screen; the fade starts first and is over before the
-#               first frame is driven (the sleep screen's flashes are not lit: Niklas 2026-12-18, bright in the
+#               first frame is driven (the sleep screen's flashes are not lit: the owner 2026-12-18, bright in the
 #               dark)
 #               and waits for the panel (einkctl sleep), display path off: fb0 blank 4
 #               (POWERDOWN) releases cmdq_wake_lock, which otherwise blocks suspend. No-op if the screen is already
@@ -21,7 +21,7 @@
 #               (also before the first suspend); retry aborted attempts for ABORT_TIMEOUT s; post.
 #               While the charger charges (any charger; battery status "Charging") the system does not sleep:
 #               the screen is off and the loop waits until the battery is full or USB power is gone, then
-#               sleeps (Niklas 2026-12-21). Reason: the battery's charging temperature rule (mt6357-fg) runs
+#               sleeps (the owner 2026-12-21). Reason: the battery's charging temperature rule (mt6357-fg) runs
 #               only while the system is awake, and the driver stops charging for the time of a sleep. After
 #               every wake with USB power the loop gives the charger CHARGE_SETTLE s (3) to start again, so a
 #               reader asleep on a charger is topped up at its timed wakes. Not a setting.
@@ -47,7 +47,7 @@
 #               interrupts whose count rose during the sleep ("179 mtk-pmic-keys"; /proc/interrupts, the
 #               PMIC's parent interrupt alone does not tell the power key from the RTC).
 #               Clock on the sleep screen (einkd's sleep-screen option clock=off|charging|always, Settings ->
-#               Display and light -> Sleep screen; Niklas 2026-12-21): always, or charging = while USB power
+#               Display and light -> Sleep screen; the owner 2026-12-21): always, or charging = while USB power
 #               is connected. "pre" asks einkd for it with the sleep screen (einkctl sleep clock); while the
 #               screen is off the time is brought up to date once a minute (einkctl sleep-clock: one HD
 #               update of the clock's area, no flash; each 60th a GC16): in the charging wait and in "watch" by the loop, across
@@ -61,7 +61,7 @@
 #   usb-online  exit 0 if USB power is connected
 #   usb-host    exit 0 if USB is connected to a computer: USB power and charger type SDP/CDP (BC1.2).
 #               A wall charger (DCP) is not; an unknown type counts as a computer (as before).
-#               USB_STAY_AWAKE applies only to a computer (Niklas 2026-12-07: sleep on a charger; since
+#               USB_STAY_AWAKE applies only to a computer (the owner 2026-12-07: sleep on a charger; since
 #               2026-12-21 only once the battery is full, see "now").
 # pre/post have the meaning of elogind's system-sleep hook arguments.
 # Config: /etc/b6-power.conf. Test overrides: B6_SYS, B6_RUN, B6_CONF, B6_LIGHT, B6_EINKCTL, B6_LOG,

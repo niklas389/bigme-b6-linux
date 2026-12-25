@@ -138,7 +138,7 @@ eMMC 58.2 GiB; `super` 12 GiB (slot A uses ~4.4 GiB), `userdata` 45.4 GiB (GPT, 
 | Debian (glibc, apt) | sysvinit-core possible | runs (glibc supports 4.19); large package set; systemd-free setup needs care |
 | Arch Linux ARM (glibc, pacman) | systemd | **systemd does not start**: kernel lacks `DEVTMPFS` and `FHANDLE` (certain, kernel config); needs a rebuilt kernel (GPL source) or mainline. Status of the Arch Linux ARM project: to be checked |
 
-### Decision (Niklas, 2026-12-06)
+### Decision (owner, 2026-12-06)
 
 Split `userdata` (Android stays usable after its one-time reset; a factory reset there no longer touches Linux),
 `super` kept, distribution **Alpine edge**. Split done (`docs/partitions.md`).
@@ -146,12 +146,12 @@ Split `userdata` (Android stays usable after its one-time reset; a factory reset
 ### Recommendation
 
 Option 1 (split `userdata`) + postmarketOS/Alpine now; Arch once a kernel with devtmpfs/FHANDLE exists.
-Open questions for Niklas: keep Android usable as a fallback (→ 1) or not (→ 2)? Is the current Android data
+Open questions for the owner: keep Android usable as a fallback (→ 1) or not (→ 2)? Is the current Android data
 worth backing up first (`adb pull /sdcard` works without root)? Distribution?
 
 ## Assessment after V1 (2026-12-08): mainline, distribution, Android removal
 
-Niklas (2026-12-08): how far does mainline get with what we actually use; a distribution he knows (Debian,
+The owner (2026-12-08): how far does mainline get with what we actually use; a distribution they know (Debian,
 Arch) with KOReader and more UI tooling; remove Android and simplify the boot ("on -> U-Boot -> Linux").
 
 ### What V1 uses from the stock kernel and from Android, and the mainline state
@@ -202,7 +202,7 @@ from Bigme (the e-ink driver is built in, so it is part of the GPL work); not in
   fastboot (our flashing and rescue path) and touches the protected `lk` partition.
 - What removal gives realistically, with low risk:
   1. Retire slot A (Android): free `super` (12 GiB) and Android's `userdata` (15 GiB) for Linux; the power
-     menu's "Reboot to Android" goes. Requires lifting "never write super" in `docs/safety.md` (Niklas'
+     menu's "Reboot to Android" goes. Requires lifting "never write super" in `docs/safety.md` (the owner'
      decision) and the full dump + mtkclient restore path (exists).
   2. Use the freed slot A as the **test slot** for kernel experiments (rebuilt 4.19 or mainline), with slot B
      (V1) as the fallback: LK falls back to the other slot when one fails.
@@ -211,9 +211,9 @@ from Bigme (the e-ink driver is built in, so it is part of the GPL work); not in
 
 Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.mediatek` (via web search 2026-12-08).
 
-### Decisions (Niklas, 2026-12-08)
+### Decisions (owner, 2026-12-08)
 
-1. Request the GPL source (draft: `docs/gpl-request.md`, Niklas sends it).
+1. Request the GPL source (draft: `docs/gpl-request.md`, the owner sends it).
 2. Stay on Alpine until a real switch path exists (rebuilt kernel or mainline).
 3. Retire slot A (Android); writing `super` allowed. Recovery paths are untouched: fastboot lives in LK
    (`lk_a`/`lk_b`), BROM/mtkclient in the SoC ROM; `super` only holds Android's system images (certain).
@@ -224,10 +224,10 @@ Sources: postmarketOS wiki "MediaTek Helio P35 (MT6765)", u-boot `doc/README.med
 1. Guard rules: `.claude/settings.json` moves `super`, `boot_a`, `dtbo_a`, `vbmeta_a`/`_system_a`/`_vendor_a`
    from deny to ask; CLAUDE.md and `docs/safety.md` change "never flash slot A" to "slot A = test slot".
    `preloader`, `lk*`, `seccfg`, `nv*`, `proinfo`, `otp`, `protect*` stay denied.
-2. Power menu: "Reboot to Android" becomes **"Slot A"** (`b6-power slot-a`), Niklas 2026-12-08: kept so the
+2. Power menu: "Reboot to Android" becomes **"Slot A"** (`b6-power slot-a`), the owner 2026-12-08: kept so the
    test slot can be started from the UI; later the test system gets its own switch back to slot B. **Done**
    (needs a rootfs rebuild or deploy to reach the device).
-   Guard rules (step 1), formatting `super`/`userdata` (steps 3, 4; labels `b6test`, `b6scratch`): **done 2026-12-08**. `userdata` (step 4): Niklas 2026-12-08: extra test space for now.
+   Guard rules (step 1), formatting `super`/`userdata` (steps 3, 4; labels `b6test`, `b6scratch`): **done 2026-12-08**. `userdata` (step 4): the owner 2026-12-08: extra test space for now.
 3. `super` (p42, 12 GiB): ext4, label `b6test`: root filesystem for mainline test kernels.
 4. Android's `userdata` (p47, 15 GiB): ext4 for Linux (use to decide: data/books, or more test space).
 5. Test slot procedure: test images to `boot_a` (AVB footer as for `boot_b`), slot A active; first prove that
@@ -274,7 +274,7 @@ same work for B and C, so it is not lost if the source arrives later or the targ
 Legal: reverse engineering for interoperability is permitted for the owner of a copy under the EU Software
 Directive, Art. 6 (strong evidence, not legal advice); waveform data and `eink_key` stay unpublished anyway.
 
-**Path C chosen (Niklas, 2026-12-08):** recent kernel.org kernel; work and results in `docs/mainline.md`
+**Path C chosen (owner, 2026-12-08):** recent kernel.org kernel; work and results in `docs/mainline.md`
 (M1 reached the same day).
 
 ### Trace module `kmod/b6trace` (2026-12-08; loaded twice, unloaded cleanly, no oops)
@@ -310,7 +310,7 @@ Analysis: `tools/b6trace_check.py frames --events events [--pgm dir]` checks eac
 - drive values only inside the data window, no value 3;
 - idle frames all zero.
 
-Procedure (each load approved by Niklas): copy the `.ko` to the device, `insmod b6trace.ko`, `echo arm 40 >
+Procedure (each load approved by the owner): copy the `.ko` to the device, `insmod b6trace.ko`, `echo arm 40 >
 ctl`, trigger one GC16 and one DU update, copy `events`/`frames` to `work/device/`, `rmmod`. Risk: a bug in
 a probe handler can oops the kernel. A watchdog reset re-arms the dm-verity loop. Recovery: right-most soft
 key at power-on or `01 00 00 00` to `para`+0x1000 (`docs/boot-flow.md`).

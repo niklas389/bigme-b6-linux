@@ -29,7 +29,7 @@ control lines are bits in the image, the drive voltages come only from the TPS65
 calibration: 100"** (electrical characteristics). With the Android lifetime plus our trial boots (two LK boots per
 trial) the count is very likely past 100 already (strong evidence): the stored power-up default is no longer
 guaranteed. It is used only when the chip leaves SLEEP (WAKEUP low → registers reset to the NVM default, 8.4.1);
-LK writes the registers directly on every boot. Mainline must never set PROG. **Fixed 2026-12-08** (Niklas: exception for the LK partitions for this fix, then back to the never-write
+LK writes the registers directly on every boot. Mainline must never set PROG. **Fixed 2026-12-08** (owner: exception for the LK partitions for this fix, then back to the never-write
 list): both LKs patched with `tools/lk_vcom_patch.py` (2 bytes at LK 0x4802b534: `b.n` over the PROG write and
 the PRGC poll); VCOM1/VCOM2 are still written on every boot, the EEPROM is no longer programmed. Verified in the
 LK logs of both slots (`work/device/lk-vcom-{1,2}/`): reg 3 = 0x1c, reg 4 = 0x01, no `reg = 0x4, data 0x41`, no
@@ -37,9 +37,9 @@ INT_STATUS1 poll, "set vcom success", kernel started. **Correction:** the stock 
 the first e-ink update (`eink_pre_process` → `eink_set_vcom_voltage` → `tps65185_module_vcom_set`, ~150 ms;
 `docs/eink-driver.md`, test 1). Fix: `tools/kernel_vcom_patch.py` (Image 0x71c4f0 `ldrb w8,[x28,#28]` →
 `b 0x71c574`), applied in `initramfs/build.sh`; flashed to `boot_b` 2026-12-08 after a trial from slot A
-(`vcom set ok` after 31–36 ms instead of 150 ms, panel normal: Niklas). Original `work/boot_b-2026-12-08.img`.
+(`vcom set ok` after 31–36 ms instead of 150 ms, panel normal: the owner). Original `work/boot_b-2026-12-08.img`.
 
-**Stored VCOM read 2026-12-08** (one-time exception, Niklas; `initramfs/b6vcomread.c`, mainline, i2c1 without
+**Stored VCOM read 2026-12-08** (one-time exception, the owner; `initramfs/b6vcomread.c`, mainline, i2c1 without
 client nodes; log `work/device/vcom-read-1/`): with PWRUP low and PG = 0, WAKEUP low 300 ms → high. ENABLE,
 UPSEQ0, UPSEQ1, DWNSEQ1 returned to their reset values (0x00/0xe4/0x55/0xe0), so the registers were reloaded;
 VCOM1/VCOM2 then read **0x1c/0x01 = −2840 mV** (unprogrammed default 0x7d/0x04). The EEPROM holds the correct
@@ -75,7 +75,7 @@ does that, LK apparently not) (strong evidence). The upstream TPS65185 probe dri
 8. **Bus discipline**: i2c1 gets the ICN6211 first; the TPS65185 node only in the step that may power the panel;
    `b6i2cget` keeps refusing 0x68/0x62 and the display bus. SYV776A (0x62) is not handled: if the TPS65185 does
    not answer at 0x68, stop.
-9. Every rails-on step is a separate trial with Niklas watching the panel, an escape (power key long press =
+9. Every rails-on step is a separate trial with the owner watching the panel, an escape (power key long press =
    hardware reset) and the expected result stated beforehand.
 
 ## Proposed M4 sequence
@@ -86,7 +86,7 @@ does that, LK apparently not) (strong evidence). The upstream TPS65185 probe dri
 | M4-1 | MT6765 display path in mainline: mmsys routes, RDMA0 → DSI0, MIPI-TX PHY, clocks (port from mt6768/mt8183 + stock DT/disassembly); ICN6211 on i2c1 with the stock table; 432 × 1089 @ 85 Hz all-zero frames (= idle frame: no control lines) | off (no TPS65185 node) |
 | M4-2 | Frames with the control-line template and zero drive data; verify the scanout buffer against the generator | off |
 | M4-3 | TPS65185 probe without enabling anything: REVID, VCOM check, temperature; PG wiring resolved (GPIO or a patch that polls PG over I²C) | off |
-| M4-4 | First rails-on update: one small DU area with the kernel timer, notifiers and idle frame; Niklas watches | on ≤ 0.2 s |
+| M4-4 | First rails-on update: one small DU area with the kernel timer, notifiers and idle frame; the owner watches | on ≤ 0.2 s |
 | M4-5 | Full GC16, then the update interface for einkd (frames from user space or in-kernel generator: decide after M4-4) | on per update |
 
 ## M4-1 findings: MT6765 display routing (2026-12-08)
@@ -129,7 +129,7 @@ Image 359fe5dc… (commit 68da035), slot A trial boot, rails off (no TPS65185 no
 - Certain: mediatek-drm bound rdma0 and dsi0 and registered card0; mipi-tx, mutex, mmsys and clk-mt6765-mm
   probed; chipone-icn6211 bound at i2c1 0x2c. EPD pins unchanged after probe (GPIO45 PWRUP low).
 - The read-only register checks (`/tmp/b6peek` pushed over the serial shell) froze the SoC: no shell reply,
-  USB stayed enumerated, no watchdog reset; Niklas reset it with a long power-key press. No ramoops record of
+  USB stayed enumerated, no watchdog reset; the owner reset it with a long power-key press. No ramoops record of
   this boot survived (the pstore files on V1 were from builds #10 and #17).
 - Cause (guess, the likely one): the first batch read smi_larb0 (0x14003000) while its clocks
   (CG_CON0 bits 19/20) were presumably gated; on MediaTek SoCs a read of a gated multimedia block stalls the bus.
@@ -220,7 +220,7 @@ Read-only review after M4-1. Sources: mainline 7.3.8 `drivers/regulator/tps65185
 | F15 | Upstream never writes VADJ or the strobe registers. Stock writes VADJ 0x03, UPSEQ0 0xe1, UPSEQ1 0x00, DWNSEQ0 0x1e, DWNSEQ1 0x00 **before every power on**. The chip reset values differ (UPSEQ0 0xe4, UPSEQ1 0x55, DWNSEQ1 0xe0, read 2026-12-08) and return after every SLEEP (WAKEUP low). Rail order and timing are panel-specific: stock values must be written. | certain |
 | F16 | Nothing upstream couples DRM scanout and the EPD PMIC: rails on → PG → VCOM → frames → idle frame → VCOM low → STANDBY needs a B6 component. | certain |
 | F17 | **Hang hazard.** RDMA0 → DSI is free-running video mode: if the CPU stops, the hardware keeps scanning the last buffer (strong evidence: decoupled scanout, no CPU per frame). A hang during an update with the rails on therefore repeats the last *drive* frame until the rails drop. | strong evidence |
-| F18 | **The watchdog did not end the trial-1 hang** (several minutes, USB still enumerated, no reset). `mtk_wdt` with `WATCHDOG_HANDLE_BOOT_ENABLED` pings only a watchdog LK left running, from a kernel worker; soft/hard lockup detectors are off. Either LK does not leave it armed, or the kernel was alive and only the shell was stuck. A hang with rails on is currently ended only by Niklas (long press). | certain (config, observation); cause unknown |
+| F18 | **The watchdog did not end the trial-1 hang** (several minutes, USB still enumerated, no reset). `mtk_wdt` with `WATCHDOG_HANDLE_BOOT_ENABLED` pings only a watchdog LK left running, from a kernel worker; soft/hard lockup detectors are off. Either LK does not leave it armed, or the kernel was alive and only the shell was stuck. A hang with rails on is currently ended only by the owner (long press). | certain (config, observation); cause unknown |
 | F19 | What a SoC reset does to GPIO45/43 (WAKEUP/VCOM_CTRL) before LK reconfigures them is unknown; LK powers the panel down ~3.9 s after it starts (F2). | unknown |
 | F20 | Stock precedent for "rails on, no drive": every stock update sends frames with the control-line template and drive 0 for unchanged pixels (DU partial: 116 driven pixels, all others 0) and ends with one all-zero idle frame while the rails are still on. A whole frame of drive 0 with the rails on is therefore normal stock operation. | certain (traces) |
 
@@ -239,9 +239,9 @@ Read-only review after M4-1. Sources: mainline 7.3.8 `drivers/regulator/tps65185
 **Stock comparison (correction 2026-12-08):** the hang exposure is a property of the hardware (free-running
 scanout), but the stock kernel bounds it: `mtk_wdt` plus MediaTek hang detection (`CONFIG_MTK_HANG_DETECT`,
 `hang_detect_thread`) and AEE are built in (certain); that they are armed and the timeout (~30 s) are guesses.
-After the reset LK drops the rails ~3.9 s after start (F2). Mainline today has no such bound (F18). Niklas
+After the reset LK drops the rails ~3.9 s after start (F2). Mainline today has no such bound (F18). The owner
 accepted the residual risk (2026-12-08) on the condition that R10 brings mainline at least to the stock bound.
-Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
+Power code: design A (own B6 TPS65185 driver), decided by the owner 2026-12-08.
 
 ### Additional requirements
 
@@ -257,7 +257,7 @@ Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
     closes on the cap timer, an error, or the end of the update; when it closes the rails go off first, the
     scanout is reset to the idle frame second (rails off never waits for the display).
 
-### Design choice for the power code (decision for Niklas)
+### Design choice for the power code (decision for the owner)
 
 - **A (recommended): own small B6 driver for the TPS65185** (i2c 0x68, GPIO19/43/45): exactly the stock
   sequence (R11), PG by I²C poll, cap timer, panic/reboot/shutdown notifiers, hwmon temperature, one ioctl
@@ -273,7 +273,7 @@ Power code: design A (own B6 TPS65185 driver), decided by Niklas 2026-12-08.
 | M4-2 | Frames with the control-line template and drive 0 (`tools/eink_frames.py`), scanned out and read back from the buffer, compared byte-exact to the generator | off |
 | M4-3 | PMIC driver probe without power on: REVID 0x66, VCOM read, sequence registers read, temperature; watchdog expiry test and lockup-to-panic config (R10); notifier test: panic → WAKEUP/VCOM_CTRL low seen after reboot in ramoops | off |
 | M4-3c | **First rails on = "empty update"**: power on (R11) → 10 template frames with drive 0 → idle frame → off. Stock-equivalent (F20); expected: **no visible change**; log PG timing vs stock (~26 ms) | on ≈ 0.15 s |
-| M4-4 | One small DU area (e.g. 64 × 64 black square), frames from the generator; Niklas watches | on ≈ 0.2 s |
+| M4-4 | One small DU area (e.g. 64 × 64 black square), frames from the generator; the owner watches | on ≈ 0.2 s |
 | M4-5 | Full GC16, then the update interface for einkd | on per update |
 
 ## M4-2 (2026-12-08): control-line template frame, drive 0, rails off
@@ -309,7 +309,7 @@ Static self-test `tools/tests/test_b6_epd_pmic.py` checks the properties below i
 - Kernel config for R10: `WATCHDOG_SYSFS`, soft/hard lockup detectors with panic, hung-task panic,
   `PANIC_ON_OOPS`; `panic=10` reboots after a panic.
 
-**Trial M4-3a (rails off; Niklas watching; no button presses expected)**
+**Trial M4-3a (rails off; the owner watching; no button presses expected)**
 1. Boot from slot A (trial). Expected in dmesg: REVID 0x66, the 17 registers (ENABLE STANDBY, PG 0, VCOM1/2
    0x1c/0x01 as LK wrote them), "rails off; no power interface"; `/dev/b6-epd-pmic` absent.
 2. `power_state`: off, wakeup 1, vcom_ctrl 0, pwrup 0; pinctrl: GPIO43 now low (LK left it high).
@@ -319,7 +319,7 @@ Static self-test `tools/tests/test_b6_epd_pmic.py` checks the properties below i
    On V1: pstore console shows "b6-epd-pmic: panic: VCOM_CTRL 0 PWRUP 0 WAKEUP 0". Expected screen: as on any
    reboot (LK cycles the panel on every boot, F2), nothing else.
 
-**Trial M4-3b (watchdog expiry; separate approval; Niklas present)** — image 29b9404f…: test init starts the
+**Trial M4-3b (watchdog expiry; separate approval; the owner present)** — image 29b9404f…: test init starts the
 watchdog (`b6wdping`, opens `/dev/watchdog`, WDIOC_KEEPALIVE every 10 s; `tools/tests/test_init_test.py`).
 0. From V1, pre-arm LK's own recovery: `para` (`/dev/mmcblk0p2`) + 0x1000 = `01 00 00 00` (read before: 0). After
    a watchdog reset LK sets the dm-verity state, its warning path calls `check_ota_result`, finds the flag,
@@ -330,7 +330,7 @@ watchdog (`b6wdping`, opens `/dev/watchdog`, WDIOC_KEEPALIVE every 10 s; `tools/
    (31 s minus the time since the last ping); the USB serial port disappears without a kernel message.
 3. LK: boot reason watchdog → state set → cleared by the `para` flag → slot A has no tries left → V1 from slot B.
    Check on V1: `para`+0x1000 back to 0 (LK consumed it), boot reason, LK log in expdb.
-4. Fallback if the reader powers off ~10 s into LK (flag not honoured): Niklas holds the right-most soft key at
+4. Fallback if the reader powers off ~10 s into LK (flag not honoured): the owner holds the right-most soft key at
    power-on; then the `para` write again from V1 (approval).
 5. Pass = R10 met for "kernel or user space stops pinging"; the lockup detectors cover "kernel alive but stuck".
    Consequence for later trials: every hang now ends in a watchdog reset, which re-arms the dm-verity state;
@@ -404,7 +404,7 @@ directly after → STATUS off, not tripped → buffers unchanged → idle 1 s �
 2. Watchdog checks (rails off): "mtk-wdt …: started at boot"; `wdt_bark` in `/proc/interrupts` with a count of 0
    (no storm; a wrong polarity would panic at once → the trial ends on V1, nothing powered); sysfs `nowayout` 1,
    `pretimeout` 15, `pretimeout_governor` panic; pinger active.
-3. **M4-3c, Niklas watching the panel**: `b6empty /run/b6frames/template.raw 10`. Expected: dry run 12/12 flips,
+3. **M4-3c, the owner watching the panel**: `b6empty /run/b6frames/template.raw 10`. Expected: dry run 12/12 flips,
    mean ~11.8 ms; ON ~30 ms (PG after ~13 polls, stock ~26 ms); 12/12 flips; on-time ~0.2 s; status off;
    dmesg "rails on: PG after N polls, T C, window 500 ms"; **no visible change on the panel**. Afterwards
    registers (ENABLE 0x6f → STANDBY) and pins (VCOM_CTRL 0).
@@ -415,7 +415,7 @@ directly after → STATUS off, not tripped → buffers unchanged → idle 1 s �
 
 ## M4-3c / M4-3d result (2026-12-08, image 0682f02b…, commit 5456247, `work/device/m4-3c/`)
 
-**M4-3c, first rails on (empty update)** — **passed**: electrically as planned (certain); Niklas watched the
+**M4-3c, first rails on (empty update)** — **passed**: electrically as planned (certain); the owner watched the
 panel: no visible change (certain for what the eye resolves; a sub-visible effect cannot be excluded).
 - Before: ENABLE 0x20, PG 0, INT1/INT2 0x00/0x01, VCOM1/2 0x1c/0x01, 28 °C.
 - `b6empty /run/b6frames/template.raw 10`: dry run 12/12 flips, mean 11.68 ms, max 12.13 ms (85.6 Hz);
@@ -466,11 +466,11 @@ rails-off scanout, because sending drive data without rails is not stock behavio
 (rotation as einkd, `layer_to_screen`; strong evidence: reconstructed stock screens read correctly). 128 px ≈
 11 mm.
 
-**Trial M4-4 (Niklas watching; image after commit; `para` pre-armed)**
+**Trial M4-4 (the owner watching; image after commit; `para` pre-armed)**
 0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A.
 1. Boot checks: "WDT_MODE 0x… at probe" (open question from M4-3d), PMIC probe, temperature.
 2. `b6du black`. Expected: a black square ~11 mm near the top-left; ON ~35 ms, 14 + 2 flips, rails ~0.23 s,
-   status off. Niklas reports what he sees.
+   status off. The owner reports what they see.
 3. ~10 s later `b6du white`. Expected: the square disappears (a faint DU ghost is normal).
 4. Pass = both updates as expected, no other visible change, PMIC fault bits clear (registers before / after).
    **Stop** (no further drive step) on: drive anywhere else, stripes or lines, a square in the wrong colour, flicker
@@ -486,11 +486,11 @@ First drive data on mainline.
   remains unexplained (guess: LK's mode then differed).
 - `b6du black` at 28 °C → range 9, DU `11111111111110`: dry run 16/16 flips (mean 11.79 ms); ON 35.4 ms (PG after
   9 polls); 16/16 flips; **rails on 219 ms**; status off; registers unchanged, no fault bits.
-  **Niklas: black square in the upper left, ~8 mm from the left and ~17 mm from the top, as predicted; nothing
+  **The owner: black square in the upper left, ~8 mm from the left and ~17 mm from the top, as predicted; nothing
   else changed (LK's Bigme logo and "Loading...." stayed).** → orientation, area, drive polarity and lane order
   of the generator are correct on the panel (certain).
 - `b6du white` at **27 °C → range 8**, DU `2222222222222220` (15 driven frames): 18/18 flips; rails on 243 ms;
-  status off; no fault bits. **Niklas: square white again, slightly whiter than the rest of the screen; logo
+  status off; no fault bits. **The owner: square white again, slightly whiter than the rest of the screen; logo
   and text unchanged.** The whiter square fits a full DU white drive on the square while the rest keeps LK's
   boot-screen white, plus 2 more white than black frames (temperature range changed between the updates;
   stock picks the range per update too). Net DC on the square: +2 frames toward white (~24 ms), harmless
@@ -515,7 +515,7 @@ ring of buffers (51 frames = 72 MB > the 32 MiB CMA). Unchanged: PMIC path, wind
 | Longer rails-on time | window = 40 + (frames + 2) · 14 + 100 ms: INIT 882 ms, GC16 574 ms (cap 2000); expected on-times ~0.67 s / ~0.40 s |
 | INIT frames vs LK's | assumption: LK's INIT uses the same frame format as the kernel driver (same panel timing and waveform file; LK's own frame builder not disassembled) — guess; the visual result is the check |
 
-**Trial M4-5 (Niklas watching; `para` pre-armed)**
+**Trial M4-5 (the owner watching; `para` pre-armed)**
 0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A; temperature.
 1. `b6play init_r13`. Expected: full-screen black/white flashing for ~0.6 s like at boot, ending white; the
    Bigme logo and "Loading...." are gone. 51 + 2 flips, intervals 10..14 ms, status off.
@@ -538,8 +538,8 @@ ring of buffers (51 frames = 72 MB > the 32 MiB CMA). Unchanged: PMIC path, wind
 
 ## M4-5 result (2026-12-08, image 4a9048e9…, commit 7c3cc19, `work/device/m4-5b/`) — passed
 
-First full-screen updates on mainline; every step Niklas-observed.
-| Step | Frames / intervals | Rails on | Niklas |
+First full-screen updates on mainline; every step the owner-observed.
+| Step | Frames / intervals | Rails on | The owner |
 |---|---|---|---|
 | `init_r13` (28 °C) | 53/53, 12.126–12.137 ms, copy ≤ 0.92 ms | 680 ms | display cleared to white, "two black flashes" = the two black phases of the INIT sequence |
 | `gc16_up_r9` (28 °C) | 31/31, 12.127–12.136 ms | 413 ms | 16 bands black (left) → white (right), clean, no distortion between bands |
@@ -550,12 +550,12 @@ ON 35.5–35.9 ms (PG after 9 polls) every time; STATUS off, no window trip, PMI
 after every step. Frame period on this mode is 12.13 ms (82.4 Hz; the earlier means of 11.2–11.8 ms were
 wall-clock flip waits, not vblank timestamps).
 
-**Black dots**: under a flashlight Niklas sees randomly scattered single black dots on the white screen, no
+**Black dots**: under a flashlight the owner sees randomly scattered single black dots on the white screen, no
 pattern. They stay **at the same positions after a second INIT** (every pixel driven through two full black/white
 cycles) → fixed panel or cover-layer features, not drive residue (strong evidence). Not known whether they
 existed before (no earlier flashlight check). Against a cause in our updates (strong evidence): stock waveforms,
 stock frame counts and timing, no PMIC faults, and every dot position got the same drive as its neighbours (a
-data fault would follow the square, a band edge or a column). **Checked on V1 the same day (Niklas): the dots are
+data fault would follow the square, a band edge or a column). **Checked on V1 the same day (owner): the dots are
 still there, also through LK's own boot INIT** → fixed panel features independent of our updates (certain that
 our updates do not change them). Baseline for later trials: compare dot positions under a flashlight.
 
@@ -565,7 +565,7 @@ Return with `reboot -f`: see `after.txt` (`para`, `seccfg`).
 
 Step E0 of `docs/eink-engine.md`: first in-kernel frame path. The engine core (E1, `mainline/eink/`) runs in the
 kernel for the first time and streams its frames through a hook in mediatek-drm into RDMA0, one per vblank.
-**The rails stay off by construction**; Niklas's check is only that nothing changes on the panel.
+**The rails stay off by construction**; the owner's check is only that nothing changes on the panel.
 
 ### Facts the design rests on
 | Fact | Source | Confidence |
@@ -616,7 +616,7 @@ kernel for the first time and streams its frames through a hook in mediatek-drm 
 | Work in IRQ context | the IRQ only selects a prepared buffer and writes the same registers as today; generation and copies run in process context |
 | Waveform data in the image | only in the test image (like the M4-5 frames), from `work/`/`dumps/`, never committed |
 
-### Trial E0 (Niklas watching; `para` pre-armed)
+### Trial E0 (the owner watching; `para` pre-armed)
 0. From V1: `para`+0x1000 = 1, write `boot_a`, trial boot slot A. PMIC STATUS = off.
 1. `b6e0 verify init_r13`, `verify gc16_up_r9`, `verify gc16_down_r9`: FNV = manifest, 0 read-back
    mismatches.
@@ -672,7 +672,7 @@ before the hook, `put` after the final waits; image a4c6cef2… (test asserts th
 
 ## E0 result (2026-12-08, image a4c6cef2…, commit 467775e, `work/device/e0b/`) — passed
 
-Trial 1: Niklas saw no change on the panel (as expected, rails off). Rerun with the vblank reference:
+Trial 1: the owner saw no change on the panel (as expected, rails off). Rerun with the vblank reference:
 | Run | Result |
 |---|---|
 | `verify` init_r13, gc16_up_r9, gc16_down_r9 | **pass**: FNV = manifest; 51 + 29 + 29 frames read back from the scanout buffer after scanout, all equal; idle latched, state done |
@@ -690,13 +690,13 @@ E2 turns the E0 spike into the driver of `docs/eink-engine.md`: user space sees 
 plane, damage clips and a waveform-mode property; the engine generates the frames, owns the scanout through the
 E0 hook and switches the rails through `b6-epd-pmic`. **New compared with every earlier step: the kernel, not a
 test tool, decides when the rails go on**, driven by any KMS client. E2 is therefore split: E2a with the rails off
-by construction (as E0), E2b with the power path, one trial per step with Niklas watching.
+by construction (as E0), E2b with the power path, one trial per step with the owner watching.
 
 ### What is already proven (and reused unchanged)
 | Item | Evidence |
 |---|---|
 | PMIC sequence, VCOM set/verify (never PROG), PG polling, OFF, window hrtimer (GPIO drop in hard IRQ), panic/reboot/shutdown notifiers, watchdog reset of hangs (R10) | M4-3a…d, used by every rails-on update in M4-4/M4-5 |
-| Frame format, waveform tables, temperature-range rule, INIT independent of the old image, GC16/DU sequences | M4-4, M4-5 on the panel (Niklas) |
+| Frame format, waveform tables, temperature-range rule, INIT independent of the old image, GC16/DU sequences | M4-4, M4-5 on the panel (owner) |
 | E1 core and fast path byte-identical to `eink_frames.py`; in-kernel frames byte-identical; hook latches one frame per 12.13 ms vblank, 0 underruns | `test_eink_core.py`, E0 |
 
 ### Design decisions for E2
@@ -752,9 +752,9 @@ logs "would power on, window N ms"):
 3. Fault injection (debugfs, E2a only): skip a frame copy (→ underrun abort), CRTC disable mid-update (→ "power
    off" stub called before the hardware stops), no vblank for 50 ms (→ engine watchdog). Each must end with the
    idle frame and the stub OFF.
-4. Pass = all FNV equal, all faults handled, no warnings; Niklas: no change on the panel.
+4. Pass = all FNV equal, all faults handled, no warnings; the owner: no change on the panel.
 
-**E2b — rails on** (image with `B6_EPD_PMIC_POWER`, without UAPI and without fault injection), Niklas watching,
+**E2b — rails on** (image with `B6_EPD_PMIC_POWER`, without UAPI and without fault injection), the owner watching,
 expected result stated before each step, `para` pre-armed:
 1. `b6e2 init` → as M4-5 step 1. 2. `b6e2 gc16 ramp` / `gc16 white` → bands and back. 3. `b6e2 du square` /
    back. 4. `b6e2 gl16 text`, `glr16 text`. 5. Optional, separate approval: client killed during a GC16 update →
@@ -823,7 +823,7 @@ engine's power calls are a stub (counted, logged at debug level) and `b6-epd-pmi
 `test_b6e2.py`, `test_eink_core.py` (+ `eink_wf_check`), `test_b6_epd_pmic.py` (conditional-nesting aware). All
 self-tests pass; kernel build without warnings.
 
-**Trial E2a** (Niklas watching; `para` pre-armed; rails stay off): boot, `dmesg | grep -i "b6eink\|panel-b6"`
+**Trial E2a** (the owner watching; `para` pre-armed; rails stay off): boot, `dmesg | grep -i "b6eink\|panel-b6"`
 (engine attached, "power stub"), `cat /sys/kernel/debug/b6eink/state`, `b6e2`. Expected: PASS, every report
 `status ok` except the two fault steps, power ons = offs, no kernel warnings; **no change on the panel**. Logs to
 `work/device/e2a/`.
@@ -858,7 +858,7 @@ for INIT, frame count, FNV of all frames, latched = frames + 1, intervals 12.13 
 CRTC disable during a GC16 update waited 604 ms for it, then power off; re-enable → whole-plane GC16; TEST_ONLY
 refuses a scaled plane and waveform 9. No "dotclock" errors, no kernel warnings. Generation (3 threads): GC16 r9
 29 frames 14–42 ms partial, ~107 ms full screen; INIT 51 frames 354 ms (first update incl. frame buffer setup).
-Frame copy ≤ 1.09 ms. Niklas: no change on the panel in runs 1 and 2. Back on V1: `para` consumed, `seccfg` 0,
+Frame copy ≤ 1.09 ms. The owner: no change on the panel in runs 1 and 2. Back on V1: `para` consumed, `seccfg` 0,
 slot B active. Procedure note: the reboot from V1 must be its own SSH command
 (`sync; setsid sh -c "sleep 1; reboot" </dev/null >/dev/null 2>&1 &`), not chained after `b6slot`.
 
@@ -896,12 +896,12 @@ rails-on step follows.
 
 **`b6e2 steps`** (one process, `setsid`, log in `/tmp/b6e2.log`): refuses unless the engine reports "faults 0 power
 on", and if `/dev/b6-epd-pmic` exists; first step must be full screen. Before each later step it waits for
-`/tmp/b6e2.go` (Claude creates it after Niklas confirmed the previous result). Per step: report vs model (as E2a),
+`/tmp/b6e2.go` (Claude creates it after the owner confirmed the previous result). Per step: report vs model (as E2a),
 power status not tripped and PG reached, PMIC INT1 (TSD/HOT/UVLO) and INT2 (undervoltage/VCOM) without fault bits
 through the driver's read-only `registers` file (labels from the datasheet layout, strong evidence; M4-3c
 baseline INT1 0x00, INT2 0x01 = EOC). Host-checked against the Python rules + reference generator.
 
-**Trial E2b** (Niklas watching; `para` pre-armed): `b6e2 steps init ramp white square unsquare text textr`
+**Trial E2b** (the owner watching; `para` pre-armed): `b6e2 steps init ramp white square unsquare text textr`
 | Step | Expected on the panel | Rails |
 |---|---|---|
 | init | INIT flashing, ends white | ~0.65 s |
@@ -912,14 +912,14 @@ baseline INT1 0x00, INT2 0x01 = EOC). Host-checked against the Python rules + re
 | text | text-like black pattern in the lower part (y 1080–1320) | ~0.4 s |
 | textr | the pattern changes, same region | ~0.4 s |
 Then the final go: b6e2 exits (plane disabled, rails stay off). Abort at any surprise: kill `b6e2` (same path as an
-exit) or `reboot -f`. Pass = all steps as expected (Niklas), all checks ok, no PMIC faults, no window trips, latch
+exit) or `reboot -f`. Pass = all steps as expected (owner), all checks ok, no PMIC faults, no window trips, latch
 intervals 12.13 ms. The plan's optional step (client killed during a GC16 update) needs its own approval later.
 
 ## E2b trial (2026-12-08, image 01c4c0f0…, commit 8395918, `work/device/e2b/`): kernel-driven updates passed, H5 too strict
 
 - Boot: engine "panel power on", `faults 0`, no `/dev/b6-epd-pmic`; PMIC baseline ENABLE 0x20, INT1/INT2 0x00/0x00,
   VCOM 0x1c/0x01.
-- `b6e2 steps init ramp white square unsquare text textr`: **all 7 steps as expected on the panel (Niklas)** and
+- `b6e2 steps init ramp white square unsquare text textr`: **all 7 steps as expected on the panel (owner)** and
   every check ok: FNV = model, latched = frames + 1, intervals 12130–12131 µs, 0 underruns, PG after 9 polls,
   no window trip, PMIC INT1 0x00 / INT2 0x01 (EOC only) after every step, 28 °C (range 9; INIT 13).
   Rails on: INIT ~0.64 s, GC16 ~0.37 s, DU ~0.19 s, GL16/GLR16 ~0.37 s. GL16 and GLR16 ran on the panel for the
@@ -928,18 +928,18 @@ intervals 12.13 ms. The plan's optional step (client killed during a GC16 update
   does not compare the first step's FNV): the `white` update was **refused safely**: reading 28 °C (range 9) →
   frames → power on read 27 °C (range 8) → rails off, regenerate → power on read 28 °C → "temperature range changed
   twice" → abort. The rails were on twice for the PG sequence only, with the idle frame on the scanout (as
-  M4-3c); no PMIC fault; panel unchanged (Niklas). Cause: the ±1 °C jitter of the reading on a range boundary;
+  M4-3c); no PMIC fault; panel unchanged (owner). Cause: the ±1 °C jitter of the reading on a range boundary;
   my H5 rule was too strict. **Fix:** regenerate only if the power-on reading differs by more than 2 °C
   (`TEMP_TOL`; stock uses a reading up to 10 s old). Rebuilt: image 2e01a989….
 - Procedure: `b6sh.py --push` failed once: inside the chroot `stty -F /dev/ttyGS0` reports "Not a tty", so the tty
   stayed in line mode (control bytes in the gzip data consumed, guess); a retry got through (md5 equal). Second candidate:
-  the USB-C cable (Niklas: possibly broken at one end; a new one arrives 2026-12-09). Open; avoided by putting
+  the USB-C cable (owner: possibly broken at one end; a new one arrives 2026-12-09). Open; avoided by putting
   tools into the image; retest the push with the new cable.
 - Back on V1: `para` consumed, `seccfg` 0, slot B active.
 
 ## E2b result (2026-12-08, image 2e01a989…, commit ebb8191, `work/device/e2b/`) — passed
 
-Re-test `b6e2 steps init text textr`: **PASS, 0 failed checks**, all three as expected on the panel (Niklas: INIT
+Re-test `b6e2 steps init text textr`: **PASS, 0 failed checks**, all three as expected on the panel (owner: INIT
 to white, pattern in the lower part only, GLR16 change in the same region only). FNV = model, intervals 12130–12131
 µs, 0 underruns, PG after 9 polls, no window trip, PMIC INT1 0x00 / INT2 0x01 after every step, 28 °C (no
 temperature regeneration needed). No kernel warnings. Back on V1: `para` consumed, `seccfg` 0, slot B active.
@@ -974,14 +974,14 @@ Tests: `test_einkd.py` (helpers in the self-test build: inverse rotation, mode m
 end-to-end zone test; static KMS rules), `test_mtk_eink.py` (drain order), `test_b6_epd_pmic.py` (off time).
 The ioctl path of the KMS backend runs only on the device (no e-ink DRM device on the host).
 
-### E3a trial plan (each device step with Niklas's approval; Niklas watches the panel)
+### E3a trial plan (each device step with the owner's approval; the owner watches the panel)
 Pre-arm `para`, write `boot_a`, set slot A for one try, reboot (as E2b). In the shell:
 `EINKD_STATE=/tmp/policies /run/b6bin/einkd -v 2>/tmp/einkd.log &`
 1. einkd start: log "KMS backend … soft-key zone on"; first update after boot forced INIT, full. Expect: INIT
    flashing, then plain white.
 2. `/run/b6bin/einkterm -f /usr/share/einkd/font.psf -s 2 /bin/sh &`: expect the prompt at the top (below
    an empty 64 px bar area) and the on-screen keyboard at the bottom.
-3. Niklas types `echo hi` + Enter on the on-screen keyboard: expect DU updates per key, the output line, then
+3. The owner types `echo hi` + Enter on the on-screen keyboard: expect DU updates per key, the output line, then
    after the pause the GC16 clean over the typed area.
 4. Soft key 3 (middle, "back" = Up in einkterm): expect `echo hi` again on the prompt line (zone → key, no touch).
 5. `einkctl sleep`: expect no visible change (no sleep screen client), einkd log "display off after N ms",
@@ -995,7 +995,7 @@ unexpected on the panel → stop einkd, reboot to V1.
 ## E3a trial (2026-12-08, image 3bff25ab…, commit 40c664e, `work/device/e3a/`) — passed without touch
 
 einkd chose the KMS backend by itself. 11 updates, all `status ok`, 0 underruns, PG after 9 polls, PMIC INT1 0x00
-/ INT2 0x00–0x01 after every step, no kernel warnings. Niklas watched every step:
+/ INT2 0x00–0x01 after every step, no kernel warnings. The owner watched every step:
 1. einkd start: forced INIT, full screen (51 frames) → plain white. ✔
 2. einkterm: focus GC16 (full) + DU over the text area → prompt at the top, keyboard at the bottom. ✔
 3. `echo hi` + Enter through einkterm's input FIFO (one key per 300 ms): 7 DU updates, then one merged DU with
@@ -1033,8 +1033,8 @@ Findings:
 ## E3a-2 trial (2026-12-08, image c5f70338…, `work/device/e3a2/`)
 
 **Auto clean (einkd GL16 after 400 ms idle) verified on the panel:** typing via einkterm's FIFO, 66 DU updates
-and 5 cleans (one after each typing pause and after each command output), all `ok`, PMIC clean. Niklas: "Line was
-redrawn without a black flash. Text looks very crisp after the redrawing." Open (Niklas): on V1 the stock clean
+and 5 cleans (one after each typing pause and after each command output), all `ok`, PMIC clean. The owner: "Line was
+redrawn without a black flash. Text looks very crisp after the redrawing." Open (owner): on V1 the stock clean
 made nicely drawn Quick Settings text (colour/sharpness) look worse; revisit the cleaning on both kernels later.
 
 **Touch diagnostics** (mainline): the controller NACKs every read at 0x38 (chip id 0xa3, 0xa6, 0xa8, 0x00); a scan
@@ -1072,15 +1072,15 @@ V1 → mainline warm reboot and the fix is a reset/power sequence or a later pro
 ## E3a-3 trial (2026-12-08, image 338403b7…, commit c075c28, `work/device/e3a3/`) — E3a complete
 
 Touch probes at boot (`generic ft5x06 (86)` at 0.67 s, GPIO72 high). einkd: KMS backend, soft-key zone on.
-Niklas, all as expected: INIT → white; einkterm; `echo hi` + Enter typed **on the on-screen keyboard**; soft key 3
+The owner, all as expected: INIT → white; einkterm; `echo hi` + Enter typed **on the on-screen keyboard**; soft key 3
 (middle) brought `echo hi` back (zone → KEY_BACK → Up); GL16 auto clean after the pauses ("more redraws than on V1,
 as expected"). `einkctl sleep`: display off after 17 ms, rails down (ENABLE 0x20, PG 0x00), GPIO72 stays high;
-Niklas tapped keys repeatedly while asleep: touch IRQs 410 → 1515, no update, nothing on the panel. `einkctl
+the owner tapped keys repeatedly while asleep: touch IRQs 410 → 1515, no update, nothing on the panel. `einkctl
 resume` + one key: one full GC16 with the character, then the GL16 redraw. 22 updates, all `ok`, PMIC INT1
 0x00 / INT2 0x00–0x01, no kernel warnings.
 
 **E3a done.** Open from E3a: drain on CRTC disable not exercised on the device (einkd never has a queued update
-at sleep; a b6e2 step can force it); typing latency (~0.43 s per update with the 200 ms off gap → E4); Niklas:
+at sleep; a b6e2 step can force it); typing latency (~0.43 s per update with the 200 ms off gap → E4); the owner:
 cleaning quality to revisit on both kernels (V1 Quick Settings text looked worse after the stock clean).
 
 ## E3b trial (2026-12-08, boot_a dcd16311…, p42 root 8cfb15ba…, `work/device/e3b/`)
@@ -1089,7 +1089,7 @@ The mainline init switched to the Alpine root on p42 at 10.7 s (`mainroot: switc
 `b6-resize` grew it to 11.8 GiB on first boot; OpenRC started einkd, einkterm, b6-launcher, b6-overlay,
 b6-statusbar, b6net, b6-time, dropbear. The watchdog pinger from the initramfs kept running (watchdog active).
 SSH over b6net (`tools/b6net.py --serial …-if02`) works; clock synced from the host.
-Niklas: launcher and status bar shown, Settings opened, KOReader opened; book copied from V1's `/root/Books`
+The owner: launcher and status bar shown, Settings opened, KOReader opened; book copied from V1's `/root/Books`
 (p50 mounted read-only `noload`, then unmounted): text looks good, nothing cut off. Page turns run as a full-
 screen DU, then ~0.9 s later einkd's GL16 auto clean: "first change is relatively quick, but looks a bit harsh,
 after the cleanup it looks perfect". 47 updates, all `ok`, PMIC INT1 0x00 / INT2 0x01, no KOReader errors.
@@ -1100,7 +1100,7 @@ Gaps as planned: no battery %, WiFi, frontlight, power key; MTP not set up.
 
 Baseline (E3b, debugfs `last`, small GL16): generation 13 ms, 29 frames streamed 352 ms, power on PG after 9 polls
 (~25-30 ms incl. temperature and register writes), and every back-to-back update waits up to OFF_MIN_MS 200 ms.
-Niklas (2026-12-08): good in all modes, safe, as fast and accurate as each mode allows.
+The owner (2026-12-08): good in all modes, safe, as fast and accurate as each mode allows.
 
 | Item | Design |
 |---|---|
@@ -1115,17 +1115,17 @@ Niklas (2026-12-08): good in all modes, safe, as fast and accurate as each mode 
 
 Report (`b6eink/last`): `chain` (0 = fresh power on, k = k-th chained update), `on_us` (power on time); dmesg
 marks chained updates. Static tests: `test_mtk_eink.py` (chain conditions, order, requeue, drain), 
-`test_b6_epd_pmic.py` (extend checks). Trial plan: typing in einkterm and KOReader page turns with Niklas
+`test_b6_epd_pmic.py` (extend checks). Trial plan: typing in einkterm and KOReader page turns with the owner
 watching; `dmesg | grep b6eink` for chained updates, `underruns 0`, PMIC INT1/INT2 clean; sleep right after typing
 (drain).
 
 ## E4 trial (2026-12-09, boot_a 2ded8b60…, kernel #41, `work/device/e4/`) — passed
 
-Typing in einkterm and KOReader page turns (Niklas: "maybe a bit better, text itself looks good"; KOReader
+Typing in einkterm and KOReader page turns (owner: "maybe a bit better, text itself looks good"; KOReader
 unchanged: quick DU + clean). 120 updates, **71 chained** (no power cycle), 49 power ons, 0 failures, 0 underruns,
 intervals 12.126–12.135 ms, PMIC INT1 0x00 / INT2 0x01, no window trip, no extend refusal. Power on 35.8 ms
 (`on_us`, PG after 9 polls). Full-screen GL16 generation 107 ms (3 threads). Sleep (`einkctl sleep`): sleep screen
-GC16, CRTC disabled, rails off; resume: full GC16; KOReader intact afterwards (Niklas did not watch the transition).
+GC16, CRTC disabled, rails off; resume: full GC16; KOReader intact afterwards (the owner did not watch the transition).
 Not exercised: a chain cap of 8, an extend refusal, requeue after a failed update (static tests only).
 
 ## Open questions

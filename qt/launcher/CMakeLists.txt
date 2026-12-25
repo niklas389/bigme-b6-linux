@@ -1,4 +1,4 @@
-# b6-launcher: home screen (Qt port of Niklas's inkpad-office launcher, commit 98c2509). docs/system-app.md
+# b6-launcher: home screen (Qt port of the owner's inkpad-office launcher, commit 98c2509). docs/system-app.md
 qt_add_executable(b6-launcher main.cpp launcher.cpp launcher.h weather.cpp weather.h)
 target_include_directories(b6-launcher PRIVATE ${CMAKE_SOURCE_DIR}/../einkd)
 qt_add_qml_module(b6-launcher URI B6Launcher VERSION 1.0

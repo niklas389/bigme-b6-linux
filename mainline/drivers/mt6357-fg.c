@@ -99,7 +99,7 @@
 #define CHG_SETTLE_POLL_MS	2000
 #define FULL_HOLD		1	/* %: after "Full" 100 % stays shown until the battery is this far below the
 					 * full point. A resting battery may be up to CHG_RECHARGE below it: unplugged,
-					 * the display fell to 99 % at once (Niklas 2026-12-22: "feels like something is
+					 * the display fell to 99 % at once (the owner 2026-12-22: "feels like something is
 					 * wrong") */
 #define CHG_RECHARGE		200	/* 0.01 %: a resting (full) battery is charged again this far below full */
 /* charge currents by charger type (stock DT "mediatek,charger", MediaTek's switch-charging table) */

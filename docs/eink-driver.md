@@ -247,7 +247,7 @@ Before each update libminiui writes `1` to `/sys/kernel/debug/eink_debug/clean_a
 
 Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/device/2026-12-06_linux1/eink_test*.txt`.
 
-| # | Update | Driver log | Panel (Niklas) |
+| # | Update | Driver log | Panel (owner) |
 |---|---|---|---|
 | 1 | mode 0x04, white, full | VCOM programmed (−2840 mV), key fail (non-fatal), TPS65185 power good, 29 frames, but 30× "dsi is closed now" + "Fatal error … display path already busy" | **cleared to white** |
 | 2 | 0x04, `frame` pattern | 29 frames, no warnings | border top/bottom/right + box visible; top/bottom/box **grey**, right border black; left border missing |
@@ -268,7 +268,7 @@ Tool: `initramfs/eink-test.c` (pushed with `tools/b6sh.py --push`), logs `work/d
   driver only drives changed pixels and its view matched the (wrongly converted) target. Not investigated further.
 - The first update after boot logs "Fatal error … already busy" + "dsi is closed" per frame, but is shown.
 
-**Y8 result 2026-12-06 (certain, Niklas):** `frame` → black border on all four sides, box at top right; `bars` →
+**Y8 result 2026-12-06 (certain, the owner):** `frame` → black border on all four sides, box at top right; `bars` →
 grey steps visible. Uniform black/white were clean before. → The panel works from our Linux with the stock driver:
 ION buffer, Y8, format 1, mode 0x04, one ioctl.
 
@@ -346,7 +346,7 @@ dark/bleach are own extensions).
 Measured hwcomposer commits (logcat, certain): Fast → `mode=b2,dither=3`; HD 256 → `mode=b1,dither=4` and
 after a few s "handle delay clean" → `mode=4` (GC16) full screen; Regal → `mode=b4,dither=0`;
 Extreme → `mode=b3,dither=3`. All commits were full screen (`update_area=(0,0,1447,1071)`), `format=0`; the
-kernel only drives changed pixels. The order Niklas remembered (Default, Comic, Magazine, Default, Custom)
+kernel only drives changed pixels. The order the owner remembered (Default, Comic, Magazine, Default, Custom)
 does not match the logged order (Default → Magazine → Comic → Video → Default, both rounds); the code mapping
 above is authoritative.
 
@@ -357,14 +357,14 @@ unavailable or fall back. Key handling: `docs/safety.md` (never commit).
 #### Modes compared on the panel from our Linux (2026-12-06)
 
 `eink-test -m <mode> -d <dither> -p rbars`, then `-p bars` (every pixel changes), eink_key present.
-Logs: `work/device/2026-12-06_linux1/eink_mode_*.txt`, `eink_regal_key.txt`. Observations by Niklas.
+Logs: `work/device/2026-12-06_linux1/eink_mode_*.txt`, `eink_regal_key.txt`. Observations by the owner.
 
 | Bigme mode | Sent | Kernel `map=` (certain) | Observed |
 |---|---|---|---|
 | Regal | 0xb4, dither 0 | 0x40 GLR16 | 16 grey bands correct |
 | HD 256 | 0xb1, dither 4 | 0x21 (so `disable_glx16` = 0) | ≤ 1 s; bands update individually, each flashes white then settles; 16 levels |
 | Fast | 0xb2, dither 3 | 0x02 DU | much faster, whole screen at once, no white flash; darkest two and lightest two bands look identical (DU = black/white + dither) |
-| Extreme | 0xb3, dither 3 | 0x10 A2 (so no 4-bit mode) | looks like Fast for a single still image; difference expected in latency and ghosting during scrolling/video (Niklas, from Android use) |
+| Extreme | 0xb3, dither 3 | 0x10 A2 (so no 4-bit mode) | looks like Fast for a single still image; difference expected in latency and ghosting during scrolling/video (owner, from Android use) |
 | Hyper | 0xb7, dither 3 | 0xb7 → `[Eink]This mode(0xb7) is unsupport`, update rejected (`ret = -1`) | no change; Hyper is not supported by this kernel/panel (whether Android hides or rejects it: not checked) |
 
 With Fast/Extreme the log shows `auto_clean(0, 1, 0)`; no kernel-initiated clean was seen within 6 s, so the
@@ -432,7 +432,7 @@ Profiles after the presets: default = fast, magazine = hd, comic = regal, video 
 the area drawn since the last clean after 2 s (default, magazine) / 3 s (video) / off (comic). Regal falls back
 to hd without `/vendor/system/eink_key`. Self-test: `tools/tests/test_einkd.py`.
 
-Verified on the panel 2026-12-06 (Niklas, `work/device/2026-12-06_linux1/einkd_first.txt`): startup GC16 white;
+Verified on the panel 2026-12-06 (owner, `work/device/2026-12-06_linux1/einkd_first.txt`): startup GC16 white;
 `einkctl fill 0 100 100 400 300` → black box at the top left in portrait, correct size; erase/redraw in fast, then
 the automatic clean ~2 s later (box briefly white, then back). Canvas orientation confirmed (certain).
 
@@ -444,7 +444,7 @@ console font scaled by an integer factor; one einkd update per batch over the ch
 Input for now: FIFO `/run/einkterm.in` (`printf 'ls\n' > /run/einkterm.in`) or stdin if it is a tty.
 Font: not committed; e.g. `zcat /usr/share/kbd/consolefonts/Lat2-Terminus16.psfu.gz` (8×16, ×2 = 16×32 →
 67 columns × 45 rows). Larger native fonts: `terminus-font` package (`ter-v32n`).
-Verified on the panel 2026-12-06 (Niklas): BusyBox banner, `uname -a` and `ls -l /` output readable at scale 2.
+Verified on the panel 2026-12-06 (owner): BusyBox banner, `uname -a` and `ls -l /` output readable at scale 2.
 
 ### einkkbd: on-screen keyboard (2026-12-06)
 
@@ -453,7 +453,7 @@ one-shot Shift and Ctrl, auto-repeat for Bksp and arrows; soft keys (left → ri
 Writes into einkterm's FIFO; einkterm runs with `-H 1024` (67 × 32). Key press shown inverted for 150 ms (fast).
 Touch: `fts_ts_b6` reports X 0..1072, Y 0..1448 (EVIOCGABS) = canvas pixels 1:1 (certain). It **repeats
 `ABS_MT_TRACKING_ID` in every report (~10 ms) while the finger is down**; a new touch is the change from −1 to
-≥ 0 (the first version counted each report: 7 characters per tap). Verified by Niklas 2026-12-06: typing works,
+≥ 0 (the first version counted each report: 7 characters per tap). Verified by the owner 2026-12-06: typing works,
 one character per tap.
 
 ## Stock A2 and dither type 3 (trace 2026-12-13)
@@ -652,7 +652,7 @@ Logs: `work/device/2026-12-07-einkd-zones-v.log`, `-restart-dmesg-full.log`, `-r
   REGAL updates, each a black flash (certain, einkd log). Fixed in einkd: GC16 rects merge, one
   follow-up for their union. A grey block with part of a button, shifted ~300 px, appeared in a strip
   no update ever covered (certain from the log): the driver drew it itself; with the merged updates it
-  is gone (panel, Niklas 2026-12-07). Cause inside the driver unknown (guess: many queued updates).
+  is gone (panel, the owner 2026-12-07). Cause inside the driver unknown (guess: many queued updates).
 - **Stretched copies of KOReader's UI after its start:** einkd's focus GC16 showed the new app's surface
   before its first frame; KOReader's unfinished frame (stretched ~1.35x across, ≈ 1448/1072: laid out for
   the other orientation, guess) stayed as a ghost under the first real frame in DU. Fixed: the focus

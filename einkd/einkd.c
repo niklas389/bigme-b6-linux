@@ -273,7 +273,7 @@ static const struct { const char *key; size_t off; int min, max; } POLICY_KEYS[]
  * device): Magazine colour enhance 80, Comic contrast 90 + colour enhance 90, anti-flicker for
  * Default/Video. Default's 70 is set but has no effect: Bigme zeroes colour enhance in the Default and
  * Video refresh modes (178/179 = einkd FAST/EXTREME, see policy_lut). Custom starts as Default.
- * Scroll mode on in all of them (Niklas 2026-12-07: A2 while scrolling, then the chosen mode). */
+ * Scroll mode on in all of them (the owner 2026-12-07: A2 while scrolling, then the chosen mode). */
 static const struct policy PRESETS[EINKD_NPROFILES] = {
 	[EINKD_PROF_DEFAULT]  = { .mode = EINKD_FAST, .auto_clean = 1, .scroll = 1, .anti_flicker = 1, .color_enhance = 70 },
 	[EINKD_PROF_MAGAZINE] = { .mode = EINKD_HD, .scroll = 1, .color_enhance = 80 },
@@ -1003,7 +1003,7 @@ static int sleep_shown(const struct state *st, struct rect r)
  * Around a sleep (not in sleep mode "app", which sends the app's own sequence as it comes):
  * - PREPARE_SLEEP .. SLEEP_READY: the app draws its sleep screen. Composed and held; sleep_settle sends the final
  *   image once, in the sleep-screen quality. KOReader sends a white flash, the cover, and with its "extra
- *   redraws" black and the cover again: four full GC16s, 2.2 s until the display was off (Niklas 2026-12-20).
+ *   redraws" black and the cover again: four full GC16s, 2.2 s until the display was off (the owner 2026-12-20).
  * - after SLEEP_READY and while asleep: the sleep screen is final. Later updates are composed, held and sent on
  *   resume (sleep_resume), unless the panel shows that image already (the extra redraws end with the cover).
  *   On mainline an EXTREME there became the driver's 8-pass Video job over the GC16 sleep screen and left it
@@ -1159,7 +1159,7 @@ static void compose_all(struct srv *s, long long now)
 
 /* einkd's own sleep screen, for a focused app that draws none (launcher, Qt apps, KOReader without a
  * screensaver): the screen as it is, lightly blurred and faded, with a small picture at the bottom right
- * (Niklas 2026-12-21, as PocketBook does it). It tells a sleeping reader from one that is on, and what is on the
+ * (the owner 2026-12-21, as PocketBook does it). It tells a sleeping reader from one that is on, and what is on the
  * page stays recognisable. The picture is a PAM file (GRAYSCALE_ALPHA; tools/b6_sleep_image.py), optional. */
 #define SLEEP_BLUR_DEFAULT 2    /* strength 0..4 -> box radius in pixels (0 = no blur, faded only) */
 static const int sleep_blur_radius[5] = { 0, 1, 2, 4, 7 };
@@ -1220,9 +1220,9 @@ static int sleep_app_drew(struct srv *s)
 	return 0;
 }
 
-/* ---- Clock on the sleep screen (Niklas 2026-12-21; clock=charging|always) ----
+/* ---- Clock on the sleep screen (the owner 2026-12-21; clock=charging|always) ----
  * The time in the upper middle of the screen, laid over the sleep screen (an app's or einkd's own): black digits
- * with a white rim, no box (Niklas). b6-suspend asks for it: CTL_SLEEP arg 1 (part of the one sleep-screen
+ * with a white rim, no box (owner). b6-suspend asks for it: CTL_SLEEP arg 1 (part of the one sleep-screen
  * update), then CTL_SLEEP_CLOCK once a minute (system sleep: by RTC alarm).
  * Digits: the atlas of b6-clockfont (qt/clockfont: "0123456789:" in the UI font, a PGM of 11 cells; file
  * EINKD_CLOCK_FONT, default /run/b6-clock.pgm, read again when it changed). Without it einkd's own: round
@@ -2090,7 +2090,7 @@ static void sleep_settle(struct srv *s, long long now)
 {
 	s->p.noclean = 1;
 	/* einkd's own sleep screen only when the app in front draws none for this sleep ("Leave screen as is" in
-	 * KOReader: Niklas 2026-12-21). It drew one when the screen differs from the one at CTL_SLEEP, or when it
+	 * KOReader: the owner 2026-12-21). It drew one when the screen differs from the one at CTL_SLEEP, or when it
 	 * sent damage while it prepared (the same picture again). And it still shows one when the screen is the last
 	 * sleep screen it drew: after presses back to back KOReader's cover from the sleep before was still up, it
 	 * drew nothing, and einkd blurred and faded the cover (2026-12-21). */
@@ -2104,7 +2104,7 @@ static void sleep_settle(struct srv *s, long long now)
 	int app_screen = drew || s->sleep_app_dmg || still;
 	s->sleep_frosted = 0;
 	if (s->sleep_dim && !s->fb_open && !app_screen) sleep_own_screen(s);
-	else if (s->sleep_frost && !s->fb_open && app_screen) {   /* cover=frost: the app's picture, frosted (Niklas 2026-12-22) */
+	else if (s->sleep_frost && !s->fb_open && app_screen) {   /* cover=frost: the app's picture, frosted (the owner 2026-12-22) */
 		sleep_own_screen(s);
 		s->sleep_frosted = 1;
 	}

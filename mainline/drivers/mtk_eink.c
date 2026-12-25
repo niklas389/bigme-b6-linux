@@ -103,7 +103,7 @@
 #define CHAIN_MAX	32		/* E4: updates in a row with the rails kept on, then rails off (a Video job: 8 passes) */
 #define CHAIN_WAIT_MS	12		/* E4: rails stay on (idle frame) at most ~1 frame for a next update */
 #define PASS_WAIT_MS	25		/* the same for the next pass of a running stock job: at most ~2 frames */
-#define PAUSE_MS	1000		/* scanout pause this long after the last update or commit (Niklas 2026-12-10) */
+#define PAUSE_MS	1000		/* scanout pause this long after the last update or commit (the owner 2026-12-10) */
 #define RESUME_VBL	2		/* vblanks of a restarted scanout before the rails may go on */
 #define RESUME_WAIT_MS	200
 #define STOCK_FLASH	BIT_ULL(20)	/* "eink stock": GC16 flash of the area first, then the request itself */
@@ -112,7 +112,7 @@
  * "eink stock" = STOCK_KEEP alone: this commit shows nothing. For the commit that enables the CRTC: a modeset
  * loses the damage clips (drm_atomic_helper_check_plane_damage), so its update is always the whole plane, and a
  * client that re-enables the output after a sleep could only send one full update there instead of its real
- * request (einkd: a plain GC16, the profile's mode and dither lost; Niklas 2026-12-20). With the flag the panel
+ * request (einkd: a plain GC16, the profile's mode and dither lost; the owner 2026-12-20). With the flag the panel
  * keeps its image (bistable, and the engine's images are those of the last update), the output goes on, and the
  * client's next commit is an ordinary update with clips. Honoured only while the whole panel content is known;
  * otherwise the commit is the whole-plane update on the waveform path that it would be without the flag.

@@ -1,8 +1,8 @@
 # Resident system app: status bar, quick menu, power menu (design, 2026-12-12)
 
-Decided (Niklas 2026-12-12): status bar, quick menu and power menu become **one resident Qt app** on the Debian
+Decided (the owner 2026-12-12): status bar, quick menu and power menu become **one resident Qt app** on the Debian
 mainline root; einkd keeps a minimal fallback for power-off/restart. KOReader and later apps run as user `b6`;
-languages English (default) and German. Design reviewed by Niklas 2026-12-12 (decisions in section 12).
+languages English (default) and German. Design reviewed by the owner 2026-12-12 (decisions in section 12).
 
 Context: einkd v2 protocol and roles (`docs/user-environment.md` "einkd v2"), visual tokens (`docs/ui-design.md`),
 Settings/quick panel decisions (`docs/settings-app.md`), target architecture (`docs/eink-engine.md`: Qt 6 with an
@@ -58,7 +58,7 @@ The system app, the launcher, Settings and every later Qt app draw through one p
 ## 4. UI technology
 
 **Qt Quick (QML) + C++ backends** (proposal, Q2): QML for the screens, C++ for system access (sysfs, D-Bus,
-einkd control). Reasons: Niklas's `inkpad-office` apps are Qt Quick + C++ (component reuse: launcher, lists,
+einkd control). Reasons: the owner's `inkpad-office` apps are Qt Quick + C++ (component reuse: launcher, lists,
 dialogs), fast UI iteration, one style singleton for the tokens of `docs/ui-design.md`. The software scene graph
 tracks dirty regions, so small changes (clock, battery) flush small rectangles. Widgets would be lighter but
 would split the app track into two toolkits.
@@ -137,7 +137,7 @@ Qt Linguist translations (`.ts` → `.qm`), English source strings, German trans
 | Step | Content | Done when |
 |---|---|---|
 | Q0 | arm64 Qt build chroot, CMake skeleton, packaging, host test harness | a QML "hello" runs offscreen on the host |
-| Q1 | QPA plugin `einkd`: one window, damage, refresh classes, touch, soft keys, sleep signal | a QML test app on the panel: taps, partial updates, GC16 on request (Niklas checks) |
+| Q1 | QPA plugin `einkd`: one window, damage, refresh classes, touch, soft keys, sleep signal | a QML test app on the panel: taps, partial updates, GC16 on request (the owner checks) |
 | Q2 | `b6-system` status bar (replaces `b6-statusbar`) | bar on the panel, updates as listed in section 5 |
 | Q3 | quick menu (replaces the overlay's quick panel and refresh-mode page) + polkit rules | all actions work as user b6 |
 | Q4 | power menu + einkd fallback + off-screen path | power off/restart from both; fallback with `b6-system` stopped |
@@ -147,7 +147,7 @@ Qt Linguist translations (`.ts` → `.qm`), English source strings, German trans
 
 Afterwards: launcher and Settings as Qt apps on the same plugin.
 
-## 11. Open questions (for Niklas)
+## 11. Open questions (for the owner)
 
 - **Q1 Launcher inside `b6-system` or separate?** Proposal: separate app (home screen with last book and app
   grid), so a crash of the launcher or a heavy home screen never takes the bar and the power menu with it; it
@@ -160,7 +160,7 @@ Afterwards: launcher and Settings as Qt apps on the same plugin.
   (e.g. rotation, USB/MTP on/off, screenshot)?
 - **Q5 Battery thresholds:** notice at 15 % and 5 %, power off at 3 % (or the gauge's empty voltage)?
 
-## 12. Decisions (Niklas 2026-12-12)
+## 12. Decisions (the owner 2026-12-12)
 
 - **Q1**: launcher and Settings are separate apps; `b6-system` holds bar, quick menu, power menu, notices.
 - **Q2**: Qt Quick (QML) + C++, to reuse parts of `inkpad-office`.
@@ -210,7 +210,7 @@ pixels; fonts in points come out at true size). Finding: Qt's fontconfig engine 
 (fake-panel einkd from `test_einkd.py`, surfaces in /dev/shm shared with the SDK chroot): first frame → focus
 GC16 with the QML content (8 distinct gray steps), tap → non-GC16 update, `b6RefreshNext = "full"` → GC16, Menu
 key, sleep screen before `einkctl sleep` returns, Back quits.
-On the panel (Niklas, Debian #140, app as user b6): taps switch black/white fast, followed by einkd's GL16 self
+On the panel (owner, Debian #140, app as user b6): taps switch black/white fast, followed by einkd's GL16 self
 clean; "Full" switches with the GC16 (the box changes completely, so the flash is barely visible; GC16 drives
 unchanged pixels too, `awf_dump.py`); Menu key, sleep screen, wake, gray steps even. The Home soft key put the
 launcher in front (einkd as designed); Back inside the app not yet tried on the panel.
@@ -224,12 +224,12 @@ on Debian): status bar in QML (`StatusBar.qml`, tokens `Style.qml`, icons `Icons
 (`systemstate.cpp`): battery and charging from the gauge's uevents, WiFi from rtnetlink, USB from any
 `/sys/class/udc/*/state` = configured (sysfs_notify, POLLPRI; mainline names it `musb-hdrc.3.auto`, so the LVGL
 bar never showed USB on Debian), clock from a CLOCK_REALTIME timerfd at the next minute (absolute: correct at
-once after a sleep; re-armed when the time is set), 5 min fallback. Icons: **Material Symbols Rounded** (Niklas
+once after a sleep; re-armed when the time is set), 5 min fallback. Icons: **Material Symbols Rounded** (the owner
 2026-12-12: Material icons for a fresher look in the Qt apps; Google, Apache-2.0, variable font, axes FILL/wght;
 `qt/fetch-icons.sh` pins commit and SHA-256; 15 MB, subsetting possible later): `wifi`, `usb`,
 `battery_android_frame_1..6/full/bolt/alert`. Host test `tools/tests/test_qt_system.py` (fake /sys, focus title,
 12/24 h, glyphs differ). On the device: 49 MB RSS, idle 2 wake-ups per 45 s, no CPU time.
-Verified by Niklas: look and icons, KOReader covering the bar and the bar coming back current, USB unplug/plug
+Verified by the owner: look and icons, KOReader covering the bar and the bar coming back current, USB unplug/plug
 (icon, charging bolt), clock correct right after a sleep.
 
 **Q3 done 2026-12-12** (with the power menu from Q4). `qt/system/Overlay.qml` (einkd role overlay, replaces the LVGL
@@ -242,9 +242,9 @@ icon switches the light, the warmth icon jumps cold/warm. Actions (`actions.cpp`
 connections; `b6light`; `systemctl` as user b6, allowed by polkit only for start/stop `b6-wifi`, restart
 `b6-usb`, start `b6-power@{shutdown,reboot,fastboot}` (`etc/polkit-1/rules.d/50-b6.rules`; checked: other units and
 `b6-power@slot-a` refused). USB off: flag `/var/lib/b6/usb-off`, `b6-usb` keeps the whole gadget unbound while it
-exists (Niklas: kept until switched on). Plugin fix: screen format ARGB32 (Grayscale8 made the transparent corners
+exists (owner: kept until switched on). Plugin fix: screen format ARGB32 (Grayscale8 made the transparent corners
 of Qt's cached rounded shapes black). Host test drives every page (`test_qt_system.py`).
-Verified by Niklas: layout, light sliders/icon/presets, refresh mode, Advanced refresh, Settings link, Full refresh,
+Verified by the owner: layout, light sliders/icon/presets, refresh mode, Advanced refresh, Settings link, Full refresh,
 WiFi off/on, USB off/on, power menu at 1.5 s, Fastboot confirmation, Cancel. Restart run as user b6 through the same
 path (polkit, `b6-power@reboot`): message, reboot (LK reports mainline restarts as "Watchdog": the restart goes
 through the watchdog reset, strong evidence). Power off not tried yet (shutdown on mainline untested).
@@ -255,8 +255,8 @@ client, or with one that does not redraw within 1 s, makes einkd draw a box (y 3
 Cancel in the console PSF font (`EINKD_FONT`, default `/usr/share/einkd/font.psf`) and run
 `EINKD_POWER_CMD` (`/usr/local/sbin/b6-power`) shutdown|reboot as root itself; modal (app updates only reach the
 surfaces), Back / Cancel / a tap outside close it. English only (fallback). Host test `test_einkd.py`
-`test_power_fallback`. Verified by Niklas with `b6-system` frozen (SIGSTOP): menu after the hold, Cancel, tap
-outside and Back close it, Back does not reach the app. After the thaw the hold shows the Qt power menu again (Niklas).
+`test_power_fallback`. Verified by the owner with `b6-system` frozen (SIGSTOP): menu after the hold, Cancel, tap
+outside and Back close it, Back does not reach the app. After the thaw the hold shows the Qt power menu again (owner).
 
 **Q5 done on the host 2026-12-12.** Battery watch in `SystemState` (only while the status is "Discharging"):
 notice at 15 % and 5 % (overlay page 3 "Battery low", OK; once per level, a rise of 3 points or the charger
@@ -276,11 +276,11 @@ page 4 "WiFi does not start": Restart = `b6-power@reboot`, Later closes; shown a
 sleep if it could not open at once); Settings → WiFi shows the same warning as text. No automatic reboot.
 Notices (battery, WiFi fault) open the overlay only after their page has been drawn (`onFrameSwapped`, 300 ms
 at the latest): a closed overlay holds the quick menu's picture and einkd showed that first. Checked on the
-reader 2026-12-25 with an injected fault (Niklas): notice opens directly, status bar icon and Settings warning
+reader 2026-12-25 with an injected fault (owner): notice opens directly, status bar icon and Settings warning
 correct, all gone when the fault ends.
 
-**Q6 rotation 2026-12-13 (panel check by Niklas: works; a turn between the two landscapes kept blank surfaces at
-first: einkd now keeps surfaces when the size stays, only ORIENT).** Decisions (Niklas 2026-12-13): portrait and both
+**Q6 rotation 2026-12-13 (panel check by the owner: works; a turn between the two landscapes kept blank surfaces at
+first: einkd now keeps surfaces when the size stays, only ORIENT).** Decisions (the owner 2026-12-13): portrait and both
 landscapes (no upside-down in the UI; einkd supports it), one system-wide setting, KOReader follows it.
 - einkd (`CTL_ROTATE`, `einkctl rotate [0-3|portrait|left|upside-down|right]`, stored as `!rotation` in the policy
   file): rotation = how the device is turned, KOReader's DEVICE_ROTATED_* values (1 = clockwise, soft keys left;
@@ -301,7 +301,7 @@ landscapes (no upside-down in the UI; einkd supports it), one system-wide settin
   storage, FL_ROTATES), `test_koreader_b6.py` (ORIENT reaches KOReader, surface stays portrait),
   `test_qt_system.py` (Rotate toggle, Qt surfaces resized, landscape touch on the overlay).
 
-**Q7 auto-rotate 2026-12-13 (panel check by Niklas on #150: follows portrait and both landscapes, off keeps the orientation).** Decisions (Niklas 2026-12-13): phone model (toggle "Auto-rotate": on = follows
+**Q7 auto-rotate 2026-12-13 (panel check by the owner on #150: follows portrait and both landscapes, off keeps the orientation).** Decisions (the owner 2026-12-13): phone model (toggle "Auto-rotate": on = follows
 the device, off = keeps the current orientation), ~1.5 s steady before a turn.
 - Sensor: Silan SC7A20 at 0x18 on i2c2 (stock `CONFIG_MTK_SC7A20`, overlay fragments 7/27; WHO_AM_I 0x11 read on
   the device; certain). Mainline `st_accel` (`silan,sc7a20`, LIS3DH register map), IIO sysfs. Mount matrix measured
@@ -319,10 +319,10 @@ the device, off = keeps the current orientation), ~1.5 s steady before a turn.
 - Tests: `test_b6_accel.py` (DT, config, udev rule, rule against the measured values), `test_qt_system.py` (fake IIO
   device: toggle, 3 reads, both landscapes, upside down kept, off keeps the orientation).
 
-**Launcher (L1) 2026-12-12.** `qt/launcher` = `b6-launcher`, a copy of Niklas's inkpad-office launcher
-(`device/launcher`, commit 98c2509; Niklas: copy, then adapt), replaces the LVGL launcher on Debian. Kept: home
+**Launcher (L1) 2026-12-12.** `qt/launcher` = `b6-launcher`, a copy of the owner's inkpad-office launcher
+(`device/launcher`, commit 98c2509; the owner: copy, then adapt), replaces the LVGL launcher on Debian. Kept: home
 grid with widgets (Continue reading, Clock analog/digital, Weather with details and sub-views, Open-Meteo), dock,
-All apps with categories, hide/show, own PNG icons, boot app, on-device editing of grid and dock (Niklas: keep
+All apps with categories, hide/show, own PNG icons, boot app, on-device editing of grid and dock (owner: keep
 all). Changed for the B6: apps from `/usr/share/b6/apps/*.app` (new key `symbol=` = Material Symbols code point,
 shown on tiles; id = file name without the `NN-` prefix); start = `/bin/sh -c exec` detached, a running app
 (einkd LIST, its `client`) is brought to the front (einkd FOCUS); einkd LAUNCH (soft key `app:NAME`) through the
@@ -335,11 +335,11 @@ Multimedia, ~130 MB of codecs. Runs as user b6; app starts that need root go thr
 (`koreader`, `einkterm` start/restart, `b6-settings` start; Settings is still the LVGL app, now
 `b6-settings.service`). 83 MB RSS on the device. Test `tools/tests/test_qt_launcher.py` (offscreen pages and taps,
 host einkd: role, LAUNCH, focus of a running app). Strings are English (inkpad's); German later.
-Verified by Niklas on the panel: layout, Continue reading opens the book, a running app is brought to the front,
+Verified by the owner on the panel: layout, Continue reading opens the book, a running app is brought to the front,
 Settings, weather place search with the own keyboard, All apps and grid editing. Fixed after the test: digital clock
 smaller (it filled the widget), weather condition and wind on separate lines. Start after a reboot not tried yet.
 
-**Settings (S1) 2026-12-12.** `qt/settings` = `b6-settings`, replaces the LVGL Settings on Debian (Niklas: all LVGL pages
+**Settings (S1) 2026-12-12.** `qt/settings` = `b6-settings`, replaces the LVGL Settings on Debian (owner: all LVGL pages
 plus Language, WiFi country and apt updates; user b6 with a root helper; the b6-system style, shared). Shared QML
 module `qt/common` (`B6Ui`, static): Style, Icons, Icon, RoundToggle, Pills, LevelSlider, Keyboard (second sign page
 for passphrases) and the `Frontlight` singleton (moved out of b6-system's Actions); used by b6-system, the launcher
@@ -354,14 +354,14 @@ and Settings.
   time on/off, Sync now, set by hand with −/+, 12/24 h), Language (English/Deutsch: localed, then b6-system,
   launcher and Settings restart), System updates (own page since 2026-12-18, below), Info (battery, storage,
   interfaces, kernel, Debian, build, uptime).
-- Network details (2026-12-18, Niklas: more network info): the page of a network lists, for the connected one,
+- Network details (2026-12-18, the owner: more network info): the page of a network lists, for the connected one,
   signal (dBm and %), link speed, band / channel / frequency / width, Wi-Fi generation, key management and
   cipher, IPv4 address with prefix, gateway, DNS servers, IPv6 address, the access point's and the device's MAC,
   country; for a network in range signal, channel, security and the number of access points. Sources: wpa
   `STATUS` and `SIGNAL_POLL` (new on the helper's allowlist), the interface's addresses, `/proc/net/route`,
   systemd-resolved's `/run/systemd/resolve/resolv.conf`. Rows are only touched when their text changes (the page
   polls every 2 s).
-- System updates (2026-12-18, Niklas: own page, overview, progress bar, no terminal output by default): state
+- System updates (2026-12-18, the owner: own page, overview, progress bar, no terminal output by default): state
   line with icon ("3 updates available", download size, time of the last check), Check for updates, Install, a
   paged list of the packages (name, old → new version, size), a progress bar with the current step while a check
   or an install runs, and "Details" for apt's output (shown by itself after a failure, with apt's error line as
@@ -378,7 +378,7 @@ and Settings.
   status line in `/run/b6-update.status`; a reopened page shows that upgrade and checks again when it is done.
   `/run/reboot-required` adds "Restart the reader to finish". Not covered: a package that needs an answer no
   default exists for (apt then fails; the output is under Details), our own programs (not packaged).
-  Verified on the device 2026-12-19 (Niklas): three security updates (dropbear, dropbear-bin, libtomcrypt1)
+  Verified on the device 2026-12-19 (owner): three security updates (dropbear, dropbear-bin, libtomcrypt1)
   installed through the page; versions checked with dpkg, no failed unit, status file gone afterwards.
 - Root side, by purpose: `b6-settings-helper` (C, `qt/settings/helper`, socket `/run/b6-settings.sock` root:b6 0660,
   systemd `Accept=yes`: one process per connection, peer checked again with SO_PEERCRED) does only `conf` (AUTO_SLEEP,

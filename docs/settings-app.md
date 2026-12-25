@@ -45,7 +45,7 @@ Gaps found while collecting this (not decided, listed for the questions below):
   `wpa_cli`/`b6light` via env overrides); no device-changing command in tests.
 
 
-## Decisions (Niklas, 2026-12-07)
+## Decisions (owner, 2026-12-07)
 
 - Pages: About/Info (with **system updates**), Keys, Display, Frontlight, WiFi (scan, connect), **Sleep and
   power** (with battery, charging and **usage**), Date and time.
@@ -71,14 +71,14 @@ Gaps found while collecting this (not decided, listed for the questions below):
    scripts, KOReader port) are copied files, not packages: updating them needs them packaged and a
    repository to fetch from (a server, or the laptop over the USB tunnel).
 3. **Shutdown is untested** on this kernel: whether `poweroff` switches the PMIC off cleanly, and what LK
-   does when USB power is connected (charger mode?). To be checked once, with Niklas at the device.
+   does when USB power is connected (charger mode?). To be checked once, with the owner at the device.
 4. **Long press and the rescue path.** b6keys' 3 s action (fastboot) works without einkd and the UI. If a
    long press opens a menu instead, the rescue path should stay: e.g. menu at ~1.5 s, fastboot directly at
    ~8 s (below the PMIC's ~10 s hard reset). Values to decide.
 5. **Battery usage** needs history: a small logger (battery %, charging, awake/asleep, at each sleep/wake and
    every few minutes) under `/var/lib`, read by the Sleep and power page (drain per hour awake and asleep).
 
-## Follow-up decisions (Niklas, 2026-12-07)
+## Follow-up decisions (owner, 2026-12-07)
 
 - Reboot to Android: a plain switch to slot A; the way back stays manual (fastboot `set_active b`) until
   rooting gets its own plan. Check whether LK offers a slot choice at power-on.
@@ -86,7 +86,7 @@ Gaps found while collecting this (not decided, listed for the questions below):
   an update source are planned separately.
 - Power key: menu after 1.5 s; holding on to 8 s reboots straight to fastboot (no UI needed).
 
-## Step 5 decisions (Niklas, 2026-12-07)
+## Step 5 decisions (owner, 2026-12-07)
 
 - Auto sleep after idle (no touch, no key): default 10 min; choices Off, 2, 5, 10, 15, 30, 60 min.
 - Not while USB is connected to a host (as `USB_STAY_AWAKE=yes`); on a plain charger it still sleeps.
@@ -106,26 +106,26 @@ Each step: host tests, deploy, check on the panel, docs.
    `apk update` + `apk upgrade --simulate` (count of `(n/m) …` lines), then "Install N updates" =
    `apk upgrade`; output in a box below. Page changes as full refresh; Back key and button go up one page;
    no wake-ups while idle. On the device `apk upgrade --simulate` with the cached index: nothing to do.
-   Verified on the panel 2026-12-07 (Niklas: "Works").
+   Verified on the panel 2026-12-07 (owner: "Works").
 2. **Keys + Display**: the keys page moves from the overlay; default preset for new apps (`CTL_PROFILE`).
    **Built 2026-12-07** (host tests; deployed, panel check open): top page Display / Soft keys / Info.
    Display: Default/Magazine/Comic/Video for apps without their own; einkd now stores this default in its
    policy file (line `*<TAB>preset`, read at start, overrides `-p`); `CTL_PROFILE` with arg
    `EINKD_PROFILE_BACK` queries it (`einkctl profile`). Soft keys: the overlay's pages moved here unchanged
    (rows per key → choice page in groups); the overlay's main page is back to Advanced / Full refresh /
-   Close (step 3 adds "Settings..."). Verified on the panel 2026-12-07 (Niklas: "Works").
+   Close (step 3 adds "Settings..."). Verified on the panel 2026-12-07 (owner: "Works").
 3. **Frontlight**: system-owned level (`b6light` state), KOReader's powerd reads it back; Frontlight page
    (level, warmth, on/off); quick panel row in the overlay (light −/+ and on/off, WiFi on/off, Settings...).
-   **Verified on the panel 2026-12-07** (Niklas: "Works"; page changes without the full refresh are fine;
+   **Verified on the panel 2026-12-07** (owner: "Works"; page changes without the full refresh are fine;
    the merged page and the brighter mapping deployed afterwards, check open):
    - `b6light set C W` (both channels in one call); every level above 0 is also kept as the "on" level in
      `/var/lib/b6light/on` (survives reboots; `status` prints it as `on C W`); `toggle` restores it.
    - `ui/light.h`: one mapping for all, the same as KOReader's powerd. First version: intensity = sum of
-     both channels up to 190 → far dimmer than Android (Niklas). Now (strong evidence: Bigme's app uses
+     both channels up to 190 → far dimmer than Android (owner). Now (strong evidence: Bigme's app uses
      0..~190 **per channel**, docs/hardware.md): intensity 0..100 = level of the stronger channel up to
      190; warmth 0 = cold only, 50 = both at that level, 100 = warm only. Bigme's brightness curve,
      **measured on Android 2026-12-07** (certain: `settings get system ColdValue/WarmValue` and
-     `screen_brightness_cold/_warm` polled while Niklas moved the sliders,
+     `screen_brightness_cold/_warm` polled while the owner moved the sliders,
      `work/device/2026-12-07_android_light_curve.txt`): two independent sliders, brightness (cold) and
      warmth (warm), each 0..36 and each driving only its own channel with the same table: 0 -> 0,
      1..9 -> 10 x v, 10..23 -> 102 + 6 (v - 10), 24 -> 184, 25 -> 188, 26..36 -> 190 + 2 (v - 26); maximum
@@ -136,8 +136,8 @@ Each step: host tests, deploy, check on the panel, docs.
      presets `LightMode` 0 Off (0/0), 1 Day (30/0), 2 Night (20/10), 3 Bed (15/10), 4 User (30/0) as
      (brightness step / warmth step), stored as `Light{Off,Day,Night,Bed,User}_{Brightness,ColorTemp}`;
      choosing a preset applies its values, a change of the light is stored into the active preset,
-     `resetDefaultLight` writes the defaults back to all five. Niklas wants this on our side (2026-12-08).
-     **Built 2026-12-08** (Niklas: names by sense, no Off preset since the toggle exists, keep 0..100 %):
+     `resetDefaultLight` writes the defaults back to all five. The owner wants this on our side (2026-12-08).
+     **Built 2026-12-08** (owner: names by sense, no Off preset since the toggle exists, keep 0..100 %):
      `b6light preset day|evening|night|custom|reset`, `b6light presets`; file `/var/lib/b6light/presets`
      (channel pairs + `active NAME`); defaults Day 198/0, Evening 162/102 (Bigme "Night"), Night 132/102
      (Bigme "Bedding"), Custom 198/0. A change of the light (set/cold/warm/toggle, not `-t`, not `off`) is
@@ -153,9 +153,9 @@ Each step: host tests, deploy, check on the panel, docs.
      Close. −/+ step 10 %; "−" while off does nothing, "+" while off turns on at 10 %; the Light button
      toggles. WiFi starts/stops `b6-wifi` (label follows `/run/openrc/started/b6-wifi`). "Settings..." =
      new einkd request `CTL_LAUNCH` (closes the overlay, launcher starts or focuses the app; `einkctl launch NAME`).
-   - Settings: "Display and light" (merged on Niklas' request): frontlight On/Off, Brightness 1..100 % and
+   - Settings: "Display and light" (merged on the owner' request): frontlight On/Off, Brightness 1..100 % and
      Warmth 0..100 % sliders (applied on release), then the default display mode.
-   - Experiment (Niklas asked whether the black flashes are needed): Settings page changes no longer force
+   - Experiment (the owner asked whether the black flashes are needed): Settings page changes no longer force
      a full refresh; they go out in the app's mode (Default: driver auto clean). The overlay keeps its full
      refresh, since it opens over apps in Comic/Magazine where the driver's cleaning is off.
 4. **WiFi**: `ctrl_interface` in the config, `wpa_cli` scan/connect/forget, passphrase via LVGL keyboard.
@@ -175,20 +175,20 @@ Each step: host tests, deploy, check on the panel, docs.
    - The device's config already carries `ctrl_interface` and `update_config=1` (wpa_supplicant 2.12.1
      has rewritten it before: its own `dik` keys). `b6-wifi` now creates an empty config if none exists.
    - Not tested on the device yet: WPA3-only networks, a network switch with the DHCP renew.
-   - Verified on the panel 2026-12-07 (Niklas: "Wifi settings work"). The keyboard felt delayed in the
+   - Verified on the panel 2026-12-07 (owner: "Wifi settings work"). The keyboard felt delayed in the
      profile's fast mode (two updates per key: press, release); while the keyboard is shown all updates now
-     go out in A2, and leaving it does one full refresh. Still ~1 s per key (Niklas). Measured with
+     go out in A2, and leaving it does one full refresh. Still ~1 s per key (owner). Measured with
      `einkd -v` (`work/device/2026-12-07-einkd-kb-1.log`): per key two A2 updates of ~1048x1100 px — LVGL
      redrew the whole keyboard on press and release (it redraws a widget on a state change whenever a
      style exists for that state, even an empty one), and einkd merged that with the text field. Fixes:
      keyboard without a pressed look; einkd cut DU/A2 updates to the changed pixels. Keyboard responsive,
-     but much more ghosting everywhere (Niklas) → reverted. Guess (not measured): this driver re-drives
+     but much more ghosting everywhere (owner) → reverted. Guess (not measured): this driver re-drives
      unchanged pixels inside a DU/A2 rect, which removed ghosting; changed-only updates lose that.
      Now: einkd sends two DU/A2 areas far apart as two updates instead of their bounding box (merged rect
      > 200 000 px and > 2x the parts); the keyboard shows a black box over the pressed key only (key area
-     from LVGL's button matrix). Host test: ≤ 3 small updates per key. Niklas: "Keyboard works good", but
+     from LVGL's button matrix). Host test: ≤ 3 small updates per key. The owner: "Keyboard works good", but
      strong ghosting when the password page opens (the page itself was drawn in A2) → opening the
-     keyboard page is now a full refresh as well. Verified on the panel 2026-12-07 (Niklas: "works,
+     keyboard page is now a full refresh as well. Verified on the panel 2026-12-07 (owner: "works,
      ghosting is gone"). Step 4 done.
 
 ## Requirements for the Qt settings app: WiFi (2026-12-10)
@@ -217,16 +217,16 @@ Key management (WPA3), found 2026-12-10 on mainline (router in WPA2/WPA3 transit
   stable (`work/device/w4b/run61-sae.txt`); set at runtime only, the saved entry is unchanged (WPA2).
   V1 (stock gen4m): not tested.
 
-## References for the UI design (Niklas, 2026-12-07)
+## References for the UI design (owner, 2026-12-07)
 
 A better visual design of the system apps is planned for later. References:
 [CrossPoint reader](https://github.com/crosspoint-reader/crosspoint-reader),
-[PocketBook's repositories](https://github.com/pocketbook?tab=repositories), and Niklas's PocketBook PB1030 dump
+[PocketBook's repositories](https://github.com/pocketbook?tab=repositories), and the owner's PocketBook PB1030 dump
 (`dumps/pb1030_stock_partitions/`, gitignored; never commit from it).
 5. **Sleep and power**: battery logger (service) and usage view; USB stay awake, WiFi during sleep; auto
    sleep after idle (einkd idle timer, setting in minutes).
    **Verified on the panel 2026-12-07** (page, controls, laptop/wall charger detection, margins; the
-   10-min auto sleep fired on its own on the wall charger, Niklas 2026-12-07):
+   10-min auto sleep fired on its own on the wall charger, the owner 2026-12-07):
    - `b6-battlog` (service `b6-battlog`, every 5 min; `b6-suspend` writes "asleep" before and "awake" after
      a sleep): `/var/lib/b6/battery.log`, lines `EPOCH CAPACITY STATUS STATE`, last 4000 kept.
    - Page "Sleep and power": battery and charging state, use per hour awake and asleep over the last 24 h
@@ -245,13 +245,13 @@ A better visual design of the system apps is planned for later. References:
      Wall charger 2026-12-07: both `[DCP]` (type `USB_DCP`), `usb-host` = not a computer, the gadget
      state still "configured" (certain, `work/device/2026-12-07-usb-wallcharger.log`).
    - Panel check: page works; the use line wrapped over "Last charged" → one line each for awake and asleep.
-   - Margins (Niklas): status bar content 4 px lower; our apps' bottom content 12 px further from the
+   - Margins (owner): status bar content 4 px lower; our apps' bottom content 12 px further from the
      edge (Settings keyboard, launcher status line, einkterm keyboard: 59 instead of 60 text rows).
      KOReader keeps its full screen.
    - WiFi during sleep: no setting; it stays off during sleep (no wake-on-WLAN; WiFi left on aborts
      every suspend, 2026-12-07). Shown as a note on the page.
 6. **Date and time**: time zone list (`/etc/localtime`), NTP over WiFi (busybox `ntpd` while WiFi is up).
-   Decisions (Niklas 2026-12-07): server pool.ntp.org; zone by region, then city; manual setting with
+   Decisions (the owner 2026-12-07): server pool.ntp.org; zone by region, then city; manual setting with
    +/-; status bar 24 h by default with a 12/24 h setting.
    **Verified on the panel 2026-12-07** (zone lists, Sync now, 12/24 h, set by hand; list paging without
    black flashes after the einkd fixes, `docs/eink-driver.md` "Ghosting and stray images"). First NTP
@@ -272,8 +272,8 @@ A better visual design of the system apps is planned for later. References:
    - einkd's timers use `CLOCK_MONOTONIC`: a clock step does not trigger auto sleep (certain, source).
 7. **Power menu**: b6keys long press 1.5 s → menu (Shutdown, Reboot, Recovery, Reboot to Android), 8 s →
    fastboot directly. Shutdown and the Android switch (A/B data in `para`, as `b6slot`) are tested once
-   with Niklas at the device; device-changing commands as approved there.
-   Decisions (Niklas 2026-12-07): a page of the overlay; Fastboot and Reboot to Android need a second
+   with the owner at the device; device-changing commands as approved there.
+   Decisions (the owner 2026-12-07): a page of the overlay; Fastboot and Reboot to Android need a second
    tap; "Recovery" = LK fastboot, labelled "Fastboot"; after Shutdown a "Switched off" screen (later a
    custom image).
    **Built 2026-12-07** (host tests; device test open):
@@ -288,13 +288,13 @@ A better visual design of the system apps is planned for later. References:
      command resumes the panel (and sets slot B again). `test_b6power.py`.
    - `b6slot set-active _a|_b`: as LK's `fastboot set_active` (suffix field, target priority 15 / tries 7,
      successful kept, other slot 15 → 14); compared with the metadata LK wrote (`_b`, B 0x9f, A 0x9e).
-   - Device 2026-12-07: menu and Reboot work (Niklas). The light stayed off after the reboot: fixed with
+   - Device 2026-12-07: menu and Reboot work (owner). The light stayed off after the reboot: fixed with
      `b6light restore` at boot (`docs/rootfs.md`).
-   - Shutdown verified 2026-12-07 (Niklas, USB unplugged): "Switched off" stays, the reader is off, the
+   - Shutdown verified 2026-12-07 (owner, USB unplugged): "Switched off" stays, the reader is off, the
      power key starts it, frontlight restored. Fastboot and Reboot to Android from the menu: not tested
-     yet (skipped by Niklas).
-   - Off screen image (2026-12-07, Niklas): Shutdown shows an image instead of the text. Default
-     `/usr/local/share/b6/off-screen.png` (Niklas's sketch; not in git, `rootfs/build.sh` takes it from
+     yet (skipped by the owner).
+   - Off screen image (2026-12-07, the owner): Shutdown shows an image instead of the text. Default
+     `/usr/local/share/b6/off-screen.png` (the owner's sketch; not in git, `rootfs/build.sh` takes it from
      `work/off-screen.png`), set in KOReader under Settings > Screen > Shutdown screen (plugin
      `b6offscreen`: any image KOReader opens, scaled to the screen, gray PNG in `/var/lib/b6/off-screen.png`;
      "Default image" removes it). `b6-screen -I PNG` draws it; an unreadable file falls back to the text.

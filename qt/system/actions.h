@@ -3,7 +3,7 @@
 //               full refresh, launch
 //   frontlight  shared singleton Frontlight (qt/common/frontlight.h)
 //   WiFi        systemctl start/stop b6-wifi.service; on = /run/openrc/started/b6-wifi (the unit's marker)
-//   USB         off = flag /var/lib/b6/usb-off (kept until switched on again; Niklas 2026-12-12), applied by
+//   USB         off = flag /var/lib/b6/usb-off (kept until switched on again; the owner 2026-12-12), applied by
 //               systemctl restart b6-usb.service (b6-usb unbinds the whole gadget while the flag exists)
 //   power       systemctl start b6-power@{shutdown,reboot,fastboot}.service
 // systemctl runs as user b6; polkit allows exactly these units and verbs (debian/overlay .../50-b6.rules).

@@ -13,7 +13,7 @@
 #     its own off or on, one after the other): each press flips what is wanted (b6-screen.want), the one
 #     runner works towards the latest wish and skips what was taken back meanwhile.
 #   - otherwise: b6-suspend now
-# No time window after a wake: every press counts as soon as the screen is on (Niklas 2026-12-20: on, off, on
+# No time window after a wake: every press counts as soon as the screen is on (the owner 2026-12-20: on, off, on
 # was not instant).
 # Test overrides as b6-suspend, plus B6_SUSPEND.
 RUN=${B6_RUN:-/run}

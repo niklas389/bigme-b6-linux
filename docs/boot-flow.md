@@ -38,8 +38,8 @@ Linux 4.19 kernel (boot_x) → /init from the ramdisk                    [certai
 | BROM, preloader run normally (preloader shows up, times out after 2.8 s, continues) | host USB log | certain |
 | LK shows an invisible dm-verity warning, polls a key for 5 s (busy-wait `mdelay` → the `pc` inside LK's delay code), then calls `mt_power_off`; the next preloader logs `BOOT_REASON: 4` (WDT) | LK logs `[10539] mt_power_off new`, disassembly — see "Root cause" below | strong evidence |
 | The kernel is never reached on looping boots (no fastboot/adb, no kernel log of those boots) | USB log, expdb | strong evidence |
-| Holding the right-most soft key at power-on avoids the power-off → Android boots | Niklas, repeated | certain (that it works); it is the key LK polls on the invisible warning screen (strong evidence) |
-| Same loop with bootloader locked or unlocked | Niklas relocked, loop persisted | strong evidence |
+| Holding the right-most soft key at power-on avoids the power-off → Android boots | The owner, repeated | certain (that it works); it is the key LK polls on the invisible warning screen (strong evidence) |
+| Same loop with bootloader locked or unlocked | The owner relocked, loop persisted | strong evidence |
 | Same loop when slot B is active (LK `lk_b`, January build) — and with the soft key held, slot B still looped until LK fell back to A | 2026-12-06 slot-B tests | strong evidence |
 
 ## Root cause of the loop (found 2026-12-06)

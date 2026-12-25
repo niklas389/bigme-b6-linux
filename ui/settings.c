@@ -33,7 +33,7 @@
  *                   `apk upgrade --simulate` and shows what would change, "Install updates" runs
  *                   `apk upgrade`; the output is shown below (last lines). Alpine packages and our
  *                   @b6 packages only: our own programs are copied files, not packages yet.
- * Page changes go out in the app's mode (Default: DU with the driver's auto clean); Niklas checks
+ * Page changes go out in the app's mode (Default: DU with the driver's auto clean); the owner checks
  * whether that is clean enough without the full refresh the overlay uses (2026-12-07).
  * Env: B6_SYS (prefix for /sys and /etc files, tests), B6_APK (apk command, default "apk"),
  *      B6_ROOT_FS (file system shown as storage, default /), B6_FONT_DIR, EINKD_SOCK, B6_LIGHT,
@@ -138,7 +138,7 @@ static lv_obj_t *kb;
 
 /* While the on-screen keyboard is shown, typing goes out in A2 (fastest, black and white). Opening the
  * page is one full refresh (the page drawn in A2 over the network list ghosted strongly), and so is
- * leaving it (A2's own ghosting). Niklas 2026-12-07. */
+ * leaving it (A2's own ghosting). The owner 2026-12-07. */
 static void refresh_mode(void)
 {
 	static int was;
@@ -212,7 +212,7 @@ static void info_update(lv_timer_t *t)
 		snprintf(v, sizeof v, "unknown");
 	}
 	info_row(r++, "Storage", v);
-	/* network: one line per interface with an IPv4 address ("wlan0 192.168.1.26"); the kernel's
+	/* network: one line per interface with an IPv4 address ("wlan0 192.168.1.5"); the kernel's
 	 * unused stubs (sit0, ip6tnl0, dummy0, p2p0, ...) filled the page (panel 2026-12-07) */
 	v[0] = 0;
 	struct ifaddrs *ifs = NULL;
@@ -750,7 +750,7 @@ static void wifi_rows(void)
 		if (!on) continue;
 		struct net *n = &nets[i];
 		set_text(net_name_l[i], show_ssid(n->ssid));
-		/* text: state only; security as a lock, signal as bars (Niklas 2026-12-08) */
+		/* text: state only; security as a lock, signal as bars (the owner 2026-12-08) */
 		set_text(net_info_l[i], n->current ? "connected" : n->secure == 3 ? sec_text(3) :
 					 n->id >= 0 ? "saved" : "");
 		st_set_icon(net_lock_i[i], n->secure < 0 ? 0 : n->secure == 0 ? TI_LOCK_OPEN : TI_LOCK);
@@ -1269,7 +1269,7 @@ static void power_update(lv_timer_t *timer)
 	long now = (long)time(NULL);
 	struct batt_usage u;
 	batt_usage(r, n, now, 86400, &u);
-	/* one line each: together they wrapped into the next line (Niklas 2026-12-07) */
+	/* one line each: together they wrapped into the next line (the owner 2026-12-07) */
 	if (u.awake_ph >= 0) snprintf(t, sizeof t, "Awake: %.1f %% per hour (last 24 h)", u.awake_ph);
 	else snprintf(t, sizeof t, "Awake: not enough data yet");
 	set_text(awake_l, t);
@@ -1662,7 +1662,7 @@ static void zpage_clicked(lv_event_t *e)
 	pg = (pg + d + pages) % pages;
 	zl->first = pg * ZROWS;
 	zlist_show(zl, city);                      /* normal UI refresh (REGAL): a forced full refresh
-						    * flashed every row as a black box (Niklas 2026-12-07) */
+						    * flashed every row as a black box (the owner 2026-12-07) */
 }
 
 static void open_zones(lv_event_t *e)

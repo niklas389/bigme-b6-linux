@@ -1,6 +1,6 @@
 # Debian root for the mainline kernel (plan, 2026-12-12)
 
-## Decisions (Niklas, 2026-12-12)
+## Decisions (owner, 2026-12-12)
 
 | Item | Decision |
 |---|---|
@@ -13,7 +13,7 @@
 
 ## One root (2026-12-13)
 
-Decisions (Niklas 2026-12-13): kernels A/B, one main root, no more distribution changes; a broken root may be
+Decisions (the owner 2026-12-13): kernels A/B, one main root, no more distribution changes; a broken root may be
 reinstalled (data is synced elsewhere); fresh install, only the device-local files kept; p42 becomes a rescue root.
 
 | Partition | Now | Use |
@@ -81,7 +81,7 @@ to PID 1 without a handler. Panel safety: `docs/m4-display-safety.md` (watchdog 
   by SHA256; own dependency closure; `ar` + `tar`, no maintainer scripts). `debian_toolroot.py run DIR CMD` runs a
   command in it: user namespace with the subuid range (`unshare --map-auto --map-root-user`), own mount/pid
   namespaces, `work/` bound in. The host needs no apt, dpkg or AUR package (2026-12-12: the AUR mmdebstrap failed,
-  its upstream source host answered HTTP 500; Niklas removed apt/dpkg afterwards).
+  its upstream source host answered HTTP 500; the owner removed apt/dpkg afterwards).
 - Verified 2026-12-12: 109 packages, 209 MB; `mmdebstrap --mode=root --architectures=arm64 --variant=essential
   trixie` inside it: 59 s, arm64 through the host's qemu binfmt (F flag).
 - `debian/build.sh`: the B6 root with mmdebstrap in the tool root, our packages and overlay, output a tarball
@@ -143,10 +143,10 @@ Shared paths for group b6 (`tmpfiles.d/b6.conf`: /run/b6, /run/b6light, /var/lib
 for the backlight `brightness` files); MTP storages create files as b6 (umtprd `uid=1000,gid=1000`); books and
 KOReader settings moved to /home/b6 by install.sh. Locales en_US.UTF-8 (default) and de_DE.UTF-8. The LVGL apps'
 WiFi switch reads OpenRC's `/run/openrc/started/b6-wifi`: b6-wifi.service creates/removes it.
-Verified by Niklas: launcher and status bar, KOReader with a book (runs as b6, writes lastbook), frontlight from
+Verified by the owner: launcher and status bar, KOReader with a book (runs as b6, writes lastbook), frontlight from
 KOReader, power-key sleep/wake, power menu; 7 min without a reset after the watchdog fix.
 
-Decided (Niklas 2026-12-12): status bar, quick menu and power menu become one resident Qt system app (einkd keeps
+Decided (the owner 2026-12-12): status bar, quick menu and power menu become one resident Qt system app (einkd keeps
 a minimal fallback for power-off/restart); KOReader and later apps run as user b6; languages English (default)
 and German.
 

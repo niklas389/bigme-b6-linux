@@ -47,7 +47,7 @@ Treat nodes without a matching driver string in the kernel as unverified.
 
 ### Input, measured from our Linux (2026-12-06, `initramfs/evdump.c`, logs `work/device/2026-12-06_linux1/input_*.txt`)
 
-Physical controls: 5 soft keys below the screen + power button, nothing else (Niklas). Certain unless marked.
+Physical controls: 5 soft keys below the screen + power button, nothing else (owner). Certain unless marked.
 
 | Device | Node | Events |
 |---|---|---|
@@ -84,13 +84,13 @@ contact by the change from −1 (certain, `input_touch.txt`).
 
 | Finding | Source | Confidence |
 |---|---|---|
-| Panel is black-and-white only | Niklas | certain |
+| Panel is black-and-white only | The owner | certain |
 | Frontlight driver chip **LM3630A** at I²C 0x36, enable pins `fl_enable_output0/1`; kernel driver with warm/cold channels (`LM3630a_warm_light_set`, `LM3630a_cold_light_set`, `LM3630A_SET_COLD_LIGHT`) | `dtbo_a` DTS fragment@69, kernel strings | certain (presence); interface (ioctl vs. sysfs) unknown |
 | LK drives the panel via an **ICN6211** MIPI-DSI→RGB bridge (I²C writes `icn6211_write_bytes`), 2 DSI lanes | LK log in `expdb` | certain |
 | `/sys/class/leds` exists but is not readable from the adb shell (unrooted) | adb | certain |
 | Our Linux (2026-12-06): LM3630A probes OK; it is a **misc device `/dev/lm3630a`** (ioctl interface, not in `/sys/class/leds` or `/sys/class/backlight`). `/sys/class/leds`: `lcd-backlight` (0–255, not the frontlight: init's blink was invisible), `mt6370_pmu_led1–4`, `vibrator` | `work/device/2026-12-06_linux1/` | certain |
 | Frontlight ioctls (driver `drivers/misc/mediatek/lm3630a/lm3630a.c`): open `/dev/lm3630a` O_WRONLY, `ioctl(fd, cmd, &int)`: **0x7901** cold, **0x7902** warm (Bigme app values 0..210, 0 = off; slider curve in `docs/settings-app.md`, measured 2026-12-07), **0x7905** screen state; no read-back. `initramfs/b6light.c`; cold, warm and both lit, off again |
-| Mainline (2026-12-08): upstream `lm3630a_bl`, `/sys/class/backlight/frontlight-cold`/`-warm`, value = brightness register; `b6light` uses it when present. Same scale as the stock ioctl assumed (not compared side by side); Niklas: brightness, warmth, presets, sliders, KOReader work | `work/device/e3b/`, visual | certain (works); scale: guess | `system/lib64/libXrzebook_jni.so` disassembly (`nativeSetColdLight`/`WarmLight`/`ScreenState`), dmesg, seen on the device 2026-12-06 | certain |
+| Mainline (2026-12-08): upstream `lm3630a_bl`, `/sys/class/backlight/frontlight-cold`/`-warm`, value = brightness register; `b6light` uses it when present. Same scale as the stock ioctl assumed (not compared side by side); the owner: brightness, warmth, presets, sliders, KOReader work | `work/device/e3b/`, visual | certain (works); scale: guess | `system/lib64/libXrzebook_jni.so` disassembly (`nativeSetColdLight`/`WarmLight`/`ScreenState`), dmesg, seen on the device 2026-12-06 | certain |
 | Framebuffer: `/dev/fb0` = `mtkfb`, mode `1448x1072`, virtual 1472x3264, 32 bpp; ICN6211 probes OK (`icn6211 init ok`); debugfs `/sys/kernel/debug/eink_debug/` (read-only: `global_mode`, `panel_type`, `machine_waveform`, `frame_data`, `sys_update`, …; rw: `print_level`, `save_level`) | same | certain |
 | USB device controller name `musb-hdrc` | adb `/sys/class/udc` | certain |
 | `/sys/class/udc/musb-hdrc/state` stays `configured` after unplugging the cable; `power_supply/mt6370_pmu_charger/online` (and `mtk-master-charger`) is 1 plugged into the laptop, 0 unplugged. The status bar's USB icon needs both | Linux 2026-12-07 (`work/device/2026-12-07-usb-unplugged.log`), 2026-12-06 power log | strong evidence |
@@ -121,12 +121,12 @@ vendor partition (`work/super/vendor`: `lib/modules`, `firmware`, `etc/init/*.rc
 | WiFi/BT/GPS/FM (connsys, MT6765 "CONSYS_6765", `soc1_0`) | Drivers are **modules in `vendor/lib/modules`**: `wmt_drv`, `wmt_chrdev_wifi`, `wlan_drv_gen4m`, `bt_drv_connac1x`, `gps_drv`, `fmradio_drv_mt6631`; not loaded under our Linux (no `wlan0`, no `/dev/wmt*`). vermagic `4.19.191 SMP preempt mod_unload modversions aarch64` = our kernel; no `CONFIG_MODULE_SIG` → insmod should be accepted | certain (files, config); loading untested |
 | WiFi bring-up on Android | `init.wmt_drv.rc`: `insmod wmt_drv.ko` on boot; `wmt_loader` + `wmt_launcher` (bionic daemons, firmware `vendor/firmware/soc1_0_*`, `WIFI_RAM_CODE_soc1_0_1_1.bin`, `WMT_SOC.cfg`) set `vendor.connsys.driver.ready`; then `init.wlan_drv.rc` loads `wmt_chrdev_wifi.ko` + `wlan_drv_gen4m.ko` and starts `wlan_assistant`. gen4m registers with cfg80211/nl80211 (`CONFIG_CFG80211=y`) → Alpine's wpa_supplicant/iwd should work once `wlan0` exists | strong evidence (rc files, config) |
 | Bluetooth | `bt_drv_connac1x` exposes HCI as a char device (Android-style `/dev/stpbt`), not as a kernel HCI device; `CONFIG_BT=y` but no `CONFIG_BT_HCIVHCI` → BlueZ needs a userspace bridge | strong evidence (config); guess for the bridge effort |
-| Audio | ALSA card `mt-snd-card` (MT6357 codec, ~34 PCMs); playback needs the mixer routing of the Android audio HAL (`audio_device.xml`/mixer paths). The B6 has a speaker, probably a microphone (Niklas) | certain (card, speaker); guess (mic) |
+| Audio | ALSA card `mt-snd-card` (MT6357 codec, ~34 PCMs); playback needs the mixer routing of the Android audio HAL (`audio_device.xml`/mixer paths). The B6 has a speaker, probably a microphone (owner) | certain (card, speaker); guess (mic) |
 | Accelerometer | Silan SC7A20 at 0x18 on I²C2 (WHO_AM_I 0x11, read 2026-12-13), EINT 76. Stock: `/dev/gsensor`, MTK sensor framework (`CONFIG_MTK_SC7A20`, direction 4). Mainline: `st_accel` (IIO), mount matrix diag(−1, 1, −1) measured; auto-rotate in `b6-system` (`docs/system-app.md` Q7) | certain |
 | Hall sensor | input `hall_key` (event0) + misc `hall_det` on V1; GPIO5 / EINT 5, driven by the hall IC: open 1, closed 0 (mainline #135, pinctrl debugfs); mainline: gpio-keys `cover-switch` SW_LID (1 = closed), wakes on opening (#136) | certain |
 | **WiFi under Alpine (2026-12-07)** | **works**: `b6-wifi up` (1.7 s) → `wlan0` (MAC 00:08:22:…), firmware/patch 2023-08-22 (`soc1_0_ram_{mcu,wifi,bt}_1_1_hdr.bin`), calibration OK; `iw` scan: 13 networks, 2.4 GHz ch 1–13 and 5 GHz (36–64, 100+ with DFS), HT20/HT40; also `p2p0` and `ap0` (AP mode). Needs: `wmt_loader`/`wmt_launcher` in the Android chroot with the property shim `rootfs/android/b6prop.c` (the launcher waits for `vendor.connsys.driver.ready`), launcher running **before** the first WiFi power-on: powering on without it leaves connsys half on ("already powered on", "STP Not Ready") until reboot. Logs `work/device/2026-12-07_alpine/wifi*.txt` | certain |
 | IIO | `iio:device0` = SoC AUXADC, `iio:device1` = PMIC AUXADC (no sensors) | certain |
-| Modem, GPS, FM, cameras | not present on the B6 (Niklas); drivers/nodes are platform leftovers, to be dropped in a mainline port | certain |
+| Modem, GPS, FM, cameras | not present on the B6 (owner); drivers/nodes are platform leftovers, to be dropped in a mainline port | certain |
 | NFC, fingerprint | only in the shared MTK config/DT, no hardware expected | guess |
 | GPU | PowerVR GE8320, Android (bionic) drivers only → software rendering | certain |
 

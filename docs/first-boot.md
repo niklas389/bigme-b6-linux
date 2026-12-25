@@ -112,12 +112,12 @@ cat /proc/fb; fbset 2>/dev/null; ls -l /sys/class/leds /sys/class/udc
 
 `initramfs/build.sh` now adds einkd, einkctl, einkterm, eink-test, evdump, b6keys, a console font (host `kbd`
 package) and the device's own `eink_key` (from `work/super/`, never committed; the image must not be shared).
-Boot result on slot B: panel cleared, boot screen with init messages and a shell (Niklas); USB shell as before.
+Boot result on slot B: panel cleared, boot screen with init messages and a shell (owner); USB shell as before.
 
 | Check | Result |
 |---|---|
 | einkd, einkterm, b6keys running after boot, Regal on | certain (`work/device/2026-12-06_linux1/boot_console.txt`) |
-| Hold power 3 s → LK fastboot without a USB host action | certain (Niklas pressed, host saw `0e8d:201c`) |
+| Hold power 3 s → LK fastboot without a USB host action | certain (the owner pressed, host saw `0e8d:201c`) |
 | `fastboot reboot` → our Linux again (slot B stays active), gadget after ~24 s | certain |
 | First/long serial command lines garbled (`[6n`, "Permission denied") | `stty cols 250 rows 50` in the shell fixes it (tested by hand). Setting it in init before the shell opens the port has no effect: the size is lost when the last opener closes the tty (seen 2026-12-06); init now sets it inside the shell's start command (verified 2026-12-06: `stty size` = 50 250 after boot). The first command after boot was still garbled: ash's `ESC[6n` at its first prompt goes unanswered; `tools/b6sh.py` now answers it (`ESC[1;1R`) — unverified at a fresh boot |
 

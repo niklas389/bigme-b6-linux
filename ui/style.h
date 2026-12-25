@@ -23,7 +23,7 @@
 #define ST_ROW_H 120
 #define ST_TOGGLE 128
 #define ST_BORDER 3
-#define ST_RADIUS 16             /* buttons; choices and switches are pills (Niklas 2026-12-07) */
+#define ST_RADIUS 16             /* buttons; choices and switches are pills (the owner 2026-12-07) */
 #define ST_GAP 12                /* between the pills of a choice row */
 #define ST_LINE 2
 #define ST_GRAY lv_color_hex(0x555555)      /* secondary text */
@@ -374,7 +374,7 @@ static inline void st_slider(lv_obj_t *s)
 	lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_pad_all(s, 18, LV_PART_KNOB);
 	/* touch band ~96 px around the 16 px track: LVGL's default (LV_DPX(8)) made the slider hard to grab
-	 * with a finger (Niklas 2026-12-08) */
+	 * with a finger (the owner 2026-12-08) */
 	lv_obj_set_ext_click_area(s, 40);
 }
 

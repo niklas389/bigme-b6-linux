@@ -1,6 +1,6 @@
 # GPL source request to Bigme (draft, 2026-12-08)
 
-Status: **draft, not sent**. Niklas fills in the bracketed fields and sends it from his own account
+Status: **draft, not sent**. The owner fills in the bracketed fields and sends it from their own account
 (Bigme support / the contact address in the device's legal notices). Keep a copy of the sent mail and
 the date here (no personal data in git).
 

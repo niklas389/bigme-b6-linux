@@ -88,7 +88,7 @@ Restore: write the old images back (`dd` from our Linux, or `mtk wo 0 0x4400 …
 
 ## Slot A retired (2026-12-08)
 
-Niklas 2026-12-08: Android retired, slot A = test slot (`docs/porting-options.md`). Formatted from our Linux
+The owner 2026-12-08: Android retired, slot A = test slot (`docs/porting-options.md`). Formatted from our Linux
 (log `work/device/2026-12-08_retire_a/`): before, `super` showed the LP metadata magic `gDla` at 4 KiB and
 `userdata` only encrypted data (certain).
 

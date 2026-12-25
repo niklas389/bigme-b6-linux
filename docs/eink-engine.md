@@ -13,10 +13,10 @@ into waveform frames on the panel, as M4-4/M4-5 did with precomputed frames; ein
 | Scanout: DRM dumb buffers, BGR888, legacy page flips with vblank-timestamped events, 12.13 ms period | M4-2 … M4-5 | `initramfs/b6play.c` |
 | Streaming through a ring of buffers, write-only copy ≤ 1.1 ms per 1.4 MB frame | M4-5 | `b6play` |
 | PMIC power with kernel window, panic/reboot notifiers, watchdog | M4-3 … M4-5 | `mainline/drivers/b6-epd-pmic.c` |
-| Modes on the panel: DU partial, INIT, GC16 full | M4-4, M4-5 (Niklas) | |
+| Modes on the panel: DU partial, INIT, GC16 full | M4-4, M4-5 (owner) | |
 | einkd mode codes → stock tables | certain (disassembly + measurement) | `docs/eink-driver.md` mode tables |
 
-## Decisions (Niklas, 2026-12-08)
+## Decisions (owner, 2026-12-08)
 
 1. **Kernel driver** (not user space). The power safety (window, notifiers, watchdog) stays as built; the engine
    joins it in the kernel.
@@ -49,7 +49,7 @@ DSI0 → ICN6211) is already a mediatek-drm CRTC. Options:
 | a | own DRM device for user space; drives the mediatek-drm CRTC as an in-kernel client (dumb buffers + page flips, what `b6play` does from user space) | no change to mediatek-drm; clean split | two DRM devices; the internal CRTC must be hidden from user space; in-kernel page flip with events needs care |
 | b | e-ink mode inside mediatek-drm: the CRTC seen by user space is the logical panel; the commit path runs the engine and points RDMA at frame buffers per vblank | one device; closest to Bigme's stock design (`decouple_update_rdma_config` writes RDMA per frame) | invasive in mediatek-drm; hard to upstream |
 | c | engine as a DRM bridge/panel-side helper | — | bridges do not own frame buffers; does not fit |
-Decision (Niklas, 2026-12-08, after the maintenance question): **(b)**, split into a hardware-independent engine
+Decision (owner, 2026-12-08, after the maintenance question): **(b)**, split into a hardware-independent engine
 library (the bulk; unaffected by mediatek-drm changes, possible generic helper for software-TCON panels), a small
 hook in mediatek-drm (DT flag marks the CRTC as e-ink; its primary plane takes the grey frame buffer; the commit
 path hands frame buffer + damage to the engine; the engine points RDMA at its frame buffers per vblank through
@@ -61,7 +61,7 @@ mainline DRM (7.3.8, certain), so there is no in-tree model.
 dependencies; compiled into the driver and into a host test binary that is checked byte for byte against
 `eink_frames.py` (which matches the stock captures).
 
-## Target architecture (Niklas, 2026-12-08): the PocketBook model, no Wayland
+## Target architecture (owner, 2026-12-08): the PocketBook model, no Wayland
 
 Goal: good-looking apps of our own, a browser, KOReader with full refresh control, small games (chess) — not a
 general Linux desktop. Model: PocketBook's stack (PB1030 dump, `rootfs_a`, certain): Qt 6.10 apps (Widgets,
@@ -76,10 +76,10 @@ strong evidence).
 | Display service | **einkd** (sole DRM master; surfaces, input routing, status bar; protocol v2 carries damage + refresh class). Backends: stock ioctl (V1) and KMS (mainline, step E3) |
 | App SDK | **Qt 6 + own platform plugin `einkd`** (Widgets raster / Quick software scene graph into an einkd surface, refresh-hint API like inkview); software rendering (no mainline driver for the PowerVR GE8320; strong evidence) |
 | KOReader | existing einkd backend (`koreader/frontend/device/b6`) |
-| Browser, games, launcher, system apps | Qt apps; browser on Qt WebEngine (Debian `qt6-webengine`); Niklas's own PocketBook apps and custom launcher are candidates for reuse |
+| Browser, games, launcher, system apps | Qt apps; browser on Qt WebEngine (Debian `qt6-webengine`); the owner's own PocketBook apps and custom launcher are candidates for reuse |
 | Distribution | Debian: systemd on mainline, sysvinit on the stock kernel |
 
-Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, browser, launcher).
+Order (owner): **finish mainline first**, then the app track (Qt plugin, apps, browser, launcher).
 
 ## Engine components
 
@@ -118,7 +118,7 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
   `dumps/` (not committed). Waveform parser against `awf_dump.py` (all blocks, all ranges, FNV of each table).
 - **Device, rails off**: the engine's frames for the M4-5 updates must hash equal to the `b6play` files; frame
   timing with the template.
-- **Device, rails on**: trials with Niklas watching, each with expected picture and stop criteria.
+- **Device, rails on**: trials with the owner watching, each with expected picture and stop criteria.
 
 ## Milestones
 
@@ -126,7 +126,7 @@ Order (Niklas): **finish mainline first**, then the app track (Qt plugin, apps, 
 |---|---|---|
 | E0 | spike: the mediatek-drm hook (option b), the E1 core in the kernel, M4-5 updates generated and streamed in the kernel, rails off by construction; plan and safety review in `docs/m4-display-safety.md` "E0 review and plan". **Passed 2026-12-08** (12 updates byte-identical, 12.13 ms per frame, 0 underruns) | trial |
 | E1 | portable C core: waveform parser, mode map, index/last, frame generator; host tests vs Python. **Done 2026-12-08**: `mainline/eink/eink_core.{c,h}` + host harness `eink_host.c`; `tools/tests/test_eink_core.py` byte-identical to `eink_frames.py` on a synthetic waveform (all tables, full / partial / full-width-band areas, last image, template, rotation, mode map, refusals; ASan/UBSan) and, with `B6_WAVEFORM`, on the real file (GC16 r8 ramp, DU r9 square); mutation checks fail as expected. Not yet built as kernel code (E2); frame generation is per pixel, not optimised | none |
-| E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; E2a rails off (mode split, UAPI, scripted updates vs `eink_frames.py`, fault injection), E2b rails on (INIT / GC16 / DU / GL16 / GLR16 trials). Plan and safety review: `docs/m4-display-safety.md` "E2 review and plan". **E2a passed 2026-12-08** (rails off); **E2b passed 2026-12-08** (rails on: INIT, GC16, DU, GL16, GLR16 through KMS, Niklas watching): patch 0015 (e-ink CRTC: logical mode via `panel-b6-eink`, hardware timing via `mode_fixup`/`adjusted_mode`, engine owns layer 0), engine rewrite `mtk_eink.c`, PMIC in-kernel interface, `b6e2`; see "E2a build" | trials |
+| E2 | KMS driver: plane, damage clips, mode property, engine thread, PMIC in-kernel interface; E2a rails off (mode split, UAPI, scripted updates vs `eink_frames.py`, fault injection), E2b rails on (INIT / GC16 / DU / GL16 / GLR16 trials). Plan and safety review: `docs/m4-display-safety.md` "E2 review and plan". **E2a passed 2026-12-08** (rails off); **E2b passed 2026-12-08** (rails on: INIT, GC16, DU, GL16, GLR16 through KMS, the owner watching): patch 0015 (e-ink CRTC: logical mode via `panel-b6-eink`, hardware timing via `mode_fixup`/`adjusted_mode`, engine owns layer 0), engine rewrite `mtk_eink.c`, PMIC in-kernel interface, `b6e2`; see "E2a build" | trials |
 | E3 | einkd KMS backend; einkd, einkterm and KOReader on mainline | trial |
 | E4 | pipelined generation, rails kept on across queued updates, latency vs stock | trial |
 | E5 | HD (GLX16 builder RE), dithering RE, auto-clean variants, per-pixel merging of overlapping updates. **A2 + dither type 3 done 2026-12-13** (host; panel trial pending) | RE first |
@@ -175,7 +175,7 @@ GC16 clean after fast modes, follow-up rects, policies) stays.
 **E3a — einkd KMS backend in the test environment** (image with the E2b kernel + drain-on-disable, einkd, einkctl
 and einkterm in the initramfs; shell as today): einkd with the KMS backend + einkterm (typing via einkctl/shell),
 soft-key zone, power key → sleep/resume. Checks: einkd `-v` log vs engine reports (`b6eink/last`), PMIC INT bits,
-sleep with a queued update (drain), rails off after sleep. Niklas watches: terminal text, DU typing, GC16 clean.
+sleep with a queued update (drain), rails off after sleep. The owner watches: terminal text, DU typing, GC16 clean.
 **E3b — mainline userland** (D2): boot an Alpine root on p42 (`b6test`, writable, own state) with OpenRC, a
 mainline service profile (no Android chroot: no `fuelgauged`/WiFi; `uname -r` 7.x selects it); einkd, status bar, launcher,
 KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline), WiFi, suspend.
@@ -195,12 +195,12 @@ KOReader. Known gaps then: battery percentage (no MT6357 fuel gauge on mainline)
   sleep = last commit + ACTIVE 0, backend selection.
 - Static test of the drain in `test_mtk_eink.py`.
 
-### Decisions (Niklas, 2026-12-08)
+### Decisions (owner, 2026-12-08)
 - **D1 dithering:** einkd ordered 4 × 4 Bayer dither for DU on the KMS backend now; the stock dither types are
   reverse-engineered later (E5) and replace it in the same einkd function.
 - **D2 userland for E3b:** a separate writable root for mainline on p42 (`super`, 12 GiB, ext4 `b6test`, set aside
   for test-kernel roots on 2026-12-08): an Alpine image from `rootfs/build.sh` with the mainline service profile,
-  written with Niklas's approval (`super` is an "ask" partition). V1's root (p50) is not used by mainline.
+  written with the owner's approval (`super` is an "ask" partition). V1's root (p50) is not used by mainline.
 
 ## Generation speed (2026-12-08, `mainline/eink/eink_bench.c`, log `work/device/e0b/bench-v1.txt`)
 
@@ -264,12 +264,12 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
 
 ## Sleep screen back after a wake (2026-12-18, #165)
 
-- Symptom (Niklas): after a wake KOReader's screen was shown, then parts of the sleep screen came back.
+- Symptom (owner): after a wake KOReader's screen was shown, then parts of the sleep screen came back.
 - Device logs (`work/device/2026-12-18_sleepghost/`): after each wake exactly one update, the enabling commit
   (`gc16 0x0`, waveform path, whole plane); the next one is KOReader's clock tick a minute later
   (`stock 0x21`, HD). einkd's screen was right at every point (SIGUSR1 dumps after four off/on cycles differ from
   the page only in the clock and the quote): the driver drew something einkd never sent.
-- Cause (certain for the mechanism: replayed on the host; Niklas on #165, 2026-12-19: the wake-up looks right): the
+- Cause (certain for the mechanism: replayed on the host; the owner on #165, 2026-12-19: the wake-up looks right): the
   whole-layer paths of the stock engine (HD, Default, Video) compare `last` with the engine's `work` image for
   every pixel of the layer, and `eink_stock_prepare` copies only the request area into `work`. Stock keeps
   `work` complete because every update is a stock job. Our waveform path (first update after an enable, INIT,
@@ -284,7 +284,7 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
 
 ## Negative sleep screen at 22–24 °C (2026-12-19, #170/#171, cause open)
 
-- Symptom (Niklas, 01:50:59): the sleep cover appeared as a negative with ghosting; after the wake the book cover
+- Symptom (owner, 01:50:59): the sleep cover appeared as a negative with ghosting; after the wake the book cover
   on KOReader's home screen was "inverted and unfinished", text and icons were right. A full refresh at 26 °C
   repaired it. Logs: `work/device/2026-12-19_sleepinvert/`.
 - Temperature: the reader had been at 28–31 °C all evening and reached 22–24 °C for the first time at 01:40
@@ -311,7 +311,7 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
     underruns (0), frame-count limits in the driver (none).
   - Rails at the end of a drive: #171 reads PG, INT1 and INT2 at every power off and before a window is extended
     (`rails_check_locked`); 172 updates in 83 power-ons at 27–28 °C, chains up to 1.75 s: PG 0xfa, no flag, no warning.
-- Tests with the range-7 tables forced at 27–28 °C (`b6eink/colder` = 2, #171), watched by Niklas: the sleep
+- Tests with the range-7 tables forced at 27–28 °C (`b6eink/colder` = 2, #171), watched by the owner: the sleep
   cover was right three times; KOReader's cover after the wake was "slightly off" and every manual refresh made it
   worse; back on the range-8 tables one refresh repaired it and it stayed right. This does not separate the two
   explanations (the tables are 3–4 °C off there, which alone costs grey accuracy).
@@ -319,7 +319,7 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   #171's rail check in the log. If it fails there with clean rails, the difference to stock is in how the
   frames reach the pixels below 24 °C, not in the frames; candidates (guesses): our frame period (12.13 ms;
   stock nominally 85 Hz = 11.8 ms, measured 11.5–13.5 ms) and the panel timing.
-- Panel really at 20 °C (2026-12-19 12:41, range 6, 39 frames, #171, watched by Niklas,
+- Panel really at 20 °C (2026-12-19 12:41, range 6, 39 frames, #171, watched by the owner,
   `t14-cold-20C.txt`): KOReader's home (GC16 + HD) correct, sleep cover (four chained GC16) correct, rails
   clean; the home cover after the wake (waveform path, no dither) "slightly off". So the long tables work at
   their own temperature and the errors of the forced-table tests were the 3–4 °C mismatch (strong evidence).
@@ -331,12 +331,12 @@ dri-devel R-Car D3 GPU patches (2026), github.com/JimVulkan/img-pvr.
   restore "stock 0x4 dither 4". Still the waveform path: only the very first commit after einkd's start.
 - Cool again (2026-12-21 about 01:30–02:10, #192/#193, temperature = min(NTC, battery) as stock, einkd's
   commit that shows nothing after a wake): panel 15–23 °C (ranges 4–7; around 02:05 15–16 °C, battery 17.6 °C),
-  73 updates in those ranges, no kernel errors, rails clean. Niklas: "Nothing looked wrong, all images looked
+  73 updates in those ranges, no kernel errors, rails clean. The owner: "Nothing looked wrong, all images looked
   fine." So no grey errors at these temperatures with the present driver (strong evidence: one evening, normal
   use, not a scripted comparison); the negative of 2026-12-19 stays a single, unexplained observation.
 - Kept from the investigation: `b6_epd_rails()` / "rails 0x…" in `b6eink/last` and ", rails fault" in the update
   line; debugfs `b6eink/colder` (0–2, off at boot, at most 4 °C above the range used; a test switch): **removed
-  2026-12-21** (#209, Niklas), see "Test switch b6eink/colder" below.
+  2026-12-21** (#209, the owner), see "Test switch b6eink/colder" below.
 - Side findings: KOReader's sleep sequence costs four full flashes and 1.5–1.75 s of rails; one GC16 of the final
   image would do (done 2026-12-20: "Sleep screen as one update"). Our temperature is the PMIC NTC alone; stock takes min(NTC, battery).
 
@@ -358,12 +358,12 @@ cover again: four full GC16s, display off 2.2 s after the key. einkd now treats 
 Measured on the reader (#191, KOReader in front, key script, two runs): one GC16 (`stock 0x4 dither 4`), complete
 1.27 / 1.18 s after the key (before: first GC16 at 1.1 s, display off at 2.2 s), display off directly after it;
 einkd's image during the sleep is the cover (94 grey levels, checked from a SIGUSR1 dump); the wake is unchanged
-(one GC16, 1.0 s). Not checked by eye yet (Niklas). The KOReader setting can stay: it costs nothing now.
+(one GC16, 1.0 s). Not checked by eye yet (owner). The KOReader setting can stay: it costs nothing now.
 
 ### einkd's own sleep screen (2026-12-21, einkd; `work/device/2026-12-21_sleepscreen/`)
 
 With an app in front that draws no sleep screen (launcher, Settings and the other Qt apps; KOReader without a
-screensaver) nothing showed that the reader slept: only the light went out. Niklas 2026-12-21: as PocketBook
+screensaver) nothing showed that the reader slept: only the light went out. The owner 2026-12-21: as PocketBook
 does it, a small sleeping reader at the bottom right, the rest of the screen a bit faded and lightly blurred.
 
 - At `CTL_SLEEP` einkd keeps a copy of the screen. When the sleep screen is due (`sleep_settle`) and the focused
@@ -381,7 +381,7 @@ does it, a small sleeping reader at the bottom right, the rest of the screen a b
 
 Measured on the reader (#193, 22 °C, launcher in front, key script): off = one GC16 complete 0.94 s after the key;
 on = GC16 complete 0.97 s after the key (before: no update at all, light back after about 0.4 s). Host test
-`test_sleep_screen` in `test_einkd.py`. Not looked at on the panel yet (Niklas); no switch in Settings yet.
+`test_sleep_screen` in `test_einkd.py`. Not looked at on the panel yet (owner); no switch in Settings yet.
 Test: `test_einkd.py` (two draws before `SLEEP_READY` = one update, repeats after it = none, also at resume;
 cancelled sleep sends the held draw).
 
@@ -411,7 +411,7 @@ On the reader (#192, key script, USB connected; certain):
 | First update after that | whole-plane plain GC16, then the request | the request itself |
 
 Cost: the wake's last pass ends 0.36 s later in a grey content mode, because the mode pass is drawn at all;
-the first complete image is as early as before. Not looked at by eye yet (Niklas).
+the first complete image is as early as before. Not looked at by eye yet (owner).
 
 A2 rules on the reader (#192): in the Video profile a request `0x303b3` after a GC16 with dither 3 ran as
 `mode 0x84 dither 3 … requeued` (29 frames: the dither history), Video jobs as 8 passes of `stock 0x11`. The
@@ -484,17 +484,17 @@ transition, both looked right). So the engine sent the same complete sequence in
 when the update started. Note: the sleep screen (stock 0x210404) is a per-pixel 16-grey sequence without a
 common flash; its result depends on the panel showing what the driver assumes.
 
-The third case was image content, not the drive (Niklas: KOReader's bottom bar on the sleep screen, "as if
+The third case was image content, not the drive (owner: KOReader's bottom bar on the sleep screen, "as if
 drawn over it"). Reproduced in part with `navbar.sh` (scripted sleeps, einkd's image shot during each): after a
 sleep cancelled within 0.1 s, the next sleep showed einkd's own blurred and faded screen over KOReader's cover
 (3 of 8; KOReader still had its cover up and drew the same again, so "the app drew nothing" by comparing the
 screen was wrong). Fixed in einkd: an app that has drawn a sleep screen once gets no own screen from einkd while
 it is connected (`sleep_draws`); 2 × 28 cycles clean afterwards. That rule kept einkd's own screen away after
-KOReader was switched to "Leave screen as is" (Niklas, same evening), so it is now decided per sleep: the app
+KOReader was switched to "Leave screen as is" (owner, same evening), so it is now decided per sleep: the app
 drew its sleep screen when the screen differs from the one at `CTL_SLEEP`, or when it sent damage while it
 prepared; and it still shows one when the screen equals the last sleep screen it drew (`sleep_last`, the case
-above). Else einkd's own screen. Checked on the reader with KOReader set to "Leave screen as is" (Niklas's
-setting; confirmed by Niklas 2026-12-22): einkd's own screen; the 8 cancel cycles of `navbar.sh` clean. Known limit: when the next sleep starts
+above). Else einkd's own screen. Checked on the reader with KOReader set to "Leave screen as is" (the owner's
+setting; confirmed by the owner 2026-12-22): einkd's own screen; the 8 cancel cycles of `navbar.sh` clean. Known limit: when the next sleep starts
 within about 0.3 s of a wake, KOReader's late wake redraw falls into the prepare window and counts as its sleep
 screen: the page then stays unblurred for that sleep (6 of 20 scripted cycles at gaps of 0.05–0.3 s; the power
 key no longer queues presses, so this needs a script). The bottom-bar picture itself was not
@@ -529,7 +529,7 @@ Whether it is related to the inverted sleep cover is not known.
 
 ## Grey areas under Magazine: dither pattern shifts beside a change (2026-12-21)
 
-Niklas's photos (`work/device/2026-12-21_hdband/`): while the launcher switched between Home and All apps
+The owner's photos (`work/device/2026-12-21_hdband/`): while the launcher switched between Home and All apps
 under Magazine, a ragged band flickered along two edges of the dock tile that changes (white ↔ black). Cause
 (strong evidence: `tools/eink_stock.py` `dither4` + `hd_index` on einkd's two screen images give the band, 3440
 pixels that flip between levels 13 and 14 and 3729 neighbour re-drives outside the changed pixels): the dock
@@ -539,10 +539,10 @@ are driven. Stock behaviour of the mode pipeline (any true grey next to a change
 our UI: flat greys must be a value whose error is not diffused under the profile they are shown with
 (`e = (v - (v & 0xf0)) >> 3`: low nibble 0–7 after the image settings). The dock is now #d0 (225 under
 Magazine: flat level 14): model 116 flips / 814 re-drives (the antialiased corners), on the reader the page
-switch drives 180443 instead of 184062 pixels; Niklas 2026-12-22: the band is gone. Tap injection for such tests: `tap.pl` in that directory
+switch drives 180443 instead of 184062 pixels; the owner 2026-12-22: the band is gone. Tap injection for such tests: `tap.pl` in that directory
 (writes to the touch panel's event node; the input core drops a coordinate equal to the last one).
 
-## Sleep-screen options (2026-12-21, Niklas)
+## Sleep-screen options (2026-12-21, the owner)
 
 `EINKD_CTL_SLEEP_SCREEN` (einkctl `sleep-screen`, Settings → Display and light → Sleep screen), stored in einkd's
 policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only the start value):
@@ -550,7 +550,7 @@ policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only t
   also KOReader with "Leave screen as is"), or nothing.
 - `blur=0..4`: box radius 0 / 1 / 2 / 4 / 7 px, two runs (0 = faded only; 2 = default, as before). Settings
   offers 0, 1, 2, 4.
-- `cover=keep|frost` (2026-12-22, Niklas's idea, to be judged on the panel): frost = einkd's blur, fade and
+- `cover=keep|frost` (2026-12-22, the owner's idea, to be judged on the panel): frost = einkd's blur, fade and
   picture also over a sleep screen the app drew (a book cover shown frosted), also when the cover of the sleep
   before is still up; wake=page works as without it. Default keep.
 - `wake=app|page`: page = after a sleep whose screen an app drew (KOReader's cover), einkd copies the screen
@@ -561,7 +561,7 @@ policy file as `!sleepscreen`, read before `EINKD_SLEEP_SCREEN` (which is only t
   KOReader's GC16 + HD chained. The page was complete 0.15 s earlier than KOReader's first update in that
   test; KOReader answers faster there than after a real sleep (about 1 s), which is not measured yet.
 
-## Clock on the sleep screen (2026-12-21, Niklas)
+## Clock on the sleep screen (2026-12-21, the owner)
 
 Setting `clock=off|charging|always` among einkd's sleep-screen options (`einkctl sleep-screen`, Settings →
 Display and light → Sleep screen: Off / While charging / Always with a battery warning). einkd only keeps the
@@ -580,9 +580,9 @@ setting and draws; `b6-suspend` decides and drives (`rootfs/overlay/usr/local/sb
 - off: none of this runs: no extra einkctl call, no alarm (tests in `test_b6suspend.py` compare the calls).
 
 The clock is independent of `screen=dim|keep`: with the screen left as it is, the clock is still drawn
-(Niklas noted this 2026-12-22; whether it should follow that switch is open). Position confirmed by Niklas.
+(the owner noted this 2026-12-22; whether it should follow that switch is open). Position confirmed by the owner.
 
-Look (Niklas: no background, no border, system font): black digits with a 6 px white rim, upper middle (12 %
+Look (owner: no background, no border, system font): black digits with a 6 px white rim, upper middle (12 %
 from the top), 150 px high. The digits come from `b6-clockfont` (`qt/clockfont`, Qt offscreen, run at boot by
 `b6-clockfont.service`): "0123456789:" in the UI font (`sans-serif`, weight 600) as a PGM atlas of 11 cells
 in `/run/b6-clock.pgm`; `B6_CLOCK_FAMILY`, `B6_CLOCK_WEIGHT`, `B6_CLOCK_HEIGHT` in `/etc/default/einkd` choose
@@ -591,7 +591,7 @@ plain round-stroke digits of its own. 12/24 h from `/etc/b6-time.conf`.
 
 Checked on the reader (#218, on a computer's USB port, "charging", `work/device/2026-12-21_clock/`): sleep
 screen with the clock as one GC16; minute updates `stock 0x21 dither 4`, 11398 pixels driven, 0.5–2.8 s after
-the minute (the watch loop's 2 s period). The RTC-alarm path across a system sleep: Niklas 2026-12-22, on battery, "Clock works on battery too" (seen
+the minute (the watch loop's 2 s period). The RTC-alarm path across a system sleep: the owner 2026-12-22, on battery, "Clock works on battery too" (seen
 on the panel; no log taken). **Cost (2026-12-22, #221, kernel 7.4, `clock=always`, a day mostly asleep on battery, no test run;
 `work/device/2026-12-22_clock_baseline/`):** six sleeps between 01:24 and 21:38, 19.95 h asleep, 1205 wakes (one
 a minute), coulomb counter from `b6-suspend`'s journal lines: 167.7 mAh = **8.4 mA** (per sleep 8.34, 8.35, 8.71,
@@ -599,7 +599,7 @@ a minute), coulomb counter from `b6-suspend`'s journal lines: 167.7 mAh = **8.4 
 2.7 mA, about 45 µAh per minute wake, and standby from full drops from about 15.7 to about 10.7 days (strong
 evidence for the 8.4 mA; the difference also spans the kernel update, a night without the clock on 7.4 is not
 measured). The clock taken off when USB
-power goes ("charging"): seen by Niklas 2026-12-22.
+power goes ("charging"): seen by the owner 2026-12-22.
 
 ## Test switch b6eink/colder (kernels #171–#208, removed 2026-12-21)
 
@@ -607,7 +607,7 @@ Purpose: drive a warm panel with the longer tables of a colder temperature range
 cooling the reader (investigation of the negative sleep screen at 22–24 °C, 2026-12-19; closed as not
 reproduced). Result of its use: forced range-7 tables at 27–28 °C gave slightly wrong greys, as expected from
 tables 3–4 °C off; the long tables are right at their own temperature. Removed because it has no use in normal
-operation and drives the panel with tables that do not match its temperature (Niklas 2026-12-21).
+operation and drives the panel with tables that do not match its temperature (the owner 2026-12-21).
 
 To bring it back (about 30 lines in `mainline/drivers/mtk_eink.c`; full text in git before the removal commit,
 `git log -S"eink_colder_write" -- mainline/drivers/mtk_eink.c`):

@@ -1,6 +1,6 @@
 # Mainline power: base consumption, idle, cpufreq, suspend
 
-Plan (Niklas 2026-12-10): 1. base consumption (mainline ~43 mA above V1 with WiFi off: 105 vs 62 mA),
+Plan (the owner 2026-12-10): 1. base consumption (mainline ~43 mA above V1 with WiFi off: 105 vs 62 mA),
 2. suspend, 3. power-key menu.
 
 ## Findings 2026-12-10 (kernel #97)
@@ -44,7 +44,7 @@ Plan (Niklas 2026-12-10): 1. base consumption (mainline ~43 mA above V1 with WiF
 
 ## Scanout pause (kernels #100–#103, 2026-12-10)
 
-Patch 0015 + `mtk_eink.c` (design: Niklas 2026-12-10, "stop RDMA + DSI video, ~1 s linger"):
+Patch 0015 + `mtk_eink.c` (design: the owner 2026-12-10, "stop RDMA + DSI video, ~1 s linger"):
 - `mtk_crtc_eink_pause()` stops the scanout of the enabled e-ink CRTC: DSI leaves video mode after the frame in
   flight (`mtk_dsi_ddp_pause`), then RDMA stops. Refused while a commit waits for its vblank event, while the CRTC is
   being disabled, or without the engine's consent (`may_pause`: no update running or pending, idle frame shown,
@@ -201,7 +201,7 @@ with the next `PROFILE=mainline rootfs/build.sh`. Test `tools/tests/test_b6_pm_s
   (~27 mA) is what the SPM suspend switches off (26 MHz clock, DRAM self-refresh, infra, Vcore low; stock flags
   0x80098) and the devices left on in s2idle.
 - Mainline root: `b6keys` (boot) and `b6-battlog` (default) enabled; `SYSTEM_SLEEP=no` dropped; auto sleep as on
-  V1 (AUTO_SLEEP=10, Niklas 2026-12-10; not while USB is connected to a computer).
+  V1 (AUTO_SLEEP=10, the owner 2026-12-10; not while USB is connected to a computer).
 
 ## SPM suspend (2026-12-12)
 
@@ -281,7 +281,7 @@ Regression: the frontlight (lm3630a on I2C2) timed out after the wake, also afte
 
 #134 (certain, one run): frontlight works after the wake, `i2c2_restore 0x0`, no lm3630a timeouts.
 
-Long-power-press recovery (2026-12-12, #134, Niklas): SPM sleep without timer and with the watchdog stopped
+Long-power-press recovery (2026-12-12, #134, the owner): SPM sleep without timer and with the watchdog stopped
 (`timer 0`, `wdt stop`). Holding the power key woke the system first (einkd refreshed and showed the power menu), then
 the PMIC long-press reset (stock `long-press-mode 1`) rebooted after ~20 s of holding; LK booted V1, boot reason
 `PowerKey`. Long sleeps with the watchdog off are therefore recoverable without a battery pull.
@@ -311,7 +311,7 @@ not a wake source on mainline, guess). `WAKE_ON` gains "cover" (mainline IRQ nam
 
 ### Default and wake settings (2026-12-12, #137)
 
-`deep` is the default since #137 (Niklas): `b6-pm up` writes it to `/sys/power/mem_sleep` after the SPM firmware start
+`deep` is the default since #137 (owner): `b6-pm up` writes it to `/sys/power/mem_sleep` after the SPM firmware start
 (`SLEEP=deep|s2idle` in `/etc/b6-pm.conf`; the kernel refuses `deep` before the SPM firmware runs, so not on the
 command line). The PCM timer (90 min) and the watchdog stay at the driver defaults (timer 5400 s, `wdt stop`, as
 stock); a PCM timer wake raises no Linux interrupt, so `b6-suspend` sends the device back to sleep.
@@ -325,7 +325,7 @@ Wake settings in `/etc/b6-power.conf` (`b6-suspend`, Settings -> Sleep and power
 - `no` disables the kernel wake source (`power/wakeup` of the I2C client `mt6370` / `cover-switch`), so the device
   does not wake at all.
 
-Verified on #137 (Niklas, through the power key and `b6-suspend`): deep sleep, USB plug-in woke and kept the reader
+Verified on #137 (owner, through the power key and `b6-suspend`): deep sleep, USB plug-in woke and kept the reader
 awake (reason `mt6370-irqs`, 1 suspend); cover open woke it (reason `20 cover`, 1 suspend). After the cover wake the
 book cover thumbnail on the home screen was drawn incompletely; the driver's full-screen GC16 refresh ran normally
 (launcher redraw, not pursued: the apps get rewritten). Not tested on the device: the `no` settings (self-test
@@ -432,7 +432,7 @@ after it; one `b6light -t set C W` instead of two fades; `b6light` does not rewr
 finishes the queue before the display goes off, `docs/eink-engine.md`). Sleep side: `pre` (sleep screen) runs
 before the "suspending" journal line and `wake_setup`.
 
-Frontlight order (2026-12-18, Niklas: the sleep screen's flashes were lit, bright in the dark): `b6-suspend pre`
+Frontlight order (2026-12-18, the owner: the sleep screen's flashes were lit, bright in the dark): `b6-suspend pre`
 saves the light setting and switches the light off first (fade ≤ 0.2 s), then runs `einkctl sleep`; measured with
 KOReader in front: light off 0.35 s after the start, first sleep GC16 complete 0.97 s later. `post`: with
 `WAKE_LIGHT=after` (default, `/etc/b6-power.conf`) the light comes back when the wake update is on the panel:
@@ -453,7 +453,7 @@ buffer). WiFi is back about 2.5 s after the wake, associated after 5 s (unchange
 
 ### Power key presses in a row (2026-12-20, #190, `work/device/2026-12-20_powerkey/`)
 
-Niklas: on → off → on was not instant, the key did not react for some time after a press. Cause (strong
+The owner: on → off → on was not instant, the key did not react for some time after a press. Cause (strong
 evidence: script logic, and the journal of the presses shows none accepted inside the window): `b6-power-key`
 ignored every press for 3 s (whole seconds of uptime: up to 4 s) after each `post`, meant for the press that
 woke the reader, but applied after the USB screen toggle too. Three more ways a press was lost: a press while
@@ -475,7 +475,7 @@ New rules (`b6-suspend`, `b6-power-key`; phase files in `/run`, self-test `test_
 | any other time | acts at once: no time window |
 
 Also: the light's fade (0.35 s) no longer delays the sleep screen: it runs beside einkd's sleep handshake and is
-awaited before `pre` returns (2026-12-21; for one day the light went out without a fade, Niklas: keep the fade).
+awaited before `pre` returns (2026-12-21; for one day the light went out without a fade, the owner: keep the fade).
 Measured with KOReader in front (`work/device/2026-12-21_fade/`): light at 0 0.36 s after the key, EPD rails on at
 0.78 s, sleep screen complete at 1.15 s (as without the fade): the flash is not lit;
 the WiFi stop (1.1 s) runs in the background while the sleep screen is drawn and is awaited before the first
@@ -493,14 +493,14 @@ Measured on the reader (#190, USB connected, KOReader in front, key script start
 | Real sleep: suspend exit → redraw in the kernel → GC16 complete | 0.38 s → 1.13 s |
 | Six presses in a row, three of them 0.4 s apart and one 0.2 s after a screen-on | all acted, in order (pass) |
 
-Not checked then: the real key around a real sleep; Niklas's try on 2026-12-21 found a fault ("Reader asleep
+Not checked then: the real key around a real sleep; the owner's try on 2026-12-21 found a fault ("Reader asleep
 again right after a wake" below). Left: the screen-off time is KOReader's four full flashes (next change:
 one GC16); with the launcher in front nothing is drawn at screen off or on (no sleep screen of its own), only the
 light changes; `b6keys` acts on the release of a short press (a hold is the power menu).
 
 ### Reader asleep again right after a wake (2026-12-21, #193, `work/device/2026-12-21_wake-again/`)
 
-Niklas, real key off USB: some wakes ended with the reader going back to sleep as soon as the light was on; and
+The owner, real key off USB: some wakes ended with the reader going back to sleep as soon as the light was on; and
 the wake is slower with KOReader in front.
 
 **Asleep again.** Journal of two cases: `b6-power-key` logged "press while waking up: sleep again" 80 ms and
@@ -511,7 +511,7 @@ about 0.3 s) did not stop it, because the key interrupts counted as wake events 
 The reader slept anyway; that press left `b6-suspend.pressed` (or its script was frozen and ran after the wake),
 and at the next wake this mark removed the stamp for the real wake press, which then counted as "press during
 the wake-up: sleep again". The second case followed from the first: the reader went to sleep unexpectedly,
-Niklas pressed during that entry. Changes:
+the owner pressed during that entry. Changes:
 
 - Kernel patch 0032 (`mtk-pmic-keys`, test `tools/tests/test_pmic_keys_wakeup_patch.py`): a wakeup key reports
   a wakeup event on every edge (active while held, at most 5 s, and 300 ms after the release; wakeup source
@@ -670,7 +670,7 @@ Causes and what stock does (stock Image disassembly, `work/re/kdis.py`):
   and GPIO45 are low (DOUT `10000002 00000000 00800000 …`; with `sleep_in_suspend=N` GPIO45 stays high); after the
   wake the regulator has both users again, the ICN6211 init table reads back equal (24 registers, 0 differ), the
   wake update's rails come up (PG after 7 polls, `rails 0xfa00`: no fault), the frontlight is back at its values;
-  touch, soft keys and frontlight work (Niklas).
+  touch, soft keys and frontlight work (owner).
 
 **Measured sleep current with these changes: 5.7 mA** (night 2026-12-21, #193, a normal night's sleep of the
 reader, no test run; `work/device/2026-12-21_night/`): five sleeps in a row from 02:54 to 10:16, four of 90 min
@@ -825,7 +825,7 @@ cure (WiFi starts already power-cycle and retry: that failed for two days). So `
 - the resume path repeats a power-on without the chip ID once; while a fault stands, one attempt per wake and
   no "on:"/"off" lines (they filled the journal until the fault's begin was rotated away);
 - `b6-suspend` copies the record once per boot to `/var/log/b6-consys-fault.log` and writes a journal line;
-- no automatic reboot (Niklas 2026-12-25: "Show a message and let the user decide. Also show a warning in
+- no automatic reboot (the owner 2026-12-25: "Show a message and let the user decide. Also show a warning in
   the statusbar and wifi settings"). #227: sysfs attribute `fault` (0/1, world-readable) on the device
   `18002000.wifi-consys` and a change uevent (`B6_CONSYS_FAULT=1|0`) when a fault begins or ends. `b6-system`
   shows a warning icon in the status bar while it stands and one notice when it begins (overlay page 4:
@@ -886,9 +886,9 @@ commit 0.24 s instead of 0.04 s.
 Stock comparison: Bigme's kernel has no such step. It stops the scanout between updates and leaves the bridge on
 (idle snapshot on V1: enable pin high, display clocks on; certain for that snapshot). The 2 s are our choice.
 
-First reaction after a pause (Niklas: "a bit slower"; einkd `-v`, `taps-v.log`): KOReader page turns 15–90 ms
+First reaction after a pause (owner: "a bit slower"; einkd `-v`, `taps-v.log`): KOReader page turns 15–90 ms
 more (it draws on release, the enable runs meanwhile); the launcher draws the pressed icon at touch-down, so
-that update waited 0.16–0.20 s and the app's full-screen update 20 ms later cut it short (Niklas: icon
+that update waited 0.16–0.20 s and the app's full-screen update 20 ms later cut it short (owner: icon
 partially drawn).
 
 **Shorter bridge enable (#206, patch 0011).** The enable was 100 ms of waiting (board timing) + 24 writes +
@@ -902,7 +902,7 @@ registers back equal, every update "ok"; the init step took 150 / 100 / 79 / 66 
 - a failed write or a register that differs after a short wait: enable pin low and high again, the whole init
   with the board's timing.
 Checked on #206: boot 90 ms, then 10 ms, after a 20 s sleep 90 ms, then 10 ms; 0 registers differ throughout.
-Niklas 2026-12-21 on #206: launcher icon update complete again, KOReader good, nothing else feels different
+The owner 2026-12-21 on #206: launcher icon update complete again, KOReader good, nothing else feels different
 from before the output off.
 Confidence: strong evidence for this chip at 27 °C; not tried cold or hot (the fallback covers a slow chip
 that fails the read-back, not one that reads back right and is not ready otherwise).
@@ -925,7 +925,7 @@ Estimate for reading with WiFi off: about 16 mA average instead of 35 mA (a page
 page; a guess), for 0.3–0.5 s more per page turn (estimate), WiFi unusable meanwhile, frontlight and clock
 needing extra work. Not checked: whether a tap that wakes is delivered.
 
-**Decision (Niklas 2026-12-21): not built.** The goal is the lowest consumption that keeps interaction and use
+**Decision (the owner 2026-12-21): not built.** The goal is the lowest consumption that keeps interaction and use
 (downloads) fast; a delay on every page turn is not worth it. The awake state stays: display output off at
 idle, WiFi power save.
 
@@ -959,7 +959,7 @@ idle, WiFi power save.
   - Both without EEM: signoff voltages from the Image table (25–225 mV above V1's EEM values).
 - Expected gain (guess): little at idle (cluster-off dominates the 62 mA); lower energy under load and up to
   2.2/1.6 GHz instead of 1.5 GHz/920 MHz.
-- **Route A chosen (Niklas 2026-12-12) and working (#117, 2026-12-12):** `mainline/drivers/b6-cpufreq.c` (patch
+- **Route A chosen (the owner 2026-12-12) and working (#117, 2026-12-12):** `mainline/drivers/b6-cpufreq.c` (patch
   0023, DT `sspm-dvfs@110c00`). Confirmed before: stock Image `cpuhvfs_set_init_ptbl`/`_init_sta`/
   `_cluster_on_off` send commands 0/1/2 via `sspm_ipi_send_sync_new(1, polling, buf, 4, &ack, 1)`;
   `cpuhvfs_set_dvfs` writes CSRAM 0x37c + 4 × cluster; V1 mailbox read-back (`kmod/b6mcdi`, now with SSPM mailboxes
@@ -1037,7 +1037,7 @@ cpu0-3, 85 for cpu4-7) and the VPROC voltages in use (the per-chip table when `b
 
 ## Per-chip CPU voltages from V1's EEM (2026-12-12, kernel #122)
 
-- Decision (Niklas 2026-12-12): option 2, a static per-chip table from V1's EEM results; the full EEM port (stock
+- Decision (the owner 2026-12-12): option 2, a static per-chip table from V1's EEM results; the full EEM port (stock
   `eem_v2/mt6765`, ~5,400 lines, hardware state machine; or an adaptation of upstream `mtk-svs`) is in the backlog.
   Done 2026-12-20 ("Live voltage tracking" below); the static table is the fallback since then.
 - Stock application (certain: V1 CSRAM dump vs `/proc/eem/*/eem_status`): EEM replaces the VPROC step of each L/LL
@@ -1130,7 +1130,7 @@ node in the stock DT; whether LK applies them is unknown, the match with V1 says
 
 ## Speed modes (2026-12-12, kernel #123)
 
-- Decision (Niklas 2026-12-12): default cap 1750/1050 MHz (OPP 8), optional "performance" mode with the full range.
+- Decision (the owner 2026-12-12): default cap 1750/1050 MHz (OPP 8), optional "performance" mode with the full range.
 - b6-cpufreq is started with the full table (`CPUFREQ_TOP=0`); `b6-pm` sets `scaling_max_freq` per policy:
   `CPUFREQ_MODE=normal` at boot (OPP `CPUFREQ_NORMAL_OPP`, default 8), runtime switch `b6-pm cpufreq mode
   normal|performance` (not stored; the settings app can call it later). Thermal limits (85 °C) apply in both modes.
@@ -1162,14 +1162,14 @@ branch has it), sparse checkout in `work/src/moto/kernel-mtk-mt6765` (gitignored
 
 1. Scanout pause: depth 1 done (~6 mA); the remaining ~17 mA of the display path: DCM ruled out (LK sets it for
    both kernels); left: gating the mm path (DSI, RDMA, mutex clocks, DIS power domain) during the pause, the
-   in-kernel stand-in for SODI (decision Niklas).
+   in-kernel stand-in for SODI (decision the owner).
 2. cpufreq: Vcore done (700 mV = V1); CPU DVFS works through the SSPM (#117, top OPP 8); thermal limits work
    (#121: stock trips 85/117 °C, calibrated sensors); per-chip voltages from V1's EEM + 25 mV (#122, 800 vs 850 mV
    at the top OPP); open: measurement, the top OPP decision; backlog: full EEM port (temperature/aging tracking).
 3. Hotplug fixed (P5), SPM firmware runs (P4), core-off and cluster-off idle work (#109, #112), enabled at boot by the b6-pm
    service: mainline base 62 mA = V1 (WiFi off); SODI measured on V1 without gain (not ported); the dvfsrc
    screen-state sub-command 8 (stock `dvfsrc_fb_notifier_call`) is unexplored.
-4. Suspend works as s2idle with the power key (#115), ~33 mA asleep. **Backlog (Niklas 2026-12-10, later):** SPM
+4. Suspend works as s2idle with the power key (#115), ~33 mA asleep. **Backlog (the owner 2026-12-10, later):** SPM
    suspend (SPM_SUSPEND_ARGS, SSPM IPI SPM_SUSPEND/RESUME, CIRQ, PSCI 0x1010005; opt-in, s2idle default; verify
-   the PMIC long-press reset first) — without UART (Niklas 2026-12-12: device stays closed); debug through
+   the PMIC long-press reset first) — without UART (the owner 2026-12-12: device stays closed); debug through
    ramoops, the ATF log buffer (0xbff30000), SPM/SSPM registers read after resume or after the watchdog reset, expected < ~6.5 mA asleep as V1. Power-key menu.

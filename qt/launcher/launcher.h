@@ -1,5 +1,5 @@
 // Launcher model: configuration, app list, "continue reading" and app start.
-// From inkpad-office device/launcher (commit 98c2509, Niklas's PocketBook launcher), adapted to the B6
+// From inkpad-office device/launcher (commit 98c2509, the owner's PocketBook launcher), adapted to the B6
 // (docs/system-app.md "Launcher"): apps from the B6 app list (/usr/share/b6/apps/*.app) started with
 // /bin/sh -c or brought to the front through einkd (LIST/FOCUS); the last book from KOReader's b6home plugin
 // (/var/lib/b6/lastbook + .png); config in ~/.config/b6-launcher/launcher.json. Planner, Notes, the PocketBook task

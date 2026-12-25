@@ -1,5 +1,5 @@
 // Auto-rotate (docs/system-app.md Q7): the accelerometer (SC7A20, mainline st_accel, IIO sysfs) decides the system
-// rotation while auto-rotate is on. Phone model (Niklas 2026-12-13): on = follow the device, off = keep the current
+// rotation while auto-rotate is on. Phone model (the owner 2026-12-13): on = follow the device, off = keep the current
 // orientation. A worker thread reads the sensor every 0.5 s only while auto-rotate is on (each sysfs read wakes the
 // sensor for 2 samples: 20 ms at the 100 Hz the udev rule sets); a rotation after 3 matching reads (~1.5 s).
 // Upside down and a device lying flat change nothing. Suspend stops the thread's sleeps with the rest of the system.
