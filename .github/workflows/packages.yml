@@ -1,0 +1,141 @@
+# Builds the kernel boot image and the B6's Debian packages and runs the self-tests on every push; publishes the
+# packages to the APT archive (GitHub Pages) for a version tag (vX) or a manual run with "publish" set.
+# Everything comes from this repository and pinned downloads: no device dump, no panel data, no firmware.
+# Setup (once): docs/packages.md. The steps are scripts of this repository; run them locally the same way.
+name: packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the packages to the APT archive
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # the package version counts commits and reads tags
+          persist-credentials: false
+
+      - name: Host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross gcc make patch bc flex bison \
+            libssl-dev libelf-dev python3 curl xz-utils zstd gzip cpio file openssl gnupg \
+            qemu-user-static binfmt-support uidmap debian-archive-keyring console-setup-linux \
+            erofs-utils e2fsprogs
+          # the tool root runs in a user namespace with the sub-uid range (tools/debian_toolroot.py)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+
+      - name: Cache downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            work/src/mainline/dl
+            work/src/umtp/src.tar.gz
+            work/src/lvgl/*.tar.gz
+            work/debian/koreader/*.deb
+          key: downloads-${{ hashFiles('mainline/fetch.sh', 'rootfs/umtp/APKBUILD', 'ui/build.sh', 'debian/koreader-deb.sh') }}
+
+      - name: Cache Qt SDK roots
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/ci-cache
+          key: qt-sdk-${{ hashFiles('qt/sdk.sh', 'tools/debian_toolroot.py', 'tools/ci_cache.sh') }}
+
+      - name: Debian tool root
+        run: python3 tools/debian_toolroot.py build work/debian/toolroot
+
+      - name: Qt SDK roots
+        run: |
+          for arch in arm64 amd64; do
+            if ! sh tools/ci_cache.sh restore work/qt/sdk-$arch work/ci-cache/sdk-$arch.tar.zst; then
+              bash qt/sdk.sh $arch
+              sh tools/ci_cache.sh save work/qt/sdk-$arch work/ci-cache/sdk-$arch.tar.zst
+            fi
+          done
+
+      - name: Kernel boot image
+        run: |
+          sh mainline/fetch.sh
+          bash mainline/build.sh
+
+      - name: Packages
+        run: |
+          sh debian/pkg.sh
+          sh debian/koreader-deb.sh
+          mkdir -p work/ci-out
+          cp work/debian/pkgs/b6-*.deb work/debian/pkgs/koreader_*.deb work/ci-out/
+          ls -l work/ci-out
+
+      - name: Self-tests
+        run: |
+          bash qt/build.sh amd64
+          fail=0
+          for t in tools/tests/test_*.py; do
+            python3 "$t" || { echo "::error::$t failed"; fail=1; }
+          done
+          exit $fail
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: work/ci-out/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: debs
+      - id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Archive
+        env:
+          B6_APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          B6_APT_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          [ -n "$B6_APT_SIGNING_KEY" ] || { echo "::error::secret APT_SIGNING_KEY is not set (docs/packages.md)"; exit 1; }
+          sh tools/ci_publish.sh debs site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

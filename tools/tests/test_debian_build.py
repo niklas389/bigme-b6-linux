@@ -19,23 +19,24 @@ def units():
 
 
 def main():
-    build = open(os.path.join(DEB, "build.sh")).read()
+    image = open(os.path.join(DEB, "build.sh")).read()
+    build = image + open(os.path.join(DEB, "pkg.sh")).read()     # the stage is built as packages (debian/pkg.sh)
     # the picture of einkd's own sleep screen is generated into the image; the option is documented
-    assert 'tools/b6_sleep_image.py" -o "$STAGE/usr/share/b6/sleep.pam"' in build
+    assert 'tools/b6_sleep_image.py" -o "$E_/usr/share/b6/sleep.pam"' in build
     assert "#EINKD_SLEEP_SCREEN=dim" in open(os.path.join(DEB, "overlay", "etc", "default", "einkd")).read()
     inst = open(os.path.join(DEB, "install.sh")).read()
     # Qt (docs/system-app.md): runtime packages from qt/sdk.sh, plugin into Debian's Qt plugin dir, owned by root
     assert '$("$REPO/qt/sdk.sh" arm64 --print-runtime)' in build
     assert "usr/lib/aarch64-linux-gnu/qt6/plugins/platforms/libqeinkd.so" in build
-    assert build.count("libqeinkd.so") >= 3      # build, install, chown
+    assert build.count("libqeinkd.so") >= 2      # staged from the Qt build into its plugin directory
     assert "b6-qt-einktest" not in build and "b6-qt-hello" not in build
     # Q2: the Qt status bar replaces the LVGL one; as user b6; icon font with its license
     assert "b6-system.service" in build and "b6-statusbar" not in build
     sysu = open(os.path.join(OVL, "etc/systemd/system/b6-system.service")).read()
     assert "User=b6" in sysu and "QT_QPA_PLATFORM=einkd" in sysu and "BindsTo=einkd.service" in sysu
-    assert "MaterialSymbolsRounded.ttf" in build and "b6-material-symbols/LICENSE" in build
+    assert "MaterialSymbolsRounded.ttf" in build and "LICENSE.material-symbols" in build
     # Q3: the Qt overlay replaces the LVGL one; root actions only through the polkit rule (exact units and verbs)
-    assert "b6-overlay" not in build and " polkitd " in build and "50-b6.rules" in build
+    assert "b6-overlay" not in build and " polkitd " in build and "etc/polkit-1/*" in build
     rules = open(os.path.join(OVL, "etc/polkit-1/rules.d/50-b6.rules")).read()
     assert 'subject.isInGroup("b6")' in rules and rules.count("polkit.Result.YES") == 7
     assert "b6-power@(shutdown|empty|reboot|fastboot)" in rules and "slot" not in rules
@@ -43,7 +44,7 @@ def main():
     # Settings: Qt app as user b6, root side = socket-activated helper (group b6 only)
     sock = open(os.path.join(OVL, "etc/systemd/system/b6-settings-helper.socket")).read()
     assert "SocketGroup=b6" in sock and "SocketMode=0660" in sock and "Accept=yes" in sock
-    assert "b6-settings-helper.socket" in re.search(r'UNITS="([^"]+)"', build, re.S).group(1).split()
+    assert "b6-settings-helper.socket" in re.search(r'UNITS_ui="([^"]+)"', build, re.S).group(1).split()
     assert "User=b6" in units()["b6-settings.service"] and "/usr/local/libexec/b6-settings-helper" in build
     pw = open(os.path.join(OVL, "etc/systemd/system/b6-power@.service")).read()
     assert "ExecStart=/usr/local/sbin/b6-power %i" in pw and "[Install]" not in pw
@@ -57,9 +58,10 @@ def main():
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
     shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
-    assert m and set(m.group(1).split()) == shared, m and m.group(1)
+    assert 'rootfs/overlay/usr/local/sbin/b6-koreader" "$K/usr/local/sbin/b6-koreader"' in build   # its own package
+    assert m and set(m.group(1).split()) | {"b6-koreader"} == shared, m and m.group(1)
     helpers = set(re.search(r"for p in ([\w ]+); do\n\t\"\$CC\" -static", build).group(1).split())
-    enabled = re.search(r'UNITS="([^"]+)"', build, re.S).group(1).split()
+    enabled = " ".join(re.findall(r'UNITS_[a-z]+="([^"]*)"', build, re.S)).split()     # per package
     for name, text in units().items():
         # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit),
         # b6-settings (launcher), b6-settings-helper@ (per connection of its socket), b6-gauge-save (b6-gauge.timer)
@@ -80,7 +82,7 @@ def main():
             assert "[Install]" in text and "WantedBy=multi-user.target" in text, name
     for u in ("systemd-networkd.service", "systemd-resolved.service", "systemd-timesyncd.service"):
         assert u in enabled
-    assert "systemd-networkd-wait-online.service" in re.search(r'MASK="([^"]+)"', build).group(1)
+    assert "systemd-networkd-wait-online.service" in re.search(r'MASK_base="([^"]+)"', build).group(1)
     drop = open(os.path.join(OVL, "etc/systemd/system/wpa_supplicant@wlan0.service.d/b6.conf")).read()
     assert "PartOf=b6-wifi.service" in drop and "Wants=wpa_supplicant@wlan0.service" in units()["b6-wifi.service"]
     assert open(os.path.join(OVL, "etc/b6-mainline")).read().strip()
@@ -100,7 +102,7 @@ def main():
     fw = open(os.path.join(ROOT, "debian", "firmware-deb.sh")).read()
     assert "ro\\.vendor\\.build\\.version\\.incremental" in fw and "dpkg-deb --root-owner-group" in fw
     assert 'case $OUT in "$REPO"/work/*)' in fw                      # stays in work/ (never committed)
-    assert 'chroot \\"\\$1\\" dpkg -i' in build and build.index("dpkg -i") < build.index("systemctl enable")
+    assert "chroot \\\"\\$1\\\" sh -c 'dpkg -i /var/cache/b6/pkgs/*.deb'" in image and "systemctl enable" not in image
     assert "if [ ! -e $T/usr/share/doc/b6-connsys-firmware/copyright ]; then" in inst
     # D3: KOReader as user b6 with its overlay in /run/b6 (b6 cannot write /run), group-writable shared state
     ko = units()["koreader.service"]

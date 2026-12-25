@@ -82,15 +82,48 @@ def main():
         root2 = stage(os.path.join(t, "x"), b"#!/bin/sh\necho changed\n")
         other = os.path.join(t, "c.deb")
         assert mk(root2, other).returncode == 0
-        r = run(sys.executable, APTREPO, "build", repo, other)
+        r = run(sys.executable, APTREPO, "build", repo, other, "--strict")
         assert r.returncode != 0 and "raise the version" in r.stderr, r
+        before = open(os.path.join(repo, "pool/main/b6-hello_1.2-1_arm64.deb"), "rb").read()
+        r = run(sys.executable, APTREPO, "build", repo, other)
+        assert r.returncode == 0 and "the published file stays" in r.stdout, r
+        assert open(os.path.join(repo, "pool/main/b6-hello_1.2-1_arm64.deb"), "rb").read() == before
         newer = os.path.join(t, "d.deb")
         assert mk(root2, newer, version="1.3-1").returncode == 0
         r = run(sys.executable, APTREPO, "build", repo, newer)
         assert r.returncode == 0 and "2 package(s)" in r.stdout, r
 
+        # Debian version order (dpkg's rules); with the tool root also against dpkg itself
+        order = ["0~git9.aa", "0~git10.aa", "0~git435.294b18fe", "0", "1.0~rc1", "1.0", "1.0-1", "1.0-1+b6.1", "1.0-2",
+                 "1.0a", "1.0+x", "1.0.1", "2026.12.1", "2026.12.2", "2026.12.10", "1:0.1"]
+        for i, x in enumerate(order):
+            for j, y in enumerate(order):
+                assert aptrepo.vercmp(x, y) == (i > j) - (i < j), (x, y)
+        # pull: a published archive's packages come back, checked; then --keep prunes old versions
+        copy = os.path.join(t, "copy")
+        r = run(sys.executable, APTREPO, "pull", "file://" + repo, copy)
+        assert r.returncode == 0 and "2 published package(s)" in r.stdout, r
+        assert sorted(os.listdir(os.path.join(copy, "pool/main"))) == sorted(os.listdir(os.path.join(repo, "pool/main")))
+        r = run(sys.executable, APTREPO, "pull", "file://" + os.path.join(t, "nothing"), os.path.join(t, "copy2"))
+        assert r.returncode == 0 and "no archive" in r.stdout, r
+        newest = os.path.join(t, "e.deb")
+        assert mk(root2, newest, version="1.10-1").returncode == 0
+        r = run(sys.executable, APTREPO, "build", copy, newest, "--keep", "2")
+        assert r.returncode == 0 and "2 package(s)" in r.stdout, r
+        assert sorted(os.listdir(os.path.join(copy, "pool/main"))) == ["b6-hello_1.10-1_arm64.deb",
+                                                                       "b6-hello_1.3-1_arm64.deb"]
+        bad = os.path.join(t, "badrepo")
+        shutil.copytree(copy, bad)
+        with open(os.path.join(bad, "pool/main/b6-hello_1.3-1_arm64.deb"), "ab") as f:
+            f.write(b"x")
+        r = run(sys.executable, APTREPO, "pull", "file://" + bad, os.path.join(t, "copy3"))
+        assert r.returncode != 0 and "differs from the index" in r.stderr, r
+
         how = "structure only (no tool root)"
         if os.path.exists(os.path.join(TR, "usr/bin/dpkg-deb")) and shutil.which("gpg"):
+            for x, y in (("1.0~rc1", "1.0"), ("1.0-1+b6.1", "1.0-2"), ("0~git435.294b18fe", "2026.12.1"),
+                         ("2026.12.2", "2026.12.10"), ("1.0a", "1.0+x"), ("1.0+x", "1.0.1"), ("1.0-2", "1.0a")):
+                assert tr("dpkg", "--compare-versions", x, "lt", y).returncode == 0, (x, y)
             r = tr("dpkg-deb", "--info", in_tr(deb))
             assert r.returncode == 0 and "Package: b6-hello" in r.stdout and "postinst" in r.stdout, r
             r = tr("dpkg-deb", "--contents", in_tr(deb))
@@ -111,9 +144,9 @@ def main():
             r = subprocess.run([sys.executable, APTREPO, "sign", repo, "--key", "b6 test"], env=env,
                                capture_output=True, text=True)
             assert r.returncode == 0, r
-            key = os.path.join(t, "b6.gpg")
+            key = os.path.join(t, "b6-archive.asc")          # armored, as the reader's package ships it
             with open(key, "wb") as f:
-                f.write(subprocess.run(["gpg", "--export", "b6 test"], env=env, capture_output=True).stdout)
+                f.write(subprocess.run(["gpg", "--armor", "--export", "b6 test"], env=env, capture_output=True).stdout)
             apt = os.path.join(t, "apt")
             for d in ("lists/partial", "cache/archives/partial", "etc/apt.conf.d", "etc/preferences.d", "state"):
                 os.makedirs(os.path.join(apt, d))

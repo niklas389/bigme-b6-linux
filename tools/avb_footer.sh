@@ -11,6 +11,8 @@ TEMPLATE=${1:?usage: $0 template.img image.img}
 OUT=${2:?usage: $0 template.img image.img}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 AVBTOOL=${AVBTOOL:-avbtool}
+# a host without avbtool: the pinned copy mainline/fetch.sh installs
+if ! command -v "$AVBTOOL" >/dev/null && [ -x "$REPO/work/hostbin/avbtool" ]; then AVBTOOL=$REPO/work/hostbin/avbtool; fi
 command -v "$AVBTOOL" >/dev/null || { echo "avbtool not found; LK refuses images without an AVB footer" >&2; exit 1; }
 PROPS=()
 if INFO=$("$AVBTOOL" info_image --image "$TEMPLATE" 2>/dev/null); then
