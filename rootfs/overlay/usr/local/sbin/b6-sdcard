@@ -1,0 +1,47 @@
+#!/bin/sh
+# b6-sdcard mount|umount DEV | status: the SD card's file system at /media/sdcard (DEV = kernel name, mmcblk1 or
+# mmcblk1pN; run by b6-sdcard@.service, which udev starts when a card appears and systemd stops when it is gone).
+# FAT and exFAT belong to user b6; ext4 keeps its owners. nosuid, nodev, noexec: a card is foreign data.
+# The first file system of a card is used. While it is mounted, /home/b6/Books/SD card links to it: KOReader and the
+# USB file transfer (MTP) show the card there. FAT is mounted with "flush": writes reach the card soon after a
+# file is closed, so that taking the card out needs no menu (wait for the end of a copy).
+# Env for the self-test: B6_SD_MNT, B6_SD_LINK, B6_SD_DEV (directory of DEV), MOUNT, UMOUNT, BLKID, MOUNTPOINT.
+set -eu
+MNT=${B6_SD_MNT:-/media/sdcard}
+LINK=${B6_SD_LINK-/home/b6/Books/SD card}
+DEVDIR=${B6_SD_DEV:-/dev}
+MOUNT=${MOUNT:-mount}; UMOUNT=${UMOUNT:-umount}; BLKID=${BLKID:-blkid}; MOUNTPOINT=${MOUNTPOINT:-mountpoint}
+
+unlink_card() { if [ -n "$LINK" ] && [ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$MNT" ]; then rm -f "$LINK"; fi; }
+
+case ${1:-} in
+mount|umount)
+	case ${2:-} in
+	mmcblk1|mmcblk1p[1-9]|mmcblk1p[1-9][0-9]) ;;
+	*) echo "b6-sdcard: not a card: ${2:-}" >&2; exit 2 ;;
+	esac
+	dev=$DEVDIR/$2 ;;
+status)
+	if "$MOUNTPOINT" -q "$MNT"; then df -h "$MNT" | tail -n 1; else echo "no card mounted"; fi
+	exit 0 ;;
+*) echo "usage: b6-sdcard mount|umount DEV | status" >&2; exit 2 ;;
+esac
+
+if [ "$1" = umount ]; then
+	unlink_card
+	"$UMOUNT" -l "$MNT" 2>/dev/null || true
+	exit 0
+fi
+mkdir -p "$MNT"
+if "$MOUNTPOINT" -q "$MNT"; then echo "b6-sdcard: $MNT is in use, $2 not mounted"; exit 0; fi
+type=$("$BLKID" -p -s TYPE -o value "$dev" 2>/dev/null || true)
+opt=nosuid,nodev,noexec,noatime
+case $type in
+vfat) opt=$opt,uid=1000,gid=1000,umask=022,utf8=1,flush ;;
+exfat) opt=$opt,uid=1000,gid=1000,umask=022 ;;
+ext4) ;;
+*) echo "b6-sdcard: $2: file system '${type:-none}' not supported (FAT, exFAT, ext4)"; exit 0 ;;
+esac
+"$MOUNT" -t "$type" -o "$opt" "$dev" "$MNT"
+echo "b6-sdcard: $2 ($type) at $MNT"
+if [ -n "$LINK" ] && [ -d "$(dirname "$LINK")" ] && [ ! -e "$LINK" ]; then ln -sfn "$MNT" "$LINK"; fi

@@ -67,7 +67,7 @@ done
 # ---- b6-base
 B=$W/base
 mkdir -p "$B/usr/local/bin" "$B/usr/local/sbin" "$B/etc"
-for f in b6-pm b6-wifi b6-suspend b6-battlog b6-gauge b6-serial b6-power-key b6-power b6-panel-data; do
+for f in b6-pm b6-wifi b6-suspend b6-battlog b6-gauge b6-serial b6-power-key b6-power b6-panel-data b6-sdcard; do
 	install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/$f" "$B/usr/local/sbin/$f"
 done
 for f in b6-pm.conf b6-wifi.conf b6-power.conf b6-keys.conf; do

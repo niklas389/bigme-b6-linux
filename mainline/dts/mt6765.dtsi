@@ -475,6 +475,19 @@
 		};
 
 		/*
+		 * SD card slot, MSDC1 (stock msdc@11240000 + msdc1_top@11c90000, SPI 80; clocks msdc1-clock/-hclock =
+		 * the infracfg gates of msdc30_1 (MSDCPLL/2 = 192 MHz) and AXI). Same controller generation as MSDC0.
+		 */
+		mmc1: mmc@11240000 {
+			compatible = "mediatek,mt8183-mmc";
+			reg = <0 0x11240000 0 0x1000>, <0 0x11c90000 0 0x1000>;
+			interrupts = <GIC_SPI 80 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_IFR_MSDC1_SRC>, <&infracfg CLK_IFR_MSDC1>;
+			clock-names = "source", "hclk";
+			status = "disabled";
+		};
+
+		/*
 		 * USB 2.0 OTG controller (stock usb0@11200000, "mediatek,mt6765-usb20" = MUSB). Clocks mapped from the
 		 * stock enable counts (ifr_icusb, usb_top_sel, univpll3_d4; strong evidence).
 		 */

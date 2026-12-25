@@ -128,7 +128,8 @@ static void dir(const char *tag, const char *path, int show_driver)
 	say("%s: %d entries\n", tag, n);
 }
 
-/* /dev name of the partition with PARTNAME=name, from /sys/class/block/<dev>/uevent */
+/* /dev name of the eMMC partition with PARTNAME=name, from /sys/class/block/<dev>/uevent (never one of an SD
+ * card, mmcblk1, whatever its partitions are called) */
 static int find_part(const char *name, char *out, size_t len)
 {
 	DIR *d = opendir("/sys/class/block");
@@ -140,7 +141,7 @@ static int find_part(const char *name, char *out, size_t len)
 	snprintf(want, sizeof(want), "PARTNAME=%s", name);
 	while (!found && (e = readdir(d))) {
 		FILE *f;
-		if (e->d_name[0] == '.')
+		if (strncmp(e->d_name, "mmcblk0p", 8))
 			continue;
 		snprintf(path, sizeof(path), "/sys/class/block/%s/uevent", e->d_name);
 		if (!(f = fopen(path, "r")))

@@ -1,0 +1,6 @@
+# SD card (mmcblk1, fixed by the device tree's aliases): mount its file system (b6-sdcard@.service)
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk1|mmcblk1p[0-9]*", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="b6-sdcard@%k.service"
+# /dev/disk/by-partlabel: the internal storage wins over a card whose partitions carry the same names (b6-kernel,
+# b6-panel-data and fstab use these links)
+SUBSYSTEM=="block", KERNEL=="mmcblk0p[0-9]*", OPTIONS+="link_priority=100"
+SUBSYSTEM=="block", KERNEL=="mmcblk1*", OPTIONS+="link_priority=-100"

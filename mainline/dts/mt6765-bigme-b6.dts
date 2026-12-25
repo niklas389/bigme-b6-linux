@@ -15,6 +15,12 @@
 	model = "Bigme B6";
 	compatible = "bigme,b6", "mediatek,mt6765";
 
+	/* fixed names: the eMMC is always mmcblk0, the card mmcblk1 */
+	aliases {
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+	};
+
 	/*
 	 * eMMC supply as LK leaves it (PMIC VEMC, stock vmmc-supply). Stand-in until the MT6357 regulators are
 	 * described (M3): a fixed regulator never switches anything.
@@ -136,6 +142,31 @@
 };
 
 /*
+ * SD card slot (stock msdc1: 4 bit, up to SDR104, no-mmc, no-sdio, pin drive 7 raw in every mode). Card detect
+ * GPIO12, stock cd_level 0 = low with a card. Supplies: VMCH = card 3.0 V, VMC = signal lines 3.0 V / 1.8 V (UHS);
+ * the MMC core switches both off without a card and during a system sleep.
+ */
+&mmc1 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc1_pins>;
+	pinctrl-1 = <&mmc1_pins>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	sd-uhs-ddr50;
+	no-mmc;
+	no-sdio;
+	cd-gpios = <&pio 12 GPIO_ACTIVE_LOW>;
+	vmmc-supply = <&mt6357_vmch_reg>;
+	vqmmc-supply = <&mt6357_vmc_reg>;
+	status = "okay";
+};
+
+/*
  * USB device port (gadget: CDC ACM, MTP). PHY tuning = stock values read from its debugfs (usb20_phy).
  * OTG mode only for the role switch: the MT6371 charger sets the role from VBUS/BC1.2 (patch 0027): device on
  * a host port, none on detach or a wall charger (PHY off, gadget disconnected; patch 0028). Host role never set
@@ -190,9 +221,10 @@
 		};
 
 		/*
-		 * Only the CONNSYS supplies are described (WiFi W1, docs/wifi-mainline.md), with the stock fixed voltages
+		 * Only the CONNSYS and SD card supplies are described (WiFi W1, docs/wifi-mainline.md), with the stock fixed voltages
 		 * (wmt_drv consys_hw_vcn18/28_ctrl, traced on V1 2026-12-09). Every other regulator still registers
-		 * without constraints and is never changed. Off until b6-consys switches them on.
+		 * without constraints and is never changed. Off until b6-consys switches them on. SD card: VMCH and VMC
+		 * (stock 2.9-3.3 V and 1.8-3.3 V), at the eMMC's 3.0 V; VMC also 1.8 V for UHS cards.
 		 */
 		regulators {
 			mt6357_vcn18_reg: ldo-vcn18 {
@@ -205,6 +237,20 @@
 				regulator-name = "vcn28";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
+			};
+
+			mt6357_vmch_reg: ldo-vmch {
+				regulator-name = "vmch";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+				regulator-enable-ramp-delay = <44>;
+			};
+
+			mt6357_vmc_reg: ldo-vmc {
+				regulator-name = "vmc";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <3000000>;
+				regulator-enable-ramp-delay = <44>;
 			};
 
 			mt6357_vcn33_bt_reg: ldo-vcn33-bt {
@@ -648,6 +694,27 @@
 				 <(MTK_PIN_NO(129) | 1)>, <(MTK_PIN_NO(130) | 1)>, <(MTK_PIN_NO(131) | 1)>,
 				 <(MTK_PIN_NO(132) | 1)>;
 			drive-strength = <4>;
+		};
+	};
+
+	/* SD card (MSDC1) pins 29-34, function 1; card detect GPIO12 (closed to ground by a card) */
+	mmc1_pins: mmc1-pins {
+		pins-cmd-dat {
+			pinmux = <(MTK_PIN_NO(30) | 1)>, <(MTK_PIN_NO(31) | 1)>, <(MTK_PIN_NO(32) | 1)>,
+				 <(MTK_PIN_NO(33) | 1)>, <(MTK_PIN_NO(34) | 1)>;
+			drive-strength = <7>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-clk {
+			pinmux = <(MTK_PIN_NO(29) | 1)>;
+			drive-strength = <7>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-cd {
+			pinmux = <(MTK_PIN_NO(12) | 0)>;
+			input-enable;
+			bias-pull-up;
 		};
 	};
 

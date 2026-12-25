@@ -1,0 +1,11 @@
+[Unit]
+Description=SD card %i at /media/sdcard
+# started by udev (60-b6-sdcard.rules) for a card's file system; the card taken out = device gone = stopped
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/b6-sdcard mount %i
+ExecStop=/usr/local/sbin/b6-sdcard umount %i

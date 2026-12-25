@@ -82,7 +82,7 @@ def static():
     assert "b6-panel-data.service" in rd("debian", "overlay", "etc", "systemd", "system", "einkd.service")
     db = rd("debian", "build.sh")
     pk = open(os.path.join(REPO, "debian", "pkg.sh")).read()      # the stage is built as packages
-    assert re.search(r"for f in [^;]*\bb6-panel-data;", pk) and 'UNITS_base="b6-panel-data.service' in pk
+    assert re.search(r"for f in [^;]*\bb6-panel-data\b[^;]*;", pk) and 'UNITS_base="b6-panel-data.service' in pk
     assert "/usr/lib/firmware/b6/*.bin" in rd("debian", "install.sh")
 
 

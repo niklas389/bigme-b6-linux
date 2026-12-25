@@ -160,6 +160,7 @@ def main():
     regs = regs[:regs.index("\n\t\t};\n")]
     want = {"ldo-vcn18": 1800000, "ldo-vcn28": 2800000, "ldo-vcn33-bt": 3300000}
     found = re.findall(r"(ldo-[\w-]+) \{[^}]*?min-microvolt = <(\d+)>;[^}]*?max-microvolt = <(\d+)>;", regs, re.S)
+    found = [f for f in found if f[0] not in ("ldo-vmch", "ldo-vmc")]      # SD card: test_b6_sdcard.py
     assert {n: (int(a), int(b)) for n, a, b in found} == {k: (v, v) for k, v in want.items()}, found
     assert "regulator-always-on" not in regs and "regulator-boot-on" not in regs
     node = dts[dts.index("wifi-consys@18002000 {") - 40:]
