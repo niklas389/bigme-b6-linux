@@ -4,7 +4,9 @@
 [Unit]
 Description=Launcher (home screen)
 BindsTo=einkd.service
-After=einkd.service einkterm.service
+After=einkd.service
+# keeps crashing (5 starts in 10 s): the terminal instead of an empty screen
+OnFailure=einkterm.service
 
 [Service]
 User=b6

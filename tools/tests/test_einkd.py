@@ -987,6 +987,44 @@ def test_first_frame(exe, tmp):
         srv.stop()
 
 
+def test_start_hold(exe, tmp):
+    """EINKD_START_HOLD: after the start nothing is shown until the first app and the status bar have drawn, then
+    both in one update; without them what is there after the time limit."""
+    d = os.path.join(tmp, "hold")
+    os.makedirs(d)
+    srv = Server(exe, d, env={"EINKD_START_HOLD": "2500"})
+    try:
+        a = Client(srv.sock, APP, 0, "home", first=False)
+        a.fill(0, 0, 50, 50, 0)
+        a.damage(0, 0, a.w, a.h, RF_UI)
+        srv.no_update(0.5)                       # the status bar has not drawn
+        b = Client(srv.sock, STATUSBAR, 0, "bar", first=False)
+        b.fill(0, 0, 50, 50, 0)
+        b.damage(0, 0, b.w, b.h, RF_UI)
+        line = srv.update(1.0)
+        assert "mode=0x4 " in line and line.endswith(FULL), line
+        scr = srv.screen()
+        assert scr[10 * W + 10] == 0 and scr[(BAR + 10) * W + 10] == 0
+        srv.drain()
+        a.fill(100, 100, 20, 20, 0)
+        a.damage(100, 100, 20, 20, RF_FAST)      # over: updates as always
+        srv.update(1.0)
+    finally:
+        srv.stop()
+    d = os.path.join(tmp, "hold2")
+    os.makedirs(d)
+    t0 = time.time()
+    srv = Server(exe, d, env={"EINKD_START_HOLD": "8000"})   # no status bar: 1 s after the app's frame
+    try:
+        a = Client(srv.sock, APP, 0, "home", first=False)
+        a.fill(0, 0, 50, 50, 0)
+        a.damage(0, 0, a.w, a.h, RF_UI)
+        srv.update(3.0)
+        assert 0.9 < time.time() - t0 < 2.5, time.time() - t0
+    finally:
+        srv.stop()
+
+
 def test_sleep_frost(exe, ctl, tmp):
     """cover=frost: einkd's blur and fade also over a sleep screen the app drew (a book cover), one GC16; the
     same when the cover of the sleep before is still up; wake=page still shows the page from before at once;
@@ -2005,6 +2043,7 @@ def main():
         test_sleep_clock(exe, ctl, t)
         test_sleep_frost(exe, ctl, t)
         test_first_frame(exe, t)
+        test_start_hold(exe, t)
         test_shot(exe, t)
         test_term(exe, term, t)
 

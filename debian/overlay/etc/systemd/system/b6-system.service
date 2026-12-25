@@ -5,7 +5,7 @@
 [Unit]
 Description=B6 system app (status bar, quick menu, power menu)
 BindsTo=einkd.service
-After=einkd.service einkterm.service
+After=einkd.service
 
 [Service]
 User=b6

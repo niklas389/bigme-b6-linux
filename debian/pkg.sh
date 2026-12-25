@@ -39,7 +39,7 @@ mkdir -p "$W" "$OUT"
 UNITS_base="b6-panel-data.service b6-watchdog.service b6-serial.service b6net.service b6-pm.service b6-wifi.service
 b6-usb.service b6keys.service b6light.service b6-battlog.service b6-gauge.service b6-gauge.timer b6-boot-ok.service
 systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
-UNITS_einkd="einkd.service einkterm.service"
+UNITS_einkd="einkd.service"
 UNITS_ui="b6-system.service b6-launcher.service b6-clockfont.service b6-settings-helper.socket"
 UNITS_koreader=""
 MASK_base="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
@@ -180,6 +180,8 @@ EOF
 }
 postinst b6-base "$UNITS_base" "$MASK_base"
 postinst b6-einkd "$UNITS_einkd" ""
+# einkterm.service started at boot until 2026-12-25: take that enablement away on an update
+sed -i 's|^exit 0$|rm -f /etc/systemd/system/multi-user.target.wants/einkterm.service\nexit 0|' "$W/b6-einkd.postinst"
 postinst b6-ui "$UNITS_ui" ""
 postinst b6-koreader-port "$UNITS_koreader" ""
 

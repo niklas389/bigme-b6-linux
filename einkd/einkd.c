@@ -784,6 +784,7 @@ static const char *const key_simple[] = { "none", "menu", "home", "back", "overl
 					   "light", "next", "prev", NULL };
 #define KEY_KO_BASE KEY_MACRO1   /* ko:ID on soft key N reaches the app as KEY_MACRO1 + N - 1 */
 
+#define START_BAR_MS 1000 /* start: the first app has drawn, the status bar has not: wait this much longer */
 #define AWAIT_MS 2000   /* focus refresh of an app that has not drawn yet: wait at most this long */
 
 struct srv {
@@ -828,6 +829,7 @@ struct srv {
 	long long last_input, idle_unit;   /* idle_unit: ms per minute (60000; EINKD_IDLE_UNIT_MS in tests) */
 	/* sleep */
 	int sleep_ctl, sleep_phase, asleep;
+	long long start_hold;      /* after the start: nothing shown until the first app has drawn, at most until then */
 	int sleep_app_dmg;         /* the app in front sent damage while it prepared this sleep (PREPARE_SLEEP .. SLEEP_READY) */
 	int sleep_app;             /* this sleep's screen came from an app (PREPARE_SLEEP sent): it repaints on RESUMED */
 	int sleep_dim;             /* no sleep screen from the app: einkd shows its own (EINKD_SLEEP_SCREEN, default dim) */
@@ -3279,6 +3281,10 @@ int main(int argc, char **argv)
 		fake ? "fake panel" : hw.kms ? "KMS backend" : "stock backend", einkd_profile_names[profile],
 		s.p.regal_ok ? "on" : "off (no " REGAL_KEY ")", bar_h, s.keyzone ? "on" : "off", path);
 	if (!no_init) panel_clean(&s.p, now_ms());
+	/* The panel is cleared at once (the driver has to: its content is unknown after a boot); then nothing is
+	 * shown until the first app and the status bar are there, and both appear in one update. */
+	int start_hold_ms = atoi(env_or("EINKD_START_HOLD", "0"));
+	if (start_hold_ms > 0) { s.start_hold = now_ms() + start_hold_ms; s.p.hold = 1; }
 	static struct font fb_font;   /* power menu fallback (Q4); without it the buttons have no labels */
 	const char *fp = env_or("EINKD_FONT", "/usr/share/einkd/font.psf");
 	if (font_load(&fb_font, fp) == 0) s.font = &fb_font;
@@ -3300,7 +3306,20 @@ int main(int argc, char **argv)
 		if (shot) { shot = 0; write_shot(s.p.screen); }
 		long long now = now_ms();
 		if (s.wake_on) { s.wake_on = 0; hw_wake(&hw); s.last_touch = now; }   /* a redraw is coming: no idle off yet */
+		if (s.start_hold) {
+			int f = focused(&s), app = f >= 0 && s.cl[f].drawn;
+			int bar = s.bar >= 0 && s.cl[s.bar].drawn;
+			if (app && !bar && s.start_hold > now + START_BAR_MS)
+				s.start_hold = now + START_BAR_MS;       /* the app is there: a little longer for the bar */
+			if (now >= s.start_hold || s.sleep_phase != SLEEP_NONE || s.asleep || s.ovl_open || s.fb_open ||
+			    (app && bar)) {
+				s.start_hold = 0;
+				if (!s.asleep) s.p.hold = 0;
+				flush_pending(&s.p, now);
+			}
+		}
 		long long next = tick(&s.p, now);
+		if (s.start_hold && s.start_hold < next) next = s.start_hold;
 		if (s.sleep_phase == SLEEP_WAIT_APP && now >= s.sleep_deadline) {
 			fprintf(stderr, "einkd: no SLEEP_READY from the focused app, going on\n");
 			sleep_settle(&s, now);

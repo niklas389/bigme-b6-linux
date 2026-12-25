@@ -6,6 +6,8 @@ After=systemd-udevd.service systemd-udev-settle.service b6-panel-data.service
 Wants=b6-panel-data.service
 
 [Service]
+# after the start the panel stays white until the first app and the status bar have drawn, at most this long (ms)
+Environment=EINKD_START_HOLD=8000
 EnvironmentFile=-/etc/default/einkd
 ExecStart=/usr/local/bin/einkd $EINKD_OPTS
 ExecStartPost=/bin/sh -c 'i=0; while [ ! -S /run/einkd/display.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; [ -S /run/einkd/display.sock ]'

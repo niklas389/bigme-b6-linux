@@ -9,6 +9,8 @@ After=local-fs.target
 Type=oneshot
 EnvironmentFile=-/etc/default/einkd
 Environment=QT_QPA_PLATFORM=offscreen
+# after the home screen has started: it needs the CPU and the storage first
+ExecStartPre=/bin/sleep 5
 ExecStart=/usr/local/bin/b6-clockfont /run/b6-clock.pgm
 Nice=10
 
