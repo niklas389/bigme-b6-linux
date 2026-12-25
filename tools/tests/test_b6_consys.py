@@ -118,6 +118,32 @@ def main():
     pos = [off.index(x) for x in order]
     assert pos == sorted(pos), list(zip(order, pos))
     assert re.search(r"#define IP_VER_MT6765\s+0x10020300\b", code)
+    # fault record (2026-12-25): a second chip ID failure in a row keeps the power state; the diagnosis only
+    # reads, and only SPM power status / CONN power control, infracfg bus protection, TOPRGU software resets
+    diag = code[code.index("static void consys_diag"):code.index("static void consys_id_result")]
+    assert sorted(set(re.findall(r"readl\(([^)]*)\)", diag))) == sorted(
+        ["c->spm + DIAG_SPM_PWR_STA", "c->spm + DIAG_SPM_PWR_STA_2ND", "c->spm + DIAG_SPM_CONN_PWR_CON",
+         "c->infra + DIAG_INFRA_PROT", "c->infra + DIAG_INFRA_PROT_STA", "c->infra + DIAG_INFRA_PROT1",
+         "c->infra + DIAG_INFRA_PROT1_STA", "c->rgu + DIAG_RGU_SWSYSRST"]), diag
+    assert "c->misc" not in diag and "c->mcu" not in diag      # CONNSYS registers only from the cached values
+    want = {"DIAG_SPM": 0x10006000, "DIAG_SPM_PWR_STA": 0x180, "DIAG_SPM_PWR_STA_2ND": 0x184,
+            "DIAG_SPM_CONN_PWR_CON": 0x32c, "DIAG_INFRA": 0x10001000, "DIAG_INFRA_PROT": 0x220,
+            "DIAG_INFRA_PROT_STA": 0x228, "DIAG_INFRA_PROT1": 0x250, "DIAG_INFRA_PROT1_STA": 0x258,
+            "DIAG_RGU": 0x10007000, "DIAG_RGU_SWSYSRST": 0x18}
+    for k, v in want.items():
+        m = re.search(r"#define %s\s+(0x[0-9a-f]+)\b" % k, code)
+        assert m and int(m.group(1), 16) == v, k
+    pd = rd("mainline", "patches", "0017-pmdomain-mediatek-add-mt6765-conn.patch")
+    assert ".ctl_offs = 0x032c" in pd and ".pwr_sta_offs = 0x0180" in pd and "0x0228" in pd and "0x0258" in pd
+    assert not re.search(r"write[lb]\([^;]*c->(spm|infra|rgu)", code)
+    idr = code[code.index("static void consys_id_result"):code.index("static void consys_off")]
+    assert "c->id_fails = 0" in idr and "c->id_fails < 2" in idr and "c->fault_total == 1" in idr
+    assert "consys_id_result(c, c->ip_ver == IP_VER_MT6765)" in on
+    assert 'debugfs_create_file("fault", 0400' in code and "module_param(id_fail_test, bool, 0644)" in code
+    # the resume path repeats a power-on without the chip ID once; a standing fault gets one attempt per wake
+    nt = code[code.index("case PM_POST_SUSPEND"):]
+    assert re.search(r"for \(i = 0; i < 2; i\+\+\) \{\s+if \(consys_on\(c, 1\)\)", nt)
+    assert "if (!c->id_fails || c->id_fails > 2)\n\t\t\t\t\tbreak;" in nt
     assert "readl(" not in code[code.index("static ssize_t ids_read"):]   # debugfs reads only cached values
     lp = code[code.index("static int load_rom_patches"):code.index("static int consys_on")]
     assert "off + len > EMI_SIZE" in lp and "PATCH_HDR_LEN" in lp and '"ALPS"' in lp
@@ -242,8 +268,8 @@ def main():
     # genpd switches the CONN domain on in every system resume and cannot switch it off without the supplies:
     # power-on to the chip ID and off again while CONNSYS is unused, before WiFi's restart is queued
     # (standby drain 2026-12-18)
-    cyc = "if (!c->on) {\n\t\t\tif (!consys_on(c, 1))\n\t\t\t\tconsys_off(c);"
-    assert cyc in post and post.index(cyc) < post.index("if (c->wifi_resume) {")
+    cyc = "if (!c->on) {\n\t\t\tfor (i = 0; i < 2; i++) {\n\t\t\t\tif (consys_on(c, 1)) {"
+    assert cyc in post and post.index(cyc) < post.index("consys_off(c);") < post.index("if (c->wifi_resume) {")
     off = src[src.index("static void consys_off("):src.index("/* step 6")]
     assert off.index("pm_runtime_put_sync(c->dev);") < off.index("regulator_disable(c->vcn28);")   # domain off first
     assert "queue_work(system_long_wq, &c->wifi_work);" in post and "wifi_start" not in post

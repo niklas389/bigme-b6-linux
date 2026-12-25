@@ -147,6 +147,20 @@ static const char *const rom_patches[] = {
  */
 #define CONSYS_USER_WIFI	BIT(0)
 #define CONSYS_USER_DEBUG	BIT(1)
+#define FAULT_LEN		320
+/* fault record only: SPM power status, CONN power control; infracfg bus protection; TOPRGU software resets */
+#define DIAG_SPM		0x10006000
+#define DIAG_SPM_PWR_STA	0x180
+#define DIAG_SPM_PWR_STA_2ND	0x184
+#define DIAG_SPM_CONN_PWR_CON	0x32c
+#define DIAG_INFRA		0x10001000
+#define DIAG_INFRA_PROT		0x220
+#define DIAG_INFRA_PROT_STA	0x228
+#define DIAG_INFRA_PROT1	0x250
+#define DIAG_INFRA_PROT1_STA	0x258
+#define DIAG_RGU		0x10007000
+#define DIAG_RGU_SWSYSRST	0x18
+#define DIAG_SIZE		0x400
 #define CONSYS_OFF_SETTLE_MS	5	/* MT6631 datasheet: AVDD18/AVDD33 power-off settling 2-4 ms */
 
 struct b6_consys {
@@ -165,6 +179,15 @@ struct b6_consys {
 	int tries, boot_tries;
 	u32 ip_ver, conf_id, hw_id, fw_id, boot_state;
 	struct dentry *dbg;
+	/*
+	 * Chip ID failures in a row. One is normal (a domain left on by the boot loader: off once, retry); from
+	 * the second on it is a fault: found 2026-12-25, every power-on read 0 for two days, the domain stayed
+	 * on and every sleep drew ~19 mA. Cause unknown, so the first such state is kept for reading.
+	 */
+	void __iomem *spm, *infra, *rgu;	/* read-only, for the fault record */
+	unsigned int id_fails, fault_total;
+	time64_t fault_time, fault_end;
+	char fault[2][FAULT_LEN];	/* state at the second failure in a row; after the power-off that followed */
 
 	/* BTIF + STP */
 	bool btif_on;
@@ -791,6 +814,58 @@ static int wifi_on(struct b6_consys *c)
 	return 0;
 }
 
+static bool id_fail_test;
+module_param(id_fail_test, bool, 0644);
+MODULE_PARM_DESC(id_fail_test, "test: treat every chip ID read as failed (exercises the fault record)");
+
+/* power state as text; the CONNSYS registers only while the domain is on */
+static void consys_diag(struct b6_consys *c, char *t, bool chip)
+{
+	int n = 0;
+
+	if (c->spm)
+		n += scnprintf(t + n, FAULT_LEN - n, "spm pwr_sta 0x%08x 2nd 0x%08x conn_pwr_con 0x%08x ",
+			       readl(c->spm + DIAG_SPM_PWR_STA), readl(c->spm + DIAG_SPM_PWR_STA_2ND),
+			       readl(c->spm + DIAG_SPM_CONN_PWR_CON));
+	if (c->infra)
+		n += scnprintf(t + n, FAULT_LEN - n, "prot 0x%08x sta 0x%08x prot1 0x%08x sta 0x%08x ",
+			       readl(c->infra + DIAG_INFRA_PROT), readl(c->infra + DIAG_INFRA_PROT_STA),
+			       readl(c->infra + DIAG_INFRA_PROT1), readl(c->infra + DIAG_INFRA_PROT1_STA));
+	if (c->rgu)
+		n += scnprintf(t + n, FAULT_LEN - n, "swsysrst 0x%08x ", readl(c->rgu + DIAG_RGU_SWSYSRST));
+	n += scnprintf(t + n, FAULT_LEN - n, "vcn18 %d vcn28 %d vcn33 %d rpm %d",
+		       regulator_is_enabled(c->vcn18), regulator_is_enabled(c->vcn28),
+		       regulator_is_enabled(c->vcn33), pm_runtime_active(c->dev));
+	if (chip)
+		scnprintf(t + n, FAULT_LEN - n, " ip_ver 0x%08x conf 0x%x hw 0x%x fw 0x%x", c->ip_ver, c->conf_id,
+			  c->hw_id, c->fw_id);
+}
+
+/* after every chip ID read of a power-on */
+static void consys_id_result(struct b6_consys *c, bool ok)
+{
+	if (ok) {
+		if (c->id_fails >= 2) {
+			c->fault_end = ktime_get_real_seconds();
+			dev_warn(c->dev, "chip ID back after %u failed power-ons\n", c->id_fails);
+		}
+		c->id_fails = 0;
+		return;
+	}
+	c->id_fails++;
+	if (c->id_fails < 2)
+		return;
+	if (c->id_fails == 2) {
+		c->fault_total++;
+		if (c->fault_total == 1) {
+			c->fault_time = ktime_get_real_seconds();
+			consys_diag(c, c->fault[0], true);
+			c->fault[1][0] = 0;
+		}
+		dev_err(c->dev, "chip ID failed twice in a row: debugfs b6consys/fault\n");
+	}
+}
+
 static void consys_off(struct b6_consys *c)
 {
 	wifi_off(c);
@@ -804,7 +879,10 @@ static void consys_off(struct b6_consys *c)
 	c->on = 0;
 	c->users = 0;
 	c->off_time = ktime_get();
-	dev_info(c->dev, "off\n");
+	if (c->id_fails == 2 && c->fault_total == 1 && !c->fault[1][0])
+		consys_diag(c, c->fault[1], false);
+	if (c->id_fails < 3)			/* a standing fault repeats at every wake: not into the log */
+		dev_info(c->dev, "off\n");
 }
 
 /* step 6: ROM patches into the shared memory; the domain is on, the MCU still in reset */
@@ -949,20 +1027,25 @@ static int consys_on(struct b6_consys *c, int mode)
 	c->ip_ver = 0;
 	for (i = 0; i < POLL_TRIES; i++) {
 		c->ip_ver = readl(c->misc + TOP_MISC_IP_VER);
-		if (c->ip_ver == IP_VER_MT6765)
+		if (c->ip_ver == IP_VER_MT6765 && !id_fail_test)
 			break;
 		msleep(POLL_WAIT_MS);
 	}
+	if (id_fail_test)
+		c->ip_ver = 0;
 	c->tries = min(i + 1, POLL_TRIES);
 	c->conf_id = readl(c->misc + TOP_MISC_CONF_ID);
 	c->hw_id = readl(c->mcu + MCU_HW_ID);
 	c->fw_id = readl(c->mcu + MCU_FW_ID);
-	dev_info(c->dev, "on: ip_ver 0x%08x (%d tries) conf 0x%x hw 0x%x fw 0x%x%s\n", c->ip_ver, c->tries,
-		 c->conf_id, c->hw_id, c->fw_id, c->ip_ver == IP_VER_MT6765 ? "" : " - unexpected");
+	consys_id_result(c, c->ip_ver == IP_VER_MT6765);
+	if (c->id_fails < 3)
+		dev_info(c->dev, "on: ip_ver 0x%08x (%d tries) conf 0x%x hw 0x%x fw 0x%x%s\n", c->ip_ver, c->tries,
+			 c->conf_id, c->hw_id, c->fw_id, c->ip_ver == IP_VER_MT6765 ? "" : " - unexpected");
 	if (mode < 2)
 		return 0;
 	if (c->ip_ver != IP_VER_MT6765 || !c->emi) {
-		dev_err(c->dev, "no MCU boot: %s\n", c->emi ? "chip ID" : "no shared memory");
+		if (c->id_fails < 3)
+			dev_err(c->dev, "no MCU boot: %s\n", c->emi ? "chip ID" : "no shared memory");
 		return 0;
 	}
 	if (load_rom_patches(c))
@@ -1053,6 +1136,38 @@ static ssize_t ids_read(struct file *f, char __user *ub, size_t len, loff_t *pos
 	mutex_unlock(&c->lock);
 	return simple_read_from_buffer(ub, len, pos, t, n);
 }
+
+/* "none", or the first fault of this boot: when, how often, the two power states, and the state now */
+static ssize_t fault_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
+{
+	struct b6_consys *c = f->private_data;
+	char *t;
+	int n;
+	ssize_t ret;
+
+	t = kmalloc(4 * FAULT_LEN, GFP_KERNEL);
+	if (!t)
+		return -ENOMEM;
+	mutex_lock(&c->lock);
+	if (!c->fault_total) {
+		n = scnprintf(t, 4 * FAULT_LEN, "none\n");
+	} else {
+		n = scnprintf(t, 4 * FAULT_LEN, "faults %u first %lld %s failed power-ons in a row %u\n",
+			      c->fault_total, c->fault_time, c->id_fails >= 2 ? "standing" : "over", c->id_fails);
+		if (c->id_fails < 2)
+			n += scnprintf(t + n, 4 * FAULT_LEN - n, "last end %lld\n", c->fault_end);
+		n += scnprintf(t + n, 4 * FAULT_LEN - n, "on:  %s\noff: %s\nnow: ", c->fault[0], c->fault[1]);
+		consys_diag(c, t + n, false);
+		n += strlen(t + n);
+		n += scnprintf(t + n, 4 * FAULT_LEN - n, " on %d\n", c->on);
+	}
+	mutex_unlock(&c->lock);
+	ret = simple_read_from_buffer(ub, len, pos, t, n);
+	kfree(t);
+	return ret;
+}
+
+static const struct file_operations fault_fops = { .owner = THIS_MODULE, .open = simple_open, .read = fault_read };
 
 static ssize_t wmt_read(struct file *f, char __user *ub, size_t len, loff_t *pos)
 {
@@ -1459,6 +1574,11 @@ static int b6_consys_probe(struct platform_device *pdev)
 	debugfs_create_file("power", 0600, c->dbg, c, &power_fops);
 	debugfs_create_file("ids", 0400, c->dbg, c, &ids_fops);
 	debugfs_create_file("wmt", 0400, c->dbg, c, &wmt_fops);
+	/* shared with their drivers (scpsys, syscon, watchdog): mapped, not claimed; only read */
+	c->spm = devm_ioremap(dev, DIAG_SPM, DIAG_SIZE);
+	c->infra = devm_ioremap(dev, DIAG_INFRA, DIAG_SIZE);
+	c->rgu = devm_ioremap(dev, DIAG_RGU, DIAG_SIZE);
+	debugfs_create_file("fault", 0400, c->dbg, c, &fault_fops);
 	if (c->btif) {
 		debugfs_create_file("btif_irq", 0200, c->dbg, c, &btif_irq_fops);
 		debugfs_create_u32("btif_tx", 0600, c->dbg, &c->tx_mode);
@@ -1504,7 +1624,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, void *data)
 {
 	struct b6_consys *c = container_of(nb, struct b6_consys, pm_nb);
-	int on, ret = NOTIFY_OK;
+	int on, i, ret = NOTIFY_OK;
 	unsigned long users;
 
 	switch (action) {
@@ -1536,12 +1656,19 @@ static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, 
 		 * first timed wake drew ~20 mA instead of ~7 mA (2026-12-18: battery empty in standby). So: the
 		 * normal power-on to the chip ID (supplies, reset, domain) and off again, as debugfs power 1, 0;
 		 * here, before user space can suspend again. A WiFi restart then begins from a clean power-on.
+		 * A power-on without the chip ID is repeated once (as a start for a user does); a standing fault
+		 * (b6consys/fault) gets one attempt per wake.
 		 */
 		if (!c->on) {
-			if (!consys_on(c, 1))
+			for (i = 0; i < 2; i++) {
+				if (consys_on(c, 1)) {
+					dev_warn(c->dev, "CONN domain off after resume failed\n");
+					break;
+				}
 				consys_off(c);
-			else
-				dev_warn(c->dev, "CONN domain off after resume failed\n");
+				if (!c->id_fails || c->id_fails > 2)
+					break;
+			}
 		}
 		if (c->wifi_resume) {
 			c->wifi_resume = false;

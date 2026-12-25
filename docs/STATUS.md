@@ -65,7 +65,10 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   nothing (5.61 against 5.65 mA), VMODEM off costs 3 mA: **5.65 mA is the floor, nothing is changed**.
   **Open (found 2026-12-25): CONNSYS stuck after that run** (every power-on read chip ID 0 for two days:
   no WiFi, CONN domain on, sleeps at ~19 mA, battery 96 → 53 %; a reboot cured it; trigger not found, not
-  reproduced by 20-s and 10-min VMODEM-off sleeps; `b6-consys` has no defence against a failing power-on).
+  reproduced by 20-s and 10-min VMODEM-off sleeps). #226: `b6-consys` keeps the power state of the
+  first such fault (debugfs `b6consys/fault`, `b6-suspend` saves it to `/var/log/b6-consys-fault.log`) and
+  no longer floods the journal; tested by fault injection. No cure and no automatic reboot yet: needs one
+  recorded occurrence.
   Clock cost on #225 therefore still unmeasured. Kernel
   slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by

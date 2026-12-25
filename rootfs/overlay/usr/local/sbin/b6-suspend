@@ -405,6 +405,18 @@ awake_log() {
 # (seen 2026-12-06): hence the timeout, and the USB check on every round after a wake (plugging USB
 # in wakes with type_c_port0-IRQ before the charger reports online). After unplugging USB the
 # charger drivers keep wakeup events active for 10-20+ s (seen 2026-12-06): retry for ABORT_TIMEOUT s.
+# CONNSYS power-on fault (b6-consys, debugfs b6consys/fault; 2026-12-25: two days at ~19 mA with it): the kernel
+# keeps the first one of a boot; saved here once, where a rotated journal cannot lose it.
+consys_fault() {
+	[ -e "$RUN/b6-consys-fault" ] && return 0
+	l=none
+	read -r l 2>/dev/null < "$SYS/kernel/debug/b6consys/fault" || return 0
+	[ "$l" = none ] && return 0
+	: > "$RUN/b6-consys-fault"
+	{ date +'== %F %T'; cat "$SYS/kernel/debug/b6consys/fault"; } >> "${CONSYS_FAULT_LOG:-/var/log/b6-consys-fault.log}" 2>/dev/null
+	log "CONNSYS power-on fault: $l"
+}
+
 sleep_loop() {
 	aborts=0
 	n=0
@@ -413,6 +425,7 @@ sleep_loop() {
 	while [ ! -e "$RUN/b6-suspend.cancel" ]; do
 		clock_alarm_off
 		clock_tick
+		consys_fault
 		if [ "$USB_STAY_AWAKE" = yes ] && usb_host; then
 			log "USB connected to a computer: staying awake after $n suspend(s), battery $(battery)"
 			return 0

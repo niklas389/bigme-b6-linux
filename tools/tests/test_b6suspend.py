@@ -840,6 +840,27 @@ def main():
         assert log.count("sleeping again") == 1 and "awake after 3 suspend(s)" in log, log
         assert f.text(os.path.join(f.sys, "class/rtc/rtc0/wakealarm")).strip() == "0"   # no alarm left behind
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.clock"))
+
+    # a CONNSYS power-on fault (debugfs b6consys/fault) is saved once per boot, with the journal line
+    with tempfile.TemporaryDirectory() as t:
+        f = clock_fake(t, "always")
+        flog = os.path.join(t, "consys-fault.log")
+        os.makedirs(os.path.join(f.sys, "kernel/debug/b6consys"), exist_ok=True)
+        f.w("kernel/debug/b6consys/fault", "none\n")
+
+        def on_mem(i):
+            if i == 0:
+                f.w("kernel/debug/b6consys/fault", "faults 1 first 1798200000 standing failed power-ons in a row 2\non:  x\n")
+        th = f.wakes([RTC, RTC, KEY], on_mem)
+        r = subprocess.run(SH + [SUSPEND], env=f.cenv(CONSYS_FAULT_LOG=flog), capture_output=True, text=True,
+                           timeout=30)
+        th.join(5)
+        log = f.text(f.log)
+        assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems, log)
+        assert log.count("CONNSYS power-on fault: faults 1") == 1, log
+        saved = f.text(flog)
+        assert saved.count("== ") == 1 and "standing failed power-ons in a row 2\non:  x" in saved, saved
+        assert os.path.exists(os.path.join(f.run, "b6-consys-fault"))
     # less than 3 s to the minute: waited for awake, the clock updated, then the alarm for the minute after
     with tempfile.TemporaryDirectory() as t:
         f = clock_fake(t, "always")

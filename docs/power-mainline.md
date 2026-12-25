@@ -813,8 +813,25 @@ of 2026-12-22: only the CONNSYS LDOs off and DVFS voltages differ; VMODEM in its
 cured it. Not reproduced by one 20-s VMODEM-off sleep followed by a WiFi start. So the clock cost on #225
 could not be measured in these two days. Also not reproduced by one 10-minute VMODEM-off sleep on USB
 (2026-12-25: chip ID read at the second try as always, WiFi up, `debug_flag` 0x110ff).
-Open: the trigger (the run's last sleep was a 10-minute VMODEM-off sleep: suspect, not shown), and the
-missing defence: a power-on that fails leaves the domain on and is repeated unchanged at every wake.
+Open: the trigger (the run's last sleep was a 10-minute VMODEM-off sleep: suspect, not shown).
+
+**Fault record (#226, 2026-12-25).** The cause cannot be fixed without seeing the state once, and a retry is no
+cure (WiFi starts already power-cycle and retry: that failed for two days). So `b6-consys` now keeps the state:
+- a chip ID failure that follows another one (one alone is normal: the first power-on of every boot) is a
+  fault; the first of a boot is kept in debugfs `b6consys/fault` ("none" otherwise): time, count, and the
+  power state at the failed power-on, after the power-off that followed, and now (read-only: SPM `PWR_STATUS`,
+  `PWR_STATUS_2ND`, `CONN_PWR_CON`; infracfg bus protection and its status; TOPRGU `SWSYSRST`; the three
+  CONNSYS LDOs; runtime PM; the IDs read);
+- the resume path repeats a power-on without the chip ID once; while a fault stands, one attempt per wake and
+  no "on:"/"off" lines (they filled the journal until the fault's begin was rotated away);
+- `b6-suspend` copies the record once per boot to `/var/log/b6-consys-fault.log` and writes a journal line;
+- no automatic reboot (Niklas's decision open): a standing fault still costs the ~19 mA until someone looks.
+Test (certain, `work/device/2026-12-25_consysfault/faulttest.log`): parameter `id_fail_test`
+(`/sys/module/b6_consys/parameters/`) treats every chip ID read as failed: record written at the second
+failure, WiFi start fails, log quiet; with the test off "chip ID back after 6 failed power-ons", WiFi up.
+Reference values of a **healthy** cycle from that test (the injected failure changes nothing in the
+hardware): on = `pwr_sta` bit 1 set, `conn_pwr_con` 0x10d, protection bits 13/14/16 and `prot1` bit 18 clear;
+off = `pwr_sta` bit 1 clear, `conn_pwr_con` 0x112, those protection bits set, domain "off-0".
 
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
