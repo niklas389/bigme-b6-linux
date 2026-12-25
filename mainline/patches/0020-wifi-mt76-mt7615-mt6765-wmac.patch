@@ -885,8 +885,8 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/Makefile b/drivers/net/wir
  
  mt7615e-y := pci.o pci_init.o dma.o pci_mac.o mmio.o
 diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
---- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-19 01:05:12.824235539 +0100
-+++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-20 21:32:34.276281765 +0100
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-25 22:36:14.089336598 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c	2026-12-25 22:36:14.281245416 +0100
 @@ -6,6 +6,9 @@
   */
  
@@ -1147,7 +1147,44 @@ diff -urN a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wirele
  
  	ret = mt7663_load_n9(dev, n9_firmware);
  	if (ret)
-@@ -1757,6 +1887,52 @@
+@@ -1749,14 +1879,89 @@
+ }
+ EXPORT_SYMBOL_GPL(mt7615_mcu_init);
+ 
++/*
++ * Stops the WiFi firmware as gen4m does (wlanSendNicPowerCtrlCmd, wlanCheckWifiFunc): the next start can load it
++ * again while Bluetooth keeps the connectivity subsystem powered.
++ */
++#define MCU_CE_CMD_MT6765_NIC_POWER_CTRL	0x04
++static void mt6765_mcu_power_off(struct mt7615_dev *dev)
++{
++	struct {
++		u8 power_mode;
++		u8 rsv[3];
++	} __packed req = {
++		.power_mode = 1,
++	};
++	int ret;
++
++	ret = mt7615_mcu_set_drv_ctrl(dev);
++	if (!ret)
++		ret = mt76_mcu_send_msg(&dev->mt76, MCU_CE_CMD(MT6765_NIC_POWER_CTRL), &req, sizeof(req), false);
++	if (!ret && !mt76_poll_msec(dev, MT_CONN_ON_MISC, MT_TOP_MISC2_FW_N9_RDY, 0, 1000))
++		ret = -ETIMEDOUT;
++	if (ret)
++		dev_warn(dev->mt76.dev, "mt6765: firmware does not stop: %d\n", ret);
++}
++
+ void mt7615_mcu_exit(struct mt7615_dev *dev)
+ {
++	if (dev->mt6765_gen4) {
++		mt6765_mcu_power_off(dev);
++		skb_queue_purge(&dev->mt76.mcu.res_q);
++		return;
++	}
+ 	mt7615_mcu_restart(&dev->mt76);
+ 	mt7615_mcu_set_fw_ctrl(dev);
+ 	skb_queue_purge(&dev->mt76.mcu.res_q);
  }
  EXPORT_SYMBOL_GPL(mt7615_mcu_exit);
  

@@ -191,6 +191,9 @@ static const char *const rom_patches[] = {
 #define DIAG_RGU		0x10007000
 #define DIAG_RGU_SWSYSRST	0x18
 #define DIAG_SIZE		0x400
+/* mt76 MT_CONN_ON_MISC: bit 2 = the WiFi firmware runs; read only while CONNSYS is on */
+#define CONN_ON_MISC		0x180c1140
+#define CONN_ON_MISC_N9_RDY	BIT(2)
 #define CONSYS_OFF_SETTLE_MS	5	/* MT6631 datasheet: AVDD18/AVDD33 power-off settling 2-4 ms */
 
 struct bt_rx {				/* H4 packets out of the STP payloads, rx_work only */
@@ -220,6 +223,7 @@ struct b6_consys {
 	 * the second on it is a fault: found 2026-12-25, every power-on read 0 for two days, the domain stayed
 	 * on and every sleep drew ~19 mA. Cause unknown, so the first such state is kept for reading.
 	 */
+	void __iomem *conn_on;
 	void __iomem *spm, *infra, *rgu;	/* read-only, for the fault record */
 	unsigned int id_fails, fault_total;
 	time64_t fault_time, fault_end;
@@ -950,6 +954,7 @@ static int wmt_bringup(struct b6_consys *c)
 	WMT("QUERY_STP", 1000, 0x01, 0x04, 0x01, 0x00, 0x04);
 	WMT("SET_STP", 1000, 0x01, 0x04, 0x05, 0x00, 0x03, 0xdb, 0x0e, 0x68, 0x01);
 	c->stp_full = true;
+	msleep(10);		/* the chip changes its mode (stock: 10 ms, at least 2 needed; without it a frame got lost) */
 	WMT("QUERY_STP full", 1000, 0x01, 0x04, 0x01, 0x00, 0x04);
 	WMT("SET_CHIP_ID", 1000, 0x01, 0x02, 0x05, 0x00, 0x11, 0x65, 0x67, 0x00, 0x00);
 	WMT("QUERY_A_DIE", 1000, 0x01, 0x02, 0x01, 0x00, 0x12);
@@ -1092,6 +1097,23 @@ static int bt_func(struct b6_consys *c, bool on)
 	return ret < 0 ? ret : 0;
 }
 
+/*
+ * The chip reports the connectionless broadcast features (extended features, page 2, bits 0-3) but answers "unknown
+ * command" to READ_SYNC_TRAIN_PARAMS (reader, 2026-12-25); the HCI core then gives up the start. Not reported.
+ */
+static void bt_fix_features(struct sk_buff *skb)
+{
+	struct hci_rp_read_local_ext_features *rp;
+	struct hci_ev_cmd_complete *cc;
+
+	if (skb->len < HCI_EVENT_HDR_SIZE + sizeof(*cc) + sizeof(*rp) || skb->data[0] != HCI_EV_CMD_COMPLETE)
+		return;
+	cc = (void *)(skb->data + HCI_EVENT_HDR_SIZE);
+	rp = (void *)(cc + 1);
+	if (le16_to_cpu(cc->opcode) == HCI_OP_READ_LOCAL_EXT_FEATURES && !rp->status && rp->page == 2)
+		rp->features[0] &= ~(LMP_CPB_CENTRAL | LMP_CPB_PERIPHERAL | LMP_SYNC_TRAIN | LMP_SYNC_SCAN);
+}
+
 /* H4 stream out of the STP payloads: a packet may span frames, a frame may hold several packets */
 static void bt_rx(struct b6_consys *c, const u8 *p, int len)
 {
@@ -1138,6 +1160,8 @@ static void bt_rx(struct b6_consys *c, const u8 *p, int len)
 			b->left -= n;
 		}
 		if (!b->left) {
+			if (b->type == HCI_EVENT_PKT)
+				bt_fix_features(b->skb);
 			hci_skb_pkt_type(b->skb) = b->type;
 			hci_recv_frame(c->hdev, b->skb);	/* takes the skb in every case */
 			b->skb = NULL;
@@ -1797,7 +1821,7 @@ static int wifi_start_locked(struct b6_consys *c)
 		return 0;
 	if (c->on && c->wifi_used) {
 		/*
-		 * Bluetooth kept CONNSYS on since WiFi was used last. mt76 cannot load its firmware into a running
+		 * Bluetooth kept CONNSYS on and the WiFi firmware did not stop. mt76 cannot load it into a running
 		 * WiFi MCU: power cycle, Bluetooth comes back as a new device (its connections are lost).
 		 */
 		bt = c->bt_on;
@@ -1849,7 +1873,11 @@ static void bt_work_fn(struct work_struct *w)
 		bt_stop_locked(c);
 		dev_info(c->dev, "Bluetooth off\n");
 	}
-	if (!READ_ONCE(c->bt_block) && !c->bt_on) {
+	/*
+	 * Without an address the controller would be useless to BlueZ. systemd-rfkill restores an unblocked switch
+	 * early at boot: the start then waits for the address (bt_address_store).
+	 */
+	if (!READ_ONCE(c->bt_block) && !c->bt_on && bacmp(&c->bdaddr, BDADDR_ANY)) {
 		ret = bt_start_locked(c);
 		if (ret) {
 			dev_err(c->dev, "Bluetooth start failed: %d, blocked again\n", ret);
@@ -1878,9 +1906,15 @@ static const struct rfkill_ops bt_rfkill_ops = {
 
 static void wifi_stop_locked(struct b6_consys *c)
 {
-	/* mt76 keeps no state in the chip it could reuse: the next WiFi on starts from a powered-off CONNSYS */
+	/* the next WiFi on starts from a powered-off CONNSYS, or, with Bluetooth on, from a stopped WiFi firmware */
 	wifi_off(c);
 	consys_put(c, CONSYS_USER_WIFI);
+	if (c->on && c->wifi_used && c->conn_on) {
+		u32 v = readl(c->conn_on);
+
+		c->wifi_used = v & CONN_ON_MISC_N9_RDY;
+		dev_info(c->dev, "WiFi firmware %s (0x%x), CONNSYS stays on\n", c->wifi_used ? "still runs" : "stopped", v);
+	}
 }
 
 /*
@@ -2146,6 +2180,7 @@ static ssize_t bt_address_store(struct device *dev, struct device_attribute *att
 	mutex_lock(&c->lock);
 	baswap(&c->bdaddr, (bdaddr_t *)a);
 	mutex_unlock(&c->lock);
+	queue_work(system_long_wq, &c->bt_work);	/* an unblocked switch waited for it */
 	return len;
 }
 static DEVICE_ATTR(bt_address, 0600, bt_address_show, bt_address_store);
@@ -2236,6 +2271,7 @@ static int b6_consys_probe(struct platform_device *pdev)
 	/* shared with their drivers (scpsys, syscon, watchdog): mapped, not claimed; only read */
 	c->spm = devm_ioremap(dev, DIAG_SPM, DIAG_SIZE);
 	c->infra = devm_ioremap(dev, DIAG_INFRA, DIAG_SIZE);
+	c->conn_on = devm_ioremap(dev, CONN_ON_MISC, 4);
 	c->rgu = devm_ioremap(dev, DIAG_RGU, DIAG_SIZE);
 	debugfs_create_file("fault", 0400, c->dbg, c, &fault_fops);
 	ret = devm_device_add_group(dev, &consys_group);

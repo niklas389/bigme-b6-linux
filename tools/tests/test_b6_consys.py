@@ -163,7 +163,16 @@ def main():
     nt = code[code.index("case PM_POST_SUSPEND"):]
     assert re.search(r"for \(i = 0; i < 2; i\+\+\) \{\s+if \(consys_on\(c, 1\)\)", nt)
     assert "if (!c->id_fails || c->id_fails > 2)\n\t\t\t\t\tbreak;" in nt
-    assert "readl(" not in code[code.index("static ssize_t ids_read"):]   # debugfs reads only cached values
+    dbg = code[code.index("static ssize_t ids_read"):code.index("static int consys_get")]
+    stop = code[code.index("static void wifi_stop_locked"):code.index("static void wifi_work_fn")]
+    assert code[code.index("static ssize_t ids_read"):].count("readl(") == stop.count("readl(") == 1
+    # WiFi off with Bluetooth on: the firmware's ready bit decides about the power cycle, read only while on
+    assert "if (c->on && c->wifi_used && c->conn_on) {" in stop and "c->wifi_used = v & CONN_ON_MISC_N9_RDY;" in stop
+    # no Bluetooth start without an address; writing one starts what waited for it
+    assert "!c->bt_on && bacmp(&c->bdaddr, BDADDR_ANY)" in code
+    st = code[code.index("static ssize_t bt_address_store"):]
+    assert "queue_work(system_long_wq, &c->bt_work);" in st[:st.index("return len;")]
+    assert "readl(" not in dbg   # debugfs reads only cached values
     lp = code[code.index("static int load_rom_patches"):code.index("static int consys_on")]
     assert "off + len > EMI_SIZE" in lp and "PATCH_HDR_LEN" in lp and '"ALPS"' in lp
     assert re.search(r"#define MCU_BOOT_DONE\s+0x1d1e\b", code) and re.search(r"#define EMI_SIZE\s+SZ_4M\b", code)
@@ -337,6 +346,9 @@ def check_bt(src, dts):
     assert pn.index("flush_work(&c->bt_work);") < pn.index("bt_stop_locked(c);") < pn.index("on = c->on;")
     assert "if (!READ_ONCE(c->bt_block))" in pn
     assert 'c->bt_block = true;' in src and "DEVICE_ATTR(bt_address, 0600" in src and "pr_info" not in src
+    # features the chip reports but rejects the commands for; the mode change needs its pause
+    assert "HCI_OP_READ_LOCAL_EXT_FEATURES && !rp->status && rp->page == 2" in src
+    assert re.search(r"c->stp_full = true;\n\tmsleep\(10\);", src)
     # WiFi again while Bluetooth kept the chip on: power cycle first
     ws = src[src.index("static int wifi_start_locked("):src.index("static int bt_start_locked(")]
     assert ws.index("if (c->on && c->wifi_used) {") < ws.index("consys_off(c);") < ws.index("consys_get(c, CONSYS_USER_WIFI)")

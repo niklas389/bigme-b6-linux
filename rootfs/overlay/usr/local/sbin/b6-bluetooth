@@ -54,6 +54,9 @@ off)
 	while [ -e "$BT/hci0" ] && [ $i -lt $((T * 10)) ]; do sleep 0.1; i=$((i + 1)); done ;;
 status)
 	r=$(rfk) || { echo "no Bluetooth in this kernel"; exit 0; }
-	if [ -e "$BT/hci0" ]; then echo "on"; elif [ "$(cat "$r/soft")" = 0 ]; then echo "starting"; else echo "off"; fi ;;
+	# without an address the driver does not start (switch state restored at boot by systemd-rfkill)
+	if [ -e "$BT/hci0" ]; then echo "on"
+	elif [ "$(cat "$DEV/bt_address" 2>/dev/null)" = 00:00:00:00:00:00 ]; then echo "off"
+	elif [ "$(cat "$r/soft")" = 0 ]; then echo "starting"; else echo "off"; fi ;;
 *) echo "usage: b6-bluetooth on|off|status|address" >&2; exit 2 ;;
 esac
