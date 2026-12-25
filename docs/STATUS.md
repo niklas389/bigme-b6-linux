@@ -54,9 +54,16 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   waveform and dither map from `/lib/firmware/b6/` at the first modeset; `b6-panel-data` copies the reader's
   own `waveform` partition; build without the stock dump, `tools/boot_template.py`); on the reader since
   2026-12-25 ("waveform v5 loaded" 7.3 s after boot, updates run). History audit for going public: no device
-  identifiers, keys or large binaries in 432 commits. Open: licence files, packages (`b6-kernel`, `b6-base`,
-  `b6-einkd`, `b6-ui`, `b6-koreader-port`), workflow, signing key (Niklas, GitHub secret), image build from
-  the packages, rescue root needs `b6-panel-data` too (it has no display with a kernel from #228 on).
+  identifiers, keys or large binaries in 432 commits. Licence: GPL-3.0-or-later, kernel parts GPL-2.0-only,
+  KOReader port AGPL-3.0 (`LICENSE`). Built 2026-12-25 (`docs/packages.md`): packages `b6-base`, `b6-einkd`,
+  `b6-ui`, `b6-koreader-port`, `b6-kernel` (`debian/pkg.sh`, pure-Python `.deb` writer), archive tools, workflow
+  `.github/workflows/packages.yml`. Verified locally (certain): the image built from the packages equals the
+  previous image file for file (paths, modes, owners); the workflow's build steps run in a clean copy of the
+  repository without any dump (tool root, Qt SDK roots, kernel, packages: 39 min on the laptop); apt in the tool
+  root accepts the signed archive and refuses another key; 101 self-tests pass. Not yet done: first run on
+  GitHub (nothing pushed), archive key + secret, repository public, Pages (steps for Niklas in
+  `docs/packages.md`), moving the reader to the packages (`dpkg -i --force-confold`, reader was asleep),
+  rescue root (needs `b6-panel-data`: no display there with a kernel from #228 on).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
   sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply

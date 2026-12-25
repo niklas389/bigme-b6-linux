@@ -50,7 +50,7 @@ def png_gray(path):
 
 
 def static():
-    assert "add_subdirectory(clockfont)" in rd("qt", "CMakeLists.txt") and "b6-clockfont" in rd("debian", "build.sh")
+    assert "add_subdirectory(clockfont)" in rd("qt", "CMakeLists.txt") and "b6-clockfont" in rd("debian", "pkg.sh")
     unit = rd("debian", "overlay", "etc", "systemd", "system", "b6-clockfont.service")
     assert "QT_QPA_PLATFORM=offscreen" in unit and "/run/b6-clock.pgm" in unit and "EnvironmentFile=-/etc/default/einkd" in unit
     assert '"/run/b6-clock.pgm"' in rd("einkd", "einkd.c")

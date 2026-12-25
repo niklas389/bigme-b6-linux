@@ -59,7 +59,7 @@ def main():
     assert "ExecStart=/usr/local/sbin/b6-gauge save" in open(os.path.join(UNITS, "b6-gauge-save.service")).read()
     tm = open(os.path.join(UNITS, "b6-gauge.timer")).read()
     assert "OnUnitActiveSec=10min" in tm and "Unit=b6-gauge-save.service" in tm
-    build = open(os.path.join(REPO, "debian", "build.sh")).read()
+    build = open(os.path.join(REPO, "debian", "pkg.sh")).read()
     assert "b6-gauge.service b6-gauge.timer" in build
     # b6-suspend saves before the kernel sleeps (a sleep that ends with an empty battery)
     sus = open(os.path.join(REPO, "rootfs", "overlay", "usr", "local", "sbin", "b6-suspend")).read()
