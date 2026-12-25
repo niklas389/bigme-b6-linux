@@ -30,6 +30,7 @@
 #               ends the loop (checked again right before the kernel is asked to sleep).
 #               WIFI_SLEEP=off: a running b6-wifi service is stopped (in the background, while the sleep screen
 #               is drawn; the first suspend waits for it) and started again (in the background) after the wake.
+#               Bluetooth, when on, is switched off and on again in the same way.
 #               Power key while this runs (b6-power-key reads the phase files in $RUN):
 #                 b6-suspend.asleep   from the last check until the kernel's suspend call has returned: user
 #                                     space is frozen in between, so a press handled then is the one that woke
@@ -75,6 +76,7 @@ LIGHT=${B6_LIGHT:-/usr/local/bin/b6light}
 EINKCTL=${B6_EINKCTL:-/usr/local/bin/einkctl}
 UPTIME=${B6_UPTIME:-/proc/uptime}
 RC=${B6_RC:-rc-service}
+BTCTL=${B6_BT_CMD:-/usr/local/sbin/b6-bluetooth}
 BATTLOG=${B6_BATTLOG:-/usr/local/sbin/b6-battlog}
 GAUGE=${B6_GAUGE:-/usr/local/sbin/b6-gauge}
 INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
@@ -337,7 +339,18 @@ post() {
 # reconnect aborts it (WLAN wakeup sources, seen 2026-12-07): WiFi off for the sleep.
 # The stop takes about a second: started before the sleep screen is drawn (wifi_off_start), awaited before the
 # first suspend (wifi_off).
+# Bluetooth too: the driver alone would start it again after every wake, also the clock's once a minute (1.5 s of
+# full power each, 2026-12-26).
+bt_off_start() {
+	[ -x "$BTCTL" ] && [ ! -e "$RUN/b6-suspend.bt" ] || return 0
+	[ "$("$BTCTL" status 2> /dev/null)" = on ] || return 0
+	: > "$RUN/b6-suspend.bt"
+	"$BTCTL" off > /dev/null 2>&1 8>&- 9>&- &
+	BT_PID=$!
+	log "Bluetooth off for the sleep"
+}
 wifi_off_start() {
+	bt_off_start
 	[ "$WIFI_SLEEP" = off ] && [ ! -e "$RUN/b6-suspend.wifi" ] || return 0
 	"$RC" b6-wifi status > /dev/null 2>&1 || return 0
 	: > "$RUN/b6-suspend.wifi"
@@ -347,6 +360,8 @@ wifi_off_start() {
 }
 
 wifi_wait() {
+	[ -n "${BT_PID:-}" ] && wait "$BT_PID"
+	BT_PID=
 	[ -n "${WIFI_PID:-}" ] && wait "$WIFI_PID"
 	WIFI_PID=
 }
@@ -360,6 +375,10 @@ wifi_off() {
 # the suspend lock held as long as it runs)
 wifi_restore() {
 	wifi_wait
+	if [ -e "$RUN/b6-suspend.bt" ]; then
+		rm -f "$RUN/b6-suspend.bt"
+		"$BTCTL" on < /dev/null > /dev/null 2>&1 8>&- 9>&- &
+	fi
 	[ -e "$RUN/b6-suspend.wifi" ] || return 0
 	rm -f "$RUN/b6-suspend.wifi"
 	"$RC" b6-wifi start < /dev/null > /dev/null 2>&1 8>&- 9>&- &

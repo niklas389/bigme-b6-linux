@@ -2,7 +2,8 @@
 
 State (2026-12-25, kernel #233): **works on the reader** as far as tried: start, controller powered, a 12 s scan (23
 devices), WiFi connected at the same time, WiFi off and on while Bluetooth stays on; no repeated frames, no bad packets
-(certain). Not tried: pairing, a keyboard or headphones, system sleep, idle current.
+(certain). Not tried: pairing, a keyboard or headphones, idle current. Open: a keyboard's connection failed
+with reason 0x3e (nothing heard from it after the connection request; before the command list fix).
 
 ## How it works
 
@@ -33,13 +34,17 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
   `MT_CONN_ON_MISC` bit 2 clears; `mt6765_mcu_power_off` in patch 0020). With Bluetooth on, CONNSYS stays powered and the
   next WiFi start loads the firmware again; `hci0` stays (tried twice in a row, 2026-12-25). Only if the ready bit does
   not clear, the driver power-cycles CONNSYS and Bluetooth connections are lost for some seconds.
-- System sleep: Bluetooth goes off before it and comes back after it, as WiFi.
+- System sleep: `b6-suspend` switches Bluetooth off before the first sleep and on after the wake, as WiFi. The driver does
+  the same on its own, but after every wake, also the sleep-screen clock's once a minute.
 
 ## Use
 
 - `systemctl start|stop b6-bluetooth` (`b6-bluetooth on|off|status`); off after every boot unless enabled.
 - The driver does not start Bluetooth before an address was written: systemd-rfkill restores the switch's last state
   early at boot, and a controller without an address is "unconfigured" for BlueZ.
+- The chip leaves the LE commands of Bluetooth 4.0 (octets 25-28) out of its command list but has them. Linux takes
+  its LE event mask from the list: without "remote features complete" an LE connection never carried data. The driver
+  adds them (2026-12-26, checked against a laptop: 1 packet before, 22-26 after).
 - The chip reports connectionless broadcast features but rejects their command 0x0c77: the driver clears these bits.
 - Address: random, fixed, made on the first use (`/var/lib/b6/bluetooth-address`), handed over through
   `/sys/bus/platform/devices/18002000.wifi-consys/bt_address` before the start.

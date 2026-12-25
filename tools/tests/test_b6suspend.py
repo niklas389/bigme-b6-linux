@@ -91,6 +91,7 @@ class Fake:
     def env(self, **extra):
         e = dict(os.environ, B6_SYS=self.sys, B6_RUN=self.run, B6_CONF=self.conf, B6_LIGHT=self.light,
                  B6_EINKCTL=self.einkctl, B6_LOG=self.log, B6_UPTIME=self.uptime, B6_RC=self.rc,
+                 B6_BT_CMD=os.path.join(self.t, "b6-bluetooth"),      # absent: no Bluetooth (bt_stub)
                  B6_INTERRUPTS=self.irqs, B6_EINKD_STATE=os.path.join(self.t, "policies"))
         e.update(extra)
         return e
@@ -217,6 +218,30 @@ def main():
             time.sleep(0.1)
         assert f.text(f.calls).split("\n")[-2] == "rc b6-wifi start", f.text(f.calls)
         assert not os.path.exists(os.path.join(f.run, "b6-suspend.wifi"))
+    # 1c. Bluetooth on: off once before the first suspend, not on again between two sleeps, on after the wake;
+    #     off already: untouched
+    for on in (True, False):
+        with tempfile.TemporaryDirectory() as t:
+            f = Fake(t)
+            bt, st = os.path.join(t, "b6-bluetooth"), os.path.join(t, "bt.on")
+            with open(bt, "w") as fh:
+                fh.write('#!/bin/sh\ncase $1 in\n status) [ -e %s ] && echo on || echo off ;;\n'
+                         ' off) sleep 0.3; echo "bt off" >> %s; rm -f %s ;;\n on) echo "bt on" >> %s; touch %s ;;\nesac\n'
+                         % (st, f.calls, st, f.calls, st))
+            os.chmod(bt, 0o755)
+            if on:
+                open(st, "w").close()
+            th = f.wakes([RTC, RTC, KEY])
+            r = f.suspend()
+            th.join(5)
+            assert r.returncode == 0 and f.mems == ["mem"] * 3, (r, f.mems)
+            for _ in range(30):
+                if os.path.exists(st) or not on:
+                    break
+                time.sleep(0.1)
+            calls = [c for c in f.text(f.calls).split("\n") if c.startswith("bt ")]
+            assert calls == (["bt off", "bt on"] if on else []), calls
+            assert not os.path.exists(os.path.join(f.run, "b6-suspend.bt"))
     # WIFI_SLEEP=on: WiFi untouched
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
