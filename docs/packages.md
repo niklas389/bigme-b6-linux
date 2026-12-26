@@ -1,8 +1,9 @@
 # Packages, APT archive, CI
 
-State 2026-12-25: repository public, Pages set up, archive key made (ed25519, no expiry; public half
-`debian/b6-archive.asc`, secret `APT_SIGNING_KEY`), the workflow runs on every push. Nothing is published yet
-(no tag). The owner's reader runs on the packages (all five, `0~git442`).
+State 2026-12-26: **first release v1.0.0 published** (tag on 95a2447; archive on GitHub Pages, signature and hashes
+checked from the laptop). The owner's reader was installed from scratch with an image made of exactly those
+packages (main and rescue root) and runs the release kernel; `apt-get update` and Settings → System updates work
+("up to date"). Not tested yet: an update to a newer release.
 
 Decisions (owner, 2026-12-25): public repository, archive on GitHub Pages, kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
 
@@ -109,7 +110,9 @@ After the first release remove that line (the file is then the package's again):
 
 ## Open
 
-- First release (tag), then switch the reader's source on and test an update through Settings.
-- The rescue root has no package source yet; it gets the packages with the final fresh install.
+- An update through Settings to the second release.
+- An image installation does not write the kernel slots: run `b6-kernel install /usr/lib/b6/boot/b6-mainline.img` once
+  afterwards.
+- The rescue root has the packages and the source, but nothing updates it by itself.
 - CONNSYS firmware for a reader set up by someone else: a tool that takes it from that reader's own vendor
   partition (today: `debian/firmware-deb.sh` from a dump on the host).

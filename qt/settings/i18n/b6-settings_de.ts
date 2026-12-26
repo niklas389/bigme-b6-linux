@@ -756,8 +756,8 @@
         <translation>neu: %1</translation>
     </message>
     <message>
-        <source>Debian packages only; our own programs are not packaged yet.</source>
-        <translation>Nur Debian-Pakete; unsere eigenen Programme sind noch keine Pakete.</translation>
+        <source>Debian and Bigme B6 Linux packages</source>
+        <translation>Pakete von Debian und Bigme B6 Linux</translation>
     </message>
 </context>
 <context>

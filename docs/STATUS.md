@@ -66,9 +66,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   root accepts the signed archive and refuses another key; 101 self-tests pass. Archive key created by the owner
   2026-12-25 (public half in `debian/b6-archive.asc`, secret set on GitHub). Repository public,
   Pages set up. **The owner's reader runs on the packages since 2026-12-25** (all five; settings kept, packaged
-  kernel #228 booted from slot a, trial marked good); its archive source is switched off (`Enabled: no`) until
-  the first release exists (`docs/packages.md`). Open: a passing run on GitHub, first release (tag), update
-  through Settings, rescue root (needs `b6-panel-data`: no display there with a kernel from #228 on).
+  kernel #228 booted from slot a, trial marked good); **release v1.0.0 published and the reader installed from scratch with it 2026-12-26**
+  (main and rescue root, release kernel in slot a; updates in Settings: "up to date"). Open: an update to a
+  second release (`docs/packages.md`).
+  First CONNSYS power-on of a boot: chip ID 0, the automatic second try 40 ms later works (2 of 2 boots looked at,
+  2026-12-26); possibly related to the stuck CONNSYS below (guess).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
   sleep mode, which stock switches off and our driver did not; fixed in #172 (A/B: 9.73 mA ± 0.29 with the mode
   off). The real standby current was 9.7 mA (9 days). Night run on #173 (132 sleeps): the touch/ICN6211 supply
@@ -327,7 +329,10 @@ On-screen keyboard `einkkbd` + soft keys: typing on the device works (tested by 
    V1 (check the stock driver's DDK version first). Also watch Imagination's upstream 8XE (GE8300, R-Car D3)
    work for mainline.
 
-## Main root file system reports errors (found 2026-12-22, open)
+## Main root file system reported errors (found 2026-12-22, closed 2026-12-26)
+
+Replaced by the fresh install of 2026-12-26: `e2fsck -fn` clean afterwards. Before the format p50 was read completely without
+an I/O error and the eMMC reports life time 0x01/0x01, so the storage itself is good. Notes from before:
 
 Decision (the owner 2026-12-22): no `e2fsck` now; the storage is set up from scratch once at the end of the
 project, which replaces this file system.

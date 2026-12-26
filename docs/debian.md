@@ -37,6 +37,8 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
   --erase` 50 s over WiFi): booted once with `b6-rescue once` (hostname `b6-rescue`, root on p42, kernel #165,
   system "running", no failed unit, einkd/b6-suspend/Settings identical to the main root), back with
   `b6-rescue main`.
+  Both roots reinstalled 2026-12-26 from the v1.0.0 packages (`B6_PKGDIR`): rescue first (from main), then main (from
+  the rescue root), each booted and checked.
 - `b6-boot-ok.service`: 30 s after the UI is up, `b6slot mark` (LK stops counting the slot) and the counter removed.
 - `b6-kernel install IMAGE` (from the running Debian): writes the slot not booted, reads it back, pre-arms `para`,
   checks `seccfg`, makes that slot active with **3** tries. After a mainline reboot LK finds no normal reboot

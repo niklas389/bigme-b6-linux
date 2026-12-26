@@ -165,6 +165,6 @@ Item {
         id: foot
         anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         small: true
-        text: qsTr("Debian packages only; our own programs are not packaged yet.")
+        text: qsTr("Debian and Bigme B6 Linux packages")
     }
 }
