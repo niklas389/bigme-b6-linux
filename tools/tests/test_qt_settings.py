@@ -166,7 +166,8 @@ def frames(data):
 def helper_env():
     return dict(os.environ, B6_POWER_CONF=os.path.join(T, "etc", "b6-power.conf"),
                 B6_TIME_CONF=os.path.join(T, "etc", "b6-time.conf"), B6_WPA_CTRL=os.path.join(T, "wpa"),
-                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_FACTORY_CMD=os.path.join(T, "hostbin", "b6-factory-reset"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
+                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_FACTORY_CMD=os.path.join(T, "hostbin", "b6-factory-reset"),
+                B6_RESCUE_CMD=os.path.join(T, "hostbin", "b6-rescue"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
                 B6_APT_STAMP=os.path.join(T, "sys", "var", "lib", "b6", "apt-checked"),
                 B6_UPDATE_STATUS=os.path.join(T, "sys", "run", "b6-update.status"),
                 B6_APT_EMPTY=os.path.join(T, "apt-empty"))
@@ -191,6 +192,9 @@ def setup():
     write(os.path.join(T, "hostbin", "b6-factory-reset"),
           '#!/bin/sh\necho "$1" >> %s/factory.log\n[ ! -e %s/factory.low ] || { echo "battery below 30 %%" >&2; exit 1; }\n'
           'if [ "$1" = check ]; then echo "ok 2026-12-26 v9 debian"; else echo restarting; fi\n' % (T, T), 0o755)
+    write(os.path.join(T, "hostbin", "b6-rescue"),
+          '#!/bin/sh\necho "$1" >> %s/rescue.log\ncase $1 in status) cat %s/rescue.state ;; start) echo restarting ;; '
+          'update) echo "rescue: no network"; exit 1 ;; esac\n' % (T, T), 0o755)
     # fake apt-get: update and upgrade write status lines to fd 3 (APT::Status-Fd=3); --print-uris lists two
     # upgrades and a new package (one with an epoch); $T/apt.fail makes update fail; the upgrade takes
     # $T/apt.slow seconds per step and logs when it has finished ("apt done": also after the client has gone)
@@ -323,7 +327,9 @@ def helper_unit(exe):
         assert log[1] == "apt done env noninteractive", log
         assert f[-1] == ("OK", "0") and [p for s, p in f if s == "STA"] == [
             "b6:phase:upgrade", "dlstatus:1:60.0000:Retrieving file 1 of 3",
-            "pmstatus:libfoo1:20.0000:Unpacking libfoo1 (arm64)", "pmstatus:bar:80.0000:Configuring bar (all)"], f
+            "pmstatus:libfoo1:20.0000:Unpacking libfoo1 (arm64)", "pmstatus:bar:80.0000:Configuring bar (all)",
+            "b6:phase:rescue"], f                          # then the rescue system; its failure is not the upgrade's
+        assert rd(T, "rescue.log") == "update\n" and ("OUT", "rescue: no network\n") in f, f
         status = os.path.join(T, "sys", "run", "b6-update.status")
         assert not os.path.exists(status)
         # the client goes away in the middle of an upgrade: it is finished all the same (a dpkg run is never cut
@@ -588,6 +594,28 @@ def app(exe):
         run_app("Storage", ["wait800", "shot:%s/storage-de.png" % TT], sock=sock, lang="de_DE.UTF-8")
         run_app("Top", ["wait300", "shot:%s/top.png" % TT, "texts:%s/topall.txt" % TT], sock=sock)
         print("  Storage; Factory reset: two steps, cancel, low battery ok")
+        # Rescue system: Settings is its home screen there; Start normal system only with a main system that can start
+        mark, rlog = os.path.join(T, "sys", "etc", "b6-rescue"), os.path.join(T, "rescue.log")
+        for f in (rlog,):
+            if os.path.exists(f): os.unlink(f)
+        write(mark, "minimal\n")
+        write(os.path.join(T, "rescue.state"), "main ok\nwhy failed\n")
+        calls()
+        run_app("", ["wait500", "texts:%s/res.txt" % TT, "shot:%s/rescue.png" % TT, "obj:rescue-wifi", "wait800",
+                     "texts:%s/res2.txt" % TT, "back", "obj:rescue-off", "obj:rescue-start", "wait500", "texts:%s/res3.txt" % TT], sock=sock)
+        t = texts("res")
+        assert t[0] == "Rescue system" and any("did not start twice" in x for x in t) and "Start normal system" in t, t
+        assert "System updates" not in t and "HomeNet" in t and "Networks" in texts("res2") and "Restarting …" in texts("res3"), t
+        assert rd(rlog).split()[0] == "status" and rd(rlog).split()[-1] == "start", rd(rlog)
+        assert "systemctl start --no-block b6-power@shutdown.service" in calls()
+        write(os.path.join(T, "rescue.state"), "main broken\nwhy broken\n")
+        os.unlink(rlog)
+        run_app("", ["wait500", "obj:rescue-start", "wait300", "texts:%s/res.txt" % TT, "shot:%s/rescue-de.png" % TT,
+                     "obj:rescue-factory", "wait500", "texts:%s/res2.txt" % TT], sock=sock, lang="de_DE.UTF-8")
+        assert "start" not in rd(rlog).split() and "Nicht möglich" in texts("res") and texts("res")[0] == "Rettungssystem", texts("res")
+        assert "Reader zurücksetzen …" in texts("res2"), texts("res2")
+        os.unlink(mark)
+        print("  rescue system: home screen, start, switch off, damaged main system, German ok")
         # System updates: not checked; check → 3 packages with versions and sizes, no apt output on the page;
         # install (slow fake) → progress bar and stage, then "Updates installed"; Details shows apt's output
         write(os.path.join(T, "apt.slow"), "1.2\n")

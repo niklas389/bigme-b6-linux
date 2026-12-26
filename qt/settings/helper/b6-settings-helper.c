@@ -10,6 +10,7 @@
  *                      The passphrase goes only to wpa_supplicant (no argv, no log; ui/wpa.h).
  *   country XX|auto    b6-wifi country (WiFi regulatory country)
  *   factory check|reset   b6-factory-reset check | request (the main system back to the clean installation; restarts)
+ *   rescue status|start   b6-rescue (only does something on the rescue system: state of the main system; restart into it)
  *   powersave on|off   b6-wifi powersave (WiFi power save; without an argument: the setting)
  *   apt check|upgrade  check: apt-get update, then upgrade --print-uris with an empty archive directory: one line
  *                      per package an upgrade installs (file name with the new version, size; a simulated
@@ -320,6 +321,13 @@ static void do_factory(const char *what)
 	run(argv, NULL);
 }
 
+static void do_rescue(const char *what)
+{
+	if (strcmp(what, "status") && strcmp(what, "start")) { reply("ERR", "not allowed"); return; }
+	char *argv[] = { (char *)env_or("B6_RESCUE_CMD", "/usr/local/sbin/b6-rescue"), (char *)what, NULL };
+	run(argv, NULL);
+}
+
 static void do_powersave(const char *v)
 {
 	if (strcmp(v, "on") && strcmp(v, "off") && *v) { reply("ERR", "not allowed"); return; }
@@ -366,6 +374,14 @@ static void do_apt(const char *what)
 		phase("upgrade");
 		status_file("b6:phase:upgrade", 16);
 		int rc = run_cmd(u, envp, 1, 1);
+		if (rc == 0) {
+			/* then the rescue system; its failure (in the output) does not make the upgrade a failed one: the
+			 * next update brings it up to date */
+			char *r[] = { (char *)env_or("B6_RESCUE_CMD", "/usr/local/sbin/b6-rescue"), "update", NULL };
+			phase("rescue");
+			status_file("b6:phase:rescue", 15);
+			run_cmd(r, envp, 0, 0);
+		}
 		status_file(NULL, 0);
 		if (rc >= 0) reply("OK", "%d", rc);
 	} else reply("ERR", "not allowed");
@@ -414,6 +430,7 @@ int main(void)
 		else if (!strcmp(f[0], "country")) do_country(f[1] ? f[1] : "");
 		else if (!strcmp(f[0], "powersave")) do_powersave(f[1] ? f[1] : "");
 		else if (!strcmp(f[0], "factory") && f[1]) do_factory(f[1]);
+		else if (!strcmp(f[0], "rescue") && f[1]) do_rescue(f[1]);
 		else if (!strcmp(f[0], "apt") && f[1]) do_apt(f[1]);
 		else reply("ERR", "unknown request");
 		memset(line, 0, sizeof line);

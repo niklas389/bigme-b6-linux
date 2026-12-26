@@ -7,7 +7,7 @@ qt_add_qml_module(b6-settings URI B6Settings VERSION 1.0
               qml/BluetoothPage.qml qml/BluetoothDevicePage.qml qml/DisplayPage.qml qml/SleepScreenPage.qml
               qml/PowerPage.qml qml/KeysPage.qml qml/KeyChoicePage.qml qml/Actions.js qml/TimePage.qml
               qml/ZonePage.qml qml/ClockPage.qml qml/LanguagePage.qml qml/InfoPage.qml qml/InfoRow.qml
-              qml/UpdatePage.qml qml/StoragePage.qml qml/FactoryPage.qml)
+              qml/UpdatePage.qml qml/StoragePage.qml qml/FactoryPage.qml qml/RescuePage.qml)
 target_link_libraries(b6-settings PRIVATE Qt6::Quick Qt6::Network Qt6::DBus Qt6::GuiPrivate b6uiplugin)
 # German: i18n/b6-settings_de.ts -> :/i18n (as b6-system); update with the b6-settings_lupdate target
 qt_add_translations(b6-settings TS_FILES i18n/b6-settings_de.ts RESOURCE_PREFIX /i18n

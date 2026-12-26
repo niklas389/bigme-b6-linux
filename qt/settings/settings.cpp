@@ -54,6 +54,7 @@ Settings::Settings(Helper *helper, QObject *parent) : QObject(parent), m_helper(
     connect(&m_updEmit, &QTimer::timeout, this, &Settings::updateChanged);
     m_updPoll.setInterval(2000);
     connect(&m_updPoll, &QTimer::timeout, this, &Settings::updateOpen);
+    m_rescue = QFile::exists(sys(QStringLiteral("/etc/b6-rescue")));
 }
 
 // One einkd control request on its own connection (as b6-system's Actions::ctl).
@@ -549,6 +550,7 @@ void Settings::updStatus(const QByteArray &line)
             stage = tr("Looking for updates …");
             p = 0.5;
         } else if (m_updPhase == QLatin1String("upgrade")) stage = tr("Preparing …");
+        else if (m_updPhase == QLatin1String("rescue")) stage = tr("Updating the rescue system …");
     } else if (kind == QLatin1String("dlstatus")) {
         m_updDl = int(pct);
         if (installing) stage = tr("Downloading the packages …");
@@ -773,4 +775,43 @@ void Settings::factoryReset()
     if (m_facState != QLatin1String("ready")) return;
     m_facState = QStringLiteral("working");
     factory(QStringLiteral("reset"));
+}
+
+// ---------------------------------------------------------------- rescue system (b6-rescue through the helper)
+
+void Settings::rescueCheck()
+{
+    if (m_resState == QLatin1String("starting")) return;
+    auto out = std::make_shared<QString>();
+    m_helper->stream({ QStringLiteral("rescue"), QStringLiteral("status") },
+        [out](const QByteArray &o) { *out += QString::fromUtf8(o); },
+        [this, out](bool ok, const QByteArray &code) {
+            const bool good = ok && code.trimmed() == "0";
+            m_resState = good && out->contains(QLatin1String("main ok")) ? QStringLiteral("ok") : QStringLiteral("broken");
+            m_resWhy = out->section(QStringLiteral("why "), 1).trimmed();
+            emit rescueChanged();
+        });
+}
+
+void Settings::rescueStart()
+{
+    if (m_resState != QLatin1String("ok")) return;
+    auto out = std::make_shared<QString>();
+    const bool started = m_helper->stream({ QStringLiteral("rescue"), QStringLiteral("start") },
+        [out](const QByteArray &o) { *out += QString::fromUtf8(o); },
+        [this, out](bool ok, const QByteArray &code) {
+            if (ok && code.trimmed() == "0") return;             // "starting" stays until the restart
+            m_resState = QStringLiteral("broken");
+            emit rescueChanged();
+            emit message(tr("The normal system cannot be started: %1").arg(out->trimmed()));
+        });
+    if (!started) return;
+    m_resState = QStringLiteral("starting");
+    emit rescueChanged();
+}
+
+void Settings::switchOff()
+{
+    run(env("B6_SYSTEMCTL", "systemctl"), { QStringLiteral("start"), QStringLiteral("--no-block"),
+                                            QStringLiteral("b6-power@shutdown.service") });
 }

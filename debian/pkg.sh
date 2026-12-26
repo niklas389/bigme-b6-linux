@@ -40,7 +40,7 @@ UNITS_base="b6-panel-data.service b6-watchdog.service b6-serial.service b6net.se
 b6-usb.service b6keys.service b6light.service b6-battlog.service b6-gauge.service b6-gauge.timer b6-boot-ok.service
 systemd-networkd.service systemd-resolved.service systemd-timesyncd.service"
 UNITS_einkd="einkd.service"
-UNITS_ui="b6-system.service b6-launcher.service b6-clockfont.service b6-settings-helper.socket"
+UNITS_ui="b6-system.service b6-launcher.service b6-rescue-ui.service b6-clockfont.service b6-settings-helper.socket"
 UNITS_koreader=""
 MASK_base="systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer getty@tty1.service"
 # Overlay files that belong to the image, not to a package (they differ between the main and the rescue root)
@@ -50,7 +50,7 @@ IMAGE_ONLY="etc/fstab etc/hostname etc/hosts etc/b6-mainline etc/default/dropbea
 owner() {	# overlay path -> package
 	case $1 in
 	etc/systemd/system/einkd.service|etc/systemd/system/einkterm.service|etc/default/einkd) echo einkd ;;
-	etc/systemd/system/b6-system.service|etc/systemd/system/b6-launcher.service|etc/systemd/system/b6-clockfont.service|\
+	etc/systemd/system/b6-system.service|etc/systemd/system/b6-launcher.service|etc/systemd/system/b6-rescue-ui.service|etc/systemd/system/b6-clockfont.service|\
 	etc/systemd/system/b6-settings*|etc/polkit-1/*|etc/fonts/*|usr/share/b6/apps/20-terminal.app|\
 	usr/share/b6/apps/30-settings.app) echo ui ;;
 	etc/systemd/system/koreader.service|usr/share/b6/apps/10-koreader.app) echo koreader ;;

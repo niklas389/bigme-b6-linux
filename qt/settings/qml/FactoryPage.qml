@@ -10,7 +10,7 @@ Column {
     Component.onCompleted: S.factoryCheck()
 
     Item { width: 1; height: 28 }
-    Note { text: qsTr("Puts the reader back to the state after a clean installation. It takes a few minutes; the reader restarts twice.") }
+    Note { text: qsTr("Puts the reader back to the state after a clean installation. It takes a few minutes; the reader restarts by itself.") }
     Heading { text: qsTr("Erased") }
     Note { text: qsTr("All books and other files on the reader, reading progress, KOReader with its settings and add-ons, WiFi networks, paired Bluetooth devices and all settings.") }
     Heading { text: qsTr("Kept") }

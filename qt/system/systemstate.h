@@ -35,6 +35,7 @@ class SystemState : public QObject
     Q_PROPERTY(bool bluetooth READ bluetooth NOTIFY changed)
     Q_PROPERTY(bool btConnected READ btConnected NOTIFY changed)
     Q_PROPERTY(bool wifiFault READ wifiFault NOTIFY changed)
+    Q_PROPERTY(bool rescue READ rescue CONSTANT)          // the rescue system (/etc/b6-rescue)
     Q_PROPERTY(QString iconFamily READ iconFamily CONSTANT)
 
 public:
@@ -48,6 +49,7 @@ public:
     bool bluetooth() const { return m_bt; }
     bool btConnected() const { return m_btConnected; }
     bool wifiFault() const { return m_wifiFault; }
+    bool rescue() const { return m_rescue; }
     QString iconFamily() const { return m_iconFamily; }
     static constexpr int NoticeHigh = 15, NoticeLow = 5, EmptyPercent = 2, FloorMv = 3450;
 
@@ -78,6 +80,6 @@ private:
     QList<QSocketNotifier *> m_notifiers;
     QTimer m_debounce, m_fallback, m_lowPoll;
     int m_noticed = 100, m_lowVolt = 0, m_floorMv = FloorMv;
-    bool m_empty = false;
+    bool m_empty = false, m_rescue = false;
     QHash<QString, QString> m_apps;    // client -> name
 };

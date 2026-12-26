@@ -27,6 +27,7 @@ bind() {
 }
 
 mtp_setup() {
+	[ ! -e /etc/b6-rescue ] || return 1     # the rescue system has no books: files copied there would seem lost
 	command -v umtprd > /dev/null && [ -r "$CONF" ] || return 1
 	# storages of user b6 (umtprd.conf: uid/gid 1000, files created as b6)
 	install -d -o b6 -g b6 /home/b6/Books /home/b6/.config /home/b6/.config/koreader

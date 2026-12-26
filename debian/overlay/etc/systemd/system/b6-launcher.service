@@ -3,6 +3,8 @@
 # Data in /home/b6/.config/b6-launcher; /run/b6-launcher (kept until reboot) marks the boot app as started.
 [Unit]
 Description=Launcher (home screen)
+# the rescue system has its own home screen (b6-rescue-ui.service)
+ConditionPathExists=!/etc/b6-rescue
 BindsTo=einkd.service
 # Early: the default dependencies (basic.target) come 2 s later, behind systemd's work on the eMMC's 60 device units
 DefaultDependencies=no

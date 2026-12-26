@@ -169,7 +169,17 @@ def main():
         assert f in remote, f
     assert "umask 077" in remote and "chmod 0600 $W" in remote
     assert "home/b6" not in remote and "var/lib/b6 " not in remote          # fresh start: no user data
-    assert 'PARTLABEL=super' in remote and "echo b6-rescue > $T/etc/hostname" in remote and "/etc/b6-rescue" in remote
+    # the rescue system is an image of its own (--rescue): no KOReader, no b6-kernel (its postinst writes a slot); the
+    # installer takes no other image for it, and the update leaves an older full copy alone
+    assert "RESCUE_TAR=${RESCUE_TAR:-$REPO/work/debian/b6-rescue.tar}" in inst and "= minimal ] || {" in inst
+    assert inst.index("is no rescue system") < inst.index("mkfs.ext4 -q -F -L '$LABEL'") and '< "$SRC"' in inst
+    main_only = image[image.index("if [ $KIND = main ]; then\ncp"):]
+    main_only = main_only[:main_only.index("\nfi\n")]
+    assert "b6-koreader-port_*.deb" in main_only and "b6-kernel_*.deb" in main_only
+    assert "PARTLABEL=super" in image and 'echo b6-rescue > "$STAGE/etc/hostname"' in image and "'minimal\\n" in image
+    ru = units()["b6-rescue-ui.service"]
+    assert "ConditionPathExists=/etc/b6-rescue" in ru and "ConditionPathExists=!/b6factory/request" in ru
+    assert "ConditionPathExists=!/etc/b6-rescue" in units()["b6-launcher.service"] and "User=b6" in ru
     code = "\n".join(l for l in inst.splitlines() if not l.lstrip().startswith("#"))
     assert "set-active" not in code and "reboot" not in code
     assert open(os.path.join(OVL, "etc/fstab")).read().splitlines()[-1].split() == ["PARTLABEL=linux", "/", "ext4",

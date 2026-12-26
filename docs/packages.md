@@ -113,6 +113,7 @@ After the first release remove that line (the file is then the package's again):
 
 - An image installation does not write the kernel slots: run `b6-kernel install /usr/lib/b6/boot/b6-mainline.img` once
   afterwards.
-- The rescue root has the packages and the source, but nothing updates it by itself.
+- The rescue system is updated after an upgrade in Settings (`b6-rescue update`, `docs/debian.md` "Rescue system"); its factory
+  image is not.
 - CONNSYS firmware for a reader set up by someone else: a tool that takes it from that reader's own vendor
   partition (today: `debian/firmware-deb.sh` from a dump on the host).

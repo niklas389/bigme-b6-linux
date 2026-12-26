@@ -24,6 +24,7 @@ static QString env(const char *k, const char *d)
 SystemState::SystemState(QObject *parent) : QObject(parent)
 {
     m_sys = qEnvironmentVariable("B6_SYS");
+    m_rescue = QFile::exists(m_sys + QStringLiteral("/etc/b6-rescue"));
     const int id = QFontDatabase::addApplicationFont(
         env("B6_ICON_FONT", "/usr/share/fonts/material/MaterialSymbolsRounded.ttf"));
     const QStringList fam = id >= 0 ? QFontDatabase::applicationFontFamilies(id) : QStringList();

@@ -328,6 +328,10 @@
 <context>
     <name>Main</name>
     <message>
+        <source>Rescue system</source>
+        <translation>Rettungssystem</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
@@ -475,6 +479,14 @@
 </context>
 <context>
     <name>Settings</name>
+    <message>
+        <source>The normal system cannot be started: %1</source>
+        <translation>Das normale System kann nicht gestartet werden: %1</translation>
+    </message>
+    <message>
+        <source>Updating the rescue system …</source>
+        <translation>Rettungssystem wird aktualisiert …</translation>
+    </message>
     <message>
         <source>%1 GB</source>
         <translation>%1 GB</translation>
@@ -1240,8 +1252,8 @@
 <context>
     <name>FactoryPage</name>
     <message>
-        <source>Puts the reader back to the state after a clean installation. It takes a few minutes; the reader restarts twice.</source>
-        <translation>Setzt den Reader auf den Stand nach einer Neuinstallation zurück. Das dauert einige Minuten; der Reader startet zweimal neu.</translation>
+        <source>Puts the reader back to the state after a clean installation. It takes a few minutes; the reader restarts by itself.</source>
+        <translation>Setzt den Reader auf den Stand nach einer Neuinstallation zurück. Das dauert einige Minuten; der Reader startet dabei von selbst neu.</translation>
     </message>
     <message>
         <source>Erased</source>
@@ -1290,6 +1302,65 @@
     <message>
         <source>Preparing the reset. The reader restarts in a moment; please do not switch it off.</source>
         <translation>Das Zurücksetzen wird vorbereitet. Der Reader startet gleich neu; bitte nicht ausschalten.</translation>
+    </message>
+</context>
+<context>
+    <name>RescuePage</name>
+    <message>
+        <source>The normal system did not start twice in a row, so the reader started this small rescue system.</source>
+        <translation>Das normale System ist zweimal hintereinander nicht gestartet. Deshalb hat der Reader dieses kleine Rettungssystem gestartet.</translation>
+    </message>
+    <message>
+        <source>This is the small rescue system of the reader. It was started on request.</source>
+        <translation>Das ist das kleine Rettungssystem des Readers. Es wurde auf Wunsch gestartet.</translation>
+    </message>
+    <message>
+        <source>The normal system is damaged and cannot start. A factory reset installs it again.</source>
+        <translation>Das normale System ist beschädigt und kann nicht starten. Das Zurücksetzen installiert es neu.</translation>
+    </message>
+    <message>
+        <source>This is the small rescue system of the reader.</source>
+        <translation>Das ist das kleine Rettungssystem des Readers.</translation>
+    </message>
+    <message>
+        <source>The factory reset erases your books and settings. To save them first, connect the reader to a computer and ask for help.</source>
+        <translation>Das Zurücksetzen löscht Bücher und Einstellungen. Um sie vorher zu retten, den Reader mit einem Computer verbinden und um Hilfe bitten.</translation>
+    </message>
+    <message>
+        <source>Your books and settings are still there. They are not shown here.</source>
+        <translation>Bücher und Einstellungen sind noch da. Sie werden hier nicht angezeigt.</translation>
+    </message>
+    <message>
+        <source>Start normal system</source>
+        <translation>Normales System starten</translation>
+    </message>
+    <message>
+        <source>Restarting …</source>
+        <translation>Startet neu …</translation>
+    </message>
+    <message>
+        <source>Not possible</source>
+        <translation>Nicht möglich</translation>
+    </message>
+    <message>
+        <source>WiFi</source>
+        <translation>WLAN</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Ein</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
+    <message>
+        <source>Factory reset</source>
+        <translation>Zurücksetzen</translation>
+    </message>
+    <message>
+        <source>Switch off</source>
+        <translation>Ausschalten</translation>
     </message>
 </context>
 </TS>

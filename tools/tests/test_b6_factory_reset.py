@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Self-test for rootfs/overlay/usr/local/sbin/b6-factory-reset with stand-ins for mount, mkfs and reboot (a "partition"
 is a file DEV with its content in DEV.d; mounting = a symlink):
-   - check: ok with the release line; no image / no rescue system / on the rescue root: refused;
+   - check: ok with the release line; no image / no rescue system: refused;
+   - on the rescue root (its home screen): check and request work on its own image, "run" starts without a restart;
+   - switched off while "run" checks: no request left, nothing erased later;
    - request: refused on a low battery without a charger and with a damaged image, nothing armed then; else script, unit
      and request on the rescue root, b6root.once = rescue, restart; the main root's data untouched;
    - run: only on the rescue root with a request; the old data is gone, the image unpacked, device files (host keys,
@@ -76,7 +78,7 @@ class Dev:
         root = (self.resc if rescue else self.main) + ".d"
         e = dict(os.environ, PATH=self.bin + ":" + os.environ["PATH"], B6_FR_ROOT=root, B6_FR_RESCUE=self.resc,
                  B6_FR_MAIN=self.main, B6_FR_MNT=self.t + "/mnt", B6_FR_REBOOT="touch %s/rebooted" % self.t,
-                 B6_FR_SCREEN="no", B6_FR_WAIT="0", **env)
+                 B6_FR_SCREEN="no", B6_FR_WAIT="0", B6_FR_START="touch %s/started" % self.t, **env)
         if os.path.exists(self.t + "/rebooted"):
             os.unlink(self.t + "/rebooted")
         p = subprocess.run(["sh", script, verb], env=e, capture_output=True, text=True, timeout=30)
@@ -96,7 +98,8 @@ def t_check(d):
     r = d.run("check")
     assert r.returncode == 0 and r.stdout == "ok 2026-12-26 v9 debian\n", (r.stdout, r.stderr)
     assert not os.path.islink(d.t + "/mnt"), "left mounted"
-    assert d.run("check", rescue=True).returncode == 1
+    r = d.run("check", rescue=True)
+    assert r.returncode == 0 and r.stdout == "ok 2026-12-26 v9 debian\n", r.stderr
     os.unlink(d.resc + ".d/b6factory/image.sha256")
     r = d.run("check")
     assert r.returncode == 1 and "no factory image" in r.stderr
@@ -164,7 +167,35 @@ def t_interrupted(d):
     assert p.returncode == 0 and os.path.exists(m + "/etc/b6-mainline") and not os.path.exists(r + "/b6factory/request")
 
 
-for f in (t_check, t_refuse, t_reset, t_damaged, t_interrupted):
+def t_from_rescue(d):
+    m, r = d.main + ".d", d.resc + ".d"
+    bat = r + "/sys/class/power_supply/battery/"
+    put(bat + "capacity", "12\n")
+    put(bat + "status", "Discharging\n")
+    p = d.run("request", rescue=True)
+    assert p.returncode == 1 and "battery" in p.stderr and not armed(d) and not os.path.exists(d.t + "/started")
+    put(bat + "capacity", "70\n")
+    os.unlink(m + "/etc/b6-mainline")                            # a damaged main system: that is what it is for
+    p = d.run("request", rescue=True)
+    assert p.returncode == 0 and not d.rebooted and os.path.exists(d.t + "/started"), p.stderr
+    assert os.path.exists(r + "/b6factory/request") and not os.path.exists(m + "/b6root.once")
+    assert os.path.islink(r + "/etc/systemd/system/multi-user.target.wants/b6-factory-reset.service")
+    p = d.run("run", rescue=True)
+    assert p.returncode == 0 and d.rebooted and rd(m + "/etc/fresh") == "fresh\n" and os.path.exists(m + "/etc/b6-mainline")
+    assert not armed(d) and not os.path.exists(r + "/b6factory/request.now")
+
+
+def t_off_while_checking(d):
+    m, r = d.main + ".d", d.resc + ".d"
+    assert d.run("request").returncode == 0
+    put(d.bin + "/sha256sum", "#!/bin/sh\nkill -9 $(ps -o ppid= -p $PPID)\nkill -9 $PPID\n", 0o755)   # the end of "run" in its check
+    d.run("run", rescue=True)
+    os.unlink(d.bin + "/sha256sum")
+    assert not os.path.exists(r + "/b6factory/request") and os.path.exists(m + "/home/b6/Books/a.epub")
+    assert "mkfs" not in rd(d.t + "/calls") and d.run("run", rescue=True).returncode == 1
+
+
+for f in (t_check, t_refuse, t_reset, t_damaged, t_interrupted, t_from_rescue, t_off_while_checking):
     case(f)
 u = rd(UNIT)
 assert "ConditionPathExists=/etc/b6-rescue" in u and "ConditionPathExists=/b6factory/request" in u

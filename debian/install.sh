@@ -9,10 +9,12 @@
 # image: only (re)places the factory image on the rescue root (/b6factory: the tarball, compressed, with checksum and
 # release line; source of Settings -> Factory reset, b6-factory-reset), from the main root; formats nothing.
 # "rescue" does that too.
-# rescue: fstab on "super", hostname b6-rescue, marker /etc/b6-rescue. Does not switch slots or reboot.
+# rescue: installs the minimal rescue system work/debian/b6-rescue.tar (RESCUE_TAR; debian/build.sh --rescue: it brings its
+# own fstab, hostname and marker /etc/b6-rescue). Does not switch slots or reboot.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 TAR=${TAR:-$REPO/work/debian/b6-debian.tar}
+RESCUE_TAR=${RESCUE_TAR:-$REPO/work/debian/b6-rescue.tar}
 put_image() {	# remote shell lines that set T (the mounted rescue root); the image goes over stdin
 	SUM=$(gzip -6 -n -c "$TAR" | tee "$TAR.gz.new" | sha256sum | cut -d' ' -f1)
 	mv "$TAR.gz.new" "$TAR.gz"
@@ -44,8 +46,14 @@ KIND=$1
 HOST=${3:-172.16.42.1}
 SSH="$REPO/work/ssh/b6 $HOST"
 [ -s "$TAR" ] || { echo "no $TAR (debian/build.sh)" >&2; exit 1; }
+SRC=$TAR
+if [ $KIND = rescue ]; then
+	SRC=$RESCUE_TAR
+	[ -s "$SRC" ] || { echo "no $SRC (debian/build.sh --rescue)" >&2; exit 1; }
+	[ "$(tar -xOf "$SRC" ./etc/b6-rescue | head -n 1)" = minimal ] || { echo "$SRC is no rescue system" >&2; exit 1; }
+fi
 
-echo "formatting $PART ($LABEL) on $HOST, unpacking $(du -h "$TAR" | cut -f1) ..."
+echo "formatting $PART ($LABEL) on $HOST, unpacking $(du -h "$SRC" | cut -f1) ..."
 # shellcheck disable=SC2086
 $SSH 'set -e
 D=/dev/disk/by-partlabel/'$PART'; T=/mnt/target
@@ -56,7 +64,7 @@ if grep -q "^$dev " /proc/mounts; then echo "$dev is mounted" >&2; exit 1; fi
 mkfs.ext4 -q -F -L '$LABEL' "$dev"
 mkdir -p $T && mount -o noatime "$dev" $T
 tar --numeric-owner -xpf - -C $T
-test -x $T/sbin/init && test -e $T/etc/b6-mainline' < "$TAR"
+test -x $T/sbin/init && test -e $T/etc/b6-mainline' < "$SRC"
 
 # shellcheck disable=SC2086
 $SSH 'set -e
@@ -79,12 +87,6 @@ if [ ! -e $T/usr/share/doc/b6-connsys-firmware/copyright ]; then
 	for f in /usr/lib/firmware/soc1_0_* /usr/lib/firmware/WIFI_RAM_CODE_* /usr/lib/firmware/WMT_SOC.cfg; do
 		if [ -e "$f" ]; then cp -p "$f" $T/usr/lib/firmware/; fi
 	done
-fi
-if [ '$KIND' = rescue ]; then
-	printf "# rescue root on \"super\" (p42), started by the init when the main root fails (docs/debian.md)\nPARTLABEL=super\t/\text4\trw,noatime\t0 1\n" > $T/etc/fstab
-	echo b6-rescue > $T/etc/hostname
-	sed -i "s/b6-debian/b6-rescue/g" $T/etc/hosts
-	echo "rescue root (docs/debian.md \"One root\")" > $T/etc/b6-rescue
 fi
 sync
 echo "installed '$KIND': $(cat $T/etc/b6-release); host keys $(ls $T/etc/dropbear | grep -c _host_key$), WiFi networks $(grep -c "^network=" $W || true), firmware $(ls $T/usr/lib/firmware | grep -c soc1_0_)$(if [ -e $T/usr/share/doc/b6-connsys-firmware/copyright ]; then echo " (package)"; fi)"

@@ -32,7 +32,23 @@ Window {
         font.pixelSize: Style.barClock
         font.weight: Font.Bold
     }
+    // the rescue system says so all the time, whatever is open
+    Rectangle {
+        visible: Sys.rescue
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -1
+        width: rescueText.implicitWidth + 56; height: 48; radius: 24
+        color: "black"
+        Text {
+            id: rescueText
+            anchors.centerIn: parent
+            text: qsTr("Rescue system")
+            color: "white"
+            font.family: Style.font; font.pixelSize: Style.barTitle; font.bold: true
+        }
+    }
     Text {
+        visible: !Sys.rescue
         anchors.centerIn: parent
         anchors.verticalCenterOffset: 2
         width: 520

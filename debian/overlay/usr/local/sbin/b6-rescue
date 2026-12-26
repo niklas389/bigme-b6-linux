@@ -1,18 +1,84 @@
 #!/bin/sh
-# b6-rescue: boot the rescue root on p42 once (docs/debian.md "One root").
+# b6-rescue: the rescue system on p42 (docs/debian.md "Rescue system").
+# On the main root:
 #   b6-rescue once     the next boot starts the rescue root (b6root.once on the main root; consumed by the init)
-#   b6-rescue main     from the rescue root: clear the main root's boot counter so the next boot tries it again
+#   b6-rescue update   bring the rescue root up to date (Settings runs it after every system update): the WiFi networks
+#                      of the main root, then apt-get upgrade inside it. Only the minimal rescue system (first line of
+#                      its /etc/b6-rescue): an older one is a full copy with b6-kernel, which would write a kernel slot
+# On the rescue root (its home screen, b6-rescue-ui, through b6-settings-helper):
+#   b6-rescue status   "main ok|broken" and "why requested|failed|broken" (from the init's kernel messages)
+#   b6-rescue main     clear the main root's boot counter so the next boot tries it again
+#   b6-rescue start    main, then restart; refused when the main root is no system
+# Env (tests): B6_RS_ROOT (prefix of the running root), B6_RS_SUPER / B6_RS_LINUX (device nodes), B6_RS_MNT,
+# B6_RS_REBOOT, B6_RS_NS=1 (already in its own mount namespace).
 set -eu
+R=${B6_RS_ROOT:-}
+SUPER=${B6_RS_SUPER:-/dev/disk/by-partlabel/super}
+LINUX=${B6_RS_LINUX:-/dev/disk/by-partlabel/linux}
+REBOOT=${B6_RS_REBOOT:-systemctl reboot}
+fail() { echo "b6-rescue: $1" >&2; exit 1; }
+on_main() { [ ! -e "$R/etc/b6-rescue" ] || fail "this is the rescue root"; }
+on_rescue() { [ -e "$R/etc/b6-rescue" ] || fail "run this on the rescue root"; }
+M=${B6_RS_MNT:-/mnt/main}
+mount_main() {	# options; a main root that is a system
+	mkdir -p "$M"
+	mount -o "$1" "$LINUX" "$M" 2>/dev/null || return 1
+	[ -e "$M/etc/b6-mainline" ] && [ -x "$M/sbin/init" ] && return 0
+	umount "$M"; return 1
+}
+clear_main() {
+	mount_main rw,noatime || fail "the main system is damaged"
+	rm -f "$M/b6boot.count" "$M/b6root.once"; sync; umount "$M"
+}
+
 case ${1:-} in
 once)
-	[ -e /etc/b6-rescue ] && { echo "b6-rescue: this is the rescue root" >&2; exit 1; }
-	echo rescue > /b6root.once; sync; echo "next boot: rescue root" ;;
+	on_main
+	echo rescue > "$R/b6root.once"; sync; echo "next boot: rescue root" ;;
 main)
-	[ -e /etc/b6-rescue ] || { echo "b6-rescue: run this on the rescue root" >&2; exit 1; }
-	mkdir -p /mnt/main
-	mountpoint -q /mnt/main || mount /dev/disk/by-partlabel/linux /mnt/main
-	rm -f /mnt/main/b6boot.count /mnt/main/b6root.once; sync; umount /mnt/main
-	echo "next boot: main root" ;;
+	on_rescue; clear_main; echo "next boot: main root" ;;
+start)
+	on_rescue; clear_main; echo "restarting"; $REBOOT ;;
+status)
+	on_rescue
+	log=$(dmesg 2>/dev/null | grep 'mainroot:' || true)
+	if mount_main ro; then umount "$M"; echo "main ok"; else echo "main broken"; echo "why broken"; exit 0; fi
+	case $log in
+	*"boots of "*"without success"*) echo "why failed" ;;
+	*) echo "why requested" ;;
+	esac ;;
+update)
+	on_main
+	# everything is mounted in a namespace of its own: gone with this process, whatever happens
+	[ -n "${B6_RS_NS:-}" ] || exec env B6_RS_NS=1 unshare --mount --propagation private "$0" update
+	T=${B6_RS_MNT:-/run/b6-rescue-root}
+	mkdir -p "$T"
+	[ -e "$SUPER" ] && mount -o rw,noatime "$SUPER" "$T" || fail "no rescue partition"
+	if [ "$(head -n 1 "$T/etc/b6-rescue" 2>/dev/null)" != minimal ] || [ -e "$T/var/lib/dpkg/info/b6-kernel.list" ]; then
+		umount "$T"; echo "rescue system: not the minimal one, left as it is"; exit 0
+	fi
+	[ ! -e "$T/b6factory/request" ] || { umount "$T"; fail "a factory reset is pending"; }
+	W=etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+	if grep -q '^network=' "$R/$W" 2>/dev/null; then
+		(umask 077; cp "$R/$W" "$T/$W.new"); mv "$T/$W.new" "$T/$W"
+	fi
+	RC=$T/run/systemd/resolve
+	cleanup() {
+		rm -f "$T/usr/sbin/policy-rc.d" "$RC/stub-resolv.conf"
+		for d in dev/pts dev proc; do umount "$T/$d" 2>/dev/null || true; done
+		sync; umount "$T" 2>/dev/null || true
+	}
+	trap cleanup EXIT
+	mount -t proc proc "$T/proc"; mount --bind /dev "$T/dev"; mount --bind /dev/pts "$T/dev/pts"
+	mkdir -p "$RC"; cat "$R/etc/resolv.conf" > "$RC/stub-resolv.conf"
+	# no service is started or restarted out of there (no /run/systemd/system either: the packages skip systemctl)
+	printf '#!/bin/sh\nexit 101\n' > "$T/usr/sbin/policy-rc.d"; chmod 0755 "$T/usr/sbin/policy-rc.d"
+	in_t() { env DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 chroot "$T" "$@"; }
+	in_t dpkg --force-confdef --force-confold --configure -a      # an update cut off before
+	in_t apt-get -q -o APT::Update::Error-Mode=any update
+	in_t apt-get -q -y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+	in_t apt-get clean
+	echo "rescue system: up to date" ;;
 *)
-	echo "usage: b6-rescue once|main" >&2; exit 1 ;;
+	echo "usage: b6-rescue once|update (main root) | status|main|start (rescue root)" >&2; exit 1 ;;
 esac

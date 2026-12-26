@@ -207,4 +207,11 @@
         <translation>Start</translation>
     </message>
 </context>
+<context>
+    <name>StatusBar</name>
+    <message>
+        <source>Rescue system</source>
+        <translation>Rettungssystem</translation>
+    </message>
+</context>
 </TS>

@@ -30,6 +30,11 @@ class Settings : public QObject
     Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
     Q_PROPERTY(QString factoryState READ factoryState NOTIFY factoryChanged)   // "", checking, ready, no, working
     Q_PROPERTY(QString factoryText READ factoryText NOTIFY factoryChanged)     // the image's release, or why not
+    // the rescue system (/etc/b6-rescue): its home screen is this app (RescuePage). rescueState: "", ok (the main system
+    // can start), broken, starting; rescueWhy: requested, failed (it did not start twice), broken
+    Q_PROPERTY(bool rescue READ rescue CONSTANT)
+    Q_PROPERTY(QString rescueState READ rescueState NOTIFY rescueChanged)
+    Q_PROPERTY(QString rescueWhy READ rescueWhy NOTIFY rescueChanged)
     Q_PROPERTY(QString updateState READ updateState NOTIFY updateChanged)
     Q_PROPERTY(int updateCount READ updateCount NOTIFY updateChanged)      // -1 = not checked
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
@@ -105,10 +110,17 @@ public:
     Q_INVOKABLE void readStorage();
     QString factoryState() const { return m_facState; }
     QString factoryText() const { return m_facText; }
+    bool rescue() const { return m_rescue; }
+    QString rescueState() const { return m_resState; }
+    QString rescueWhy() const { return m_resWhy; }
+    Q_INVOKABLE void rescueCheck();
+    Q_INVOKABLE void rescueStart();                      // restart into the main system
+    Q_INVOKABLE void switchOff();
     Q_INVOKABLE void factoryCheck();
     Q_INVOKABLE void factoryReset();                     // erases everything: the page asks twice before
 
 signals:
+    void rescueChanged();
     void storageChanged();
     void factoryChanged();
     void powerChanged();
@@ -131,7 +143,8 @@ private:
     Helper *m_helper;
     QVariantMap m_storage;
     bool m_counting = false;
-    QString m_facState, m_facText;
+    QString m_facState, m_facText, m_resState, m_resWhy;
+    bool m_rescue = false;
     QVariantMap m_power, m_time;
     int m_updateCount = -1;
     QString m_updState = QStringLiteral("unknown"), m_updStage, m_updError, m_updPhase;

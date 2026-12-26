@@ -1,0 +1,31 @@
+# Home screen of the rescue system (docs/debian.md "Rescue system"): Settings in its rescue mode (it sees
+# /etc/b6-rescue): why the reader is there, Start normal system, WiFi, Factory reset, Switch off. Enabled everywhere,
+# started only on the rescue root.
+[Unit]
+Description=Home screen of the rescue system
+ConditionPathExists=/etc/b6-rescue
+# not over a factory reset that goes on after a restart (b6-factory-reset run shows its progress)
+ConditionPathExists=!/b6factory/request
+BindsTo=einkd.service
+# Early: the default dependencies (basic.target) come 2 s later, behind systemd's work on the eMMC's 60 device units
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=systemd-remount-fs.service systemd-tmpfiles-setup.service
+# not After=einkd.service: the Qt plugin waits for its socket (qt/qpa), systemd would add up to 2 s
+# keeps crashing (5 starts in 30 s): the terminal instead of an empty screen
+OnFailure=einkterm.service
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+User=b6
+Group=b6
+Environment=QT_QPA_PLATFORM=einkd LANG=en_US.UTF-8 HOME=/home/b6
+EnvironmentFile=-/etc/default/locale
+ExecStart=/usr/local/bin/b6-settings
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

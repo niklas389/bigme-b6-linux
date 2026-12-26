@@ -73,6 +73,26 @@ The owner's decision: the rescue root keeps what it needs, the rest goes to the 
 3. `growdown` for p50, then the factory reset formatted it. Between the two the main root must not be restarted for
    anything else (its file system starts at the old place).
 
+## Rescue system (2026-12-26)
+
+The owner's request: recognisable on the screen, and minimal. An image of its own, `debian/build.sh --rescue` →
+`work/debian/b6-rescue.tar` (977 MB on p42 with the factory image), installed by `debian/install.sh rescue --erase`.
+
+- Content: the same `b6-base`, `b6-einkd`, `b6-ui`, firmware; **not** `koreader`, `b6-koreader-port`, `b6-kernel` (its postinst
+  writes a kernel slot). Noto Sans regular/bold are copied out of the KOReader package. Marker `/etc/b6-rescue`, first line
+  `minimal`.
+- Screen: the status bar shows a black "Rescue system" mark instead of the title; the home screen is `b6-settings` in
+  rescue mode (`RescuePage.qml`, role launcher, unit `b6-rescue-ui.service`; `b6-launcher.service` does not start there): why the
+  reader is there, Start normal system, WiFi, Factory reset, Switch off. No Bluetooth toggle, no MTP (files copied
+  there would seem lost); serial shell, USB network and SSH as on the main system.
+- `b6-rescue status|main|start` (rescue root), `once|update` (main root); the app uses helper verb `rescue status|start`.
+- Update: after a successful upgrade in Settings the helper runs `b6-rescue update`: WiFi networks taken over, then
+  `apt-get upgrade` in a chroot on p42 (own mount namespace, `policy-rc.d` 101). A failure there does not fail the upgrade. A full
+  copy from before (no `minimal` marker, or with `b6-kernel`) is left alone. The factory image is not updated.
+- A factory reset can be started there too (`b6-factory-reset request` on the rescue root starts `run` directly).
+  While `run` checks, the request is put aside: a reader switched off then does not erase at a later rescue boot.
+- Tests: `test_b6_rescue.py`, `test_b6_factory_reset.py`, `test_qt_settings.py`, `test_qt_system.py`, `test_debian_build.py`.
+
 ## Factory reset (2026-12-26)
 
 Settings → Factory reset (two steps) → helper `factory reset` → `b6-factory-reset request`: checks battery (30 % or

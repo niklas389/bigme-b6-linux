@@ -116,6 +116,7 @@ Window {
                 onClicked: Act.toggleWifi()
             }
             RoundToggle {
+                visible: !Sys.rescue
                 label: qsTr("Bluetooth"); icon: Act.btOn ? Icons.bluetooth : Icons.bluetoothOff
                 on: Act.btOn; busy: Act.btBusy
                 onClicked: Act.toggleBt()

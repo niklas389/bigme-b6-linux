@@ -1,5 +1,5 @@
 #!/bin/sh
-# debian/build.sh [OUT]: Debian trixie root (arm64, systemd) for the mainline kernel, steps D1-D3 (docs/debian.md).
+# debian/build.sh [--rescue] [OUT]: Debian trixie root (arm64, systemd) for the mainline kernel, steps D1-D3 (docs/debian.md).
 # Built with mmdebstrap inside the tool root (tools/debian_toolroot.py: no apt/dpkg on the host); output a tarball
 # (default work/debian/b6-debian.tar, owners kept) that debian/install.sh unpacks into /debian on p42.
 # Contents: minbase + systemd, dropbear (key login only), WiFi (wpa_supplicant, networkd/resolved, regdb), the B6
@@ -9,13 +9,19 @@
 # D3: einkd/einkctl/einkterm, the interim LVGL UI (status bar, launcher, overlay with quick and power menu,
 # Settings), KOReader (debian/koreader-deb.sh) with the B6 port (koreader/) as user b6 (uid 1000), fonts,
 # locales en_US + de_DE (default en_US.UTF-8).
+# --rescue: the minimal rescue system (docs/debian.md "Rescue system", default output work/debian/b6-rescue.tar): without
+# KOReader and its port, the reading fonts and b6-kernel (its installation would write a kernel slot); its home
+# screen is Settings in rescue mode. The same package versions as the main image. Noto Sans for the UI comes out of the
+# KOReader package (on the main system the fonts are KOReader's).
 # Not in the tarball (copied on the device by install.sh, never through git): SSH host keys, WiFi networks, the
 # WiFi MAC, the per-chip CPU voltages, CONNSYS firmware.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${1:-$REPO/work/debian/b6-debian.tar}
+KIND=main
+if [ "${1:-}" = --rescue ]; then KIND=rescue; shift; fi
+if [ $KIND = rescue ]; then OUT=${1:-$REPO/work/debian/b6-rescue.tar}; else OUT=${1:-$REPO/work/debian/b6-debian.tar}; fi
 TR=$REPO/work/debian/toolroot
-STAGE=$REPO/work/debian/stage
+STAGE=$REPO/work/debian/stage-$KIND
 CC=${CC:-aarch64-linux-gnu-gcc}
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 TIMEZONE=${TIMEZONE:-Europe/Berlin}
@@ -46,11 +52,13 @@ mkdir -p "$STAGE/etc" "$STAGE/var/log/journal" "$STAGE/var/cache/b6/pkgs"
 for f in etc/fstab etc/hostname etc/hosts etc/b6-mainline etc/default/dropbear; do
 	install -D -m 0644 "$REPO/debian/overlay/$f" "$STAGE/$f"
 done
-cp "$PKGDIR"/b6-base_*.deb "$PKGDIR"/b6-einkd_*.deb "$PKGDIR"/b6-ui_*.deb "$PKGDIR"/b6-koreader-port_*.deb \
-	"$STAGE/var/cache/b6/pkgs/"
+cp "$PKGDIR"/b6-base_*.deb "$PKGDIR"/b6-einkd_*.deb "$PKGDIR"/b6-ui_*.deb "$STAGE/var/cache/b6/pkgs/"
+if [ $KIND = main ]; then
+cp "$PKGDIR"/b6-koreader-port_*.deb "$STAGE/var/cache/b6/pkgs/"
 # the kernel package too when it was built: apt then knows the installed version (its install step does nothing
 # in an image build: no boot slots there)
 for d in "$PKGDIR"/b6-kernel_*.deb; do if [ -e "$d" ]; then cp "$d" "$STAGE/var/cache/b6/pkgs/"; fi; done
+fi
 # Bigme's colour-enhance table for einkd (Bigme data, never in git: from the stock system image in work/super)
 CTAB=$REPO/work/super/system/system/etc/g_c001
 if [ -f "$CTAB" ]; then
@@ -67,7 +75,7 @@ fi
 # Bookerly (eInk cut) for KOReader (EXT_FONT_DIR in b6-koreader), same terms; with it, KOReader's
 # default book font in a fresh image is Bookerly (settings seed, installed for user b6 below)
 BOOKERLY=${BOOKERLY:-$REPO/work/fonts/bookerly}
-if [ -f "$BOOKERLY/Bookerly-Regular.ttf" ]; then
+if [ $KIND = main ] && [ -f "$BOOKERLY/Bookerly-Regular.ttf" ]; then
 	for f in "$BOOKERLY"/*.ttf; do install -D -m 0644 "$f" "$STAGE/usr/local/share/fonts/bookerly/${f##*/}"; done
 	mkdir -p "$STAGE/usr/local/share/b6"
 	printf 'return {\n    ["cre_font"] = "Bookerly",\n}\n' > "$STAGE/usr/local/share/b6/koreader-settings.seed"
@@ -82,7 +90,17 @@ else
 	echo "no CONNSYS firmware package (work/super/vendor missing): install.sh copies the device's firmware" >&2
 fi
 if [ -n "${B6_PKGDIR:-}" ]; then KODEB=$(echo "$PKGDIR"/koreader_*.deb); else KODEB=$(sh "$REPO/debian/koreader-deb.sh"); fi
-cp "$KODEB" "$STAGE/var/cache/b6/pkgs/"
+if [ $KIND = main ]; then
+	cp "$KODEB" "$STAGE/var/cache/b6/pkgs/"
+else
+	# b6-ui links /usr/share/fonts/noto to KOReader's fonts
+	N=usr/lib/koreader/fonts/noto
+	ar p "$KODEB" data.tar.xz | tar -xJ -C "$STAGE" "./$N/NotoSans-Regular.ttf" "./$N/NotoSans-Bold.ttf"
+	printf 'minimal\nrescue system (docs/debian.md "Rescue system")\n' > "$STAGE/etc/b6-rescue"
+	echo b6-rescue > "$STAGE/etc/hostname"
+	sed -i 's/b6-debian/b6-rescue/g' "$STAGE/etc/hosts"
+	printf '# rescue system on "super" (p42), started by the init when the main system fails\nPARTLABEL=super\t/\text4\trw,noatime\t0 1\n' > "$STAGE/etc/fstab"
+fi
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
 if [ -s "$AUTH_KEYS" ]; then
 	install -d -m 0700 "$STAGE/root/.ssh"
@@ -90,7 +108,7 @@ if [ -s "$AUTH_KEYS" ]; then
 else
 	echo "no $AUTH_KEYS: no SSH login (serial shell only)" >&2
 fi
-echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo unknown) debian" \
+echo "$(date -u +%Y-%m-%d) $(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo unknown) $([ $KIND = main ] && echo debian || echo rescue)" \
 	> "$STAGE/etc/b6-release"
 
 # 2. mmdebstrap in the tool root (paths as seen inside it: work/ is /work)

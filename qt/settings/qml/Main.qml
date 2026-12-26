@@ -14,12 +14,13 @@ Window {
     color: "white"
     title: "Settings"
 
-    property string b6Role: "app"
-    property string b6Name: "settings"
+    // on the rescue system this app is the home screen (b6-rescue-ui.service)
+    property string b6Role: S.rescue ? "launcher" : "app"
+    property string b6Name: S.rescue ? "rescue" : "settings"
     property bool b6Visible: false
     property string b6RefreshNext: ""
 
-    property var stack: [{ page: initialPage || "Top", title: qsTr("Settings"), arg: null }]
+    property var stack: [{ page: initialPage || (S.rescue ? "Rescue" : "Top"), title: S.rescue ? qsTr("Rescue system") : qsTr("Settings"), arg: null }]
     readonly property var top: stack[stack.length - 1]
     property string note: ""                     // a message from S (errors), shown at the bottom
     signal shown()

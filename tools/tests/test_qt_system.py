@@ -183,6 +183,25 @@ def live(sdk):
         srv.stop()
     assert "icon font missing" not in out and "qeinkd:" not in out, out
     print("  status bar on host einkd ok")
+    # the rescue system: a black mark in the middle of the bar, without and with an app
+    write(fs, "/etc/b6-rescue", "minimal")
+    srv = E.Server(exe, tmp, shm_dir="/dev/shm")
+    app = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        srv.update(timeout=20)
+        r0 = settle()
+        assert dark(r0, 400, 680) > 5000 and dark(r0, 440, 640) < 200 * (BAR - 4), ("no rescue mark", dark(r0, 400, 680))
+        cl = E.Client(srv.sock, E.APP, name="koreader")
+        r1 = settle()
+        assert all(r0[y * W + x] == r1[y * W + x] for y in range(BAR - 4) for x in range(330, 700)), "mark changes with an app"
+        with open(os.path.join(tmp, "bar-rescue.pgm"), "wb") as f:
+            f.write(b"P5 %d %d 255\n" % (W, BAR) + r0)
+        cl.s.close()
+    finally:
+        os.killpg(app.pid, signal.SIGKILL)
+        app.communicate(timeout=10)
+        srv.stop()
+    print("  rescue mark in the status bar ok")
 
 
 def overlay(srv, ctl, tmp, calls):
