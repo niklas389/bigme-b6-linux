@@ -25,7 +25,7 @@ case $OUT in "$REPO"/work/*) ;; *) echo "OUTDIR must be under work/ (tool root s
 mkdir -p "$W" "$OUT"
 if [ -s "$OUT/$NAME" ] && [ "$OUT/$NAME" -nt "$0" ]; then echo "$OUT/$NAME"; exit 0; fi
 if ! echo "$KO_SHA256  $SRC" | sha256sum -c - > /dev/null 2>&1; then
-	curl -sfL -o "$SRC.part" "https://github.com/koreader/koreader/releases/download/$TAG/koreader_${KO_VERSION}_arm64.deb"
+	curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$SRC.part" "https://github.com/koreader/koreader/releases/download/$TAG/koreader_${KO_VERSION}_arm64.deb"
 	echo "$KO_SHA256  $SRC.part" | sha256sum -c - > /dev/null || { echo "koreader: SHA-256 mismatch" >&2; exit 1; }
 	mv "$SRC.part" "$SRC"
 fi

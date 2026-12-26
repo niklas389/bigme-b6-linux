@@ -24,7 +24,7 @@ mkdir -p "$SRC" "$OUT/lvgl"
 
 # 1. LVGL source
 TGZ=$SRC/lvgl-$LVGL_VERSION.tar.gz
-[ -f "$TGZ" ] || curl -fsSL -o "$TGZ" "https://github.com/lvgl/lvgl/archive/refs/tags/v$LVGL_VERSION.tar.gz"
+[ -f "$TGZ" ] || curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$TGZ" "https://github.com/lvgl/lvgl/archive/refs/tags/v$LVGL_VERSION.tar.gz"
 echo "$LVGL_SHA256  $TGZ" | sha256sum -c --quiet
 if [ ! -f "$L/lvgl.h" ]; then
 	rm -rf "$L.tmp" && mkdir -p "$L.tmp"

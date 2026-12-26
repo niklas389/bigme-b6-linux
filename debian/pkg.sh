@@ -86,7 +86,7 @@ U=$REPO/work/src/umtp
 [ -n "$UC" ] && [ -n "$USUM" ] || { echo "umtprd: no commit/sha512 in rootfs/umtp/APKBUILD" >&2; exit 1; }
 if ! echo "$USUM  $U/src.tar.gz" | sha512sum -c - > /dev/null 2>&1; then
 	mkdir -p "$U"
-	curl -sfL "https://github.com/viveris/uMTP-Responder/archive/$UC.tar.gz" -o "$U/src.tar.gz"
+	curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/viveris/uMTP-Responder/archive/$UC.tar.gz" -o "$U/src.tar.gz"
 	echo "$USUM  $U/src.tar.gz" | sha512sum -c - > /dev/null
 fi
 rm -rf "$U/uMTP-Responder-$UC"

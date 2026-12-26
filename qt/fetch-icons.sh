@@ -22,7 +22,7 @@ mkdir -p "$OUT"
 for f in "${!SUM[@]}"; do
 	if ! echo "${SUM[$f]}  $OUT/$f" | sha256sum -c --status 2>/dev/null; then
 		url=$BASE/$(echo "${SRC[$f]}" | sed 's/\[/%5B/; s/\]/%5D/')
-		curl -sfL -o "$OUT/$f.part" "$url"
+		curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$OUT/$f.part" "$url"
 		echo "${SUM[$f]}  $OUT/$f.part" | sha256sum -c --status || { echo "fetch-icons: $f: SHA-256 mismatch" >&2; rm -f "$OUT/$f.part"; exit 1; }
 		mv "$OUT/$f.part" "$OUT/$f"
 	fi

@@ -3,7 +3,8 @@
 State 2026-12-26: **first release v1.0.0 published** (tag on 95a2447; archive on GitHub Pages, signature and hashes
 checked from the laptop). The owner's reader was installed from scratch with an image made of exactly those
 packages (main and rescue root) and runs the release kernel; `apt-get update` and Settings → System updates work
-("up to date"). Not tested yet: an update to a newer release.
+("up to date"). **Update 1.0.0 → 1.0.1 installed by the owner through Settings 2026-12-26** (certain: five packages,
+kernel in the other slot, trial boot marked good, no failed unit).
 
 Decisions (owner, 2026-12-25): public repository, archive on GitHub Pages, kernel built in the pipeline with no panel data in the boot image, publishing on version tags.
 
@@ -110,7 +111,6 @@ After the first release remove that line (the file is then the package's again):
 
 ## Open
 
-- An update through Settings to the second release.
 - An image installation does not write the kernel slots: run `b6-kernel install /usr/lib/b6/boot/b6-mainline.img` once
   afterwards.
 - The rescue root has the packages and the source, but nothing updates it by itself.

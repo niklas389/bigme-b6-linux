@@ -54,7 +54,8 @@ jobs:
             work/src/umtp/src.tar.gz
             work/src/lvgl/*.tar.gz
             work/debian/koreader/*.deb
-          key: downloads-${{ hashFiles('mainline/fetch.sh', 'rootfs/umtp/APKBUILD', 'ui/build.sh', 'debian/koreader-deb.sh') }}
+            work/src/fonts/material
+          key: downloads-${{ hashFiles('mainline/fetch.sh', 'rootfs/umtp/APKBUILD', 'ui/build.sh', 'debian/koreader-deb.sh', 'qt/fetch-icons.sh') }}
 
       - name: Restore Qt SDK roots
         id: sdk
@@ -112,6 +113,7 @@ jobs:
             work/src/umtp/src.tar.gz
             work/src/lvgl/*.tar.gz
             work/debian/koreader/*.deb
+            work/src/fonts/material
           key: ${{ steps.dl.outputs.cache-primary-key }}
 
       - name: Self-tests

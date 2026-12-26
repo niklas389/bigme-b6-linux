@@ -24,7 +24,7 @@ mkdir -p "$M/dl"
 if [ ! -f "$M/linux-$KVER/Makefile" ]; then
 	T=$M/dl/linux-$KVER.tar.xz
 	if ! echo "$KSUM  $T" | sha256sum -c --status 2>/dev/null; then
-		curl -fsSL -o "$T.part" "https://cdn.kernel.org/pub/linux/kernel/v${KVER%%.*}.x/linux-$KVER.tar.xz"
+		curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$T.part" "https://cdn.kernel.org/pub/linux/kernel/v${KVER%%.*}.x/linux-$KVER.tar.xz"
 		echo "$KSUM  $T.part" | sha256sum -c --status || { echo "fetch: linux-$KVER: SHA-256 mismatch" >&2; rm -f "$T.part"; exit 1; }
 		mv "$T.part" "$T"
 	fi
@@ -39,7 +39,7 @@ B=$REPO/work/busybox-static
 if ! echo "$BB_SUM  $B" | sha256sum -c --status 2>/dev/null; then
 	D=$M/dl/bb
 	rm -rf "$D" && mkdir -p "$D"
-	curl -fsSL -o "$D/$BB_DEB" "$BB_URL"
+	curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$D/$BB_DEB" "$BB_URL"
 	echo "$BB_DEB_SUM  $D/$BB_DEB" | sha256sum -c --status || { echo "fetch: busybox: SHA-256 mismatch" >&2; exit 1; }
 	(cd "$D" && ar x "$BB_DEB" && tar -xJf data.tar.xz ./usr/bin/busybox)
 	echo "$BB_SUM  $D/usr/bin/busybox" | sha256sum -c --status || { echo "fetch: busybox binary: SHA-256 mismatch" >&2; exit 1; }
@@ -54,7 +54,7 @@ if ! command -v avbtool > /dev/null 2>&1; then
 	AVB_SUM=e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b
 	if ! echo "$AVB_SUM  $A" | sha256sum -c --status 2>/dev/null; then
 		mkdir -p "$REPO/work/hostbin"
-		curl -fsSL "https://android.googlesource.com/platform/external/avb/+/refs/tags/$AVB_TAG/avbtool.py?format=TEXT" |
+		curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://android.googlesource.com/platform/external/avb/+/refs/tags/$AVB_TAG/avbtool.py?format=TEXT" |
 			base64 -d > "$A.part"
 		echo "$AVB_SUM  $A.part" | sha256sum -c --status || { echo "fetch: avbtool: SHA-256 mismatch" >&2; rm -f "$A.part"; exit 1; }
 		chmod 0755 "$A.part"

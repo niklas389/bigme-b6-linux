@@ -73,8 +73,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   2026-12-25 (public half in `debian/b6-archive.asc`, secret set on GitHub). Repository public,
   Pages set up. **The owner's reader runs on the packages since 2026-12-25** (all five; settings kept, packaged
   kernel #228 booted from slot a, trial marked good); **release v1.0.0 published and the reader installed from scratch with it 2026-12-26**
-  (main and rescue root, release kernel in slot a; updates in Settings: "up to date"). Open: an update to a
-  second release (`docs/packages.md`).
+  (main and rescue root, release kernel in slot a; updates in Settings: "up to date"). Update to v1.0.1
+  through Settings installed by the owner the same day, kernel included (`docs/packages.md`).
   First CONNSYS power-on of a boot: chip ID 0, the automatic second try 40 ms later works (2 of 2 boots looked at,
   2026-12-26); possibly related to the stuck CONNSYS below (guess).
 - [ ] **Standby current** (2026-12-19/20): the scattered sleep readings (0.9–15.8 mA) were the MT6357 gauge's own
