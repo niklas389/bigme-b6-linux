@@ -43,6 +43,9 @@ Not in any package and not in CI (may not be redistributed, or belongs to one de
 fonts, the boot logo, waveform and dither map (`b6-panel-data` copies the waveform from the device's own
 partition), SSH keys, WiFi networks, per-chip CPU voltages.
 
+`B6_PKGDIR=DIR sh debian/build.sh` builds the image from finished packages (a published release: one version of each
+of the six) instead of building them.
+
 ## Archive
 
 `tools/aptrepo.py` writes a flat-pool archive (`pool/main/*.deb`, `dists/stable/…`), `tools/ci_publish.sh DEBDIR

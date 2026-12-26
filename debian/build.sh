@@ -30,8 +30,17 @@ B6_UID=1000
 
 # 1. our own packages (debian/pkg.sh: the same ones CI publishes) and the stage: what belongs to the image and
 #    not to a package (fstab, hostname, hosts), and local extras that may not be redistributed
-PKGDIR=$REPO/work/debian/pkgs
-sh "$REPO/debian/pkg.sh" "$PKGDIR" > /dev/null
+#    B6_PKGDIR=DIR: finished packages (a published release) instead of building them; exactly one version of each
+if [ -n "${B6_PKGDIR:-}" ]; then
+	PKGDIR=$B6_PKGDIR
+	for p in b6-base b6-einkd b6-ui b6-koreader-port b6-kernel koreader; do
+		n=$(find "$PKGDIR" -maxdepth 1 -name "${p}_*.deb" | wc -l)
+		[ "$n" = 1 ] || { echo "$PKGDIR: $n packages ${p}_*.deb, expected 1" >&2; exit 1; }
+	done
+else
+	PKGDIR=$REPO/work/debian/pkgs
+	sh "$REPO/debian/pkg.sh" "$PKGDIR" > /dev/null
+fi
 rm -rf "$STAGE"
 mkdir -p "$STAGE/etc" "$STAGE/var/log/journal" "$STAGE/var/cache/b6/pkgs"
 for f in etc/fstab etc/hostname etc/hosts etc/b6-mainline etc/default/dropbear; do
@@ -72,7 +81,7 @@ if FWDEB=$(sh "$REPO/debian/firmware-deb.sh" 2> /dev/null); then
 else
 	echo "no CONNSYS firmware package (work/super/vendor missing): install.sh copies the device's firmware" >&2
 fi
-KODEB=$(sh "$REPO/debian/koreader-deb.sh")
+if [ -n "${B6_PKGDIR:-}" ]; then KODEB=$(echo "$PKGDIR"/koreader_*.deb); else KODEB=$(sh "$REPO/debian/koreader-deb.sh"); fi
 cp "$KODEB" "$STAGE/var/cache/b6/pkgs/"
 AUTH_KEYS=${AUTH_KEYS:-$REPO/work/ssh/authorized_keys}
 if [ -s "$AUTH_KEYS" ]; then
