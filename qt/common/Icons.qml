@@ -41,6 +41,8 @@ QtObject {
     readonly property string lockOpen: "\ue898"
     readonly property string check: "\ue668"
     readonly property string systemUpdate: "\uf2cd"
+    readonly property string storage: "\ue1db"
+    readonly property string reset: "\ue8ba"             // settings_backup_restore
     readonly property string globe: "\ue80b"
     readonly property string displaySettings: "\ueb97"
     readonly property string add: "\ue145"

@@ -1,0 +1,15 @@
+# Factory reset on the rescue root (b6-factory-reset run); "b6-factory-reset request" copies and enables it there.
+# Never enabled on the main root.
+[Unit]
+Description=Factory reset of the main system
+ConditionPathExists=/etc/b6-rescue
+ConditionPathExists=/b6factory/request
+After=multi-user.target einkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/b6-factory-reset run
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

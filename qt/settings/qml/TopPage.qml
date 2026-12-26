@@ -36,5 +36,7 @@ Column {
                : S.updateState === "uptodate" ? qsTr("Up to date") : S.updateBusy ? qsTr("Working …") : ""
         onClicked: win.push("Update", qsTr("System updates"))
     }
+    NavRow { objectName: "top-storage"; icon: Icons.storage; label: qsTr("Storage"); onClicked: win.push("Storage", qsTr("Storage")) }
     NavRow { objectName: "top-info"; icon: Icons.info; label: qsTr("Info"); onClicked: win.push("Info", qsTr("Info")) }
+    NavRow { objectName: "top-factory"; icon: Icons.reset; label: qsTr("Factory reset"); onClicked: win.push("Factory", qsTr("Factory reset")) }
 }

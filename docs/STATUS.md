@@ -42,6 +42,12 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
+- **Installer for other readers (the owner 2026-12-26, later):** a way for others to switch their B6 to this system.
+  Needs at least: a full backup first, unlocking, the storage layout, the reader's own waveform and WiFi firmware from its
+  own partitions, both roots, both kernel slots, a tested way back. Not designed yet.
+- **Factory reset** (2026-12-26): built, tested with stand-ins; open: the image on the reader's rescue root (from a
+  release that contains the feature) and one real run (`docs/debian.md` "Factory reset").
+
 - **Plan (the owner 2026-12-20):** 1. awake current, 2. finish the display work, 3. WiFi fully working (**closed by
   the owner 2026-12-20** after the power save fix, #190; leftovers in `docs/wifi-mainline.md` "Power save" "Open"); sleep-current
   runs over night in between (the #174 run is not started yet); a full discharge 100 % → automatic power-off in

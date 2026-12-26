@@ -58,7 +58,11 @@ Window {
         Icon { objectName: "wifi"; text: Icons.wifi; visible: Sys.wifi }
         Icon { objectName: "bluetooth"; text: Sys.btConnected ? Icons.bluetoothConnected : Icons.bluetooth; visible: Sys.bluetooth }
         Icon { objectName: "usb"; text: Icons.usb; visible: Sys.usb }
-        Icon { objectName: "battery"; text: Icons.battery(Sys.battery, Sys.charging); visible: text !== "" }
+        Icon {
+            // a flat glyph (half as high as wide): larger than the others to look the same size
+            objectName: "battery"; text: Icons.battery(Sys.battery, Sys.charging); visible: text !== ""
+            font.pixelSize: Style.barBattery
+        }
         Text {
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: 1

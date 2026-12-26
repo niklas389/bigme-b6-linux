@@ -25,6 +25,11 @@ class Settings : public QObject
     Q_PROPERTY(QVariantMap time READ time NOTIFY timeChanged)
     // System updates. updateState: unknown (not checked), checking, uptodate, available, installing, done,
     // check-failed, install-failed
+    // storage: {total, free, used, parts: [{key, name, bytes, text}], card: {total, used, text} (only with a card)};
+    // parts are counted in a thread: "counting" until they are there
+    Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
+    Q_PROPERTY(QString factoryState READ factoryState NOTIFY factoryChanged)   // "", checking, ready, no, working
+    Q_PROPERTY(QString factoryText READ factoryText NOTIFY factoryChanged)     // the image's release, or why not
     Q_PROPERTY(QString updateState READ updateState NOTIFY updateChanged)
     Q_PROPERTY(int updateCount READ updateCount NOTIFY updateChanged)      // -1 = not checked
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
@@ -96,7 +101,16 @@ public:
     // file (installed versions) → [{name, from, to, bytes, size}]; from "" = a new package
     static QVariantList parseUpgrade(const QString &uris, const QString &dpkgStatus, qint64 *bytes);
 
+    QVariantMap storage() const { return m_storage; }
+    Q_INVOKABLE void readStorage();
+    QString factoryState() const { return m_facState; }
+    QString factoryText() const { return m_facText; }
+    Q_INVOKABLE void factoryCheck();
+    Q_INVOKABLE void factoryReset();                     // erases everything: the page asks twice before
+
 signals:
+    void storageChanged();
+    void factoryChanged();
     void powerChanged();
     void timeChanged();
     void updateChanged();
@@ -112,7 +126,12 @@ private:
     void updStatus(const QByteArray &line);              // one status line of the helper
     void updOutput(const QByteArray &text);
 
+    void factory(const QString &verb);
+
     Helper *m_helper;
+    QVariantMap m_storage;
+    bool m_counting = false;
+    QString m_facState, m_facText;
     QVariantMap m_power, m_time;
     int m_updateCount = -1;
     QString m_updState = QStringLiteral("unknown"), m_updStage, m_updError, m_updPhase;

@@ -476,6 +476,46 @@
 <context>
     <name>Settings</name>
     <message>
+        <source>%1 GB</source>
+        <translation>%1 GB</translation>
+    </message>
+    <message>
+        <source>%1 free of %2</source>
+        <translation>%1 von %2 frei</translation>
+    </message>
+    <message>
+        <source>Books</source>
+        <translation>Bücher</translation>
+    </message>
+    <message>
+        <source>KOReader: settings and add-ons</source>
+        <translation>KOReader: Einstellungen und Erweiterungen</translation>
+    </message>
+    <message>
+        <source>Other files and app data</source>
+        <translation>Andere Dateien und App-Daten</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>System</translation>
+    </message>
+    <message>
+        <source>The battery is too low. Charge it to at least 30 % or connect a charger.</source>
+        <translation>Der Akku ist zu schwach. Bitte auf mindestens 30 % laden oder ein Ladegerät anschließen.</translation>
+    </message>
+    <message>
+        <source>This reader has no stored system image, so it cannot be reset here.</source>
+        <translation>Auf diesem Reader ist kein System-Image gespeichert, deshalb kann er hier nicht zurückgesetzt werden.</translation>
+    </message>
+    <message>
+        <source>A reset is not possible: %1</source>
+        <translation>Zurücksetzen ist nicht möglich: %1</translation>
+    </message>
+    <message>
+        <source>Another system task is still running.</source>
+        <translation>Ein anderer Systemvorgang läuft noch.</translation>
+    </message>
+    <message>
         <source>Not saved: %1</source>
         <translation>Nicht gespeichert: %1</translation>
     </message>
@@ -621,6 +661,14 @@
 </context>
 <context>
     <name>TopPage</name>
+    <message>
+        <source>Storage</source>
+        <translation>Speicher</translation>
+    </message>
+    <message>
+        <source>Factory reset</source>
+        <translation>Zurücksetzen</translation>
+    </message>
     <message>
         <source>Bluetooth</source>
         <translation>Bluetooth</translation>
@@ -1168,6 +1216,80 @@
     <message>
         <source>Other</source>
         <translation>Andere</translation>
+    </message>
+</context>
+<context>
+    <name>StoragePage</name>
+    <message>
+        <source>Reader</source>
+        <translation>Reader</translation>
+    </message>
+    <message>
+        <source>Counting …</source>
+        <translation>Wird berechnet …</translation>
+    </message>
+    <message>
+        <source>SD card</source>
+        <translation>SD-Karte</translation>
+    </message>
+    <message>
+        <source>No card in the reader.</source>
+        <translation>Keine Karte im Reader.</translation>
+    </message>
+</context>
+<context>
+    <name>FactoryPage</name>
+    <message>
+        <source>Puts the reader back to the state after a clean installation. It takes a few minutes; the reader restarts twice.</source>
+        <translation>Setzt den Reader auf den Stand nach einer Neuinstallation zurück. Das dauert einige Minuten; der Reader startet zweimal neu.</translation>
+    </message>
+    <message>
+        <source>Erased</source>
+        <translation>Gelöscht wird</translation>
+    </message>
+    <message>
+        <source>All books and other files on the reader, reading progress, KOReader with its settings and add-ons, WiFi networks, paired Bluetooth devices and all settings.</source>
+        <translation>Alle Bücher und anderen Dateien auf dem Reader, der Lesefortschritt, KOReader mit Einstellungen und Erweiterungen, WLAN-Netzwerke, gekoppelte Bluetooth-Geräte und alle Einstellungen.</translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation>Erhalten bleibt</translation>
+    </message>
+    <message>
+        <source>Files on an SD card, and the calibration data of this reader.</source>
+        <translation>Dateien auf einer SD-Karte und die Kalibrierungsdaten dieses Readers.</translation>
+    </message>
+    <message>
+        <source>System afterwards</source>
+        <translation>System danach</translation>
+    </message>
+    <message>
+        <source>The system image stored on the reader (%1). Newer versions come again through System updates.</source>
+        <translation>Das auf dem Reader gespeicherte System-Image (%1). Neuere Versionen kommen wieder über die System-Updates.</translation>
+    </message>
+    <message>
+        <source>Checking …</source>
+        <translation>Wird geprüft …</translation>
+    </message>
+    <message>
+        <source>Reset the reader …</source>
+        <translation>Reader zurücksetzen …</translation>
+    </message>
+    <message>
+        <source>Really erase everything? This cannot be undone.</source>
+        <translation>Wirklich alles löschen? Das lässt sich nicht rückgängig machen.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Erase everything</source>
+        <translation>Alles löschen</translation>
+    </message>
+    <message>
+        <source>Preparing the reset. The reader restarts in a moment; please do not switch it off.</source>
+        <translation>Das Zurücksetzen wird vorbereitet. Der Reader startet gleich neu; bitte nicht ausschalten.</translation>
     </message>
 </context>
 </TS>

@@ -49,6 +49,18 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
   mounted partition) and copies only the device-local files (SSH host keys, WiFi networks, WiFi MAC, per-chip CPU
   voltages, power/WiFi/pm settings).
 
+## Factory reset (2026-12-26)
+
+Settings → Factory reset (two steps) → helper `factory reset` → `b6-factory-reset request`: checks battery (30 % or
+charger) and the checksum of the image `/b6factory/image.tar.gz` on the rescue root, copies its script and unit there, writes the
+request and restarts into the rescue root. `b6-factory-reset run` there formats p50, unpacks the image, takes over the
+device's own files (host keys, WiFi MAC, CPU voltages, panel data, WiFi firmware), empties the WiFi networks of both
+roots and restarts. `/etc/b6-mainline` is written last and the request removed at the end: after a power loss the init
+finds no main system, starts the rescue root and the reset begins again. The kernel slots and the SD card are not touched. The
+image comes from `debian/install.sh rescue`, or alone with `debian/install.sh image [HOST]`; it does not follow package
+updates (they come again through Settings). Tested with stand-ins only (`tools/tests/test_b6_factory_reset.py`); **not
+run on a reader yet**.
+
 ## Layout on p42 (D1–D3, until 2026-12-13)
 
 - Alpine stays at the top of p42 (as now).

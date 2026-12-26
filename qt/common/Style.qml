@@ -14,6 +14,7 @@ QtObject {
     readonly property int barClock: 34
     readonly property int barTitle: 30
     readonly property int barIcon: 44
+    readonly property int barBattery: 54
     readonly property int barText: 30
     // overlay (quick menu, advanced refresh, power menu): black and white only (crisp with the fast waveforms)
     readonly property int text: 34

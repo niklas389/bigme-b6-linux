@@ -158,7 +158,10 @@ def live(sdk):
         os.makedirs(os.path.join(fs, "sys/class/bluetooth/hci0:16"))
         assert settle() != bt1, "no other icon with a connected device"
         shutil.rmtree(os.path.join(fs, "sys/class/bluetooth"))
-        assert settle() == b1, "Bluetooth icon stays"
+        b2 = settle()
+        diff = [(i % W, i // W) for i in range(len(b1)) if i % W >= 600 and b1[i] != b2[i]]   # not the clock
+        assert not diff, "Bluetooth icon stays: %d pixels, x %d-%d, y %d-%d" % (
+            len(diff), min(d[0] for d in diff), max(d[0] for d in diff), min(d[1] for d in diff), max(d[1] for d in diff))
         write(fs, "/sys/class/power_supply/battery/status", "Charging")
         b2 = settle()
         assert b2[:BAR * W] != b1[:BAR * W], "charging glyph equals the plain battery glyph"

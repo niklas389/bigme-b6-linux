@@ -1,0 +1,117 @@
+#!/bin/sh
+# b6-factory-reset: the main system back to its state after a clean installation (Settings -> Factory reset).
+#   check     is it possible? prints "ok VERSION" (the image's release line) or the reason, exit 1
+#   request   on the main root: check, battery, checksum of the image; arms the reset on the rescue root (p42) and
+#             restarts into it. Nothing on the main root is changed yet
+#   run       on the rescue root, by b6-factory-reset.service while /b6factory/request exists: format the main
+#             partition, unpack the image, take over what belongs to this device, restart into the new system
+# The image is /b6factory/image.tar.gz on the rescue root with image.sha256 and image.release beside it
+# (debian/install.sh rescue|image puts it there). It is the system as installed then; updates come again through
+# Settings. The rescue root runs the script and unit that "request" copies there (it gets no package updates).
+# Power loss: the request is removed only at the end, and the new root gets /etc/b6-mainline last. Until then the
+# init (mainline/init-test.c) does not take it for a system, starts the rescue root and the reset begins again.
+# Erased: books, KOReader, WiFi networks (also the rescue root's), pairings, all settings. Kept: SSH host keys,
+# WiFi MAC, per-chip CPU voltages, panel data, WiFi firmware; the kernel slots and the SD card are not touched.
+# Env (tests): B6_FR_ROOT (prefix of the running root), B6_FR_RESCUE / B6_FR_MAIN (device nodes), B6_FR_MNT,
+# B6_FR_REBOOT, B6_FR_SCREEN=no.
+set -u
+R=${B6_FR_ROOT:-}
+RESCUE=${B6_FR_RESCUE:-/dev/disk/by-partlabel/super}
+MAIN=${B6_FR_MAIN:-/dev/disk/by-partlabel/linux}
+M=${B6_FR_MNT:-/run/b6-factory}
+REBOOT=${B6_FR_REBOOT:-systemctl reboot}
+LOG=$R/run/b6-factory.log
+MINBAT=30
+
+fail() { echo "$1" >&2; exit 1; }
+image_ok() {	# directory with the image
+	[ -s "$1/image.tar.gz" ] && [ -s "$1/image.sha256" ] && [ -s "$1/image.release" ]
+}
+sum_ok() {
+	want=$(cut -d' ' -f1 < "$1/image.sha256")
+	[ "${#want}" = 64 ] && [ "$(sha256sum < "$1/image.tar.gz" | cut -d' ' -f1)" = "$want" ]
+}
+with_rescue() {	# mount options
+	[ ! -e "$R/etc/b6-rescue" ] || fail "this is the rescue system"
+	[ -e "$RESCUE" ] || fail "no rescue partition"
+	mkdir -p "$M" && mount -o "$1" "$RESCUE" "$M" || fail "rescue system cannot be mounted"
+	trap 'umount "$M" 2>/dev/null' EXIT
+	[ -e "$M/etc/b6-rescue" ] && [ -x "$M/sbin/init" ] && [ -e "$M/etc/b6-mainline" ] || fail "no rescue system"
+	image_ok "$M/b6factory" || fail "no factory image"
+}
+
+case ${1:-} in
+check)
+	with_rescue ro
+	echo "ok $(head -n 1 "$M/b6factory/image.release")" ;;
+
+request)
+	cap=$(cat "$R/sys/class/power_supply/battery/capacity" 2>/dev/null) || cap=0
+	st=$(cat "$R/sys/class/power_supply/battery/status" 2>/dev/null) || st=
+	[ "$st" = Charging ] || [ "$st" = Full ] || [ "${cap:-0}" -ge $MINBAT ] || fail "battery below $MINBAT %"
+	with_rescue rw,noatime
+	sum_ok "$M/b6factory" || fail "factory image damaged"
+	mkdir -p "$M/usr/local/sbin" "$M/etc/systemd/system/multi-user.target.wants" "$M/etc/systemd/system/b6-launcher.service.d"
+	install -m 0755 "$R/usr/local/sbin/b6-factory-reset" "$M/usr/local/sbin/b6-factory-reset" &&
+	install -m 0644 "$R/etc/systemd/system/b6-factory-reset.service" "$M/etc/systemd/system/b6-factory-reset.service" &&
+	ln -sf ../b6-factory-reset.service "$M/etc/systemd/system/multi-user.target.wants/b6-factory-reset.service" &&
+	printf '# no home screen over the reset (b6-factory-reset)\n[Unit]\nConditionPathExists=!/b6factory/request\n' \
+		> "$M/etc/systemd/system/b6-launcher.service.d/factory.conf" &&
+	date -u +%FT%TZ > "$M/b6factory/request" && sync && umount "$M" || { rm -f "$M/b6factory/request"; fail "rescue system cannot be prepared"; }
+	trap - EXIT
+	echo rescue > "$R/b6root.once" && sync || fail "cannot select the rescue system"
+	echo "restarting"
+	$REBOOT ;;
+
+run)
+	[ -e "$R/etc/b6-rescue" ] || fail "only on the rescue system"
+	F=$R/b6factory
+	[ -e "$F/request" ] || fail "no reset requested"
+	mkdir -p "$R/run"; : > "$LOG"
+	say() { echo "$*" >> "$LOG"; echo "$*"; }
+	if [ "${B6_FR_SCREEN:-yes}" != no ]; then	# what happens, on the panel; the reset does not depend on it
+		(/usr/local/bin/einkterm -F -K 0 -f /usr/share/einkd/font.psf -s 2 tail -n +1 -f "$LOG" > /dev/null 2>&1 &)
+	fi
+	say ""; say "  Factory reset"; say ""; say "  Please do not switch the reader off."; say ""
+	dev=$(readlink -f "$MAIN"); own=$(findmnt -n -o SOURCE / 2>/dev/null)
+	back() {	# nothing erased yet: drop the request, the old system stays
+		say "  $1. Nothing was erased."; rm -f "$F/request"; sync; sleep "${B6_FR_WAIT:-15}"; $REBOOT; exit 1
+	}
+	[ -e "$dev" ] || back "Main storage not found"
+	[ "$dev" != "$own" ] || back "Main storage is in use"
+	! grep -q "^$dev " /proc/mounts || back "Main storage is in use"
+	say "  Checking the system image ..."
+	image_ok "$F" && sum_ok "$F" || back "The system image is damaged"
+	# from here on a failure leaves the request: the next start tries again
+	again() { say "  $1. Restart the reader to try again."; exit 1; }
+	say "  Erasing ..."
+	mkfs.ext4 -q -F -L b6root "$dev" >> "$LOG" 2>&1 || again "Erasing failed"
+	mkdir -p "$M" && mount -o noatime "$dev" "$M" || again "Main storage cannot be used"
+	say "  Installing the system ..."
+	tar --numeric-owner --exclude=./etc/b6-mainline -xzpf "$F/image.tar.gz" -C "$M" >> "$LOG" 2>&1 ||
+		{ umount "$M"; again "Installation failed"; }
+	say "  Finishing ..."
+	(	set -e
+		mkdir -p "$M/etc/dropbear" "$M/etc/wpa_supplicant" "$M/var/lib/b6-wifi" "$M/usr/lib/firmware/b6"
+		for k in "$R"/etc/dropbear/dropbear_*_host_key; do [ ! -e "$k" ] || cp -p "$k" "$M/etc/dropbear/"; done
+		for f in var/lib/b6-wifi/mac etc/b6-cpufreq-volt; do [ ! -e "$R/$f" ] || cp -p "$R/$f" "$M/$f"; done
+		for f in "$R"/usr/lib/firmware/b6/*.bin; do [ ! -e "$f" ] || cp -p "$f" "$M/usr/lib/firmware/b6/"; done
+		for f in "$R"/usr/lib/firmware/soc1_0_* "$R"/usr/lib/firmware/WIFI_RAM_CODE_* "$R"/usr/lib/firmware/WMT_SOC.cfg; do
+			[ ! -e "$f" ] || [ -e "$M/usr/lib/firmware/${f##*/}" ] || cp -p "$f" "$M/usr/lib/firmware/"
+		done
+		umask 077
+		printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n' > "$M/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+		[ -x "$M/sbin/init" ]
+		sync
+		install -m 0644 "$R/etc/b6-mainline" "$M/etc/b6-mainline"
+	) >> "$LOG" 2>&1 || { umount "$M"; again "Installation failed"; }
+	sync
+	umount "$M" || again "Installation failed"
+	(umask 077; printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n' > "$R/etc/wpa_supplicant/wpa_supplicant-wlan0.conf")
+	rm -f "$F/request"; sync
+	say "  Done. The reader restarts."
+	sleep "${B6_FR_WAIT:-3}"
+	$REBOOT ;;
+*)
+	echo "usage: b6-factory-reset check|request|run" >&2; exit 2 ;;
+esac

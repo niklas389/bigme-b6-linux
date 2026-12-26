@@ -1,46 +1,93 @@
 # Bigme B6 Linux
 
-Research into running a native Linux userland on the **Bigme B6** e-ink reader
-(MediaTek MT6765 / Helio P35, Android 14, 6" 1448×1072 E Ink panel).
+A Linux system for the **Bigme B6** e-ink reader (MediaTek MT6765 / Helio P35, 6" 1448 × 1072 E Ink panel). It replaces
+the reader's Android completely: a mainline Linux kernel, Debian 13, and a user interface made for e-ink, with
+[KOReader](https://koreader.rocks) for books.
 
-**Status:** first test image (stock kernel + own initramfs) builds; untested on the device. See [docs/first-boot.md](docs/first-boot.md).
+This is an independent project and has no connection to Bigme.
 
-## Key findings so far
+> **There is no installer for other readers yet.** The system runs every day on one reader. Installing it on another one
+> still takes manual steps, an unlocked boot loader and files taken from that reader's own firmware, and a mistake can
+> leave a reader that does not start. Bigme publishes no firmware images: **without your own full backup there is no way back
+> to Android.** An installer is planned. Read [docs/safety.md](docs/safety.md) before you try anything.
 
-- The stock kernel is a **non-GKI Linux 4.19.191** vendor kernel. The complete
-  **e-ink driver is compiled into the kernel image** (not a module): all
-  waveform modes, temperature compensation, EPD PMIC control, CPU pixel processing.
-- No dedicated e-ink controller: MT6765 DSI → **ICN6211** DSI-to-RGB bridge →
-  panel source/gate drivers. The kernel acts as a software timing controller (85 Hz).
-- EPD power: **TI TPS65185** (alternative board variant: **SYV776A**).
-  Frontlight: **TI LM3630A** (warm/cold). Touch: **FocalTech FT5x46**. Pen: SPI digitizer (`xrz_ws8100`).
-- The driver appears to be a port of **Allwinner's e-ink driver** (`twi_id`
-  properties, `.awf` waveform, timing parameter names).
-- The waveform is **"decrypted"** by both LK and the kernel; a licence key file
-  `/vendor/system/eink_key` is checked by the kernel driver.
+## What works
 
-Details: [docs/](docs/). Current state and next steps: [docs/STATUS.md](docs/STATUS.md).
+| Area | State |
+|---|---|
+| Display | Own kernel driver for the panel, all refresh modes (16 greys, fast, regal, …) per app, rotation by hand or by sensor |
+| Reading | KOReader with the reader's display modes, soft keys, frontlight, sleep cover |
+| Interface | Home screen with widgets, status bar, quick menu, Settings, terminal; English and German |
+| Frontlight, touch, soft keys, cover sensor | Working |
+| WiFi | Working, with power save |
+| Bluetooth | Keyboards: pairing and reconnecting, layouts US and German; audio is not supported |
+| Sleep | About 5.7 mA asleep, roughly two weeks of standby (measured on one reader) |
+| Charging, battery level | Own fuel gauge driver, charging limits as in the original firmware |
+| USB | Files over MTP, network and serial console |
+| Updates | Signed packages through Settings → System updates |
+| Rescue | Two kernel slots with fallback, and a second system that starts when the main one does not |
 
-## Most promising approach
+Not working or not tested: Bluetooth audio, microphone, GPS, the pen, USB host mode; the SD card slot has a driver but was never
+tried with a card. Open points and known faults: [docs/STATUS.md](docs/STATUS.md).
 
-Keep the stock kernel `Image` + DTB, replace the Android ramdisk/rootfs with a
-Linux userland (postmarketOS "downstream" style). This keeps the display,
-suspend, charging and touch working without kernel source. Open question: the
-userspace interface (ioctls) of the e-ink driver — see
-[docs/porting-options.md](docs/porting-options.md).
+## How it is built
+
+- **Kernel** (`mainline/`): current mainline Linux with patches and drivers for this reader: e-ink engine, panel power
+  supply, fuel gauge, WiFi/Bluetooth chip, CPU frequency and voltage, deep sleep.
+- **einkd** (`einkd/`): the display server. Every app draws through it; it chooses the refresh mode, handles input and the
+  sleep screen.
+- **Interface** (`qt/`): home screen, status bar, menus and Settings with Qt 6. The KOReader port is in `koreader/`.
+- **System** (`debian/`, `rootfs/`): Debian packages, services, image build.
+
+The boot loader stays the reader's own. No data of the panel or of a device is in this repository or in the packages: each
+reader uses the copy on its own storage.
+
+## Packages
+
+Every push is built and tested by GitHub Actions; version tags are published as a signed APT archive at
+<https://niklas389.github.io/bigme-b6-linux>. An installed reader has it set up already. Details:
+[docs/packages.md](docs/packages.md).
+
+## Building
+
+The build runs on Linux without root rights and without a reader. The host packages and all steps are in
+[`.github/workflows/packages.yml`](.github/workflows/packages.yml), in short:
+
+```sh
+sh mainline/fetch.sh      # kernel source and tools, checksums pinned
+sh mainline/build.sh      # boot image
+sh debian/pkg.sh          # packages
+sh tools/run_tests.sh     # all self-tests
+```
+
+## Documentation
+
+| Start here | |
+|---|---|
+| [docs/STATUS.md](docs/STATUS.md) | Current state, open points |
+| [docs/safety.md](docs/safety.md) | Rules that protect the reader and its panel |
+| [docs/hardware.md](docs/hardware.md) | Chips, buses, display path |
+| [docs/mainline.md](docs/mainline.md) | The kernel port |
+| [docs/eink-engine.md](docs/eink-engine.md), [docs/eink-driver.md](docs/eink-driver.md) | The e-ink engine, and how the original driver works |
+| [docs/debian.md](docs/debian.md) | The system: partitions, start, rescue |
+
+All documents are in [docs/](docs/).
 
 ## Layout
 
 | Path | Content |
 |---|---|
-| `docs/` | Findings: hardware, partitions, e-ink driver, porting options, safety |
-| `analysis/` | Derived, non-sensitive artefacts: kernel config, decompiled DTS, driver strings |
-| `tools/` | Extraction tools (stdlib Python + bash), with self-tests |
-| `work/`, `dumps/` | Local only, gitignored — raw partition dumps and extracted images |
+| `mainline/`, `kmod/`, `initramfs/` | Kernel patches and drivers, trace modules for the original kernel, start-up tools |
+| `einkd/`, `qt/`, `koreader/` | Display server, interface, KOReader port |
+| `debian/`, `rootfs/` | Packages, services, image |
+| `tools/` | Build and analysis tools, self-tests in `tools/tests/` |
+| `docs/`, `analysis/` | Findings and documentation; derived, non-sensitive data of the original firmware |
 
-## Never commit
+## Contributing
 
-Raw partition dumps, `hwparam.json` (device identifiers), `nvram`/`nvdata`/
-`proinfo`/`otp`/`seccfg`/`frp`/`protect*` (unique IDs, calibration, keys),
-the waveform and `eink_key` (proprietary/licence material). `.gitignore` covers
-the usual paths.
+Never commit partition dumps, device identifiers, calibration data, keys, the panel's waveform, firmware or other vendor
+files. `.gitignore` covers the usual paths.
+
+## Licence
+
+GPL-3.0-or-later; kernel parts GPL-2.0-only; the KOReader port AGPL-3.0. See [LICENSE](LICENSE) and [LICENSES/](LICENSES).

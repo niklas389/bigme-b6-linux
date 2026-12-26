@@ -62,7 +62,8 @@ def static():
             table.setdefault(n, c)
         cps = dict(re.findall(r'readonly property string (\w+): "\\u([0-9a-f]{4})"', icons))
         want = {"keyboard": "keyboard", "schedule": "schedule", "language": "language", "info": "info",
-                "chevronLeft": "chevron_left", "lock": "lock", "check": "check", "systemUpdate": "system_update"}
+                "chevronLeft": "chevron_left", "lock": "lock", "check": "check", "systemUpdate": "system_update",
+                "storage": "storage", "reset": "settings_backup_restore"}
         for k, n in want.items():
             assert cps[k] == table[n], (k, cps[k], table[n])
         bars = re.findall(r'\\u([0-9a-f]{4})', icons.split("wifiBars:")[1].split("]")[0])
@@ -165,7 +166,7 @@ def frames(data):
 def helper_env():
     return dict(os.environ, B6_POWER_CONF=os.path.join(T, "etc", "b6-power.conf"),
                 B6_TIME_CONF=os.path.join(T, "etc", "b6-time.conf"), B6_WPA_CTRL=os.path.join(T, "wpa"),
-                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
+                B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_FACTORY_CMD=os.path.join(T, "hostbin", "b6-factory-reset"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
                 B6_APT_STAMP=os.path.join(T, "sys", "var", "lib", "b6", "apt-checked"),
                 B6_UPDATE_STATUS=os.path.join(T, "sys", "run", "b6-update.status"),
                 B6_APT_EMPTY=os.path.join(T, "apt-empty"))
@@ -187,6 +188,9 @@ def setup():
           'if [ "$1" = powersave ]; then\n\t[ -z "$2" ] || echo "$2" > %s/ps\n'
           '\tif [ "$(cat %s/ps 2>/dev/null)" = on ]; then echo "powersave: on (restart needed)"; else echo "powersave: off"; fi\n'
           '\texit 0\nfi\necho "country: DE (automatic)"\n' % (T, T, T), 0o755)
+    write(os.path.join(T, "hostbin", "b6-factory-reset"),
+          '#!/bin/sh\necho "$1" >> %s/factory.log\n[ ! -e %s/factory.low ] || { echo "battery below 30 %%" >&2; exit 1; }\n'
+          'if [ "$1" = check ]; then echo "ok 2026-12-26 v9 debian"; else echo restarting; fi\n' % (T, T), 0o755)
     # fake apt-get: update and upgrade write status lines to fd 3 (APT::Status-Fd=3); --print-uris lists two
     # upgrades and a new package (one with an epoch); $T/apt.fail makes update fail; the upgrade takes
     # $T/apt.slow seconds per step and logs when it has finished ("apt done": also after the client has gone)
@@ -384,7 +388,7 @@ def run_app(page, script, lang="C.UTF-8", sock=None, timeout=120, size="1072x138
          "B6_SYSTEMCTL": TT + "/bin/systemctl", "B6_TIMEDATECTL": TT + "/bin/timedatectl",
          "B6_LOCALECTL": TT + "/bin/localectl", "B6_POWER_CONF": TT + "/etc/b6-power.conf",
          "B6_TIME_CONF": TT + "/etc/b6-time.conf", "B6_BATTLOG_FILE": TT + "/battery.log",
-         "B6_TIMESYNC_CLOCK": TT + "/battery.log", "B6_LIGHT": "/bin/true", "B6LIGHT_STATE": TT + "/light",
+         "B6_HOME": TT + "/home", "B6_SD": TT + "/card", "B6_TIMESYNC_CLOCK": TT + "/battery.log", "B6_LIGHT": "/bin/true", "B6LIGHT_STATE": TT + "/light",
          "SETTINGS_SIZE": size, "SETTINGS_PAGE": page, "SETTINGS_SCRIPT": ";".join(script)}
     cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", SDK, "env",
            *["%s=%s" % kv for kv in e.items()], "/work/qt/build-amd64/settings/b6-settings"]
@@ -549,6 +553,41 @@ def app(exe):
         run_app("Info", ["texts:%s/info.txt" % TT, "shot:%s/info.png" % TT], sock=sock)
         t = texts("info")
         assert "7.3.8-b6" in t and "13.3" in t and "Check for updates" not in t, t
+        # Storage: books, KOReader, the rest, system; a link in the books folder is not followed; then with an SD card
+        for f, n in (("Books/a.epub", 30), ("Books/b.pdf", 12), (".config/koreader/x", 5), (".cache/y", 3)):
+            write(os.path.join(T, "home", f), "")
+            with open(os.path.join(T, "home", f), "wb") as h:
+                h.write(os.urandom(n * 1000000))
+        os.makedirs(os.path.join(T, "card"), exist_ok=True)
+        os.symlink("/usr", os.path.join(T, "home", "Books", "SD card"))
+        write(os.path.join(T, "sys", "proc", "mounts"), "/dev/root / ext4 rw 0 0\n")
+        run_app("Storage", ["wait800", "texts:%s/sto.txt" % TT], sock=sock)
+        t = texts("sto")
+        assert t[t.index("Books") + 1] == "42 MB" and t[t.index("KOReader: settings and add-ons") + 1] == "5.0 MB", t
+        assert t[t.index("Other files and app data") + 1] == "3.0 MB" and "No card in the reader." in t, t
+        write(os.path.join(T, "sys", "proc", "mounts"), "/dev/mmcblk1p1 %s/card vfat rw 0 0\n" % TT)
+        run_app("Storage", ["wait800", "texts:%s/sto.txt" % TT, "shot:%s/storage.png" % TT], sock=sock)
+        t = texts("sto")
+        assert "No card in the reader." not in t and sum(" free of " in x for x in t) == 2, t
+        # Factory reset: asks twice; leaving or Cancel resets nothing; a low battery is told and nothing can be tapped
+        flog = os.path.join(T, "factory.log")
+        run_app("Top", ["obj:top-factory", "wait500", "shot:%s/factory1.png" % TT, "obj:factory-ask", "wait300",
+                        "shot:%s/factory2.png" % TT, "obj:factory-cancel", "obj:factory-ask", "back", "obj:top-factory", "wait500",
+                        "texts:%s/fac.txt" % TT], sock=sock)
+        t = texts("fac")
+        assert rd(flog).split() == ["check", "check"] and "Reset the reader …" in t and "Erase everything" not in t, t
+        assert any("2026-12-26 v9 debian" in x for x in t), t
+        run_app("Factory", ["wait500", "obj:factory-ask", "obj:factory-erase", "wait500", "texts:%s/fac.txt" % TT], sock=sock)
+        assert rd(flog).split()[2:] == ["check", "request"] and any(x.startswith("Preparing the reset") for x in texts("fac"))
+        write(os.path.join(T, "factory.low"), "")
+        run_app("Factory", ["wait500", "obj:factory-ask", "wait300", "texts:%s/fac.txt" % TT], sock=sock)
+        t = texts("fac")
+        assert any("battery is too low" in x for x in t) and "Erase everything" not in t and rd(flog).split()[4:] == ["check"], t
+        os.unlink(os.path.join(T, "factory.low"))
+        run_app("Factory", ["wait500", "obj:factory-ask", "wait300", "shot:%s/factory-de.png" % TT], sock=sock, lang="de_DE.UTF-8")
+        run_app("Storage", ["wait800", "shot:%s/storage-de.png" % TT], sock=sock, lang="de_DE.UTF-8")
+        run_app("Top", ["wait300", "shot:%s/top.png" % TT, "texts:%s/topall.txt" % TT], sock=sock)
+        print("  Storage; Factory reset: two steps, cancel, low battery ok")
         # System updates: not checked; check → 3 packages with versions and sizes, no apt output on the page;
         # install (slow fake) → progress bar and stage, then "Updates installed"; Details shows apt's output
         write(os.path.join(T, "apt.slow"), "1.2\n")

@@ -4,6 +4,7 @@
 #include "einkd_proto.h"
 #include "../../ui/battlog.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -13,15 +14,18 @@
 #include <QNetworkInterface>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QThread>
 #include <QTimeZone>
 #include <QUrl>
 
 #include <algorithm>
 
 #include <cstring>
+#include <fts.h>
 #include <memory>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -648,4 +652,125 @@ void Settings::installUpdates()
         },
         [this](const QByteArray &st) { updStatus(st); });
     if (!started) updSet(QStringLiteral("unknown"));
+}
+
+// ---------------------------------------------------------------- storage
+
+// Space a folder takes on its own file system (blocks, not sizes); links are not followed (an SD card is linked into
+// the books folder). -1 = not there.
+static qint64 folderBytes(const QByteArray &dir)
+{
+    char *paths[] = { const_cast<char *>(dir.constData()), nullptr };
+    FTS *f = fts_open(paths, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nullptr);
+    if (!f) return -1;
+    qint64 n = 0;
+    bool any = false;
+    while (FTSENT *e = fts_read(f)) {
+        if (e->fts_info == FTS_DP || e->fts_info == FTS_NS || e->fts_info == FTS_ERR) continue;
+        n += qint64(e->fts_statp->st_blocks) * 512;
+        any = true;
+    }
+    fts_close(f);
+    return any ? n : -1;
+}
+
+static QString spaceText(double b)
+{
+    return b < 1e9 ? Settings::tr("%1 MB").arg(QLocale().toString(b / 1e6, 'f', b < 1e7 ? 1 : 0))
+                   : Settings::tr("%1 GB").arg(QLocale().toString(b / 1e9, 'f', 1));
+}
+
+void Settings::readStorage()
+{
+    if (m_counting) return;
+    struct statvfs v;
+    if (statvfs(env("B6_ROOT_FS", "/").toLocal8Bit().constData(), &v) != 0) return;
+    const double unit = v.f_frsize, total = v.f_blocks * unit, used = (double(v.f_blocks) - v.f_bfree) * unit,
+                 avail = v.f_bavail * unit;
+    m_storage[QStringLiteral("total")] = total;
+    m_storage[QStringLiteral("used")] = used;
+    m_storage[QStringLiteral("free")] = avail;
+    m_storage[QStringLiteral("text")] = tr("%1 free of %2").arg(spaceText(avail), spaceText(total));
+    m_storage[QStringLiteral("counting")] = true;
+    m_storage.remove(QStringLiteral("card"));
+    const QString card = env("B6_SD", "/media/sdcard");
+    QFile mounts(sys(QStringLiteral("/proc/mounts")));
+    if (mounts.open(QIODevice::ReadOnly) && mounts.readAll().contains(' ' + card.toLocal8Bit() + ' ') &&
+        statvfs(card.toLocal8Bit().constData(), &v) == 0 && v.f_blocks) {
+        const double ct = double(v.f_blocks) * v.f_frsize, ca = double(v.f_bavail) * v.f_frsize;
+        m_storage[QStringLiteral("card")] = QVariantMap{ { QStringLiteral("total"), ct },
+            { QStringLiteral("used"), (double(v.f_blocks) - v.f_bfree) * v.f_frsize },
+            { QStringLiteral("text"), tr("%1 free of %2").arg(spaceText(ca), spaceText(ct)) } };
+    }
+    emit storageChanged();
+    m_counting = true;
+    const QByteArray home = env("B6_HOME", "/home/b6").toLocal8Bit();
+    QThread *t = QThread::create([this, home, used] {
+        const double books = qMax<qint64>(0, folderBytes(home + "/Books"));
+        const double ko = qMax<qint64>(0, folderBytes(home + "/.config/koreader"));
+        const double all = qMax<qint64>(0, folderBytes(home));
+        QMetaObject::invokeMethod(this, [this, books, ko, all, used] {
+            QVariantList parts;
+            auto add = [&parts](const char *key, const QString &name, double b) {
+                parts << QVariantMap{ { QStringLiteral("key"), QLatin1String(key) }, { QStringLiteral("name"), name },
+                                      { QStringLiteral("bytes"), b }, { QStringLiteral("text"), spaceText(b) } };
+            };
+            add("books", tr("Books"), books);
+            add("koreader", tr("KOReader: settings and add-ons"), ko);
+            add("other", tr("Other files and app data"), qMax(0.0, all - books - ko));
+            add("system", tr("System"), qMax(0.0, used - all));
+            m_storage[QStringLiteral("parts")] = parts;
+            m_storage[QStringLiteral("counting")] = false;
+            m_counting = false;
+            emit storageChanged();
+        }, Qt::QueuedConnection);
+    });
+    connect(t, &QThread::finished, t, &QObject::deleteLater);
+    connect(qApp, &QCoreApplication::aboutToQuit, t, [t] { t->wait(5000); });
+    t->start(QThread::LowPriority);
+}
+
+// ---------------------------------------------------------------- factory reset (b6-factory-reset through the helper)
+
+void Settings::factory(const QString &verb)
+{
+    auto out = std::make_shared<QString>();
+    const bool started = m_helper->stream({ QStringLiteral("factory"), verb },
+        [out](const QByteArray &o) { *out += QString::fromUtf8(o); },
+        [this, out, verb](bool ok, const QByteArray &code) {
+            const QString text = ok ? out->trimmed() : QString::fromUtf8(code);
+            if (ok && code.trimmed() == "0") {
+                if (verb == QLatin1String("reset")) return;      // "working" stays until the restart
+                m_facState = QStringLiteral("ready");
+                m_facText = text.mid(3);                         // "ok RELEASE"
+            } else {
+                m_facState = QStringLiteral("no");
+                m_facText = text.contains(QLatin1String("battery"))
+                                ? tr("The battery is too low. Charge it to at least 30 % or connect a charger.")
+                            : text.contains(QLatin1String("no factory image"))
+                                ? tr("This reader has no stored system image, so it cannot be reset here.")
+                                : tr("A reset is not possible: %1").arg(text);
+            }
+            emit factoryChanged();
+        });
+    if (!started) {
+        m_facState = QStringLiteral("no");
+        m_facText = tr("Another system task is still running.");
+    }
+    emit factoryChanged();
+}
+
+void Settings::factoryCheck()
+{
+    if (m_facState == QLatin1String("working")) return;
+    m_facState = QStringLiteral("checking");
+    m_facText.clear();
+    factory(QStringLiteral("check"));
+}
+
+void Settings::factoryReset()
+{
+    if (m_facState != QLatin1String("ready")) return;
+    m_facState = QStringLiteral("working");
+    factory(QStringLiteral("reset"));
 }

@@ -56,7 +56,7 @@ def main():
     assert "set -eu" in build and "set -eu" in inst
 
     # units: every ExecStart program exists (overlay, shared rootfs scripts, or a Debian package path), enabled
-    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data", "b6-sdcard", "b6-bluetooth"}
+    shared = {"b6-pm", "b6-wifi", "b6-suspend", "b6-battlog", "b6-gauge", "b6-serial", "b6-power-key", "b6-power", "b6-koreader", "b6-panel-data", "b6-sdcard", "b6-bluetooth", "b6-factory-reset"}
     m = re.search(r"for f in ([\w\- ]+); do\n\tinstall -m 0755 \"\$REPO/rootfs/overlay/usr/local/sbin/\$f\"", build)
     assert 'rootfs/overlay/usr/local/sbin/b6-koreader" "$K/usr/local/sbin/b6-koreader"' in build   # its own package
     assert m and set(m.group(1).split()) | {"b6-koreader"} == shared, m and m.group(1)
@@ -65,7 +65,7 @@ def main():
     for name, text in units().items():
         # on demand, not at boot: koreader (launcher, rc-service shim), b6-power@ (power menu through polkit),
         # b6-settings (launcher), b6-settings-helper@ (per connection of its socket), b6-gauge-save (b6-gauge.timer), b6-sdcard@ (udev), b6-bluetooth (switched on by hand), einkterm (Terminal app, or the launcher failed)
-        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service", "b6-bluetooth.service", "einkterm.service")), "%s enabled state" % name
+        assert (name in enabled) != (name in ("koreader.service", "b6-power@.service", "b6-settings.service", "b6-settings-helper@.service", "b6-gauge-save.service", "b6-sdcard@.service", "b6-bluetooth.service", "einkterm.service", "b6-factory-reset.service")), "%s enabled state" % name
         for cmd in re.findall(r"^Exec(?:Start|Stop|StartPre|StartPost)=(\S+)", text, re.M):
             if cmd.startswith("/usr/local/sbin/"):
                 assert cmd.rsplit("/", 1)[1] in shared or os.path.exists(os.path.join(OVL, cmd[1:])), cmd
