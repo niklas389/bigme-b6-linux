@@ -4,6 +4,7 @@ import B6Ui
 
 Item {
     id: p
+    readonly property Item paged: col         // Main.qml: shown in parts when it does not fit
     Component.onCompleted: Bt.enter()
     Component.onDestruction: Bt.leave()
     readonly property string path: win.top.arg && win.top.arg.path ? win.top.arg.path : ""   // null while popped
@@ -16,6 +17,7 @@ Item {
     Connections { target: Bt; function onRemoved(path) { if (path === p.path) win.pop() } }
 
     Column {
+        id: col
         width: parent.width
         spacing: 24
         Item { width: 1; height: 8 }

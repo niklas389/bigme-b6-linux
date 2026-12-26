@@ -3,7 +3,7 @@
 // Test harness: SETTINGS_PAGE = first page (e.g. Wifi); SETTINGS_SCRIPT = steps 400 ms apart, separated by ';':
 // "x,y" tap, "obj:NAME" tap on the centre of the visible item with that objectName, "back" Back key,
 // "shot:PATH" screenshot, "texts:PATH" the visible texts (one per line), "type:TEXT" text into the focused field,
-// "waitMS" an extra pause; the app quits after the last step.
+// "waitMS" an extra pause; SETTINGS_SIZE = WxH of the window (the offscreen platform keeps 1072x1384 otherwise); the app quits after the last step.
 #include "bluetooth.h"
 #include "helper.h"
 #include "settings.h"
@@ -122,6 +122,10 @@ int main(int argc, char **argv)
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("B6Settings", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
+    if (qEnvironmentVariableIsSet("SETTINGS_SIZE")) {
+        const QStringList wh = qEnvironmentVariable("SETTINGS_SIZE").split(QLatin1Char('x'));
+        qobject_cast<QQuickWindow *>(engine.rootObjects().first())->resize(wh.value(0).toInt(), wh.value(1).toInt());
+    }
     if (qEnvironmentVariableIsSet("SETTINGS_SCRIPT"))
         script(app, qobject_cast<QQuickWindow *>(engine.rootObjects().first()));
     return app.exec();

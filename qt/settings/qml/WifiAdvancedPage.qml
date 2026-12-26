@@ -3,9 +3,11 @@ import QtQuick
 import B6Ui
 
 Item {
+    readonly property Item paged: col         // Main.qml: shown in parts when it does not fit
     Component.onCompleted: { Wifi.readCountry(); Wifi.readPowerSave() }
 
     Column {
+        id: col
         width: parent.width
         NavRow {
             objectName: "country"

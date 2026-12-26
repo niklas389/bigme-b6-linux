@@ -378,14 +378,14 @@ class HelperServer:
 
 # ---------------------------------------------------------------- app
 
-def run_app(page, script, lang="C.UTF-8", sock=None, timeout=120):
+def run_app(page, script, lang="C.UTF-8", sock=None, timeout=120, size="1072x1384"):
     e = {"QT_QPA_PLATFORM": "offscreen", "LANG": lang, "B6_ICON_FONT": TT + "/icons.ttf", "B6_APPS": TT + "/apps",
          "EINKD_SOCK": sock or TT + "/none.sock", "B6_SETTINGS_SOCK": TT + "/helper.sock", "B6_SYS": TT + "/sys",
          "B6_SYSTEMCTL": TT + "/bin/systemctl", "B6_TIMEDATECTL": TT + "/bin/timedatectl",
          "B6_LOCALECTL": TT + "/bin/localectl", "B6_POWER_CONF": TT + "/etc/b6-power.conf",
          "B6_TIME_CONF": TT + "/etc/b6-time.conf", "B6_BATTLOG_FILE": TT + "/battery.log",
          "B6_TIMESYNC_CLOCK": TT + "/battery.log", "B6_LIGHT": "/bin/true", "B6LIGHT_STATE": TT + "/light",
-         "SETTINGS_PAGE": page, "SETTINGS_SCRIPT": ";".join(script)}
+         "SETTINGS_SIZE": size, "SETTINGS_PAGE": page, "SETTINGS_SCRIPT": ";".join(script)}
     cmd = ["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", SDK, "env",
            *["%s=%s" % kv for kv in e.items()], "/work/qt/build-amd64/settings/b6-settings"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
@@ -507,7 +507,7 @@ def app(exe):
         # Sleep screen: quality "As the app"; own sleep screen on (the test server starts with "keep": the blur
         # choice appears with it), blur Strong, last page at once (einkd stores them)
         run_app("SleepScreen", ["obj:pill-app", "obj:switch-sleep-dim", "wait300", "obj:pill-4",
-                                "obj:switch-wake-page", "wait300", "obj:pill-always", "wait300", "obj:switch-cover-frost", "wait300",
+                                "obj:switch-wake-page", "wait300", "obj:part-next", "obj:pill-always", "wait300", "obj:part-prev", "obj:switch-cover-frost", "wait300",
                                 "shot:%s/sleepscreen.png" % TT,
                                 "texts:%s/sleepscreen.txt" % TT], sock=sock)
         r = subprocess.run([os.path.join(T, "einkctl"), "sleep-mode"], env=ein.env, capture_output=True, text=True)
@@ -517,6 +517,18 @@ def app(exe):
         t = texts("sleepscreen")
         assert "Blur and fade the screen" in t and "Show the last page at once" in t and "Strong" in t, t
         assert "Clock on the sleep screen" in t and "While charging" in t and any("considerably more battery" in x for x in t), t
+        # higher than the window: shown in parts, every entry whole on one of them; the later options work there
+        run_app("SleepScreen", ["wait300", "shot:%s/part1.png" % TT, "obj:part-next", "shot:%s/part2.png" % TT,
+                                "obj:pill-off", "wait300", "obj:part-prev", "obj:pill-gc16", "wait300"], sock=sock)
+        r = subprocess.run([os.path.join(T, "einkctl"), "sleep-screen"], env=ein.env, capture_output=True, text=True)
+        assert "clock=off" in r.stdout, r.stdout
+        r = subprocess.run([os.path.join(T, "einkctl"), "sleep-mode"], env=ein.env, capture_output=True, text=True)
+        assert r.stdout.strip() == "gc16", r.stdout
+        # rotated reader, German
+        run_app("SleepScreen", ["wait300", "shot:%s/land1.png" % TT, "obj:part-next", "shot:%s/land2.png" % TT,
+                                "obj:part-next", "shot:%s/land3.png" % TT], sock=sock, size="1448x1008", lang="de_DE.UTF-8")
+        for p in ("Top", "Display", "Power"):
+            run_app(p, ["wait300", "shot:%s/land-%s.png" % (TT, p)], sock=sock, size="1448x1008")
         print("  soft keys and display mode through einkd ok")
 
         # Date and time: zone Europe/Paris, network time off; language German
