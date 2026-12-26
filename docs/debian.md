@@ -89,6 +89,9 @@ The owner's request: recognisable on the screen, and minimal. An image of its ow
 - Update: after a successful upgrade in Settings the helper runs `b6-rescue update`: WiFi networks taken over, then
   `apt-get upgrade` in a chroot on p42 (own mount namespace, `policy-rc.d` 101). A failure there does not fail the upgrade. A full
   copy from before (no `minimal` marker, or with `b6-kernel`) is left alone. The factory image is not updated.
+- The home screen is up before the helper's socket, udev's partition links and WiFi: an answer that is not there yet is
+  "Checking", asked again every 2 s (first boot 2026-12-26: "Start normal system" was wrongly "Not possible"; fixed and
+  checked on the reader).
 - A factory reset can be started there too (`b6-factory-reset request` on the rescue root starts `run` directly).
   While `run` checks, the request is put aside: a reader switched off then does not erase at a later rescue boot.
 - Tests: `test_b6_rescue.py`, `test_b6_factory_reset.py`, `test_qt_settings.py`, `test_qt_system.py`, `test_debian_build.py`.

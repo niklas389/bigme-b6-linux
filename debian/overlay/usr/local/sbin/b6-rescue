@@ -41,6 +41,8 @@ start)
 	on_rescue; clear_main; echo "restarting"; $REBOOT ;;
 status)
 	on_rescue
+	i=0                                     # early in the boot udev has not made the link yet: not "broken"
+	while [ ! -e "$LINUX" ] && [ $i -lt "${B6_RS_WAIT:-20}" ]; do sleep 1; i=$((i + 1)); done
 	log=$(dmesg 2>/dev/null | grep 'mainroot:' || true)
 	if mount_main ro; then umount "$M"; echo "main ok"; else echo "main broken"; echo "why broken"; exit 0; fi
 	case $log in

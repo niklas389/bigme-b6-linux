@@ -7,6 +7,14 @@ Column {
     Component.onCompleted: { S.rescueCheck(); Wifi.update() }
     Connections { target: win; function onShown() { S.rescueCheck(); Wifi.update() } }
 
+    // the page is up before the helper and WiFi are: asked again until they are there (a redraw only for a change)
+    Timer {
+        property int n: 0
+        interval: 2000; repeat: true
+        running: n < 60 && (S.rescueState === "" || !(Wifi.networks.length && Wifi.networks[0].current))
+        onTriggered: { n++; if (S.rescueState === "") S.rescueCheck(); Wifi.update() }
+    }
+
     Item { width: 1; height: 28 }
     Note {
         objectName: "rescue-why"
@@ -19,6 +27,7 @@ Column {
     Note {
         small: true
         text: S.rescueState === "broken" ? qsTr("The factory reset erases your books and settings. To save them first, connect the reader to a computer and ask for help.")
+              : S.rescueState === "" ? qsTr("Checking the normal system …")
               : qsTr("Your books and settings are still there. They are not shown here.")
     }
     Item { width: 1; height: 40 }

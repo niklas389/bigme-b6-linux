@@ -1307,6 +1307,10 @@
 <context>
     <name>RescuePage</name>
     <message>
+        <source>Checking the normal system …</source>
+        <translation>Das normale System wird geprüft …</translation>
+    </message>
+    <message>
         <source>The normal system did not start twice in a row, so the reader started this small rescue system.</source>
         <translation>Das normale System ist zweimal hintereinander nicht gestartet. Deshalb hat der Reader dieses kleine Rettungssystem gestartet.</translation>
     </message>

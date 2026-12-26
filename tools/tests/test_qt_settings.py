@@ -608,6 +608,15 @@ def app(exe):
         assert "System updates" not in t and "HomeNet" in t and "Networks" in texts("res2") and "Restarting …" in texts("res3"), t
         assert rd(rlog).split()[0] == "status" and rd(rlog).split()[-1] == "start", rd(rlog)
         assert "systemctl start --no-block b6-power@shutdown.service" in calls()
+        # up before the helper answers: "Checking", never "Not possible"; the answer comes with a later try
+        write(os.path.join(T, "rescue.state"), "")
+        th = threading.Timer(6, lambda: write(os.path.join(T, "rescue.state"), "main ok\nwhy requested\n"))
+        th.start()
+        run_app("", ["wait500", "texts:%s/res.txt" % TT, "wait9000", "texts:%s/res2.txt" % TT], sock=sock)
+        th.join()
+        t, t2 = texts("res"), texts("res2")
+        assert "Checking the normal system …" in t and "Not possible" not in t and not any("erases" in x for x in t), t
+        assert any("on request" in x for x in t2) and any("still there" in x for x in t2), t2
         write(os.path.join(T, "rescue.state"), "main broken\nwhy broken\n")
         os.unlink(rlog)
         run_app("", ["wait500", "obj:rescue-start", "wait300", "texts:%s/res.txt" % TT, "shot:%s/rescue-de.png" % TT,

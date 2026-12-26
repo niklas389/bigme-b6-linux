@@ -87,6 +87,9 @@ def t_status(d):
     p = d.run("start", rescue=True)
     assert p.returncode == 0 and d.rebooted, p.stderr
     assert not os.path.exists(d.main + ".d/b6boot.count") and not os.path.exists(d.main + ".d/b6root.once")
+    os.rename(d.main, d.main + ".later")                         # the device link comes later in the boot
+    put(d.bin + "/sleep", "#!/bin/sh\nmv %s.later %s\n" % (d.main, d.main), 0o755)
+    assert d.run("status", rescue=True).stdout == "main ok\nwhy failed\n"
     os.unlink(d.main + ".d/etc/b6-mainline")
     assert d.run("status", rescue=True).stdout == "main broken\nwhy broken\n"
     p = d.run("start", rescue=True)

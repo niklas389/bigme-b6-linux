@@ -786,8 +786,9 @@ void Settings::rescueCheck()
     m_helper->stream({ QStringLiteral("rescue"), QStringLiteral("status") },
         [out](const QByteArray &o) { *out += QString::fromUtf8(o); },
         [this, out](bool ok, const QByteArray &code) {
-            const bool good = ok && code.trimmed() == "0";
-            m_resState = good && out->contains(QLatin1String("main ok")) ? QStringLiteral("ok") : QStringLiteral("broken");
+            // no real answer (the home screen is up before the helper's socket): not "broken", the page asks again
+            if (!ok || code.trimmed() != "0" || !out->contains(QLatin1String("main "))) return;
+            m_resState = out->contains(QLatin1String("main ok")) ? QStringLiteral("ok") : QStringLiteral("broken");
             m_resWhy = out->section(QStringLiteral("why "), 1).trimmed();
             emit rescueChanged();
         });

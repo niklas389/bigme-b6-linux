@@ -30,7 +30,7 @@ class Settings : public QObject
     Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
     Q_PROPERTY(QString factoryState READ factoryState NOTIFY factoryChanged)   // "", checking, ready, no, working
     Q_PROPERTY(QString factoryText READ factoryText NOTIFY factoryChanged)     // the image's release, or why not
-    // the rescue system (/etc/b6-rescue): its home screen is this app (RescuePage). rescueState: "", ok (the main system
+    // the rescue system (/etc/b6-rescue): its home screen is this app (RescuePage). rescueState: "" (not known yet), ok (the main system
     // can start), broken, starting; rescueWhy: requested, failed (it did not start twice), broken
     Q_PROPERTY(bool rescue READ rescue CONSTANT)
     Q_PROPERTY(QString rescueState READ rescueState NOTIFY rescueChanged)
