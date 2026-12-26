@@ -48,9 +48,12 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - **Factory reset** (2026-12-26): run on the reader through Settings by the owner, worked (`docs/debian.md` "Factory reset").
 - **Partitions** (2026-12-26): rescue root 4 GiB, main root 53.3 GiB; small partitions incl. `vcom` moved, LK finds them by
   name (certain; `docs/debian.md` "Small partitions moved").
+- **Release v1.2.0** (2026-12-26): published, installed through Settings, kernel trial marked good, factory image on the
+  reader = v1.2.0.
 - **Rescue system** (the owner's request 2026-12-26): minimal image with its own home screen and a mark in the status bar;
-  installed on p42, update from the main root tested on the reader (15 s, nothing to upgrade). Open: first boot, and a
-  real update with the next release (`docs/debian.md` "Rescue system").
+  installed on p42, first boot checked with the owner, updated from the main root to v1.2.0 (18 s, three packages; certain).
+  Open: the update started by the Settings helper itself (from the release after v1.2.0), a factory reset started on the
+  rescue system (`docs/debian.md` "Rescue system").
 
 - **Plan (the owner 2026-12-20):** 1. awake current, 2. finish the display work, 3. WiFi fully working (**closed by
   the owner 2026-12-20** after the power save fix, #190; leftovers in `docs/wifi-mainline.md` "Power save" "Open"); sleep-current
