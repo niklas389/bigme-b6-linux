@@ -19,9 +19,9 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
 | Partition | Now | Use |
 |---|---|---|
 | `boot_a`, `boot_b` | mainline kernel (same image after an install) | A/B kernels; both verified 2026-12-13 (`boot_b` through the older `lk_b`) |
-| p50 `linux` | ext4 `b6root`, 45.3 GiB (LBA 26984448–122005439) | main root (Debian) |
+| p50 `linux` | ext4 `b6root`, 53.3 GiB (LBA 10207232–122005439; 45.3 GiB until 2026-12-26) | main root (Debian) |
 | p47 `userdata` | 64 MiB stub, unused | kept so nothing LK might look for disappears (not verified that LK needs it) |
-| p42 `super` | ext4 `b6rescue`, 12 GiB | rescue root (same image, hostname `b6-rescue`, `/etc/b6-rescue`) |
+| p42 `super` | ext4 `b6rescue`, 4 GiB (12 GiB until 2026-12-26) | rescue root (same image, hostname `b6-rescue`, `/etc/b6-rescue`) |
 
 - GPT change with `tools/gpt_split.py regrow` (userdata shrunk to 64 MiB, `linux` starts right behind it; backup GPT
   written first, then primary, each read back; old copies and the new ones in `work/gpt/2026-12-13/`). p42 cannot
@@ -49,6 +49,30 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
   mounted partition) and copies only the device-local files (SSH host keys, WiFi networks, WiFi MAC, per-chip CPU
   voltages, power/WiFi/pm settings).
 
+## Small partitions moved, main root grown (2026-12-26)
+
+The owner's decision: the rescue root keeps what it needs, the rest goes to the main root. Tool `tools/gpt_split.py`
+(`relocate`, `growdown`); tables and copies list in `work/gpt/2026-12-26/`, logs `work/device/2026-12-26_gpt-*`.
+
+| Partition | Start before | Start now |
+|---|---|---|
+| p42 `super` | 1622016 | same, ends at 10010623 (4 GiB) |
+| p43 `vbmeta_b` | 26787840 | 10010624 |
+| p44 `vbmeta_system_b` | 26804224 | 10027008 |
+| p45 `vbmeta_vendor_b` | 26820608 | 10043392 |
+| p46 `vcom` | 26836992 | 10059776 |
+| p47 `userdata` (stub) | 26853376 | 10076160 |
+| p50 `linux` | 26984448 | 10207232 |
+
+1. From the main root: `e2fsck -fp`, `resize2fs 4096M` on p42; the five partitions copied into the freed space and compared
+   (also with the dump of 2026-12-06); backup GPT, then primary, each read back; restart. The old places stayed intact
+   as the way back (old table with mtkclient).
+2. Test boots: slot a, slot b, rescue root. LK finds the partitions by name (certain: LK log of slot b shows
+   `vcom` at 0x998000, "get vcom str:-2840", "set vcom success vcom =-2840 mv", no fallback; slot a booted with
+   VCOM registers 0x1c/0x01). LK would use a default VCOM if `vcom` were missing; `b6-epd-pmic` checks the value.
+3. `growdown` for p50, then the factory reset formatted it. Between the two the main root must not be restarted for
+   anything else (its file system starts at the old place).
+
 ## Factory reset (2026-12-26)
 
 Settings → Factory reset (two steps) → helper `factory reset` → `b6-factory-reset request`: checks battery (30 % or
@@ -58,8 +82,9 @@ device's own files (host keys, WiFi MAC, CPU voltages, panel data, WiFi firmware
 roots and restarts. `/etc/b6-mainline` is written last and the request removed at the end: after a power loss the init
 finds no main system, starts the rescue root and the reset begins again. The kernel slots and the SD card are not touched. The
 image comes from `debian/install.sh rescue`, or alone with `debian/install.sh image [HOST]`; it does not follow package
-updates (they come again through Settings). Tested with stand-ins only (`tools/tests/test_b6_factory_reset.py`); **not
-run on a reader yet**.
+updates (they come again through Settings). Test with stand-ins:
+`tools/tests/test_b6_factory_reset.py`. **Run on the reader 2026-12-26** through Settings by the owner (certain): new main root
+on the grown p50, v1.1.0, no failed unit, WiFi networks gone from both roots, slots unchanged, SSH host keys kept.
 
 ## Layout on p42 (D1–D3, until 2026-12-13)
 

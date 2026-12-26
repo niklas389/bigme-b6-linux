@@ -17,8 +17,8 @@ DISK = 2 * 1024 * 1024 * 2         # 2 GiB in sectors
 BASIC = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
 
 
-def make_gpt():
-    parts = [("boot_a", 2048, 67583), ("userdata", 67584, DISK - 40000 - 1),
+def make_gpt(parts=None):
+    parts = parts or [("boot_a", 2048, 67583), ("userdata", 67584, DISK - 40000 - 1),
              ("otp", DISK - 40000, DISK - 20001), ("flashinfo", DISK - 20000, DISK - 34)]
     ents = bytearray(128 * 128)
     for i, (n, f, l) in enumerate(parts):
@@ -104,6 +104,41 @@ def main():
                 f.write(rb)
             v = subprocess.run(["sfdisk", "--verify", img], capture_output=True, text=True)
             assert v.returncode == 0 and "No errors detected" in v.stdout, v.stdout + v.stderr
+    # relocate + growdown (2026-12-26): shrink super, move the small partitions down behind it, then grow linux
+    tail = [("super", 2048, 2048 + 1024 * 2048 - 1)]
+    for n, mib in (("vbmeta_b", 8), ("vcom", 8), ("userdata", 64)):
+        tail.append((n, tail[-1][2] + 1, tail[-1][2] + mib * 2048))
+    tail += [("linux", tail[-1][2] + 1, DISK - 40001), ("otp", DISK - 40000, DISK - 20001)]
+    p0, b0 = make_gpt(tail)
+    old = {p["name"]: p for p in g.load(p0, b0)[2]}
+    move = ["vbmeta_b", "vcom", "userdata"]
+    p1, b1, copies = g.relocate(p0, b0, "super", 256, move)
+    one = {p["name"]: p for p in g.load(p1, b1)[2]}
+    assert one["super"]["first"] == 2048 and one["super"]["last"] == 2048 + 256 * 2048 - 1
+    assert [c[0] for c in copies] == move
+    for n, frm, to, cnt in copies:
+        assert frm == old[n]["first"] and to == one[n]["first"] and cnt == one[n]["last"] - to + 1
+        assert cnt == old[n]["last"] - frm + 1 and one[n]["guid"] == old[n]["guid"]
+        assert to > one["super"]["last"] and to + cnt - 1 <= old["super"]["last"]   # old places stay intact
+    assert one["linux"] == old["linux"] and one["otp"] == old["otp"] and p1[:512] == p0[:512]
+    p2, b2, gi = g.growdown(p1, b1, "linux")
+    two = {p["name"]: p for p in g.load(p2, b2)[2]}
+    assert two["linux"]["first"] == one["userdata"]["last"] + 1 == gi["first"]
+    assert two["linux"]["last"] == old["linux"]["last"] and two["linux"]["guid"] == old["linux"]["guid"]
+    assert all(two[n] == one[n] for n in two if n != "linux")
+    for bad, msg in ((lambda: g.relocate(p0, b0, "super", 256, ["vcom"]), "directly behind"),
+                     (lambda: g.relocate(p0, b0, "super", 256, ["vbmeta_b", "userdata"]), "directly behind"),
+                     (lambda: g.relocate(p0, b0, "super", 1000, move), "do not fit"),
+                     (lambda: g.relocate(p0, b0, "super", 1024, move), "does not shrink"),
+                     (lambda: g.relocate(p0, b0, "nope", 1, move), "no partition"),
+                     (lambda: g.growdown(p0, b0, "linux"), "no free space"),
+                     (lambda: g.growdown(p0, b0, "nope"), "no partition")):
+        try:
+            bad()
+        except g.GptError as e:
+            assert msg in str(e), (msg, e)
+        else:
+            raise AssertionError("no error for: " + msg)
     print("gpt_split self-test OK")
 
 

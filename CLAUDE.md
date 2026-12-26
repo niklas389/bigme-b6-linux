@@ -27,7 +27,7 @@ Then the doc for the step you work on.
   (`docs/bootloader.md`). For steps that need button presses, tell the owner what to press
   and wait for confirmation before continuing.
 - **One root since 2026-12-13** (`docs/debian.md` "One root"): both kernel slots (`boot_a`, `boot_b`) carry the
-  mainline kernel; the main root is Debian on p50 `linux` (45 GiB, grown over `userdata`, now a 64 MiB stub);
+  mainline kernel; the main root is Debian on p50 `linux` (53 GiB, grown over `userdata`, now a 64 MiB stub, and most of p42);
   the rescue root (same Debian, hostname `b6-rescue`) on p42 `super`. V1 (stock kernel + Alpine) is retired;
   backups in `work/backup/` (p50 V1 root, old p42), stock boot images in `dumps/`. Emergency path: BROM/mtkclient.
   Kernel updates from the running Debian: `b6-kernel install IMAGE` (other slot, 3-try trial, falls back);
@@ -66,7 +66,7 @@ Then the doc for the step you work on.
 - `initramfs/build.sh dumps/2026-12-06/full/boot_a.bin` — test image with AVB footer (`INIT=init-ping` for the ping image); flash to `boot_b` (`docs/first-boot.md`).
 - `tools/b6sh.py /dev/ttyACMx 'cmd'` — run a command on our Linux over the USB serial shell.
 - `tools/logstore_extract.py expdb.bin outdir` — split the pl/LK log store in `expdb` into per-boot logs.
-- `tools/gpt_split.py` — shrink a GPT partition and add one behind it (used for the `userdata`/`linux` split).
+- `tools/gpt_split.py` — shrink a GPT partition and add one behind it (used for the `userdata`/`linux` split); `relocate` / `growdown` = the 2026-12-26 change (small partitions moved down behind the shrunk `super`, `linux` grown; `docs/debian.md` "Small partitions moved").
 - `rootfs/build.sh` — Alpine root filesystem image for p50 `linux` (`docs/rootfs.md`).
 - `rootfs/android-chroot.sh` — Android chroot from `work/super`: `fuelgauged` (battery %), connsys/WiFi daemons + modules + firmware, property shim `rootfs/android/b6prop.c`; built into the image.
 - `tools/awf_dump.py waveform.bin` — decode the e-ink waveform (header, temperature ranges, mode blocks, `--seq` for one transition; key for OTA files via `--key-file work/re/wf_key`).

@@ -14,6 +14,14 @@ as they are (disk GUID, partition GUIDs, attributes, entry order).
 next 1 MiB boundary, so --into grows backwards over the freed space (its end, GUIDs, type and entry stay; its
 data is not moved: the caller re-creates the file system). Only those two LBA fields change.
 
+  gpt_split.py relocate primary.bin backup.bin --part super --keep-mib 4096 --move a,b,c --out DIR
+  gpt_split.py growdown primary.bin backup.bin --into linux --out DIR
+
+`relocate` shrinks --part and moves the partitions of --move (all that lie directly behind it, in disk order) down
+behind its new end; sizes, GUIDs and entries stay. It prints the copies the caller has to make BEFORE writing the
+table. The old places are left as a gap, so the old table stays valid until `growdown` moves the start of --into
+down to the end of the partition before it (its data is not moved: the caller re-creates the file system).
+
 `split` writes DIR/primary.new.bin (34 sectors, write at LBA 0) and DIR/backup.new.bin
 (33 sectors, write at LBA disk_sectors - 33). The new partition starts on a 1 MiB boundary and ends
 where the old partition ended. Python stdlib only.
@@ -204,6 +212,67 @@ def regrow(primary, backup, part, keep_mib, into, align_mib=1):
     return new_primary, new_backup, dict(shrunk_last=new_last, first=new_first, last=g["last"])
 
 
+def _apply(primary, backup, changes):
+    """New images with {index: (first, last)} changed; checks that nothing else did."""
+    h, ents, parts = load(primary, backup)
+    e = bytearray(ents)
+    for i, (f, l) in changes.items():
+        struct.pack_into("<QQ", e, i * 128 + 32, f, l)
+    out = _write(primary, backup, h, bytes(e))
+    nh, _, nparts = load(*out)
+    check_layout(nh, nparts)
+    want = [dict(p, first=changes[p["index"]][0], last=changes[p["index"]][1]) if p["index"] in changes else p
+            for p in parts]
+    if nparts != want:
+        raise GptError("unexpected change")
+    return out
+
+
+def relocate(primary, backup, part, keep_mib, move):
+    """Return (new primary, new backup, [(name, old first, new first, sectors)])."""
+    h, _, parts = load(primary, backup)
+    check_layout(h, parts)
+    s = sorted(parts, key=lambda p: p["first"])
+    names = [p["name"] for p in s]
+    if part not in names:
+        raise GptError("no partition named %s" % part)
+    i = names.index(part)
+    if not move or names[i + 1:i + 1 + len(move)] != list(move):
+        raise GptError("--move must name the partitions directly behind %s in disk order" % part)
+    t = s[i]
+    pos = t["first"] + keep_mib * 2048
+    if keep_mib < 1 or pos > t["last"]:
+        raise GptError("--keep-mib does not shrink %s" % part)
+    if pos % 2048:
+        raise GptError("%s does not start on a 1 MiB boundary" % part)
+    changes, copies = {t["index"]: (t["first"], pos - 1)}, []
+    for p in s[i + 1:i + 1 + len(move)]:
+        n = p["last"] - p["first"] + 1
+        if n % 2048:
+            raise GptError("%s is not a multiple of 1 MiB" % p["name"])
+        changes[p["index"]] = (pos, pos + n - 1)
+        copies.append((p["name"], p["first"], pos, n))
+        pos += n
+    # the copies must fit into the freed space: the old places stay intact as the way back
+    if pos - 1 > t["last"]:
+        raise GptError("the moved partitions do not fit into the space freed from %s" % part)
+    return _apply(primary, backup, changes) + (copies,)
+
+
+def growdown(primary, backup, into):
+    h, _, parts = load(primary, backup)
+    check_layout(h, parts)
+    s = sorted(parts, key=lambda p: p["first"])
+    names = [p["name"] for p in s]
+    if into not in names or names.index(into) == 0:
+        raise GptError("no partition %s with another one before it" % into)
+    g, prev = s[names.index(into)], s[names.index(into) - 1]
+    first = -(-(prev["last"] + 1) // 2048) * 2048
+    if first >= g["first"]:
+        raise GptError("no free space before %s" % into)
+    return _apply(primary, backup, {g["index"]: (first, g["last"])}) + (dict(first=first, last=g["last"]),)
+
+
 def fmt(parts):
     return "\n".join("%3d %-18s %10d %10d %10.1f MiB" % (p["index"] + 1, p["name"], p["first"], p["last"],
                                                          (p["last"] - p["first"] + 1) / 2048)
@@ -229,6 +298,18 @@ def main():
     a.add_argument("--keep-mib", type=int, required=True)
     a.add_argument("--into", required=True)
     a.add_argument("--out", required=True)
+    a = sub.add_parser("relocate")
+    a.add_argument("primary")
+    a.add_argument("backup")
+    a.add_argument("--part", required=True)
+    a.add_argument("--keep-mib", type=int, required=True)
+    a.add_argument("--move", required=True, help="comma-separated, in disk order")
+    a.add_argument("--out", required=True)
+    a = sub.add_parser("growdown")
+    a.add_argument("primary")
+    a.add_argument("backup")
+    a.add_argument("--into", required=True)
+    a.add_argument("--out", required=True)
     args = ap.parse_args()
     primary = open(args.primary, "rb").read()
     if args.cmd == "list":
@@ -236,6 +317,22 @@ def main():
         print(fmt(parts))
         return 0
     backup = open(args.backup, "rb").read()
+    if args.cmd in ("relocate", "growdown"):
+        if args.cmd == "relocate":
+            np_, nb, info = relocate(primary, backup, args.part, args.keep_mib, args.move.split(","))
+        else:
+            np_, nb, info = growdown(primary, backup, args.into)
+        os.makedirs(args.out, exist_ok=True)
+        for fn, data in (("primary.new.bin", np_), ("backup.new.bin", nb)):
+            with open(os.path.join(args.out, fn), "wb") as f:
+                f.write(data)
+        if args.cmd == "relocate":
+            for c in info:
+                print("copy %s %d %d %d" % c)
+        else:
+            print("%s = LBA %d..%d (%.1f MiB)" % (args.into, info["first"], info["last"],
+                                                  (info["last"] - info["first"] + 1) / 2048))
+        return 0
     if args.cmd == "regrow":
         np_, nb, info = regrow(primary, backup, args.part, args.keep_mib, args.into)
         os.makedirs(args.out, exist_ok=True)
