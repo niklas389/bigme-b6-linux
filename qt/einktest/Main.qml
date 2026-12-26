@@ -30,7 +30,9 @@ Window {
             win.lastKey = e.key === Qt.Key_Back ? "Back" : e.key === Qt.Key_Menu ? "Menu"
                         : e.key === Qt.Key_PageDown ? "Next" : e.key === Qt.Key_PageUp ? "Prev"
                         : "code " + e.nativeScanCode
+            if (e.text !== "") win.lastKey = "text " + e.text
             console.log("key", win.lastKey)
+            if (e.modifiers) console.log("mods", e.modifiers, "key", e.key)
             if (e.key === Qt.Key_Back) Qt.quit()
             e.accepted = true
         }

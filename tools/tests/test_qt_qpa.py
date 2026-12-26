@@ -11,6 +11,7 @@ import importlib.util
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -78,7 +79,9 @@ def live(sdk):
     app = App(sdk, "/work/qt/t/display.sock")                      # before einkd, as at boot: the plugin waits
     time.sleep(1.5)
     assert app.p.poll() is None, app.lines
-    srv = E.Server(exe, tmp, shm_dir="/dev/shm")
+    kbd = os.path.join(tmp, "kbd7")
+    os.mkfifo(kbd)
+    srv = E.Server(exe, tmp, shm_dir="/dev/shm", env={"EINKD_KBD": os.path.join(tmp, "kbd?")})
     try:
         u = srv.gc16(timeout=20)                                   # first frame: focus GC16
         scr = srv.screen()
@@ -104,6 +107,18 @@ def live(sdk):
         srv.drain()
         srv.key(E.KEY_MENU)
         app.wait("key Menu")
+        kw = os.open(kbd, os.O_WRONLY)                             # external keyboard (EINKD_KEY)
+        def key(code, v):
+            os.write(kw, struct.pack("<qqHHi", 0, 0, 1, code, v))
+        key(30, 1); key(30, 0)
+        app.wait("key text a")
+        key(42, 1); key(3, 1); key(3, 0); key(42, 0)               # Shift+2: @
+        app.wait("key text @")
+        key(29, 1); key(46, 1)                                     # Ctrl+C: a shortcut, no text
+        app.wait("mods %d key %d" % (0x04000000, ord("C")))
+        assert not any("text c" in l for l in app.lines), app.lines
+        key(46, 0); key(29, 0)
+        os.close(kw)
         srv.drain()
         r = subprocess.run([ctl, "sleep"], env=srv.env, capture_output=True, text=True, timeout=10)
         assert r.returncode == 0, r.stderr

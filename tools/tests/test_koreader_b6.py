@@ -30,6 +30,7 @@ Sysroot: the device's /lib and /usr/lib without /usr/lib/koreader, e.g.
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,34 @@ waitlog("--no-ask-password stop b6-wifi.service")
 os.remove(marker)
 assert(called == 2 and not NM:isWifiOn(), "wifi off")
 out("wifi ok")
+
+-- external keyboard: page turns in a book, typing in a text field
+do
+    local input = require("device/b6/input_einkd")
+    local typed = ""
+    package.loaded["ui/uimanager"] = { nextTick = function(_, f) f() end,
+        sendEvent = function(_, ev) assert(ev.handler == "onTextInput"); typed = typed .. ev.args[1] end }
+    local function k(code, value, mods, text)
+        local e = input.key(code, value, mods or 0, text or "")
+        if not e then return "-" end
+        assert(#e == 2 and e[2].type == 0, "SYN")
+        assert(B6.event_map[e[1].code], "code not in the event map")
+        return B6.event_map[e[1].code] .. e[1].value
+    end
+    assert(k(57, 1, 0, " ") == "RPgFwd1" and k(57, 0, 0, " ") == "RPgFwd0", "space")
+    assert(k(57, 1, 1, " ") == "RPgBack1" and k(57, 0) == "RPgBack0", "shift + space")
+    assert(k(106, 1) == "RPgFwd1" and k(106, 2) == "RPgFwd2" and k(106, 0) == "RPgFwd0" and k(105, 1) == "RPgBack1")
+    assert(k(105, 0) == "RPgBack0" and k(1, 1) == "Back1" and k(1, 0) == "Back0" and k(59, 1) == "Menu1" and k(59, 0) == "Menu0")
+    assert(k(30, 1, 0, "a") == "-" and k(30, 0) == "-" and k(106, 1, 2) == "-" and typed == "")
+    B6:startTextInput()
+    assert(k(30, 1, 0, "a") == "-" and k(57, 1, 0, " ") == "-" and k(39, 1, 0, "ö") == "-" and k(46, 1, 2, "c") == "-")
+    assert(typed == "a ö", typed)
+    assert(k(14, 1) == "Backspace1" and k(14, 2) == "Backspace1" and k(14, 0) == "Backspace0" and k(106, 1) == "Right1")
+    assert(k(28, 1) == "Press1" and k(28, 0) == "Press0")
+    B6:stopTextInput()
+    assert(k(106, 0) == "Right0" and k(106, 1) == "RPgFwd1" and k(106, 0) == "RPgFwd0")
+    package.loaded["ui/uimanager"] = nil
+end
 
 -- refresh mode plugin with a fake reader; the overlay's PROFILE goes to it via a stub UIManager
 local store = {}
@@ -213,7 +242,9 @@ def test_lua(t):
     assert overlay(o, KO).returncode == 0
     script = os.path.join(t, "t.lua")
     open(script, "w").write(LUA)
-    srv = T.Server(exe, t, env={"EINKD_SLEEP_SETTLE_MS": "300"})   # short settle: an answer ends well before 2 s
+    kbd = os.path.join(t, "kbd7")
+    os.mkfifo(kbd)
+    srv = T.Server(exe, t, env={"EINKD_SLEEP_SETTLE_MS": "300", "EINKD_KBD": os.path.join(t, "kbd?")})   # short settle: an answer ends well before 2 s
     lua = None
     try:
         fake = os.path.join(t, "systemctl")
@@ -284,6 +315,11 @@ def test_lua(t):
         assert r.returncode == 0, r
         srv.key(T.KEY_VOLUP)                                    # key 5 = next: page down -> RPgFwd
         assert "ev 1 109 1" in until("ev 1 109 0")
+        kw = os.open(kbd, os.O_WRONLY)                          # external keyboard: space turns the page
+        for v in (1, 0):
+            os.write(kw, struct.pack("<qqHHi", 0, 0, 1, 57, v))
+        assert "ev 1 109 1" in until("ev 1 109 0")
+        os.close(kw)
         srv.key(T.KEY_VOLDOWN)                                  # key 4 = ko:toc -> B6Key4
         assert "ev 1 659 1" in until("ev 1 659 0")
         # the Lua side then uses the Custom settings menu (magazine in effect: contrast 0)

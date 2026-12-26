@@ -11,6 +11,7 @@ Item {
         for (let i = 0; i < Bt.devices.length; i++) if (Bt.devices[i].path === path) return Bt.devices[i]
         return null
     }
+    property string layout: S.keyboardLayout()
     readonly property bool working: Bt.working !== "" && Bt.working === path
     Connections { target: Bt; function onRemoved(path) { if (path === p.path) win.pop() } }
 
@@ -72,6 +73,21 @@ Item {
             }
         }
         Note { visible: text !== ""; text: Bt.message }
+        Item {
+            visible: p.d !== null && p.d.paired && p.d.type === "input-keyboard" && p.layout !== ""
+            width: parent.width; height: Style.pill
+            Text {
+                x: Style.margin; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Key layout"); font.family: Style.font; font.pixelSize: Style.small
+            }
+            Pills {
+                anchors.right: parent.right; anchors.rightMargin: Style.margin
+                pillWidth: 310
+                model: [[qsTr("US (QWERTY)"), "us"], [qsTr("German (QWERTZ)"), "de"]]
+                current: p.layout
+                onPicked: (v) => { S.setKeyboardLayout(v); p.layout = S.keyboardLayout() }
+            }
+        }
         Column {
             width: parent.width
             visible: p.d !== null

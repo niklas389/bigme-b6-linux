@@ -118,7 +118,7 @@ bool QEinkdWindow::hello()
     h.h = { EINKD_MAGIC2, EINKD_HELLO, sizeof h };
     h.version = EINKD_PROTO_VERSION;
     h.role = roleOf(w->property("b6Role").toString());
-    h.flags = (w->property("b6Fullscreen").toBool() ? EINKD_FL_FULLSCREEN : 0) |
+    h.flags = EINKD_FL_KEYS | (w->property("b6Fullscreen").toBool() ? EINKD_FL_FULLSCREEN : 0) |
               (m_sleepAware ? EINKD_FL_SLEEP : 0) | (w->property("b6OwnProfile").toBool() ? EINKD_FL_PROFILE : 0);
     QString name = w->property("b6Name").toString();
     if (name.isEmpty()) name = QCoreApplication::applicationName();
@@ -204,6 +204,9 @@ void QEinkdWindow::handle(const void *msg, int len)
     case EINKD_INPUT:
         if (len >= int(offsetof(einkd_input, ev))) input(m->input);
         break;
+    case EINKD_KEY:
+        if (len >= int(sizeof m->key)) key(m->key);
+        break;
     case EINKD_PREPARE_SLEEP:
         if (len < int(sizeof m->sleep) || !m_sleepAware) return;
         m_sleepSerial = m->sleep.serial;
@@ -252,6 +255,35 @@ static int qtKey(int code)
     case KEY_POWER: return Qt::Key_PowerOff;
     default: return Qt::Key_unknown;
     }
+}
+
+// External keyboard. Esc is the apps' Back key; text comes from einkd (layout), with Ctrl/Alt/Super held it only
+// names the key of a shortcut.
+void QEinkdWindow::key(const einkd_key &k)
+{
+    static const QHash<int, int> keys = {
+        { KEY_ESC, Qt::Key_Back }, { KEY_BACKSPACE, Qt::Key_Backspace }, { KEY_TAB, Qt::Key_Tab },
+        { KEY_ENTER, Qt::Key_Return }, { KEY_KPENTER, Qt::Key_Enter }, { KEY_DELETE, Qt::Key_Delete },
+        { KEY_INSERT, Qt::Key_Insert }, { KEY_HOME, Qt::Key_Home }, { KEY_END, Qt::Key_End },
+        { KEY_UP, Qt::Key_Up }, { KEY_DOWN, Qt::Key_Down }, { KEY_LEFT, Qt::Key_Left }, { KEY_RIGHT, Qt::Key_Right },
+        { KEY_PAGEUP, Qt::Key_PageUp }, { KEY_PAGEDOWN, Qt::Key_PageDown }, { KEY_COMPOSE, Qt::Key_Menu },
+        { KEY_LEFTSHIFT, Qt::Key_Shift }, { KEY_RIGHTSHIFT, Qt::Key_Shift }, { KEY_LEFTCTRL, Qt::Key_Control },
+        { KEY_RIGHTCTRL, Qt::Key_Control }, { KEY_LEFTALT, Qt::Key_Alt }, { KEY_RIGHTALT, Qt::Key_AltGr },
+        { KEY_LEFTMETA, Qt::Key_Meta }, { KEY_RIGHTMETA, Qt::Key_Meta }, { KEY_CAPSLOCK, Qt::Key_CapsLock },
+    };
+    const QString text = QString::fromUtf8(k.text, qstrnlen(k.text, sizeof k.text));
+    Qt::KeyboardModifiers m;
+    m.setFlag(Qt::ShiftModifier, k.mods & EINKD_MOD_SHIFT);
+    m.setFlag(Qt::ControlModifier, k.mods & EINKD_MOD_CTRL);
+    m.setFlag(Qt::AltModifier, k.mods & EINKD_MOD_ALT);
+    m.setFlag(Qt::MetaModifier, k.mods & EINKD_MOD_META);
+    int code = keys.value(k.code, Qt::Key_unknown);
+    if (!text.isEmpty()) code = text.at(0).toUpper().unicode();
+    else if (k.code >= KEY_F1 && k.code <= KEY_F10) code = Qt::Key_F1 + k.code - KEY_F1;
+    if (code == Qt::Key_Tab && (m & Qt::ShiftModifier)) code = Qt::Key_Backtab;
+    const bool shortcut = m & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    QWindowSystemInterface::handleExtendedKeyEvent(window(), k.value ? QEvent::KeyPress : QEvent::KeyRelease, code, m,
+                                                   k.code, 0, 0, shortcut ? QString() : text, k.value == 2);
 }
 
 void QEinkdWindow::input(const einkd_input &in)

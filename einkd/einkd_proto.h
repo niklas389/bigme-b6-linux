@@ -23,6 +23,8 @@
  *                                        it for its name, else only while it runs; 0xffff = back)
  *                                     <- PROFILE(profile)   (flag EINKD_FL_PROFILE: the user chose a
  *                                        profile for this app in the overlay; already applied)
+ *                                     <- KEY(code, value, mods, text)   (flag EINKD_FL_KEYS: a key of an
+ *                                        external keyboard; soft keys stay INPUT)
  *                                     <- ORIENT(rotation)   (after the first CONFIGURE and on every change)
  *
  * Rotation (system-wide, CTL_ROTATE): the screen is SCREEN_W x SCREEN_H in portrait (0, 2) and
@@ -62,6 +64,7 @@ enum einkd_flags {
 	EINKD_FL_FULLSCREEN = 1,     /* app covers the whole screen, status bar hidden */
 	EINKD_FL_SLEEP = 2,          /* wants PREPARE_SLEEP before the device sleeps */
 	EINKD_FL_PROFILE = 4,        /* handles profile choices itself (gets PROFILE; e.g. KOReader per book) */
+	EINKD_FL_KEYS = 16,          /* wants the keys of an external keyboard (KEY); others never see them */
 	EINKD_FL_ROTATES = 8,        /* with FULLSCREEN: rotates itself, surface and touch stay portrait */
 };
 
@@ -81,6 +84,7 @@ enum einkd_msg_type {
 	EINKD_CONFIGURE = 0x81, EINKD_VISIBLE = 0x82, EINKD_HIDDEN = 0x83, EINKD_INPUT = 0x84,
 	EINKD_PREPARE_SLEEP = 0x85, EINKD_RESUMED = 0x86, EINKD_CTL_REPLY = 0x87, EINKD_FOCUS = 0x88,
 	EINKD_PROFILE = 0x89, EINKD_LAUNCH = 0x8a, EINKD_PAGE = 0x8b, EINKD_ORIENT = 0x8c,
+	EINKD_KEY = 0x8d,
 };
 
 enum einkd_ctl_op {
@@ -135,7 +139,13 @@ enum einkd_ctl_op {
 	                                one a GC16; nothing when it shows that minute), arg 0 = the clock is taken off
 	                                again. The reply comes when the update is on the panel and the output is
 	                                off. CTL_SLEEP with arg 1 draws the clock as part of the sleep screen */
+	EINKD_CTL_KEYBOARD = 19,     /* layout of external keyboards: text "us" or "de" (stored in the policy file,
+	                                default us); no text = query. Reply text: "layout=us connected=0|1" */
 };
+
+/* modifiers held with a key (KEY) */
+enum { EINKD_MOD_SHIFT = 1, EINKD_MOD_CTRL = 2, EINKD_MOD_ALT = 4, EINKD_MOD_ALTGR = 8, EINKD_MOD_META = 16,
+       EINKD_MOD_CAPS = 32 };            /* CAPS: caps lock is on */
 
 struct einkd_hdr { uint32_t magic; uint16_t type, len; };
 
@@ -204,6 +214,14 @@ struct einkd_orient {                    /* ORIENT (einkd -> surface clients) */
 	uint16_t rotation, pad;
 };
 
+struct einkd_key {                       /* KEY (einkd -> the app in front): external keyboard */
+	struct einkd_hdr h;
+	uint16_t code, value;                /* evdev code; 1 press, 2 repeat, 0 release */
+	uint16_t mods, pad;                  /* EINKD_MOD_* */
+	char text[8];                        /* what the key types in the chosen layout (UTF-8, "" = nothing);
+						also with Ctrl/Alt/Super held: then it is a shortcut, not text */
+};
+
 struct einkd_launch {                    /* LAUNCH (einkd -> launcher): start or focus this app (.app name) */
 	struct einkd_hdr h;
 	char app[48];
@@ -248,6 +266,7 @@ union einkd_msg {
 	struct einkd_launch launch;
 	struct einkd_page page;
 	struct einkd_orient orient;
+	struct einkd_key key;
 };
 
 _Static_assert(sizeof(struct einkd_hello) == 48, "hello");
@@ -260,5 +279,6 @@ _Static_assert(sizeof(struct einkd_focus) == 52, "focus");
 _Static_assert(sizeof(struct einkd_profile) == 12, "profile");
 _Static_assert(sizeof(struct einkd_page) == 12, "page");
 _Static_assert(sizeof(struct einkd_orient) == 12, "orient");
+_Static_assert(sizeof(struct einkd_key) == 24, "key");
 
 #endif

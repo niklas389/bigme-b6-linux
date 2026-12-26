@@ -12,6 +12,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_einkd as E  # noqa: E402
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 SDK = os.path.join(REPO, "work", "qt", "sdk-amd64")
 FONT = os.path.join(REPO, "work", "src", "fonts", "material", "MaterialSymbolsRounded.ttf")
@@ -64,7 +66,7 @@ def stop_all():
 
 class Case:
     """own directory, bus and fake BlueZ per case: the cases run side by side"""
-    def __init__(self, name, page, script, lang="C.UTF-8", args=()):
+    def __init__(self, name, page, script, lang="C.UTF-8", args=(), sock=None):
         self.d, self.t = os.path.join(T, name), TT + "/" + name
         os.makedirs(self.d + "/sys/sys/class/bluetooth/hci0")
         with open(self.d + "/systemctl", "w") as f:
@@ -84,7 +86,7 @@ class Case:
                self.d + "/log", *args])
         wait(lambda: os.path.exists(self.d + "/log") and "ready" in rd(self.d, "log"), "fake BlueZ")
         env = {"QT_QPA_PLATFORM": "offscreen", "LANG": lang, "B6_ICON_FONT": TT + "/icons.ttf",
-               "EINKD_SOCK": self.t + "/none", "B6_SETTINGS_SOCK": self.t + "/none", "B6_SYS": self.t + "/sys",
+               "EINKD_SOCK": sock or self.t + "/none", "B6_SETTINGS_SOCK": self.t + "/none", "B6_SYS": self.t + "/sys",
                "B6_SYSTEMCTL": self.t + "/systemctl", "B6_BT_BUS": "unix:path=" + self.t + "/bus",
                "SETTINGS_PAGE": page, "SETTINGS_SCRIPT": ";".join(script).replace("@", self.t + "/")}
         self.app = start(["python3", os.path.join(REPO, "tools", "debian_toolroot.py"), "run", SDK, "env",
@@ -122,6 +124,9 @@ def live():
     os.makedirs(T)
     shutil.copy(FONT, T + "/icons.ttf")
     w = "wait1800"
+    os.makedirs(T + "/e")
+    E.cc(T + "/e/einkd", "einkd.c")
+    ein = E.Server(T + "/e/einkd", T + "/e")                        # for the key layout
     a = Case("plain", "Bluetooth", [w, "texts:@list", "shot:@list.png", "obj:action-search", w, "texts:@found", "shot:@found.png",
                                     "obj:bt-Air Keys", "wait800", "texts:@dev", "obj:bt-pair", w, "texts:@paired", "shot:@dev.png",
                                     "obj:bt-connect", w, "texts:@off", "obj:bt-remove", w, "texts:@after",
@@ -131,13 +136,15 @@ def live():
     c = Case("compare", "Bluetooth", ["wait2600", "texts:@first", "obj:bt-Phone X", "wait800", "obj:bt-pair", w, "texts:@code",
                                       "shot:@code.png", "obj:bt-no", w, "texts:@no", "obj:bt-pair", w, "obj:bt-yes", w,
                                       "texts:@yes"], args=("nodev",))
-    d = Case("german", "Top", ["obj:top-bluetooth", w, "texts:@de", "shot:@de.png"], lang="de_DE.UTF-8")
+    d = Case("german", "Top", ["obj:top-bluetooth", w, "texts:@de", "shot:@de.png", "obj:bt-Old Keys", w, "texts:@dev",
+                               "obj:pill-de", "wait800", "shot:@dev.png"], lang="de_DE.UTF-8", sock=TT + "/e/display.sock")
     errors = []
     for x in (a, b, c, d):
         try:
             x.finish()
         except Exception as e:                                      # all processes end before the test fails
             errors.append(e)
+    ein.stop()
     if errors: raise errors[0]
 
     t = a.texts("list")
@@ -164,6 +171,8 @@ def live():
     assert "Pairing cancelled." in c.texts("no") and "Connected" in c.texts("yes"), (c.texts("no"), c.texts("yes"))
     order(c.log, "agent said org.bluez.Error.Rejected", "pair Phone X", "connect Phone X")
     assert not any("BAD" in l for x in (a, b, c) for l in x.log)
+    assert "Tastenbelegung" in d.texts("dev") and "US (QWERTY)" in d.texts("dev"), d.texts("dev")
+    assert "!keyboard\tde" in rd(T, "e", "policies"), rd(T, "e", "policies")
     t = d.texts("de")
     assert "Geräte" in t and any("verbunden" in x for x in t), t
     print("  Settings page against a stand-in BlueZ: list, search, pairing (no code, typed, compared), remove, off ok")

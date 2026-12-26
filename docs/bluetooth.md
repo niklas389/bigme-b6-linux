@@ -58,7 +58,12 @@ is refused. Sending stays byte by byte by the CPU (about 600 KB/s measured with 
 
 ## Open
 
-1. The apps do not use a keyboard yet.
+1. Keyboard in the apps (since 2026-12-26): einkd takes every keyboard that appears in `/dev/input`, applies the
+   layout (`einkd/keymap.h`: us (default), de; `einkctl keyboard [us|de]`, Settings → Bluetooth → the keyboard) and
+   sends each key with its text to the app in front (`EINKD_KEY`, only to clients with `EINKD_FL_KEYS`). Terminal:
+   all keys incl. Ctrl/Alt; Qt apps: text fields, Esc = Back; KOReader: arrows, Space, Page Up/Down turn pages
+   (Shift+Space back), Esc = Back, F1 = menu, typing in text fields. Super alone = Home, Esc closes the quick menu.
+   Open: check with a real keyboard; hide the on-screen keyboard while one is connected; dead keys; brightness keys.
 2. Current drawn while Bluetooth is on and idle (the chip's sleep protocol PSM is not used).
 3. Quick-menu switch, status bar icon (dots = a device is connected; from the kernel's uevents and
    `/sys/class/bluetooth`) and Settings → Bluetooth (`qt/settings/bluetooth.*`: BlueZ over D-Bus as user b6, own

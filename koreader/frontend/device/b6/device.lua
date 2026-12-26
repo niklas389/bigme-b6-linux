@@ -52,6 +52,9 @@ B6.event_map = {
     [158] = "Back",
     [109] = "RPgFwd",  -- KEY_PAGEDOWN
     [104] = "RPgBack", -- KEY_PAGEUP
+    -- external keyboard (input_einkd.lua: which of its keys arrive, and as what)
+    [14] = "Backspace", [15] = "Tab", [28] = "Press", [103] = "Up", [105] = "Left", [106] = "Right",
+    [107] = "End", [108] = "Down", [111] = "Del",
     [656] = "B6Key1", [657] = "B6Key2", [658] = "B6Key3", [659] = "B6Key4", [660] = "B6Key5",
 }
 
@@ -80,6 +83,11 @@ function B6:init()
         self.screen.low_pan_rate = false
     end
 end
+
+-- KOReader calls these when a text field gets and loses the focus: the external keyboard types then, else its
+-- keys turn pages
+function B6:startTextInput() require("device/b6/input_einkd").text_active = true end
+function B6:stopTextInput() require("device/b6/input_einkd").text_active = false end
 
 function B6:supportsScreensaver() return true end
 

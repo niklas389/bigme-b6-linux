@@ -42,6 +42,8 @@
  * (KEY_PAGEDOWN/UP) and "ko:ACTION" (KEY_MACRO1 + N - 1; KOReader runs ACTION) go to the focused app;
  * "home", "overlay", "refresh", "sleep", "light", "app:NAME" (LAUNCH to the launcher), "none" are
  * done here. Back closes an open overlay first.
+ * External keyboard: taken when it appears (EINKD_KBD: path pattern for tests), keys with their text to the app
+ * in front (EINKD_KEY), layout CTL_KEYBOARD; Esc closes an open overlay, the Super key alone is Home.
  * Power menu fallback (docs/system-app.md Q4): "einkctl overlay power" (b6keys, power key held 1.5 s) sends PAGE
  * to the overlay client; if there is none, or it does not redraw within PW_WAIT_MS, einkd draws its own minimal
  * menu (Power off, Restart, Cancel; PSF font EINKD_FONT, default /usr/share/einkd/font.psf) and runs
@@ -62,6 +64,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -73,6 +76,7 @@
 
 #include "eink_hw.h"
 #include "einkd.h"
+#include "keymap.h"
 #include "einkd_client.h"
 #ifndef EINKD_SELFTEST
 #include "einkd_kms.h"
@@ -784,6 +788,9 @@ static const char *const key_simple[] = { "none", "menu", "home", "back", "overl
 					   "light", "next", "prev", NULL };
 #define KEY_KO_BASE KEY_MACRO1   /* ko:ID on soft key N reaches the app as KEY_MACRO1 + N - 1 */
 
+#define NKBD 4             /* external keyboards at the same time */
+#define NKBDKEYS 256
+
 #define START_BAR_MS 1000 /* start: the first app has drawn, the status bar has not: wait this much longer */
 #define AWAIT_MS 2000   /* focus refresh of an app that has not drawn yet: wait at most this long */
 
@@ -857,6 +864,13 @@ struct srv {
 	int zone[SLOTS];           /* soft key (0..4) held by the finger in this slot, -1 = none */
 	struct input_event frame[FRAME_MAX];
 	int frame_n;
+	/* external keyboards */
+	int kbd_fd[NKBD], kbd_watch;       /* -1 = none; inotify on /dev/input */
+	char kbd_path[NKBD][64];
+	int kbd_layout, kbd_stored, kbd_caps;   /* LAYOUTS index; set with CTL_KEYBOARD: kept in the policy file */
+	int kbd_meta;                      /* the Super key is down and no other key was pressed since */
+	uint8_t kbd_down[NKBDKEYS];
+	uint32_t kbd_to[NKBDKEYS];         /* client id that got the press (0 = none) */
 };
 
 static long long now_ms(void)
@@ -1626,6 +1640,11 @@ static void prof_load(struct srv *s)
 			if (!sleep_opts_set(s, pr)) s->sleep_opt_stored = 1;
 			continue;
 		}
+		if (!legacy && !strcmp(name, "!keyboard")) {   /* external keyboard's layout (CTL_KEYBOARD) */
+			int l = layout_find(pr);
+			if (l >= 0) { s->kbd_layout = l; s->kbd_stored = 1; }
+			continue;
+		}
 		if (!legacy && !strcmp(name, "!rotation")) {   /* system rotation (CTL_ROTATE) */
 			int r = atoi(pr);
 			if (r >= 0 && r <= 3) s->rot_saved = r;
@@ -1666,6 +1685,7 @@ static void prof_write(struct srv *s)
 	fprintf(f, "# einkd: display policy per app (name<TAB>preset<TAB>custom values; docs/eink-center.md)\n");
 	if (s->def_stored) fprintf(f, "*\t%s\n", einkd_profile_names[s->def_profile]);   /* default for other apps */
 	if (s->rot) fprintf(f, "!rotation\t%d\n", s->rot);
+	if (s->kbd_stored) fprintf(f, "!keyboard\t%s\n", LAYOUTS[s->kbd_layout].name);
 	if (s->sleep_stored) fprintf(f, "!sleep\t%s\n", sleep_mode_names[s->p.sleep_mode]);
 	if (s->sleep_opt_stored) {
 		char o[64];
@@ -2066,6 +2086,8 @@ static int key_code(struct srv *s, int i)
 	if (!strncmp(a, "ko:", 3)) return KEY_KO_BASE + i;
 	return 0;
 }
+
+static int kbd_connected(struct srv *s);
 
 static void ctl_reply(struct client *c, int status, const char *text)
 {
@@ -2608,6 +2630,17 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 		if (ctext && *ctext) fprintf(stderr, "einkd: sleep screen %s\n", text);
 		ctl_reply(c, 0, text);
 		return;
+	case EINKD_CTL_KEYBOARD:
+		if (ctext && *ctext) {
+			int l = layout_find(ctext);
+			if (l < 0) { ctl_reply(c, EINVAL, "keyboard layout us|de"); return; }
+			s->kbd_layout = l;
+			s->kbd_stored = 1;
+			prof_write(s);
+		}
+		snprintf(text, sizeof text, "layout=%s connected=%d", LAYOUTS[s->kbd_layout].name, kbd_connected(s));
+		ctl_reply(c, 0, text);
+		return;
 	case EINKD_CTL_IDLE:
 		if (q->arg != EINKD_PROFILE_BACK) {
 			if (q->arg > 1440) { ctl_reply(c, EINVAL, "0..1440 minutes"); return; }
@@ -2984,6 +3017,143 @@ static int open_input(const char *path, int *keyzone)
 	return found;
 }
 
+/* ======================= external keyboard ======================= */
+
+/* Bluetooth (or any other) keyboards: every evdev device with letters, Enter and space is taken (EVIOCGRAB: the
+ * kernel console and logind must not act on its keys) as soon as it appears in /dev/input (inotify). Keys go to
+ * the app in front as KEY messages with their text; done here: Esc closes an open overlay, the Super key alone is
+ * Home. EINKD_KBD (tests): a path pattern used instead of the event devices, without the ioctls. */
+static int kbd_is_keyboard(int fd)
+{
+	unsigned char bits[KEY_CNT / 8 + 1] = { 0 };
+	if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0) return 0;
+	static const int need[] = { KEY_A, KEY_Z, KEY_ENTER, KEY_SPACE };
+	for (size_t i = 0; i < sizeof need / sizeof need[0]; i++)
+		if (!(bits[need[i] / 8] & 1 << need[i] % 8)) return 0;
+	return 1;
+}
+
+static void kbd_scan(struct srv *s)
+{
+	glob_t g;
+	const char *test = getenv("EINKD_KBD");
+	if (glob(test ? test : "/dev/input/event*", 0, NULL, &g) != 0) return;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		int slot = -1, known = 0;
+		for (int k = 0; k < NKBD; k++) {
+			if (s->kbd_fd[k] < 0) { if (slot < 0) slot = k; }
+			else if (!strcmp(s->kbd_path[k], g.gl_pathv[i])) known = 1;
+		}
+		if (known || slot < 0 || strlen(g.gl_pathv[i]) >= sizeof s->kbd_path[0]) continue;
+		int fd = open(g.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0) continue;
+		if (!test && (!kbd_is_keyboard(fd) || ioctl(fd, EVIOCGRAB, 1) < 0)) { close(fd); continue; }
+		s->kbd_fd[slot] = fd;
+		strcpy(s->kbd_path[slot], g.gl_pathv[i]);
+		fprintf(stderr, "einkd: keyboard connected (%s)\n", g.gl_pathv[i]);
+	}
+	globfree(&g);
+}
+
+static int kbd_connected(struct srv *s)
+{
+	for (int k = 0; k < NKBD; k++) if (s->kbd_fd[k] >= 0) return 1;
+	return 0;
+}
+
+static int kbd_mods(struct srv *s)
+{
+	const uint8_t *d = s->kbd_down;
+	return (d[KEY_LEFTSHIFT] | d[KEY_RIGHTSHIFT] ? EINKD_MOD_SHIFT : 0) | (d[KEY_LEFTCTRL] | d[KEY_RIGHTCTRL] ? EINKD_MOD_CTRL : 0) |
+	       (d[KEY_LEFTALT] ? EINKD_MOD_ALT : 0) |
+	       (d[KEY_RIGHTALT] ? (LAYOUTS[s->kbd_layout].altgr ? EINKD_MOD_ALTGR : EINKD_MOD_ALT) : 0) |
+	       (d[KEY_LEFTMETA] | d[KEY_RIGHTMETA] ? EINKD_MOD_META : 0) | (s->kbd_caps ? EINKD_MOD_CAPS : 0);
+}
+
+static void kbd_key(struct srv *s, int code, int value, long long now)
+{
+	if (code <= 0 || code >= NKBDKEYS || value < 0 || value > 2) return;
+	int meta = code == KEY_LEFTMETA || code == KEY_RIGHTMETA, awake = !s->asleep && s->sleep_phase == SLEEP_NONE;
+	s->last_input = s->last_touch = now;
+	s->kbd_down[code] = value != 0;
+	if (awake) s->wake_on = 1;                  /* output off at idle: on again while the app reacts */
+	if (value == 1) {
+		s->kbd_to[code] = 0;
+		s->kbd_meta = meta;                 /* any other key: the Super key is part of a combination */
+		if (code == KEY_CAPSLOCK) s->kbd_caps ^= 1;
+		if (!awake) { s->kbd_meta = 0; return; }
+		if (s->fb_open || s->pw_wait) {     /* einkd's own power menu, as with the soft keys */
+			if (code == KEY_ESC) { fb_close(s, now); s->pw_wait = 0; }
+			return;
+		}
+		if (s->ovl_open) {                  /* the overlay covers the app: no typing into it */
+			if (code == KEY_ESC) ovl_close(s, now, 1);
+			return;
+		}
+		int f = focused(s);
+		if (f >= 0 && (s->cl[f].flags & EINKD_FL_KEYS)) s->kbd_to[code] = s->cl[f].id;
+	} else if (value == 0 && meta && s->kbd_meta) {
+		s->kbd_meta = 0;
+		if (awake && !s->fb_open) {
+			if (s->ovl_open) ovl_close(s, now, 1);
+			go_home(s, now);
+		}
+	}
+	if (!s->kbd_to[code]) return;
+	for (int i = 0; i < MAXCL; i++) {           /* the release goes where the press went */
+		if (s->cl[i].fd < 0 || s->cl[i].id != s->kbd_to[code]) continue;
+		if (value == 2 && (i != focused(s) || !awake || s->ovl_open)) break;
+		struct einkd_key m;
+		memset(&m, 0, sizeof m);
+		einkd_hdr_init(&m.h, EINKD_KEY, sizeof m);
+		m.code = (uint16_t)code;
+		m.value = (uint16_t)value;
+		m.mods = (uint16_t)kbd_mods(s);
+		key_text(s->kbd_layout, code, m.mods, m.text);
+		send_msg(&s->cl[i], &m, sizeof m);
+		break;
+	}
+	if (value == 0) s->kbd_to[code] = 0;
+}
+
+static void kbd_read(struct srv *s, int k, long long now)
+{
+	struct input_event ev[32];
+	ssize_t n;
+	while ((n = read(s->kbd_fd[k], ev, sizeof ev)) > 0)
+		for (size_t i = 0; i < (size_t)n / sizeof ev[0]; i++) {
+			if (ev[i].type == EV_KEY) kbd_key(s, ev[i].code, ev[i].value, now);
+			else if (ev[i].type == EV_SYN && ev[i].code == SYN_DROPPED)    /* releases may be lost */
+				for (int c = 1; c < NKBDKEYS; c++) if (s->kbd_down[c]) kbd_key(s, c, 0, now);
+		}
+	if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+	close(s->kbd_fd[k]);                        /* disconnected */
+	s->kbd_fd[k] = -1;
+	fprintf(stderr, "einkd: keyboard gone\n");
+	s->kbd_meta = 0;
+	for (int c = 1; c < NKBDKEYS; c++) if (s->kbd_down[c]) kbd_key(s, c, 0, now);
+	s->kbd_caps = 0;
+}
+
+static void kbd_init(struct srv *s)
+{
+	char dir[128];
+	snprintf(dir, sizeof dir, "%s", env_or("EINKD_KBD", "/dev/input/event*"));
+	char *sl = strrchr(dir, '/');
+	if (sl) *sl = 0;
+	s->kbd_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (s->kbd_watch >= 0 && inotify_add_watch(s->kbd_watch, dir, IN_CREATE | IN_ATTRIB) < 0)
+		fprintf(stderr, "einkd: %s: %s\n", dir, strerror(errno));
+	kbd_scan(s);
+}
+
+static void kbd_changed(struct srv *s)
+{
+	char buf[4096];
+	while (read(s->kbd_watch, buf, sizeof buf) > 0) ;
+	kbd_scan(s);
+}
+
 /* ======================= hardware ======================= */
 
 struct hw {
@@ -3274,6 +3444,10 @@ int main(int argc, char **argv)
 	else if (s.in_fd >= 0 && !input && ioctl(s.in_fd, EVIOCGRAB, 1) < 0)
 		fprintf(stderr, "einkd: EVIOCGRAB: %s\n", strerror(errno));
 
+	for (int k = 0; k < NKBD; k++) s.kbd_fd[k] = -1;
+	s.kbd_watch = -1;
+	if (!no_input && (!fake || getenv("EINKD_KBD"))) kbd_init(&s);   /* never the host's keyboard in tests */
+
 	const char *path = einkd_sock_path();
 	int ls = listen_socket(path);
 	if (ls < 0) { perror("einkd: socket"); return 1; }
@@ -3380,10 +3554,13 @@ int main(int argc, char **argv)
 		}
 		int timeout = next == LLONG_MAX ? -1 : (int)(next - now < 0 ? 0 : next - now);
 
-		struct pollfd pfd[MAXCL + 2];
-		int map[MAXCL + 2], n = 0;
+		struct pollfd pfd[MAXCL + 3 + NKBD];
+		int map[MAXCL + 3 + NKBD], n = 0;
 		pfd[n] = (struct pollfd){ ls, POLLIN, 0 }; map[n++] = -1;
 		if (s.in_fd >= 0) { pfd[n] = (struct pollfd){ s.in_fd, POLLIN, 0 }; map[n++] = -2; }
+		if (s.kbd_watch >= 0) { pfd[n] = (struct pollfd){ s.kbd_watch, POLLIN, 0 }; map[n++] = -3; }
+		for (int i = 0; i < NKBD; i++)
+			if (s.kbd_fd[i] >= 0) { pfd[n] = (struct pollfd){ s.kbd_fd[i], POLLIN, 0 }; map[n++] = -10 - i; }
 		for (int i = 0; i < MAXCL; i++)
 			if (s.cl[i].fd >= 0) { pfd[n] = (struct pollfd){ s.cl[i].fd, POLLIN, 0 }; map[n++] = i; }
 		struct timespec pto = { timeout / 1000, (long)(timeout % 1000) * 1000000L };
@@ -3406,6 +3583,10 @@ int main(int argc, char **argv)
 				}
 			} else if (map[k] == -2) {
 				read_input(&s, now);
+			} else if (map[k] == -3) {
+				kbd_changed(&s);
+			} else if (map[k] <= -10) {
+				kbd_read(&s, -10 - map[k], now);
 			} else {
 				int i = map[k];
 				union einkd_msg m;
@@ -3530,6 +3711,30 @@ int main(int argc, char **argv)
 		assert(grey == 64 * 32 && white > grey * 2 / 5 && white < grey * 3 / 5);
 		kms_fill(dst, EINKD_W, src, (struct rect){ 600, 0, 603, 3 });
 		assert(dst[601] == 128);                                                          /* no dither: true grey */
+	}
+	{       /* keyboard layouts */
+		static const struct { int l, code, mods; const char *want; } K[] = {
+			{ 0, KEY_Y, 0, "y" }, { 0, KEY_Y, EINKD_MOD_SHIFT, "Y" }, { 0, KEY_Y, EINKD_MOD_CAPS, "Y" },
+			{ 0, KEY_Y, EINKD_MOD_CAPS | EINKD_MOD_SHIFT, "y" }, { 0, KEY_2, EINKD_MOD_SHIFT, "@" },
+			{ 0, KEY_2, EINKD_MOD_CAPS, "2" }, { 0, KEY_GRAVE, EINKD_MOD_SHIFT, "~" }, { 0, KEY_APOSTROPHE, 0, "'" },
+			{ 0, KEY_SLASH, EINKD_MOD_SHIFT, "?" }, { 0, KEY_BACKSLASH, EINKD_MOD_SHIFT, "|" }, { 0, KEY_EQUAL, 0, "=" },
+			{ 0, KEY_SPACE, 0, " " }, { 0, KEY_ENTER, 0, "" }, { 0, KEY_BACKSPACE, 0, "" }, { 0, KEY_LEFTCTRL, 0, "" },
+			{ 0, KEY_F1, 0, "" }, { 0, KEY_LEFTSHIFT, 0, "" }, { 0, KEY_KP5, 0, "5" }, { 0, KEY_KPDOT, 0, "." },
+			{ 0, KEY_NUMLOCK, 0, "" }, { 0, KEY_LEFTALT, 0, "" }, { 0, KEY_CAPSLOCK, 0, "" }, { 0, KEY_C, EINKD_MOD_CTRL, "c" },
+			{ 1, KEY_Y, 0, "z" }, { 1, KEY_Z, 0, "y" }, { 1, KEY_SEMICOLON, 0, "ö" }, { 1, KEY_SEMICOLON, EINKD_MOD_CAPS, "Ö" },
+			{ 1, KEY_MINUS, 0, "ß" }, { 1, KEY_MINUS, EINKD_MOD_CAPS, "ß" }, { 1, KEY_MINUS, EINKD_MOD_SHIFT, "?" },
+			{ 1, KEY_Q, EINKD_MOD_ALTGR, "@" }, { 1, KEY_E, EINKD_MOD_ALTGR, "€" }, { 1, KEY_W, EINKD_MOD_ALTGR, "" },
+			{ 1, KEY_7, EINKD_MOD_ALTGR, "{" }, { 1, KEY_0, EINKD_MOD_ALTGR, "}" }, { 1, KEY_MINUS, EINKD_MOD_ALTGR, "\\" },
+			{ 1, KEY_RIGHTBRACE, EINKD_MOD_ALTGR, "~" }, { 1, KEY_M, EINKD_MOD_ALTGR, "µ" }, { 1, KEY_3, EINKD_MOD_SHIFT, "§" },
+			{ 1, KEY_102ND, EINKD_MOD_ALTGR, "|" }, { 1, KEY_KPDOT, 0, "," }, { 1, KEY_A, EINKD_MOD_ALTGR, "" },
+		};
+		for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) {
+			char x[8];
+			key_text(K[i].l, K[i].code, K[i].mods, x);
+			if (strcmp(x, K[i].want)) fprintf(stderr, "layout %d key %d mods %d: \"%s\"\n", K[i].l, K[i].code, K[i].mods, x);
+			assert(!strcmp(x, K[i].want));
+		}
+		assert(layout_find("de") == 1 && layout_find("fr") < 0);
 	}
 	assert(keyzone_key(0) == 0 && keyzone_key(160) == 0 && keyzone_key(352) == 1 && keyzone_key(562) == 2 &&
 	       keyzone_key(739) == 3 && keyzone_key(970) == 4 && keyzone_key(1071) == 4 && keyzone_key(255) == 0 &&

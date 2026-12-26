@@ -29,6 +29,7 @@
 class QSocketNotifier;
 class QPointingDevice;
 struct einkd_input;
+struct einkd_key;
 
 class QEinkdScreen : public QPlatformScreen
 {
@@ -70,6 +71,7 @@ private:
     void readMessages();
     void handle(const void *msg, int len);
     void input(const einkd_input &in);
+    void key(const einkd_key &k);
     void sendSleepReady();
     void prop(const char *name, const QVariant &v);
     int refreshClass();

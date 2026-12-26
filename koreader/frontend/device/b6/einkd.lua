@@ -29,6 +29,7 @@ struct einkd_ctl_reply { struct einkd_hdr h; int32_t status; char text[1024]; };
 struct einkd_ctl_text { struct einkd_hdr h; uint16_t op, arg; char text[256]; };
 struct einkd_profile { struct einkd_hdr h; uint16_t profile, flags; };
 struct einkd_orient { struct einkd_hdr h; uint16_t rotation, pad; };
+struct einkd_key { struct einkd_hdr h; uint16_t code, value, mods, pad; char text[8]; };
 union einkd_msg {
     struct einkd_hdr h;
     struct einkd_configure configure;
@@ -37,23 +38,24 @@ union einkd_msg {
     struct einkd_ctl_reply reply;
     struct einkd_profile profile;
     struct einkd_orient orient;
+    struct einkd_key key;
 };
 ]]
 
 assert(ffi.sizeof("struct einkd_hello") == 48 and ffi.sizeof("struct einkd_configure") == 72
     and ffi.sizeof("struct einkd_damage") == 20 and ffi.sizeof("struct einkd_input") == 12 + 16 * 32
     and ffi.sizeof("struct einkd_sleep") == 16 and ffi.sizeof("struct einkd_profile") == 12
-    and ffi.sizeof("struct einkd_orient") == 12, "einkd: struct sizes differ from einkd_proto.h")
+    and ffi.sizeof("struct einkd_orient") == 12 and ffi.sizeof("struct einkd_key") == 24, "einkd: struct sizes differ from einkd_proto.h")
 
 local M = {
     VERSION = 2,
     MAGIC = 0x324b4945, -- "EIK2"
     ROLE_APP = 1, ROLE_LAUNCHER = 2, ROLE_STATUSBAR = 3, ROLE_CONTROL = 4,
-    FL_FULLSCREEN = 1, FL_SLEEP = 2, FL_PROFILE = 4, FL_ROTATES = 8,
+    FL_FULLSCREEN = 1, FL_SLEEP = 2, FL_PROFILE = 4, FL_ROTATES = 8, FL_KEYS = 16,
     RF_AUTO = 0, RF_FULL = 1, RF_PARTIAL = 2, RF_UI = 3, RF_FAST = 4, RF_A2 = 5,
     HELLO = 1, DAMAGE = 2, SLEEP_READY = 3, SET_PROFILE = 5,
     CONFIGURE = 0x81, VISIBLE = 0x82, HIDDEN = 0x83, INPUT = 0x84,
-    PREPARE_SLEEP = 0x85, RESUMED = 0x86, CTL_REPLY = 0x87, PROFILE = 0x89, ORIENT = 0x8c,
+    PREPARE_SLEEP = 0x85, RESUMED = 0x86, CTL_REPLY = 0x87, PROFILE = 0x89, ORIENT = 0x8c, KEY = 0x8d,
     CTL = 4, CTL_APP_POLICY = 10,
     -- refresh profiles (einkd.h); PROFILE_BACK drops the temporary (or with PERSIST the stored) one
     -- presets + custom (the app's own values, set with `einkctl app-policy`; docs/eink-center.md)

@@ -18,6 +18,7 @@
  *   einkctl sleep-mode [MODE]    how the sleep screen is drawn: gc16 (one full refresh in 16 greys), hd, regal
  *                                (flash, then a pass in that mode), app (as the app sends it); stored; no
  *                                argument: query
+ *   einkctl keyboard [us|de]     key layout of external keyboards; stored; no argument: query
  *   einkctl clean                full GC16 update of the screen
  *   einkctl sleep                let the focused app draw its sleep screen, wait until the panel is
  *                                done; einkd then sends nothing to the panel until "resume"
@@ -202,6 +203,8 @@ int main(int argc, char **argv)
 		}
 		return ctl(EINKD_CTL_SLEEP_MODE, m, 1, 2000);
 	}
+	if (!strcmp(cmd, "keyboard") && argc <= 3)
+		return ctl_text(EINKD_CTL_KEYBOARD, argc == 3 ? argv[2] : "", 2000);
 	if (argc == 3 && !strcmp(cmd, "sleep") && !strcmp(argv[2], "clock"))   /* with the clock on the sleep screen */
 		return ctl(EINKD_CTL_SLEEP, 1, 0, 6000);
 	if (argc == 3 && !strcmp(cmd, "sleep-clock") && !strcmp(argv[2], "off"))
@@ -272,6 +275,7 @@ usage:
 		"       einkctl launch NAME\n"
 		"       einkctl idle [MINUTES]   (auto sleep; 0 = off)\n"
 		"       einkctl rotate [0|1|2|3|portrait|left|upside-down|right]\n"
+		"       einkctl keyboard [us|de]   (layout of external keyboards)\n"
 		"       einkctl sleep-mode [gc16|hd|regal|app]   (how the sleep screen is drawn)\n"
 		"       einkctl sleep-screen [screen=dim|keep] [blur=0..4] [wake=app|page] [clock=off|charging|always]\n"
 		"                            [cover=keep|frost]\n"

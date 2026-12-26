@@ -16,7 +16,7 @@ function framebuffer:init()
     -- FL_ROTATES: the surface stays portrait in every system rotation; KOReader draws rotated itself
     -- (ORIENT -> input_einkd.applyRotation) and gets portrait touch, which its gesture detector rotates
     self.conn = einkd.connect(einkd.ROLE_APP,
-        einkd.FL_FULLSCREEN + einkd.FL_SLEEP + einkd.FL_PROFILE + einkd.FL_ROTATES, "koreader")
+        einkd.FL_FULLSCREEN + einkd.FL_SLEEP + einkd.FL_PROFILE + einkd.FL_ROTATES + einkd.FL_KEYS, "koreader")
     local c = self.conn
     self.bb = BB.new(c.w, c.h, BB.TYPE_BB8, c.mem, c.stride, c.stride)
     self.bb:fill(BB.COLOR_WHITE)

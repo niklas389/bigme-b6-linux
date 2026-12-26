@@ -48,6 +48,8 @@ public:
     // sleep-screen options (CTL_SLEEP_SCREEN): key screen (dim, keep), blur (0..4), wake (app, page)
     Q_INVOKABLE QString sleepScreenOption(const QString &key);
     Q_INVOKABLE void setSleepScreenOption(const QString &key, const QString &value);
+    Q_INVOKABLE QString keyboardLayout();                // external keyboard: us, de (CTL_KEYBOARD)
+    Q_INVOKABLE void setKeyboardLayout(const QString &layout);
     Q_INVOKABLE QStringList keys();                      // 5 actions
     Q_INVOKABLE void setKey(int key, const QString &action);   // key 1..5
     Q_INVOKABLE QStringList apps() const;                // app names (/usr/share/b6/apps), for app:NAME

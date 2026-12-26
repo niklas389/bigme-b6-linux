@@ -271,6 +271,37 @@ __attribute__((unused)) static int render(struct term *t, struct view *v, int *f
 	return *first;
 }
 
+/* ---------------- external keyboard ---------------- */
+
+/* External keyboard: the bytes a key types (0 = none). */
+__attribute__((unused)) static int key_bytes(const struct einkd_key *k, char *out, size_t n)
+{
+	static const struct { int code; const char *out; } T[] = {
+		{ KEY_ENTER, "\r" }, { KEY_KPENTER, "\r" }, { KEY_BACKSPACE, "\x7f" }, { KEY_ESC, "\x1b" },
+		{ KEY_UP, "\x1b[A" }, { KEY_DOWN, "\x1b[B" }, { KEY_RIGHT, "\x1b[C" }, { KEY_LEFT, "\x1b[D" },
+		{ KEY_HOME, "\x1b[H" }, { KEY_END, "\x1b[F" }, { KEY_INSERT, "\x1b[2~" }, { KEY_DELETE, "\x1b[3~" },
+		{ KEY_PAGEUP, "\x1b[5~" }, { KEY_PAGEDOWN, "\x1b[6~" },
+		{ KEY_F1, "\x1bOP" }, { KEY_F2, "\x1bOQ" }, { KEY_F3, "\x1bOR" }, { KEY_F4, "\x1bOS" },
+		{ KEY_F5, "\x1b[15~" }, { KEY_F6, "\x1b[17~" }, { KEY_F7, "\x1b[18~" }, { KEY_F8, "\x1b[19~" },
+		{ KEY_F9, "\x1b[20~" }, { KEY_F10, "\x1b[21~" }, { KEY_F11, "\x1b[23~" }, { KEY_F12, "\x1b[24~" },
+	};
+	const char *alt = k->mods & EINKD_MOD_ALT ? "\x1b" : "";
+	if (k->code == KEY_TAB) return snprintf(out, n, "%s", k->mods & EINKD_MOD_SHIFT ? "\x1b[Z" : "\t");
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+		if (T[i].code == k->code) return snprintf(out, n, "%s%s", alt, T[i].out);
+	if (!k->text[0] || (k->mods & EINKD_MOD_META)) return 0;
+	if (k->mods & EINKD_MOD_CTRL) {             /* Ctrl+A..Z, @ [ \ ] ^ _, Ctrl+space = NUL */
+		int c = (unsigned char)k->text[0], a = alt[0] != 0;
+		if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+		if (c == ' ') c = '@';
+		if (c < '@' || c > '_' || k->text[1]) return 0;
+		out[0] = 0x1b;
+		out[a] = (char)(c - '@');
+		return a + 1;
+	}
+	return snprintf(out, n, "%s%.7s", alt, k->text);
+}
+
 #ifndef EINKTERM_SELFTEST
 /* ---------------- main ---------------- */
 
@@ -414,7 +445,7 @@ int main(int argc, char **argv)
 	static struct font font;
 	if (font_load(&font, font_path) < 0) { fprintf(stderr, "einkterm: cannot load PSF font %s\n", font_path); return 1; }
 	struct einkd_conn ec;
-	if (einkd_connect(&ec, EINKD_ROLE_APP, fullscreen ? EINKD_FL_FULLSCREEN : 0, "einkterm") < 0) {
+	if (einkd_connect(&ec, EINKD_ROLE_APP, (fullscreen ? EINKD_FL_FULLSCREEN : 0) | EINKD_FL_KEYS, "einkterm") < 0) {
 		perror("einkterm: connect to einkd");
 		return 1;
 	}
@@ -492,6 +523,10 @@ int main(int argc, char **argv)
 			int type;
 			while ((type = einkd_recv(&ec, &m)) > 0)
 				if (type == EINKD_INPUT) on_input(&u, &m.input);
+				else if (type == EINKD_KEY && m.key.value) {
+					char b[16];
+					emit(b, key_bytes(&m.key, b, sizeof b));
+				}
 			if (type == 0 || (type < 0 && errno != EAGAIN && errno != EINTR)) {
 				fprintf(stderr, "einkterm: lost einkd\n");
 				ret = 1;
@@ -552,6 +587,24 @@ int main(void)
 	assert(at(&t, 0, 1)->ch == 0xe4);
 	feed(&t, "\033[?25l");
 	assert(t.cursor_on == 0);
+
+	{       /* external keyboard */
+		static const struct { int code, mods; const char *text, *want; int n; } K[] = {
+			{ KEY_A, 0, "a", "a", 1 }, { KEY_A, EINKD_MOD_CTRL, "a", "\001", 1 }, { KEY_C, EINKD_MOD_CTRL, "c", "\003", 1 },
+			{ KEY_LEFTBRACE, EINKD_MOD_CTRL, "[", "\033", 1 }, { KEY_SPACE, EINKD_MOD_CTRL, " ", "\0", 1 },
+			{ KEY_X, EINKD_MOD_ALT, "x", "\033x", 2 }, { KEY_X, EINKD_MOD_ALT | EINKD_MOD_CTRL, "x", "\033\030", 2 },
+			{ KEY_1, EINKD_MOD_CTRL, "1", "", 0 }, { KEY_A, EINKD_MOD_META, "a", "", 0 }, { KEY_LEFTSHIFT, 1, "", "", 0 },
+			{ KEY_SEMICOLON, 0, "\xc3\xb6", "\xc3\xb6", 2 }, { KEY_ENTER, 0, "", "\r", 1 }, { KEY_BACKSPACE, 0, "", "\x7f", 1 },
+			{ KEY_UP, 0, "", "\033[A", 3 }, { KEY_TAB, 0, "", "\t", 1 }, { KEY_TAB, EINKD_MOD_SHIFT, "", "\033[Z", 3 },
+			{ KEY_ESC, 0, "", "\033", 1 }, { KEY_DELETE, 0, "", "\033[3~", 4 },
+		};
+		for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) {
+			struct einkd_key k = { .code = (uint16_t)K[i].code, .value = 1, .mods = (uint16_t)K[i].mods };
+			char b[16];
+			strcpy(k.text, K[i].text);
+			assert(key_bytes(&k, b, sizeof b) == K[i].n && !memcmp(b, K[i].want, (size_t)K[i].n));
+		}
+	}
 
 	/* PSF2 with Unicode table: glyph 1 = 'A' and U+00C4, glyph 0 = '?' */
 	uint8_t psf[32 + 2 * 2 + 16];

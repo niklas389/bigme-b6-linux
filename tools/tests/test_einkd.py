@@ -33,6 +33,8 @@ MAGIC = 0x324B4945
 HELLO, DAMAGE, SLEEP_READY, CTL = 1, 2, 3, 4
 CONFIGURE, VISIBLE, HIDDEN, INPUT, PREPARE_SLEEP, RESUMED, CTL_REPLY, FOCUS, PROFILE, LAUNCH, PAGE, ORIENT = \
     range(0x81, 0x8D)
+KBKEY = 0x8D
+FL_KEYS = 16
 SET_PROFILE = 5
 APP, LAUNCHER, STATUSBAR, CONTROL, OVERLAY = 1, 2, 3, 4, 5
 FL_FULLSCREEN, FL_SLEEP, FL_PROFILE, FL_ROTATES = 1, 2, 4, 8
@@ -1277,6 +1279,129 @@ def test_idle_output(exe, tmp):
         srv.stop()
 
 
+def test_keyboard(exe, ctl, tmp):
+    """External keyboard: taken when it appears, keys with text to the app in front (only with FL_KEYS), layout
+    stored, Super alone = Home, Esc closes the overlay, releases follow their press, gone = releases."""
+    d = tempfile.mkdtemp(dir=tmp)
+    kbd = os.path.join(d, "event7")
+    A, C, Y, ESC, SHIFT, CTRL, META, CAPS = 30, 46, 21, 1, 42, 29, 125, 58
+
+    def einkctl(*args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    def flush(*cs):
+        for c in cs:
+            try:
+                while True:
+                    c.recv(0.2)
+            except socket.timeout:
+                pass
+
+    def ev(code, value):
+        os.write(kw, struct.pack("<qqHHiqqHHi", 0, 0, EV_KEY, code, value, 0, 0, EV_SYN, 0, 0))
+
+    def keys(c, n):
+        """the next n messages of a client, all KEY: (code, value, mods, text)"""
+        out = []
+        for _ in range(n):
+            code, value, mods, _, text = struct.unpack("<HHHH8s", c.expect(KBKEY))
+            out.append((code, value, mods, text.rstrip(b"\0").decode()))
+        return out
+
+    def start():
+        s = Server(exe, tmp, env={"EINKD_KBD": os.path.join(d, "event*")})
+        time.sleep(0.2)
+        return s
+
+    srv = start()
+    kw = None
+    try:
+        launcher = Client(srv.sock, LAUNCHER, FL_KEYS, "launcher")
+        old = Client(srv.sock, APP, 0, "old")
+        a = Client(srv.sock, APP, FL_KEYS, "app")
+        ov = Client(srv.sock, OVERLAY, FL_KEYS, "overlay")
+        assert einkctl("keyboard").stdout.strip() == "layout=us connected=0"
+        os.mkfifo(kbd)                                          # the keyboard connects while einkd runs
+        kw = os.open(kbd, os.O_RDWR)
+        os.chmod(kbd, 0o600)
+        time.sleep(0.3)
+        assert einkctl("keyboard").stdout.strip() == "layout=us connected=1"
+        flush(launcher, old, a, ov)
+        ev(A, 1); ev(A, 2); ev(A, 0)
+        assert keys(a, 3) == [(A, 1, 0, "a"), (A, 2, 0, "a"), (A, 0, 0, "a")]
+        ev(SHIFT, 1); ev(Y, 1); ev(Y, 0); ev(SHIFT, 0)
+        assert keys(a, 4) == [(SHIFT, 1, 1, ""), (Y, 1, 1, "Y"), (Y, 0, 1, "Y"), (SHIFT, 0, 0, "")]
+        ev(CTRL, 1); ev(C, 1); ev(C, 0); ev(CTRL, 0)
+        assert keys(a, 4)[1] == (C, 1, 2, "c")
+        ev(CAPS, 1); ev(CAPS, 0); ev(A, 1); ev(A, 0); ev(CAPS, 1); ev(CAPS, 0)
+        assert keys(a, 6)[2] == (A, 1, 32, "A")
+        r = einkctl("keyboard", "fr")
+        assert r.returncode != 0
+        assert einkctl("keyboard", "de").stdout.strip() == "layout=de connected=1"
+        ev(Y, 1); ev(Y, 0)
+        assert keys(a, 2)[0] == (Y, 1, 0, "z")
+        for c in (launcher, old, ov):
+            c.quiet(0.05)
+        # overlay open: nothing is typed into the covered app, Esc closes it
+        einkctl("overlay", "open")
+        flush(a, ov)
+        ev(A, 1); ev(A, 0)
+        a.quiet(); ov.quiet(0.05)
+        ev(ESC, 1); ev(ESC, 0)
+        flush(ov)
+        assert "overlay" in einkctl("list").stdout and "overlay" not in "".join(
+            l for l in einkctl("list").stdout.splitlines() if "visible" in l)
+        a.quiet()
+        # Super + key is no Home; Super alone is; a key held across the change is released where it was pressed
+        ev(META, 1); ev(A, 1); ev(A, 0); ev(META, 0)
+        assert [k[2] for k in keys(a, 4)] == [16, 16, 16, 0]
+        ev(A, 1)
+        keys(a, 1)
+        ev(META, 1); ev(META, 0)
+        flush(launcher)
+        ev(A, 2); ev(A, 0); ev(C, 1); ev(C, 0)
+        assert keys(launcher, 2)[0][:2] == (C, 1)
+        got = []
+        try:
+            while True:
+                t, body = a.recv(0.3)
+                if t == KBKEY:
+                    got.append(struct.unpack("<HH", body[:4]))
+        except socket.timeout:
+            pass
+        assert got == [(META, 1), (META, 0), (A, 0)] or got == [(META, 1), (A, 0), (META, 0)], got
+        # an app without the flag gets nothing
+        oid = [l.split()[0] for l in einkctl("list").stdout.splitlines() if " old " in l][0].strip(":#")
+        assert einkctl("focus", oid).returncode == 0
+        flush(old, launcher)
+        ev(A, 1); ev(A, 0)
+        old.quiet(); launcher.quiet(0.05)
+        # disconnect with a key held: released
+        einkctl("home")
+        flush(launcher)
+        ev(C, 1)
+        keys(launcher, 1)
+        os.unlink(kbd)
+        os.close(kw)
+        kw = None
+        assert keys(launcher, 1)[0][:2] == (C, 0)
+        assert einkctl("keyboard").stdout.strip() == "layout=de connected=0"
+        for c in (launcher, old, a, ov):
+            c.close()
+    finally:
+        if kw is not None:
+            os.close(kw)
+        err = srv.stop()
+    assert "keyboard connected" in err and "keyboard gone" in err
+    srv = start()                                               # the layout is stored
+    try:
+        assert einkctl("keyboard").stdout.strip() == "layout=de connected=0"
+        einkctl("keyboard", "us")
+    finally:
+        srv.stop()
+    print("  external keyboard: hotplug, text, layouts, overlay, Home, releases ok")
+
+
 def test_idle(exe, ctl, tmp):
     """Auto sleep: AUTO_SLEEP from the power config (a "minute" is 400 ms here), the command runs after
     that long without input, touch resets the timer, CTL_IDLE queries and sets (0 = off)."""
@@ -2034,6 +2159,7 @@ def main():
         test_policies(exe, ctl, t)
         test_keys(exe, ctl, t)
         test_keyzone(exe, t)
+        test_keyboard(exe, ctl, t)
         test_idle(exe, ctl, t)
         test_idle_output(exe, t)
         test_power_fallback(exe, ctl, t)

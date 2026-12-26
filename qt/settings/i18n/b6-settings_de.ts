@@ -1058,6 +1058,18 @@
 <context>
     <name>BluetoothDevicePage</name>
     <message>
+        <source>Key layout</source>
+        <translation>Tastenbelegung</translation>
+    </message>
+    <message>
+        <source>US (QWERTY)</source>
+        <translation>US (QWERTY)</translation>
+    </message>
+    <message>
+        <source>German (QWERTZ)</source>
+        <translation>Deutsch (QWERTZ)</translation>
+    </message>
+    <message>
         <source>Not found any more. Go back and search again.</source>
         <translation>Nicht mehr gefunden. Bitte zurückgehen und erneut suchen.</translation>
     </message>

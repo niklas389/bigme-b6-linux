@@ -150,6 +150,18 @@ void Settings::setSleepScreenOption(const QString &key, const QString &value)
         ctl(EINKD_CTL_SLEEP_SCREEN, 0, (key + QLatin1Char('=') + value).toUtf8());
 }
 
+QString Settings::keyboardLayout()
+{
+    QByteArray r;
+    if (ctl(EINKD_CTL_KEYBOARD, 0, QByteArray(), &r) != 0 || !r.startsWith("layout=")) return QString();
+    return QString::fromUtf8(r.mid(7).split(' ').first());
+}
+
+void Settings::setKeyboardLayout(const QString &layout)
+{
+    if (layout == QLatin1String("us") || layout == QLatin1String("de")) ctl(EINKD_CTL_KEYBOARD, 0, layout.toUtf8());
+}
+
 QStringList Settings::keys()
 {
     QStringList k(5);
