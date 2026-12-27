@@ -39,7 +39,7 @@ reinstalled (data is synced elsewhere); fresh install, only the device-local fil
   `b6-rescue main`.
   Both roots reinstalled 2026-12-26 from the v1.0.0 packages (`B6_PKGDIR`): rescue first (from main), then main (from
   the rescue root), each booted and checked.
-- `b6-boot-ok.service`: 30 s after the UI is up, `b6slot mark` (LK stops counting the slot) and the counter removed.
+- `b6-boot-ok.service`: 30 s after the UI is up, if the display has shown at least one update, `b6slot mark` (LK stops counting the slot) and the counter removed.
 - `b6-kernel install IMAGE` (from the running Debian): writes the slot not booted, reads it back, pre-arms `para`,
   checks `seccfg`, makes that slot active with **3** tries. After a mainline reboot LK finds no normal reboot
   reason in the RAM console (`exp_type 1`, "abnormal boot"), writes a crash dump to `expdb` and reboots once; that

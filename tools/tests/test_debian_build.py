@@ -188,6 +188,17 @@ def main():
     ok = units()["b6-boot-ok.service"]
     assert "ExecStart=/usr/local/bin/b6slot mark" in ok and "ExecStart=/bin/rm -f /b6boot.count" in ok
     assert "b6slot" in helpers and "b6-boot-ok.service" in enabled
+    # not good without a display: run the unit's own check on the engine's state line
+    chk = re.search(r"^ExecStartPre=/bin/sh -c '(.*)'$", ok, re.M).group(1).replace("$$", "$")
+    assert ok.index("/bin/sleep 30") < ok.index("b6eink/state") < ok.index("ExecStart=/usr/local/bin/b6slot mark")
+    with tempfile.TemporaryDirectory() as td:
+        st = os.path.join(td, "state")
+        chk = chk.replace("/sys/kernel/debug/b6eink/state", st)
+        assert subprocess.run(["sh", "-c", chk]).returncode == 0            # a kernel without the engine
+        for text, good in (("seq 0 busy 0 pending 1 known 0\n", False), ("seq 7 busy 0 pending 0 known 1\n", True),
+                           ("seq 120 busy 1 pending 0\nscanout paused\n", True)):
+            open(st, "w").write(text)
+            assert (subprocess.run(["sh", "-c", chk]).returncode == 0) == good, text
     bk = open(os.path.join(OVL, "usr/local/sbin/b6-kernel")).read()
     ins = bk[bk.index("install)"):bk.index("both)")]
     assert ins.index("prearm") < ins.index('write "$2" "$other"') < ins.index('set-active -t 3 "$other"')
