@@ -25,7 +25,8 @@
    reset re-arms it** (e.g. a test kernel that hangs). Recovery: `01 00 00 00` → `para`+0x1000 via mtkclient
    (LK then clears the state itself), or hold the right-most soft key at power-on.
 6. **EPD PMIC voltages are dangerous for the panel**: never drive TPS65185 or the
-   source drivers with guessed timing/voltages; keep VCOM at the stored −2840 mV.
+   source drivers with guessed timing/voltages; keep VCOM at the stored −2840 mV (this reader's value; every panel
+   has its own, and `b6-epd-pmic.c` has it built in: not for other readers yet, `docs/installer.md`).
    A panel left powered with DC bias can be permanently damaged.
    Driver debugfs (`/sys/kernel/debug/eink_debug/`): never write `vcom`, `wf_ota`, `waveform`, `dc_balance`,
    `frame_data`; image settings (contrast, anti_flicker, …) only after reading the handler (`docs/eink-driver.md`).

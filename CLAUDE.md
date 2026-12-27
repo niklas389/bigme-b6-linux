@@ -132,6 +132,7 @@ Run all self-tests: `sh tools/run_tests.sh` (parallel; failures are repeated alo
 | `docs/vendor-sources.md` | MediaTek connectivity sources: which version the stock modules are, where to look |
 | `docs/eink-engine.md` | plan: e-ink engine as a mainline kernel driver (KMS UAPI, scanout coupling, user space on top) |
 | `docs/packages.md` | packages, APT archive, CI workflow, one-time setup, moving a reader to the packages |
+| `docs/installer.md` | plan: installer for other readers (backup, unlock, trial, install, way back), what is still tied to this reader |
 | `docs/debian.md` | plan: Debian (systemd, trixie) root for the mainline kernel, steps D1–D5 |
 | `docs/system-app.md` | design: resident Qt system app (status bar, quick menu, power menu), einkd Qt platform plugin, steps Q0–Q5 |
 | `docs/porting-options.md` | approaches, kernel limits, mainline assessment and odds |

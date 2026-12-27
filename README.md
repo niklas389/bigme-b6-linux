@@ -9,7 +9,10 @@ This is an independent project and has no connection to Bigme.
 > **There is no installer for other readers yet.** The system runs every day on one reader. Installing it on another one
 > still takes manual steps, an unlocked boot loader and files taken from that reader's own firmware, and a mistake can
 > leave a reader that does not start. Bigme publishes no firmware images: **without your own full backup there is no way back
-> to Android.** An installer is planned. Read [docs/safety.md](docs/safety.md) before you try anything.
+> to Android.** An installer is planned ([docs/installer.md](docs/installer.md)).
+>
+> **Do not run these packages on another reader yet:** the display driver sets the panel voltage (VCOM) of the one reader it was
+> made on. Every panel has its own value, and a wrong one can damage it. Read [docs/safety.md](docs/safety.md) before you try anything.
 
 ## What works
 
