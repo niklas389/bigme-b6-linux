@@ -34,7 +34,7 @@ Changes (all can be tested on the present reader, where the result has to be ide
 ## How it works
 
 Two parts:
-- **Program on the computer** (`b6-install`, Python, no extra modules). Uses `mtkclient` for the backup and as the emergency way, and
+- **Program on the computer** (`b6-install`, Python, no extra modules; Linux only, the owner's decision 2026-12-27). Uses `mtkclient` for the backup and as the emergency way, and
   `fastboot` for unlocking and the first start. Both are installed by the user from their sources; `mtkclient` brings
   MediaTek files that we do not redistribute.
 - **Installer image**: our kernel with a small system that runs entirely in memory. It is started from a boot slot, shows its state
@@ -54,6 +54,7 @@ Android is not needed for it (no root, no app).
 | 5 | **Unlock** (`fastboot flashing unlock`, confirmed on the reader). Android erases its user data here | yes |
 | 6 | **Start the installer image** from the inactive slot | that slot's `boot` only |
 | 7 | **Trial**: picture on the panel, touch, buttons, WiFi scan, light. The user confirms what they see. Android is still complete: "no" ends here, `boot` is put back from the backup | no |
+| 7b | **Backup proof** (always for beta testers, else offered): `super` and both `boot` are written back from the backup over the identical content and Android is started once. Shows on this very reader that the backup and the way back work, before anything is lost | same content |
 | 8 | **Last question**, then the installation | yes, Android is gone |
 | 9 | First start, language, WiFi, book folder | |
 
@@ -81,7 +82,7 @@ never wrote are compared, not written. The boot loader stays unlocked. A backup 
 Emergency (nothing starts): the same files with `mtkclient` through the chip's built-in loader.
 
 **Open: a complete return to Android was never done.** Proven so far: `mtkclient` wrote and read back one partition. Not in the
-backup: `userdata` and RPMB (4 MiB of protected memory; Android normally builds up again without it: guess).
+backup: `userdata` (Android makes it anew) and RPMB (4 MiB of protected memory; nothing of ours writes it, so it is still there).
 
 ## Known risks
 
@@ -103,8 +104,13 @@ backup: `userdata` and RPMB (4 MiB of protected memory; Android normally builds 
 | I3 | Data collection on the reader (`vendor` and `boot` read directly) | byte-equal to the files in use today | no (from the dump) |
 | I4 | Installer image and engine: install, resume, restore | on a disk image file with the original table; power cut simulated after every step | no |
 | I5 | CI builds and signs installer image and both systems without private files | as the packages today | no |
-| I6 | **Rehearsal: this reader back to Android, then a complete installation with the installer** | Android starts and works; the new system equals today's | yes, everything on it is erased |
-| I7 | One volunteer with a second B6, guided; then a public beta | their report | their reader |
+| I6 | Rehearsal on this reader **without Android**: real backup, installer image from the other slot, trial step, then the installer sets up both systems again | the new system equals today's | yes; the last part erases it, books backed up before |
+| I7 | One volunteer with a second B6, guided, with step 7b; then a public beta | Android starts from the written-back backup, then their report | their reader |
+
+What I6 cannot show, because this reader no longer has Android: the change from the original table on real hardware (each part
+was done here one by one in December 2026), unlocking through the program, and Android starting after a restore. For the
+first and the last, I4 works on a copy of this reader's complete dump of 2026-12-06 (original table, both slots filled): installation, then restore, then
+every partition must be byte-equal to the dump. The rest is first seen in I7, which is why 7b comes before anything is erased there.
 
 I2 is useful early: other owners can send the report without changing anything, which shows whether panel, CPU bin and layout differ
 between readers. It contains versions, sizes, panel name and speed bin, but no serial number, address or key.
@@ -113,8 +119,8 @@ between readers. It contains versions, sizes, panel name and speed bin, but no s
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Rehearsal I6 on the only reader? | Yes, before anyone else installs. It is the only proof of the way back. Risk: small, not zero |
-| 2 | Which computers? | Linux first (also as a live USB stick for Windows users); Windows itself after the beta |
+| 1 | This reader back to Android as a test? | Not needed with I4, I6 and step 7b; the volunteer then has to know that they are the first |
+| 2 | Which computers? | **Decided 2026-12-27: Linux only.** No Windows version |
 | 3 | Readers with an empty slot B | Refuse, ask for Bigme's update first. Copying the boot loader over would break the rule never to write it |
 | 4 | Boot loader patch against VCOM programming | Not for others: a write to the boot loader for no visible gain |
 | 5 | Order | I1 at once, independent of the installer, then I2 |
