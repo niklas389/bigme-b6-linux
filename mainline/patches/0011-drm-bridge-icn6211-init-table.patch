@@ -1,28 +1,28 @@
 --- a/drivers/gpu/drm/bridge/chipone-icn6211.c
 +++ b/drivers/gpu/drm/bridge/chipone-icn6211.c
-@@ -155,6 +155,11 @@
+@@ -155,6 +155,10 @@
  	struct clk *refclk;
  	unsigned long refclk_rate;
  	bool interface_i2c;
 +	u8 *init_table;		/* optional fixed (reg, val) pairs from DT */
 +	int init_len;
 +	bool supply_was_on;	/* VDD1 was on before this enable asked for it */
-+	bool warm_valid;	/* an init has passed; warm_off_ms holds its clock offset */
-+	s64 warm_off_ms;	/* boot time minus monotonic time then: changes with every system sleep */
++	bool warm_valid;	/* an init has passed */
  };
  
  static const struct regmap_range chipone_dsi_readable_ranges[] = {
-@@ -340,6 +345,85 @@
+@@ -340,6 +344,84 @@
  	chipone_writeb(icn, PLL_INT(0), best_m);
  }
  
 +/*
 + * The board's own init waits 100 ms after enable (10 ms of it in pre_enable).
-+ * init_wait_ms shortens the rest for a warm enable only: the supply stayed on
-+ * (another consumer holds it) and no system sleep happened since an init
-+ * that passed. The first enable and the one after a sleep keep the board's
-+ * timing. A write error or a register that differs on read-back repeats the
-+ * whole init with the board's timing.
++ * init_wait_ms shortens the rest when the supply was on before this enable
++ * (another consumer, the touch panel, holds it; after a system sleep since
++ * its resume) and an init has passed since the probe. The chip itself needs
++ * 1 ms from EN (datasheet V0.4, "ten"). The first enable, and one that has to
++ * switch the supply on, keep the board's timing. A write error or a register
++ * that differs on read-back repeats the whole init with the board's timing.
 + */
 +#define INIT_WAIT_BOARD_MS	90
 +static unsigned int init_wait_ms = 10;
@@ -78,8 +78,7 @@
 +
 +static void chipone_apply_init_table(struct chipone *icn)
 +{
-+	s64 off_ms = ktime_ms_delta(ktime_get_boottime(), ktime_get());
-+	bool warm = icn->warm_valid && icn->supply_was_on && off_ms == icn->warm_off_ms;
++	bool warm = icn->warm_valid && icn->supply_was_on;
 +	unsigned int wait_ms = warm ? min(READ_ONCE(init_wait_ms), INIT_WAIT_BOARD_MS) : INIT_WAIT_BOARD_MS;
 +	int bad = chipone_init_table_once(icn, wait_ms);
 +
@@ -92,13 +91,12 @@
 +		bad = chipone_init_table_once(icn, INIT_WAIT_BOARD_MS);
 +	}
 +	icn->warm_valid = !bad;
-+	icn->warm_off_ms = off_ms;
 +}
 +
  static void chipone_atomic_enable(struct drm_bridge *bridge,
  				  struct drm_atomic_commit *state)
  {
-@@ -364,6 +448,11 @@
+@@ -364,6 +446,11 @@
  		return;
  	}
  
@@ -110,7 +108,7 @@
  	/* Get the DPI flags from the bridge state. */
  	bridge_state = drm_atomic_get_new_bridge_state(state, bridge);
  	bus_flags = bridge_state->output_bus_cfg.flags;
-@@ -449,6 +538,8 @@
+@@ -449,6 +536,8 @@
  	struct chipone *icn = bridge_to_chipone(bridge);
  	int ret;
  
@@ -119,7 +117,7 @@
  	if (icn->vdd1) {
  		ret = regulator_enable(icn->vdd1);
  		if (ret)
-@@ -526,8 +617,11 @@
+@@ -526,8 +615,11 @@
  		icn->dsi->lanes = dsi_lanes;
  
  	dsi->format = MIPI_DSI_FMT_RGB888;
@@ -133,7 +131,7 @@
  	dsi->hs_rate = 500000000;
  	dsi->lp_rate = 16000000;
  
-@@ -673,6 +767,22 @@
+@@ -672,6 +764,22 @@
  		DRM_DEV_DEBUG(dev, "failed to get VDD3 regulator: %d\n", ret);
  	}
  

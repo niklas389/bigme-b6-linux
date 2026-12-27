@@ -299,10 +299,13 @@ def main():
     assert "c->wifi_resume = true;" in prep and "ret = notifier_from_errno(-EBUSY);" in prep
     post = pn[pn.index("case PM_POST_SUSPEND:"):]
     assert "case PM_POST_HIBERNATION:" in post and "if (!READ_ONCE(c->wifi_block))" in post
-    # genpd switches the CONN domain on in every system resume and cannot switch it off without the supplies:
-    # power-on to the chip ID and off again while CONNSYS is unused, before WiFi's restart is queued
-    # (standby drain 2026-12-18)
-    cyc = "if (!c->on) {\n\t\t\tfor (i = 0; i < 2; i++) {\n\t\t\t\tif (consys_on(c, 1)) {"
+    # genpd switches every domain on in a system resume and cannot switch CONN off without the supplies: the PM core
+    # leaves the device alone (2026-12-27); should the domain be on nevertheless: power-on to the chip ID and off
+    # again while CONNSYS is unused, before WiFi's restart is queued (standby drain 2026-12-18)
+    pb = src[src.index("static int b6_consys_probe("):src.rindex("static int b6_consys_pm_notify(")]
+    assert pb.index("devm_pm_runtime_enable(dev);") < pb.index("dev_pm_syscore_device(dev, true);")
+    assert "return !c->spm || (readl(c->spm + DIAG_SPM_PWR_STA) & DIAG_SPM_PWR_STA_CONN);" in src
+    cyc = "if (!c->on && conn_domain_on(c)) {\n\t\t\tdev_warn(c->dev, \"CONN domain on after a system sleep: switching it off\\n\");\n\t\t\tfor (i = 0; i < 2; i++) {\n\t\t\t\tif (consys_on(c, 1)) {"
     assert cyc in post and post.index(cyc) < post.index("consys_off(c);") < post.index("if (c->wifi_resume) {")
     off = src[src.index("static void consys_off("):src.index("/* step 6")]
     assert off.index("pm_runtime_put_sync(c->dev);") < off.index("regulator_disable(c->vcn28);")   # domain off first

@@ -838,6 +838,39 @@ Reference values of a **healthy** cycle from that test (the injected failure cha
 hardware): on = `pwr_sta` bit 1 set, `conn_pwr_con` 0x10d, protection bits 13/14/16 and `prot1` bit 18 clear;
 off = `pwr_sta` bit 1 clear, `conn_pwr_con` 0x112, those protection bits set, domain "off-0".
 
+## Clock wake: what a minute of the sleep-screen clock costs (2026-12-27, #238/#239, `work/device/2026-12-27_clockcost/`)
+
+Measured on the reader with `tools/b6_clockcost.sh` (battery, 24-25 °C, 10 wakes per phase, clock minutes of 10 s, coulomb
+counter). The current asleep varies between runs (5.4-6.7 mA, counter steps of 11 µAh); all phases below use the mean of
+seven sleep runs, 6.04 mA. One phase is good to about ±1.5 µAh per wake.
+
+| per wake | v1.2.0 | #238/#239 grey digits | dots (DU) |
+|---|---|---|---|
+| kernel suspend and resume only | 4.4 µAh | 3.3 | |
+| + `einkctl sleep-clock` | 33.0 | 23.3-25.6 | 17.7-18.9 |
+| b6-suspend itself (`real`) | 37.0 | 24.4 | 16.1 |
+| asleep with the clock, calculated | 8.3 mA | 7.5 mA | 7.0 mA |
+
+(v1.2.0 with the clock over 95 min of real sleep: 8.24 mA.) What changed:
+- Driver, "eink stock" bit 23 alone (`STOCK_CHANGED`, waveform gc16 or du): only pixels whose source value changed are
+  driven, the others keep the dithered level the panel has; no whole-layer index and dither pass. Known, idle image
+  only, else an ordinary update of the area.
+- Driver: frames are built and copied only in the rows an update drives, plus those the buffer held before (a digit: a
+  seventh of 1.4 MB x 34 frames); b6eink's CPU time per wake 0.17 → 0.07 s.
+- einkd: rims prepared once per font, the box of the changed pixels only.
+- `b6-clocksleep` (`einkd/b6clocksleep.c`): the alarm / suspend / new time loop in one process instead of about 25 per
+  minute; every other wake, USB power, low battery or error goes back to b6-suspend, whose loop stays the fallback.
+- CONNSYS: the PM core skips the device (`dev_pm_syscore_device`), so genpd no longer switches the CONN domain on at every
+  resume; the power cycle after a sleep runs only if the domain is on nevertheless (warning in the log; none seen).
+- Bridge: 10 ms instead of 90 ms wait after a system sleep too, when the supply was on before the enable (since the touch
+  panel's resume). 0 registers differ in all wakes; a mismatch still repeats the init with the board's timing.
+
+A wake now: 90 ms to the bridge, 90 ms to the rails, 0.43 s drive (34 frames at 21-24 °C, 29 from 25 °C), 0.12 s rails down.
+The drive is what is left. `EINKD_CLOCK_DOTS=1` makes every minute a DU (18 / 10 frames): it needs black and white pixels
+wherever a digit can be, so the sleep screen shows in dots there. Off by default until the owner has seen it. (White
+plates behind the digits do the same and were rejected for the look.) A first DU comparison was wrong: einkd widened
+these updates to the whole screen (auto clean rule in `kms_stock`).
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
@@ -895,8 +928,8 @@ partially drawn).
 10 ms + 24 read-backs. Trial #205 (`icnwait.log`, module parameter `init_wait_ms`, 11–13 enables per value with
 the supply on throughout): wait 90 / 40 / 20 / 10 / 5 / 0 ms after pre_enable's 10 ms: every enable read all 24
 registers back equal, every update "ok"; the init step took 150 / 100 / 79 / 66 / 61 / 56 ms. Now:
-- warm enable (supply on before the enable: the touch controller holds it; no system sleep since an init that
-  passed, seen as boot time minus monotonic time unchanged): 10 ms (`/sys/module/chipone_icn6211/parameters/
+- warm enable (supply on before the enable: the touch controller holds it; until 2026-12-27 also no system sleep since
+  an init that passed): 10 ms (`/sys/module/chipone_icn6211/parameters/
   init_wait_ms`), init step 44–69 ms instead of 136–150 ms;
 - first enable after boot and after every system sleep: the board's 100 ms;
 - a failed write or a register that differs after a short wait: enable pin low and high again, the whole init

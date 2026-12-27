@@ -118,7 +118,7 @@ def check_engine():
     # scanout buffers are never read back), one entry per streamed update
     assert 'debugfs_create_file("trace", 0400' in code and "struct eink_trace" in code
     fill = code[code.index("static void eink_fill("):code.index("static int eink_stream(")]
-    assert "e->frames[set][f]" in fill and "tr_black[f]" in fill and "e->buf[f % RING][" not in fill
+    assert "e->frames[set][f]" in fill and "tr_black[f]" in fill and "= e->buf[" not in fill
     assert "e->t_enable = ktime_get()" in code and "drain waited" in code
     # empty updates are not streamed: decided from the tables and the index as the frame generator uses them
     # (tab[idx & 1023] & 3), before any power on; a prepared empty update is never chained
@@ -162,8 +162,19 @@ def check_engine():
     assert "e->state = S_ABORT" in vb and "e->underruns++" in vb and "b = RING" in vb
     # scanout buffers: written only (memcpy destination), never read back
     assert re.findall(r"e->buf\[[^\]]*\]", code) and all(
-        m in ("e->buf[f % RING]", "e->buf[i]", "e->buf[RING]") for m in re.findall(r"e->buf\[[^\]]*\]", code))
-    assert "memcpy(e->buf[f % RING], e->frames[set][f], EINK_FRAME_SIZE)" in code
+        m in ("e->buf[b]", "e->buf[i]", "e->buf[RING]") for m in re.findall(r"e->buf\[[^\]]*\]", code))
+    # only the rows with drive bytes are built and copied (2026-12-27; check_gen_box runs the same rules): of this frame
+    # and of the one the buffer held; whole frames until every buffer held one
+    fb = body(code, "eink_fill")
+    assert ("if (e->buf_ok[b])\n\t\tmemcpy(e->buf[b] + eink_rows_off(rows), e->frames[set][f] + eink_rows_off(rows), "
+            "eink_rows_len(rows));\n\telse\n\t\tmemcpy(e->buf[b], e->frames[set][f], EINK_FRAME_SIZE);\n\t"
+            "e->buf_rows[b] = e->set_rows[set];\n\te->buf_ok[b] = true;\n\twmb();") in fb
+    assert "int b = f % RING;" in fb and "rows = eink_rows_union(e->buf_rows[b], e->set_rows[set]);" in fb
+    assert len(re.findall(r"e->buf\[(?!RING\])", code)) == code.count("e->buf[i]") + 2      # no other writer
+    gt = body(code, "eink_gen_thread")
+    assert gt.index("*had = eink_rows_union(*had, now);") < gt.index("&e->job_area, had->t, had->b + 1);") < gt.index("*had = now;")
+    assert "e->set_rows[set] = eink_area_rows(&area);" in body(code, "eink_generate")
+    assert re.search(r"eink_frame_init\(e->frames\[set\]\[f\], e->ctrl\);\s*e->frame_rows\[set\]\[f\] = EINK_ROWS_NONE;", code)
     assert "fnv64_add(fnv, e->frames[j->set][f]" in code
     # ring: buffer of frame f reused only when frame f - 1 is latched (E0 rule)
     assert "irq_get(e, &e->latched) >= f)" in body(code, "eink_stream")
@@ -210,7 +221,7 @@ def check_engine():
     # flash-then-mode as one request (bit 20): the flash is the job taken, the mode stays pending for the same
     # area (two commits lost the mode pass behind a waiting flash); only with a mode that is not itself a flash
     assert re.search(r"#define STOCK_FLASH\s+BIT_ULL\(20\)", code) and re.search(r"#define STOCK_DITHER\s+BIT_ULL\(21\)", code)
-    assert "(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP)" in code
+    assert "(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP | STOCK_CHANGED)" in code
     # bit 22 alone = the commit shows nothing (the enabling commit after a sleep): only while the whole panel content
     # is known and no full refresh is asked; else the whole plane on the waveform path, as without the flag
     assert re.search(r"#define STOCK_KEEP\s+BIT_ULL\(22\)", code)
@@ -219,6 +230,18 @@ def check_engine():
     assert keep.index("if (e->known && !e->unk_valid && !fullref) {") < keep.index("mutex_unlock(&e->img_lock);") < \
         keep.index("return;") < keep.index("stock = 0;") < keep.index("eink_copy(")
     assert cm.index("mutex_lock(&e->img_lock);") < cm.index("if (stock & STOCK_KEEP) {")
+    # bit 23 alone, waveform gc16 or du = only pixels whose source value changed are driven (the clock on the sleep
+    # screen): target = last where the source is unchanged; only over a finished, known image, never joined
+    assert re.search(r"#define STOCK_CHANGED\s+BIT_ULL\(23\)", code)
+    assert ("(ms->eink_stock & STOCK_CHANGED) && (ms->eink_stock != STOCK_CHANGED ||\n\t\t\t\t\t\t "
+            "(ms->eink_waveform != WF_GC16 && ms->eink_waveform != WF_DU))") in body(code, "eink_plane_check")
+    assert ("changed = (stock & STOCK_CHANGED) && e->known && !e->unk_valid && !e->pend && !e->sj_active && "
+            "!fullref;\n\tstock &= ~STOCK_CHANGED;") in cm
+    assert cm.index("changed = (stock") < cm.index("eink_changed_begin(e, area);") < cm.index("eink_copy(") < \
+        cm.index("e->pend_changed = changed;") < cm.index("eink_changed_end(e, area);") < cm.rindex("mutex_unlock(")
+    assert "e->tgt[i] = e->tgt[i] == e->cur[i] ? e->last[i] : e->cur[i];" in body(code, "eink_changed_end")
+    assert tk.index("changed = e->pend_changed && !j->stock;") < tk.index("changed &= !j->forced;") < \
+        tk.index("j->slot = changed && j->wf == WF_GC16 ? EINK_GC16_LOCAL : wf_slot[j->wf];")
     assert "kept %u" in code
     assert "return v & STOCK_FLASH ? STOCK_GC16 : v;" in body(code, "stock_stage")
     tp = body(code, "take_pending")
@@ -228,8 +251,8 @@ def check_engine():
             in body(code, "eink_plane_check"))
     # a waveform-path update also becomes the stock engine's new image (HD/Default/Video read it for the whole
     # layer: stale, the sleep screen came back at the next partial HD update after a wake)
-    assert re.search(r"eink_index\(e->idx, e->last, e->cur, &j->area\);\s*"
-                     r"eink_stock_external\(&e->stock, e->cur, &j->area\);", code)
+    assert re.search(r"const u8 \*img = changed \? e->tgt : e->cur;\s*eink_index\(e->idx, e->last, img, &j->area\);\s*"
+                     r"eink_stock_external\(&e->stock, img, &j->area\);", code)
     # a GC16 with its own dither (bit 21; the stock rule gives a GC16 the last job's dither)
     assert "q->own_dither = !!(v & STOCK_DITHER);" in body(code, "stock_req")
     sc = open(os.path.join(ROOT, "mainline/eink/eink_stock.c")).read()
@@ -454,9 +477,17 @@ int main(void)
 	static u16 idx[EINK_LW * EINK_LH];
 	static u8 tab[EINK_TAB], ctrl[EINK_FW * EINK_FH];
 	u8 *full = malloc(EINK_FRAME_SIZE), *box = malloc(EINK_FRAME_SIZE);
-	int cut = 0, kept = 0;
+	/* the driver's row bookkeeping: one generated frame and a ring of three buffers, kept over all updates */
+	u8 *gen = malloc(EINK_FRAME_SIZE), *ring[3] = { malloc(EINK_FRAME_SIZE), malloc(EINK_FRAME_SIZE), malloc(EINK_FRAME_SIZE) };
+	static u8 ctrl0[EINK_FW * EINK_FH];
+	struct eink_rows had = EINK_ROWS_NONE, rr[3] = { EINK_ROWS_NONE, EINK_ROWS_NONE, EINK_ROWS_NONE };
+	int cut = 0, kept = 0, fills = 0;
+	unsigned long copied = 0;
 
-	for (int t = 0; t < 40; t++) {
+	for (int i = 0; i < (int)sizeof(ctrl0); i++)
+		ctrl0[i] = (u8)rnd();
+	eink_frame_init(gen, ctrl0);
+	for (int t = 0; t < 120; t++) {
 		struct eink_rect area = { 0, 0, EINK_LW - 1, EINK_LH - 1 }, a, drv = { EINK_LW, EINK_LH, -1, -1 }, ga;
 		int n = 1 + rnd() % 3, px = 0;
 
@@ -510,6 +541,33 @@ int main(void)
 			       ga.l, ga.t, ga.r, ga.b);
 			return 1;
 		}
+		{	/* eink_gen_thread, eink_fill */
+			struct eink_rows now = eink_area_rows(&ga), rows;
+			int b = fills % 3;
+
+			had = eink_rows_union(had, now);
+			eink_frame_rows(gen, tab, idx, &ga, had.t, had.b + 1);
+			had = now;
+			rows = eink_rows_union(rr[b], now);
+			if (fills < 3)
+				memcpy(ring[b], gen, EINK_FRAME_SIZE);
+			else
+				memcpy(ring[b] + eink_rows_off(rows), gen + eink_rows_off(rows), eink_rows_len(rows));
+			if (fills >= 3)
+				copied += eink_rows_len(rows);
+			rr[b] = now;
+			fills++;
+			eink_frame_init(full, ctrl0);
+			eink_frame_rows(full, tab, idx, &area, 0, EINK_LH);
+			if (memcmp(full, gen, EINK_FRAME_SIZE) || memcmp(full, ring[b], EINK_FRAME_SIZE)) {
+				printf("test %d: rows kept wrong\n", t);
+				return 1;
+			}
+		}
+	}
+	if (copied >= (unsigned long)(fills - 3) * EINK_FRAME_SIZE) {
+		printf("nothing saved\n");
+		return 1;
 	}
 	printf("same %d %d\n", cut, kept);
 	return 0;

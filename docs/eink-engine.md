@@ -569,11 +569,13 @@ setting and draws; `b6-suspend` decides and drives (`rootfs/overlay/usr/local/sb
 - screen off (`pre`): `einkctl sleep clock` (CTL_SLEEP arg 1): the time is part of the sleep screen's one GC16.
   "charging" = USB power connected at that moment.
 - once a minute `einkctl sleep-clock` (CTL_SLEEP_CLOCK): einkd redraws the digits over the kept sleep screen
-  and sends the clock's area as one HD update (16 greys, only changed pixels driven, no flash; a DU would turn
-  the picture below the digits black and white), every 60th as a GC16 (ghosts); the output goes off again and
+  and sends the box of the changed pixels as a local GC16 ("eink stock" bit 23 = only pixels whose source value changed
+  are driven, since 2026-12-27; HD update of the area on older kernels; `EINKD_CLOCK_DOTS=1`: DU, the picture below
+  the digits in black and white dots), every 60th as a GC16 of the clock's area (ghosts); the output goes off again and
   the reply comes when the driver has finished. Who calls it: the charging wait and `watch` (screen off on a
   computer's USB port) from their loops; across a system sleep an RTC alarm at the next full minute (`rtc0`
   `wakealarm`, relative; less than 3 s to go: waited awake). A wake at that minute is not logged.
+  On battery `b6-clocksleep` does these minutes in one process (cost: `docs/power-mainline.md` "Clock wake").
 - USB power gone with "charging": `einkctl sleep-clock off` restores the sleep screen below (GC16 of the area).
 - wake: the area is recomposed from the surfaces and sent with the held updates (Qt apps repaint nothing on
   RESUMED); nothing extra for einkd's own sleep screen and wake=page (whole screen follows).

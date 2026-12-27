@@ -4,7 +4,7 @@
 # (.github/workflows/packages.yml), which publishes them through the APT archive (tools/aptrepo.py).
 #
 #   b6-base            scripts, configuration, units, small static helpers, MTP responder
-#   b6-einkd           e-ink display server (einkd, einkctl, einkterm)
+#   b6-einkd           e-ink display server (einkd, einkctl, einkterm, b6-clocksleep)
 #   b6-ui              Qt system app, launcher, Settings, einkd Qt platform plugin, icon fonts
 #   b6-koreader-port   KOReader port (frontend, plugins) and its start script; needs the koreader package
 #   b6-kernel          mainline boot image; installing it writes the slot that is not booted as a trial

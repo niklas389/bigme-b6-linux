@@ -55,6 +55,10 @@
 #               a system sleep by an RTC alarm at the next full minute (rtc0 wakealarm; such a wake is not a
 #               wanted one: update, sleep again, no journal line). USB power gone with "charging": the clock
 #               is taken off (einkctl sleep-clock off). off: none of this runs, no alarm is set.
+#               On battery the minutes across system sleeps are b6-clocksleep's (einkd/b6clocksleep.c, 2026-12-27):
+#               one process that sets the alarm, suspends and hands einkd the time until a wake is anything but
+#               the clock's; the loop here judges that wake as its own. Without it the loop does all of it
+#               (about 25 processes, 0.35 s a minute).
 #   watch       while the screen is off: as soon as USB power is gone, run "now" (screen off on USB,
 #               then unplugged -> sleep). One instance; ends when the screen is switched on.
 #   auto        idle timeout (einkd): as "now", but nothing if the screen is already off or USB is
@@ -82,6 +86,7 @@ GAUGE=${B6_GAUGE:-/usr/local/sbin/b6-gauge}
 INTERRUPTS=${B6_INTERRUPTS:-/proc/interrupts}
 EINKD_STATE=${B6_EINKD_STATE:-/var/lib/einkd/policies}
 DATE=${B6_DATE:-date}
+CLOCKSLEEP=${B6_CLOCKSLEEP:-/usr/local/bin/b6-clocksleep}
 WAKE_ON="mtk-pmic-keys"
 COVER_WAKE=yes
 USB_WAKE=yes
@@ -255,6 +260,17 @@ clock_alarm() {
 	fi
 	{ echo 0 > "$wa"; echo "+$left" > "$wa"; } 2>/dev/null
 	CLOCK_ALARM=1
+}
+
+# The sleeps of the clock on battery, done by b6-clocksleep. Sets SLEPT: 0 slept and woke (not for the clock only),
+# 1 attempt refused or aborted, 3 cancelled, empty = not done here; n counts its sleeps
+clock_sleeps() {
+	SLEPT=
+	[ -x "$CLOCKSLEEP" ] && clock_active && ! usb_online || return 0
+	k=$(WAKE_ON="$WAKE_ON" "$CLOCKSLEEP" 2>/dev/null 9>&-)
+	SLEPT=$?
+	n=$((n + ${k:-0}))
+	case $SLEPT in 0|1|3) ;; *) SLEPT= ;; esac
 }
 
 # The kernel syncs the file systems before every suspend. With the clock's minute wakes that sync is the only
@@ -469,15 +485,24 @@ sleep_loop() {
 			fi
 		fi
 		wifi_off
-		clock_alarm
-		if [ -n "${CLOCK_ALARM:-}" ] && [ $((n % CLOCK_SYNC)) != 0 ]; then sync_mode 0; else sync_mode 1; fi
-		irq_snapshot
-		usb_snapshot
-		c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
-		[ -e "$RUN/b6-suspend.cancel" ] && break     # a press while the sleep screen was drawn or WiFi stopped
-		rm -f "$RUN/b6-suspend.pressed"
-		: > "$RUN/b6-suspend.asleep"
-		if [ -z "$c" ] || ! { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null; then
+		clock_sleeps
+		if [ -z "$SLEPT" ]; then
+			clock_alarm
+			if [ -n "${CLOCK_ALARM:-}" ] && [ $((n % CLOCK_SYNC)) != 0 ]; then sync_mode 0; else sync_mode 1; fi
+			irq_snapshot
+			usb_snapshot
+			c=$(timeout 3 cat "$SYS/power/wakeup_count" 2>/dev/null)
+			[ -e "$RUN/b6-suspend.cancel" ] && break     # a press while the sleep screen was drawn or WiFi stopped
+			rm -f "$RUN/b6-suspend.pressed"
+			: > "$RUN/b6-suspend.asleep"
+			SLEPT=1
+			[ -n "$c" ] && { echo "$c" > "$SYS/power/wakeup_count" && echo mem > "$SYS/power/state"; } 2>/dev/null &&
+				{ SLEPT=0; n=$((n + 1)); }
+		else
+			CLOCK_ALARM=1                        # its alarm is still set
+			[ "$SLEPT" = 3 ] && break
+		fi
+		if [ "$SLEPT" != 0 ]; then
 			rm -f "$RUN/b6-suspend.asleep"
 			act=$(active_sources)
 			# The power key aborts a suspend at the press (kernel patch 0032); b6-power-key runs at the release
@@ -502,7 +527,6 @@ sleep_loop() {
 			continue
 		fi
 		aborts=0
-		n=$((n + 1))
 		start=$(cut -d. -f1 "$UPTIME")
 		if wanted; then
 			AWAKE_N=$n                           # the journal line comes after the screen: awake_log

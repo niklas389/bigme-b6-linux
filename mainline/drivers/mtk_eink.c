@@ -118,7 +118,14 @@
  * otherwise the commit is the whole-plane update on the waveform path that it would be without the flag.
  */
 #define STOCK_KEEP	BIT_ULL(22)
-#define STOCK_MASK	(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP)	/* mode 0-7, dither 8-11, clean 16, af 17 */
+/*
+ * alone: the waveform path ("eink waveform" gc16 or du), and only the pixels whose source value differs from the image
+ * before are driven, the others keep the grey the panel shows (their dither is not decided anew). For a small change
+ * over a dithered picture: the clock on the sleep screen (2026-12-27), which the whole-layer HD path indexed and
+ * dithered 1.5 million pixels for. gc16 = the waveform's local variant (nothing unchanged is driven).
+ */
+#define STOCK_CHANGED	BIT_ULL(23)
+#define STOCK_MASK	(0x30fffULL | STOCK_FLASH | STOCK_DITHER | STOCK_KEEP | STOCK_CHANGED)	/* mode 0-7, dither 8-11, clean 16, af 17 */
 #define STOCK_GC16	0x04ULL		/* the flash stage of a STOCK_FLASH request */
 #define STOCK_DITHER_MAX 8
 #define DRAIN_MAX	10
@@ -222,6 +229,8 @@ struct mtk_eink {
 	u8 *row;			/* COPY_BAND screen rows read from the frame buffer */
 	s64 copy_us_max;
 	u64 pend_stock;			/* "eink stock" of the newest pending commit */
+	bool pend_changed;		/* STOCK_CHANGED: the pending update's target is tgt, not cur */
+	u8 *tgt;
 
 	/* stock pipeline, img_lock: state, the running job (passes left: sj_active), built tables (built_lock) */
 	struct eink_stock stock;
@@ -235,6 +244,10 @@ struct mtk_eink {
 
 	/* frames: generated before power on, each initialised from the template once; E4: two sets */
 	u8 *frames[2][MAX_FRAMES];
+	struct eink_rows frame_rows[2][MAX_FRAMES];	/* rows with drive bytes: only these are built and copied */
+	struct eink_rows set_rows[2];			/* ... of the update a set holds */
+	struct eink_rows buf_rows[RING];		/* ... of the frame a scanout buffer holds */
+	bool buf_ok[RING];				/* it holds a frame (the control lines never change) */
 	struct eink_job job[2];
 	void *buf[RING + 1];
 	dma_addr_t dma[RING + 1];
@@ -710,6 +723,9 @@ static int eink_plane_check(void *ctx, struct mtk_plane_state *ms)
 		return -EINVAL;			/* flash-then-mode needs a mode that is not a flash itself */
 	if ((ms->eink_stock & STOCK_KEEP) && ms->eink_stock != STOCK_KEEP)
 		return -EINVAL;			/* "show nothing" carries no request */
+	if ((ms->eink_stock & STOCK_CHANGED) && (ms->eink_stock != STOCK_CHANGED ||
+						 (ms->eink_waveform != WF_GC16 && ms->eink_waveform != WF_DU)))
+		return -EINVAL;
 	return 0;
 }
 
@@ -881,6 +897,28 @@ static void eink_copy(struct mtk_eink *e, struct drm_framebuffer *fb, const stru
 	}
 }
 
+/*
+ * STOCK_CHANGED, img_lock held. The update's target tgt in the area (as eink_index reads it: aligned): _begin keeps the
+ * source image before the copy there; _end compares: same source value = what the panel shows (last), else the new one.
+ */
+static void eink_changed_begin(struct mtk_eink *e, struct eink_rect a)
+{
+	a = eink_align(a);
+	for (int y = a.t; y <= a.b; y++)
+		memcpy(e->tgt + (size_t)y * EINK_LW + a.l, e->cur + (size_t)y * EINK_LW + a.l, a.r - a.l + 1);
+}
+
+static void eink_changed_end(struct mtk_eink *e, struct eink_rect a)
+{
+	a = eink_align(a);
+	for (int y = a.t; y <= a.b; y++)
+		for (int x = a.l; x <= a.r; x++) {
+			size_t i = (size_t)y * EINK_LW + x;
+
+			e->tgt[i] = e->tgt[i] == e->cur[i] ? e->last[i] : e->cur[i];
+		}
+}
+
 static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 {
 	struct mtk_eink *e = ctx;
@@ -889,7 +927,7 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 	struct drm_atomic_helper_damage_iter iter;
 	struct drm_rect clip, full = DRM_RECT_INIT(0, 0, SW, SH);
 	struct eink_rect area = { 0 };
-	bool any = false, fullref;
+	bool any = false, fullref, changed;
 	ktime_t t0 = ktime_get();
 	u64 stock;
 	int wf;
@@ -908,6 +946,21 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 			return;
 		}
 		stock = 0;			/* content not known everywhere: the whole plane, as without the flag */
+	}
+	/* only over a finished, known image: joined with another request it is an ordinary update of its area */
+	changed = (stock & STOCK_CHANGED) && e->known && !e->unk_valid && !e->pend && !e->sj_active && !fullref;
+	stock &= ~STOCK_CHANGED;
+	if (changed) {
+		drm_atomic_helper_damage_iter_init(&iter, os, ns);
+		drm_atomic_for_each_plane_damage(&iter, &clip)
+			if (drm_rect_intersect(&clip, &full)) {
+				struct eink_rect c = screen_to_layer(&clip);
+
+				area = any ? rect_union(area, c) : c;
+				any = true;
+			}
+		if (any)
+			eink_changed_begin(e, area);
 	}
 	if (fullref) {
 		eink_copy(e, ns->fb, &full);
@@ -937,6 +990,9 @@ static void eink_commit(void *ctx, struct drm_atomic_commit *state)
 		e->pend_area = e->pend ? rect_union(e->pend_area, area) : area;
 		e->pend_wf = e->pend && wf_rank[e->pend_wf] > wf_rank[wf] ? e->pend_wf : wf;
 		e->pend_full |= fullref;
+		e->pend_changed = changed;
+		if (changed)
+			eink_changed_end(e, area);
 		/* ... and a pending flash-then-mode request keeps its mode over a later plain flash (an overlay
 		 * closing over a Magazine page): only a newer flash-then-mode request replaces it */
 		if (!(flash_pending && (!stock_flash(stock) ||
@@ -980,9 +1036,14 @@ static int eink_gen_thread(void *arg)
 			break;
 		seen = READ_ONCE(e->job_seq);
 		smp_rmb();
-		while ((f = atomic_inc_return(&e->job_next) - 1) < e->job_n)
+		while ((f = atomic_inc_return(&e->job_next) - 1) < e->job_n) {
+			struct eink_rows *had = &e->frame_rows[e->job_set][f], now = eink_area_rows(&e->job_area);
+
+			*had = eink_rows_union(*had, now);	/* the rows left over from the last update: cleared */
 			eink_frame_rows(e->frames[e->job_set][f], e->job_tabs + (size_t)f * EINK_TAB, e->job_idx,
-					&e->job_area, 0, EINK_LH);
+					&e->job_area, had->t, had->b + 1);
+			*had = now;
+		}
 		if (atomic_dec_and_test(&e->job_left))
 			complete(&e->gen_done);
 	}
@@ -1054,12 +1115,14 @@ static int eink_generate(struct mtk_eink *e, int set, const u8 *tabs, const u16 
 		if (!e->frames[set][f])
 			return -ENOMEM;
 		eink_frame_init(e->frames[set][f], e->ctrl);
+		e->frame_rows[set][f] = EINK_ROWS_NONE;
 	}
 	e->job_set = set;
 	e->job_tabs = tabs;
 	e->job_idx = idx;
 	e->job_n = n;
 	e->job_area = area;
+	e->set_rows[set] = eink_area_rows(&area);
 	atomic_set(&e->job_next, 0);
 	atomic_set(&e->job_left, GEN_THREADS);
 	reinit_completion(&e->gen_done);
@@ -1123,6 +1186,8 @@ static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 {
 	ktime_t t0 = ktime_get();
 	unsigned long flags;
+	int b = f % RING;
+	struct eink_rows rows = eink_rows_union(e->buf_rows[b], e->set_rows[set]);
 
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EINK_FAULTS)
 	if (e->fault_skip == f + 1) {			/* injected: frame never copied -> underrun */
@@ -1130,14 +1195,23 @@ static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 		return;
 	}
 #endif
-	memcpy(e->buf[f % RING], e->frames[set][f], EINK_FRAME_SIZE);	/* write only, never read back */
+	/* write only, never read back; the rows of this frame and of the one the buffer held (a digit of the sleep
+	 * screen's clock: a seventh of the 1.4 MB) */
+	if (e->buf_ok[b])
+		memcpy(e->buf[b] + eink_rows_off(rows), e->frames[set][f] + eink_rows_off(rows), eink_rows_len(rows));
+	else
+		memcpy(e->buf[b], e->frames[set][f], EINK_FRAME_SIZE);
+	e->buf_rows[b] = e->set_rows[set];
+	e->buf_ok[b] = true;
 	wmb();
 	*copy_max = max_t(s64, *copy_max, ktime_us_delta(ktime_get(), t0));
 	if (f < TRACE_FRAMES) {				/* trace: what this frame drives (from the generated copy) */
 		const u8 *d = e->frames[set][f];
-		u32 nb = 0, nw = 0, tot = 0;
+		const u32 step = 3 * TRACE_STEP, tot = DIV_ROUND_UP(EINK_FRAME_SIZE - 1, step) * 4;
+		size_t i = eink_rows_off(e->set_rows[set]), end = i + eink_rows_len(e->set_rows[set]);
+		u32 nb = 0, nw = 0;
 
-		for (size_t i = 1; i < EINK_FRAME_SIZE; i += 3 * TRACE_STEP, tot += 4)
+		for (i = 1 + (i ? DIV_ROUND_UP(i - 1, step) : 0) * step; i < end; i += step)
 			for (u8 v = d[i]; v; v >>= 2) {
 				nb += (v & 3) == 1;
 				nw += (v & 3) == 2;
@@ -1146,7 +1220,7 @@ static void eink_fill(struct mtk_eink *e, int set, int f, s64 *copy_max)
 		e->tr_white[f] = nw ? max(nw * 10000 / tot, 1u) : 0;
 	}
 	spin_lock_irqsave(&e->irq_lock, flags);
-	e->filled[f % RING] = f;
+	e->filled[b] = f;
 	spin_unlock_irqrestore(&e->irq_lock, flags);
 }
 
@@ -1299,7 +1373,7 @@ static void take_pending(struct mtk_eink *e, struct eink_job *j, bool *full)
  */
 static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 {
-	bool full = false, stock_new = false;
+	bool full = false, stock_new = false, changed;
 	int r;
 
 	memset(j, 0, sizeof(*j));
@@ -1337,6 +1411,8 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		take_pending(e, j, &full);
 		stock_new = j->stock != 0;
 	}
+	changed = e->pend_changed && !j->stock;
+	e->pend_changed = false;
 	mutex_lock(&e->rep_lock);
 	e->busy++;
 	j->seq = ++e->seq;
@@ -1361,7 +1437,9 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		}
 		if (j->wf == WF_AUTO)
 			j->wf = area_bw(e, j->area) ? WF_DU : WF_GC16;
-		j->slot = wf_slot[j->wf];
+		changed &= !j->forced;
+		/* the local GC16 drives nothing that stays */
+		j->slot = changed && j->wf == WF_GC16 ? EINK_GC16_LOCAL : wf_slot[j->wf];
 	} else if (stock_new) {
 		struct eink_stock_req q;
 
@@ -1410,8 +1488,10 @@ static int eink_take(struct mtk_eink *e, struct eink_job *j, int set)
 		if (e->sj.pass >= e->sj.passes)
 			e->sj_active = false;
 	} else {
-		eink_index(e->idx, e->last, e->cur, &j->area);	/* last now = the update's target */
-		eink_stock_external(&e->stock, e->cur, &j->area);	/* ... and the stock engine's new image */
+		const u8 *img = changed ? e->tgt : e->cur;
+
+		eink_index(e->idx, e->last, img, &j->area);	/* last now = the update's target */
+		eink_stock_external(&e->stock, img, &j->area);	/* ... and the stock engine's new image */
 	}
 	j->indexed = true;
 	mutex_unlock(&e->img_lock);
@@ -2077,6 +2157,7 @@ static void eink_free(struct mtk_eink *e)
 		for (int i = 0; i < MAX_FRAMES; i++)
 			vfree(e->frames[s][i]);
 	vfree(e->cur);
+	vfree(e->tgt);
 	vfree(e->last);
 	vfree(e->idx);
 	vfree(e->stock_mem);
@@ -2134,10 +2215,11 @@ int mtk_eink_init(struct drm_device *drm)
 	e->ctrl = vmalloc(EINK_FW * EINK_FH);
 	e->cur = vmalloc(PIXELS);
 	e->last = vmalloc(PIXELS);
+	e->tgt = vmalloc(PIXELS);
 	e->idx = vzalloc(PIXELS * sizeof(*e->idx));
 	e->row = kvmalloc(COPY_BAND * SW * 4, GFP_KERNEL);
 	e->stock_mem = vmalloc(eink_stock_bytes());
-	if (!e->ctrl || !e->cur || !e->last || !e->idx || !e->row || !e->stock_mem)
+	if (!e->ctrl || !e->cur || !e->last || !e->tgt || !e->idx || !e->row || !e->stock_mem)
 		goto fail;
 	eink_template(&eink_b6_timing, e->ctrl);
 	memset(e->cur, 0xff, PIXELS);

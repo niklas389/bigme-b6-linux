@@ -1099,8 +1099,9 @@ def test_sleep_frost(exe, ctl, tmp):
 
 def test_sleep_clock(exe, ctl, tmp):
     """Clock on the sleep screen: "sleep clock" draws it as part of the sleep screen's one update (digits with a
-    white rim over the screen, no box); "sleep-clock" while asleep updates its area (HD, the 60th a GC16, nothing
-    within the same minute) and the output goes off again before the reply; "sleep-clock off" takes it away;
+    white rim over the screen, no box); "sleep-clock" while asleep updates its area (the changed pixels
+    in 16 greys, the 60th a GC16, nothing within the same minute) and the output goes off again before the reply;
+    "sleep-clock off" takes it away;
     resume repaints the area; 12-hour format without a leading zero; digits from an atlas file (b6-clockfont)
     or einkd's own; the setting clock=off|charging|always is kept for b6-suspend."""
     d = os.path.join(tmp, "sleepclock")
@@ -1162,19 +1163,30 @@ def test_sleep_clock(exe, ctl, tmp):
         assert s1[r[1] * W + r[0]] == 0x60                             # no box: the screen shows around the digits
         assert einkctl(srv, "sleep-clock").returncode == 0             # the same minute: nothing
         srv.no_update(0.3)
+        def inside(u):
+            x, y, w, h = area(u)
+            return x >= r[0] and y >= r[1] and x + w <= r[0] + r[2] and y + h <= r[1] + r[3] and (w, h) != (r[2], r[3])
+
+        # a new minute: only the box of the changed pixels, as "changed pixels only" (0x400000)
         at(12, 35)
         assert einkctl(srv, "sleep-clock").returncode == 0
         ups = srv.drain(0.4)
-        assert len(ups) == 2 and "mode=0xb1 " in ups[0] and ups[0].endswith(box) and ups[1] == "output off", ups
+        assert len(ups) == 2 and "mode=0x4000b1 " in ups[0] and inside(ups[0]) and ups[1] == "output off", ups
+        assert area(ups[0])[2] < r[2] // 3, ups                        # one digit
         s2 = srv.screen()
         assert cols(s2, r, 0, .75) == cols(s1, r, 0, .75) and cols(s2, r, .75, 1) != cols(s1, r, .75, 1)   # the last digit
+        x, y, w, h = area(ups[0])
+        diff = [i for i in range(W * H) if s1[i] != s2[i]]
+        assert (min(i % W for i in diff), max(i % W for i in diff), diff[0] // W, diff[-1] // W) == (x, x + w - 1, y, y + h - 1)
         for k in range(2, 61):                                         # the 60th update: a GC16 of the area
             at(13, k)
             assert einkctl(srv, "sleep-clock").returncode == 0
             ups = srv.drain(0.15)
-            want = "mode=0x4 " if k == 60 else "mode=0xb1 "
             assert ups[-1] == "output off" and ups[0] == "output on", (k, ups)   # on for the update, off before the reply
-            assert want in ups[1] and all(u.endswith(box) for u in ups[1:-1]), (k, ups)
+            if k == 60:
+                assert "mode=0x4 " in ups[1] and all(u.endswith(box) for u in ups[1:-1]), (k, ups)
+            else:
+                assert len(ups) == 3 and "mode=0x4000b1 " in ups[1] and inside(ups[1]), (k, ups)
         # 12-hour format: 13:05 is " 1:05" (the first digit's place shows the screen)
         open(conf, "w").write("CLOCK_FORMAT=12\n")
         at(13, 5)
@@ -1233,7 +1245,56 @@ def test_sleep_clock(exe, ctl, tmp):
         einkctl(srv, "resume")
     finally:
         srv.stop()
-    print("  sleep-screen clock: with the sleep screen, HD per minute, 60th GC16, off, resume, 12 h, atlas ok")
+    print("  sleep-screen clock: with the sleep screen, changed pixels per minute, 60th GC16, off, resume, 12 h, atlas ok")
+
+
+def test_sleep_clock_dots(exe, ctl, tmp):
+    """EINKD_CLOCK_DOTS=1: every minute's changed pixels are black or white (a DU of their box), the digits keep their
+    rim, the screen behind them is in dots only where a digit can be, and all of it is gone when the clock goes."""
+    d = os.path.join(tmp, "sleepclockdots")
+    os.makedirs(d)
+    nowf, conf = os.path.join(d, "now"), os.path.join(d, "time.conf")
+
+    def at(m):
+        open(nowf, "w").write("%d\n" % (m * 60 + 7))
+
+    def einkctl(srv, *args):
+        return subprocess.run([ctl, *args], env=srv.env, capture_output=True, text=True, timeout=10)
+
+    at(9 * 60 + 58)
+    open(conf, "w").write("CLOCK_FORMAT=24\n")
+    srv = Server(exe, d, env={"TZ": "UTC", "EINKD_CLOCK_FILE": nowf, "EINKD_TIME_CONF": conf, "EINKD_IDLE_OFF_MS": "0",
+                              "EINKD_CLOCK_FONT": os.path.join(d, "none.pgm"), "EINKD_CLOCK_DOTS": "1"})
+    try:
+        srv.drain()
+        a = Client(srv.sock, LAUNCHER, 0, "launcher")
+        a.fill(0, 0, a.w, a.h, 0xc0)
+        a.damage(0, 0, a.w, a.h, RF_FULL)
+        srv.drain()
+        page = srv.screen()
+        assert einkctl(srv, "sleep", "clock").returncode == 0
+        srv.drain(0.4)
+        old = srv.screen()
+        diff = [i for i in range(W * H) if old[i] != page[i]]
+        assert diff and all(old[i] in (0, 255) for i in diff)              # digits, rim, dots: no greys
+        dots = [i for i in diff if old[i] == 0]
+        assert len(dots) < len(diff)
+        for m in (9 * 60 + 59, 10 * 60, 10 * 60 + 1, 20 * 60 + 47, 0):     # one digit, all digits, ...
+            at(m)
+            assert einkctl(srv, "sleep-clock").returncode == 0
+            ups = srv.drain(0.3)
+            assert ups[-1] == "output off" and "mode=0x4000b2 dither=3 " in ups[-2] and sum(u.startswith("update") for u in ups) == 1, ups
+            new = srv.screen()
+            ch = [i for i in range(W * H) if new[i] != old[i]]
+            assert ch and all(new[i] in (0, 255) and old[i] in (0, 255) for i in ch)     # what a DU can do
+            old = new
+        assert einkctl(srv, "sleep-clock", "off").returncode == 0
+        srv.drain(0.4)
+        assert srv.screen() == page
+        einkctl(srv, "resume")
+    finally:
+        srv.stop()
+    print("  sleep-screen clock in dots: DU every minute, no greys where a digit can be, taken off cleanly ok")
 
 
 def test_idle_output(exe, tmp):
@@ -2167,6 +2228,7 @@ def main():
         test_sleep_mode(exe, ctl, t)
         test_sleep_screen(exe, ctl, t)
         test_sleep_clock(exe, ctl, t)
+        test_sleep_clock_dots(exe, ctl, t)
         test_sleep_frost(exe, ctl, t)
         test_first_frame(exe, t)
         test_start_hold(exe, t)

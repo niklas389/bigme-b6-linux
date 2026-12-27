@@ -100,6 +100,20 @@ void eink_frame(u8 *out, const u8 *ctrl, const u8 *tab, const u16 *idx, const st
 void eink_frame_init(u8 *out, const u8 *ctrl);
 void eink_frame_rows(u8 *out, const u8 *tab, const u16 *idx, const struct eink_rect *area, int r0, int r1);
 
+/*
+ * Layer rows of a frame in which a drive byte can be set (t > b: none). A small area needs only these rows built and
+ * copied, as long as each buffer's own rows are remembered: rows of its previous content are cleared by building or
+ * copying the union of both.
+ */
+struct eink_rows {
+	int t, b;
+};
+#define EINK_ROWS_NONE	((struct eink_rows){ EINK_LH, -1 })
+struct eink_rows eink_area_rows(const struct eink_rect *area);	/* + the row above: its pad clocks */
+struct eink_rows eink_rows_union(struct eink_rows a, struct eink_rows b);
+unsigned long eink_rows_off(struct eink_rows r);	/* their bytes in a frame, whole lines */
+unsigned long eink_rows_len(struct eink_rows r);
+
 /* Portrait screen (EINK_LH wide x EINK_LW high) -> layer: screen (cx, cy) = layer (cy, EINK_LH - 1 - cx). */
 void eink_screen_to_layer(u8 *layer, const u8 *screen);
 struct eink_rect eink_screen_rect_to_layer(struct eink_rect s);

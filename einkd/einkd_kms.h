@@ -41,6 +41,7 @@ struct kms {
 	uint64_t stock_max;            /* upper end of "eink stock": tells which request flags the kernel has */
 };
 #define KMS_STOCK_KEEP (1ull << 22)    /* "eink stock", alone: this commit shows nothing (the enabling commit) */
+#define KMS_STOCK_CHANGED (1ull << 23) /* alone, with waveform gc16 or du: only pixels whose value changed are driven */
 
 static int kms_ioctl(struct kms *k, unsigned long req, void *arg)
 {

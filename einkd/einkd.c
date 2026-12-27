@@ -387,6 +387,9 @@ static long long mono_us(void)
  * (the stock rule gives it the last job's: 1 bit Atkinson after Fast updates). */
 #define CODE_FLASH 0x100000u
 #define CODE_OWN_DITHER 0x200000u
+/* the clock on the sleep screen: only pixels whose value changed are driven, in this area only (kernels with
+ * KMS_STOCK_CHANGED; else the mode's ordinary update) */
+#define CODE_CHANGED 0x400000u
 enum { SLEEPMODE_APP, SLEEPMODE_GC16, SLEEPMODE_HD, SLEEPMODE_REGAL };
 /* EINKD_CTL_SLEEP_MODE arg (the self-test build has no server: unused there) */
 __attribute__((unused)) static const char *const sleep_mode_names[4] = { "app", "gc16", "hd", "regal" };
@@ -1241,8 +1244,11 @@ static int sleep_app_drew(struct srv *s)
  * Digits: the atlas of b6-clockfont (qt/clockfont: "0123456789:" in the UI font, a PGM of 11 cells; file
  * EINKD_CLOCK_FONT, default /run/b6-clock.pgm, read again when it changed). Without it einkd's own: round
  * strokes from lines and elliptic arcs on a 1 x 1.8 cell.
- * Updates are HD (16 greys, only changed pixels driven, no flash): a DU would turn the picture below the digits
- * into black and white. */
+ * Only the changed pixels of the changed digits' box are driven; rims are prepared once per font: until 2026-12-27
+ * a minute cost 0.4 s of computing (docs/power-mainline.md "Clock wake"). When all of them turn black or white a DU
+ * does (10 frames instead of 29 at 25 C, 16 instead of 24 uAh a minute, measured 2026-12-27). With clock_dots that
+ * is every minute: ink and rim have no grey edges, and the sleep screen is shown in black and white dots
+ * (Floyd-Steinberg) at the pixels some digit or its rim can cover, so that a pixel a digit leaves is no grey. */
 #define CLOCK_DH 150                   /* own digits: height, cell width, stroke */
 #define CLOCK_DW (CLOCK_DH * 10 / 18)
 #define CLOCK_STROKE 15.0f
@@ -1255,9 +1261,13 @@ static struct {
 	int cx0, cx1;                      /* the colon's inked columns in its cell */
 	int w, h;                          /* the clock's area on the screen (with the rim) */
 	uint8_t *under;                    /* the sleep screen below it, w x h */
+	uint8_t *base;                     /* what the digits are drawn over: under, with clock_dots partly in dots */
+	uint8_t *prev;                     /* the area as it was before this drawing, w x h */
+	uint8_t *rim;                      /* CLOCK_CELLS masks of (cw + 2 rim) x (ch + 2 rim): coverage of the white */
 	struct timespec mtime;
 	int own;                           /* einkd's own digits are loaded */
 } clk;
+static int clock_dots;                 /* EINKD_CLOCK_DOTS=1: black and white only where digits can be (DU) */
 static const char *clock_font = "/run/b6-clock.pgm";
 static const char *clock_conf = "/etc/b6-time.conf";   /* CLOCK_FORMAT=12|24 (Settings; EINKD_TIME_CONF) */
 static const char *clock_fake;         /* EINKD_CLOCK_FILE: file with the seconds since the epoch (tests) */
@@ -1325,10 +1335,36 @@ static void clock_own_digits(void)
 	clk.ink = buf; clk.cw = cw; clk.ch = ch; clk.own = 1;
 }
 
+/* The rims: the ink spread by CLOCK_RIM (a disc). With clock_dots ink and rims are made 1 bit. */
+static void clock_rims(void)
+{
+	const int R = CLOCK_RIM, rw = clk.cw + 2 * R, rh = clk.ch + 2 * R, pitch = clk.cw * CLOCK_CELLS;
+	free(clk.rim);
+	clk.rim = calloc((size_t)rw * rh, CLOCK_CELLS);
+	if (!clk.rim) return;
+	for (int g = 0; g < CLOCK_CELLS; g++) {
+		uint8_t *m = clk.rim + (size_t)g * rw * rh;
+		int c0 = g == 10 ? clk.cx0 : 0, c1 = g == 10 ? clk.cx1 : clk.cw - 1;
+		for (int y = 0; y < clk.ch; y++)
+			for (int x = c0; x <= c1; x++) {
+				int v = clk.ink[(size_t)y * pitch + g * clk.cw + x];
+				if (!v) continue;
+				for (int dy = -R; dy <= R; dy++)
+					for (int dx = -R; dx <= R; dx++) {
+						uint8_t *d = m + (size_t)(y + R + dy) * rw + x + R + dx;
+						if (dx * dx + dy * dy <= R * R + R && *d < v) *d = (uint8_t)v;
+					}
+			}
+	}
+	for (size_t i = 0; clock_dots && i < (size_t)rw * rh * CLOCK_CELLS; i++) clk.rim[i] = clk.rim[i] >= 128 ? 255 : 0;
+	for (size_t i = 0; clock_dots && i < (size_t)pitch * clk.ch; i++) clk.ink[i] = clk.ink[i] >= 128 ? 255 : 0;
+}
+
 /* The digits: the atlas if there is one (again when the file changed), else einkd's own. Sets the area's size. */
 static void clock_font_load(void)
 {
 	struct stat st;
+	uint8_t *had = clk.ink;
 	FILE *f = NULL;
 	int w = 0, h = 0, max = 0;
 	if (stat(clock_font, &st)) {            /* no atlas (any more): einkd's own digits */
@@ -1354,6 +1390,7 @@ static void clock_font_load(void)
 	}
 	if (!clk.ink) clock_own_digits();
 	if (!clk.ink) return;
+	if (clk.ink == had && clk.rim && !f) return;            /* the same digits as before */
 	clk.cx0 = clk.cw; clk.cx1 = -1;
 	for (int y = 0; y < clk.ch; y++)
 		for (int x = 0; x < clk.cw; x++)
@@ -1363,11 +1400,16 @@ static void clock_font_load(void)
 			}
 	if (clk.cx1 < 0) { clk.cx0 = 0; clk.cx1 = clk.cw / 4; }
 	int w2 = 4 * clk.cw + (clk.cx1 - clk.cx0 + 1) + 2 * (clk.cw / 6) + 2 * CLOCK_RIM, h2 = clk.ch + 2 * CLOCK_RIM;
-	if (w2 != clk.w || h2 != clk.h || !clk.under) {
+	if (w2 != clk.w || h2 != clk.h || !clk.under || !clk.prev || !clk.base) {
 		free(clk.under);
+		free(clk.base);
+		free(clk.prev);
 		clk.under = malloc((size_t)w2 * h2);
+		clk.base = malloc((size_t)w2 * h2);
+		clk.prev = malloc((size_t)w2 * h2);
 		clk.w = w2; clk.h = h2;
 	}
+	clock_rims();
 }
 
 static struct rect clock_rect(struct srv *s)
@@ -1376,33 +1418,24 @@ static struct rect clock_rect(struct srv *s)
 	return (struct rect){ x0, y0, x0 + clk.w - 1, y0 + clk.h - 1 };
 }
 
-/* One glyph over scr: its columns c0..c1 at (x, y); first the white rim (the ink spread by CLOCK_RIM), then
- * the ink in black. */
+/* One glyph over scr: its columns c0..c1 at (x, y); the white rim, then the ink in black. */
 static void clock_glyph(struct srv *s, int g, int c0, int c1, int x, int y)
 {
-	const uint8_t *ink = clk.ink + (size_t)g * clk.cw;
-	const size_t pitch = (size_t)clk.cw * CLOCK_CELLS;
-	const int R = CLOCK_RIM;
-	for (int pass = 0; pass < 2; pass++)
-		for (int gy = -R; gy < clk.ch + R; gy++)
-			for (int gx = c0 - R; gx <= c1 + R; gx++) {
-				int sx = x + gx - c0, sy = y + gy, a = 0;
-				if (sx < 0 || sy < 0 || sx >= s->lw || sy >= s->lh) continue;
-				uint8_t *d = s->scr + (size_t)sy * s->lw + sx;
-				if (pass) {
-					if (gy >= 0 && gy < clk.ch && gx >= c0 && gx <= c1) a = ink[(size_t)gy * pitch + gx];
-					if (a) *d = (uint8_t)(*d * (255 - a) / 255);
-					continue;
-				}
-				for (int dy = -R; dy <= R && a < 255; dy++)
-					for (int dx = -R; dx <= R; dx++) {
-						int qx = gx + dx, qy = gy + dy;
-						if (qx < c0 || qx > c1 || qy < 0 || qy >= clk.ch || dx * dx + dy * dy > R * R + R) continue;
-						int v = ink[(size_t)qy * pitch + qx];
-						if (v > a) a = v;
-					}
-				if (a) *d = (uint8_t)(*d + (255 - *d) * a / 255);
-			}
+	const int R = CLOCK_RIM, rw = clk.cw + 2 * R, pitch = clk.cw * CLOCK_CELLS;
+	const uint8_t *rim = clk.rim + (size_t)g * rw * (clk.ch + 2 * R);
+	for (int gy = -R; gy < clk.ch + R; gy++) {
+		int sy = y + gy;
+		if (sy < 0 || sy >= s->lh) continue;
+		for (int gx = c0 - R; gx <= c1 + R; gx++) {
+			int sx = x + gx - c0, a = rim[(size_t)(gy + R) * rw + gx + R];
+			if (!a || sx < 0 || sx >= s->lw) continue;
+			uint8_t *d = s->scr + (size_t)sy * s->lw + sx;
+			*d = (uint8_t)(*d + (255 - *d) * a / 255);
+			if (gy < 0 || gy >= clk.ch || gx < c0 || gx > c1) continue;
+			a = clk.ink[(size_t)gy * pitch + g * clk.cw + gx];
+			if (a) *d = (uint8_t)(*d * (255 - a) / 255);
+		}
+	}
 }
 
 /* The minute of now as h * 60 + m (local time); *h12 = CLOCK_FORMAT=12 in the time settings */
@@ -1426,19 +1459,52 @@ static int clock_now(int *h12)
 	return tm.tm_hour * 60 + tm.tm_min;
 }
 
+/* clk.base from clk.under: with clock_dots the pixels some digit or its rim can cover in black and white dots */
+static void clock_base(void)
+{
+	const int R = CLOCK_RIM, rw = clk.cw + 2 * R, rh = clk.ch + 2 * R, gap = clk.cw / 6;
+	const int place[4] = { 0, clk.cw, 2 * clk.cw + 2 * gap + clk.cx1 - clk.cx0 + 1, 3 * clk.cw + 2 * gap + clk.cx1 - clk.cx0 + 1 };
+	memcpy(clk.base, clk.under, (size_t)clk.w * clk.h);
+	if (!clock_dots) return;
+	int16_t *e = calloc((size_t)(clk.w + 2) * 2, sizeof *e);
+	uint8_t *can = calloc((size_t)rw, (size_t)rh);
+	for (int g = 0; can && g < 10; g++)
+		for (size_t i = 0; i < (size_t)rw * rh; i++) can[i] |= clk.rim[(size_t)g * rw * rh + i];
+	for (int y = 0; e && can && y < clk.h; y++) {
+		int16_t *cur = e + (y & 1) * (clk.w + 2) + 1, *next = e + (~y & 1) * (clk.w + 2) + 1;
+		int d = y & 1 ? -1 : 1;                      /* serpentine */
+		memset(next - 1, 0, (size_t)(clk.w + 2) * sizeof *next);
+		for (int k = 0, x = d > 0 ? 0 : clk.w - 1; k < clk.w; k++, x += d) {
+			int v = clk.under[(size_t)y * clk.w + x] + cur[x] / 16, o = v >= 128 ? 255 : 0, q = v - o;
+			cur[x + d] = (int16_t)(cur[x + d] + q * 7);
+			next[x - d] = (int16_t)(next[x - d] + q * 3);
+			next[x] = (int16_t)(next[x] + q * 5);
+			next[x + d] = (int16_t)(next[x + d] + q);
+			for (int p = 0; p < 4; p++)
+				if (y < rh && x >= place[p] && x < place[p] + rw && can[(size_t)y * rw + x - place[p]])
+					clk.base[(size_t)y * clk.w + x] = (uint8_t)o;
+		}
+	}
+	free(e);
+	free(can);
+}
+
 /* The time of now over the sleep screen in scr. The first time the screen below is kept (clk.under); later
  * the digits before are taken away with it. Returns the area (empty: no digits, nothing drawn). */
 static struct rect clock_draw(struct srv *s)
 {
 	if (!s->clock_shown) clock_font_load();
-	if (!clk.ink || !clk.under || clk.w > s->lw || clk.h > s->lh) return EMPTY;
+	if (!clk.ink || !clk.under || !clk.base || !clk.prev || !clk.rim || clk.w > s->lw || clk.h > s->lh) return EMPTY;
 	struct rect r = clock_rect(s);
 	int h12, min = clock_now(&h12), h = min / 60, m = min % 60;
 	for (int y = 0; y < clk.h; y++) {
-		uint8_t *scr = s->scr + (size_t)(r.y0 + y) * s->lw + r.x0, *u = clk.under + (size_t)y * clk.w;
-		if (s->clock_shown) memcpy(scr, u, (size_t)clk.w);
-		else memcpy(u, scr, (size_t)clk.w);
+		const uint8_t *scr = s->scr + (size_t)(r.y0 + y) * s->lw + r.x0;
+		memcpy(clk.prev + (size_t)y * clk.w, scr, (size_t)clk.w);
+		if (!s->clock_shown) memcpy(clk.under + (size_t)y * clk.w, scr, (size_t)clk.w);
 	}
+	if (!s->clock_shown) clock_base();
+	for (int y = 0; y < clk.h; y++)
+		memcpy(s->scr + (size_t)(r.y0 + y) * s->lw + r.x0, clk.base + (size_t)y * clk.w, (size_t)clk.w);
 	if (h12) h = h % 12 ? h % 12 : 12;
 	int x = r.x0 + CLOCK_RIM, y = r.y0 + CLOCK_RIM;
 	if (h >= 10 || !h12) clock_glyph(s, h / 10, 0, clk.cw - 1, x, y);     /* 12 h: no leading zero */
@@ -1453,6 +1519,24 @@ static struct rect clock_draw(struct srv *s)
 	s->clock_shown = 1;
 	s->clock_min = min;
 	return r;
+}
+
+/* What the last clock_draw changed: the box of the changed pixels (r = its area; empty: nothing); *bw = all of them
+ * are black or white now */
+static struct rect clock_changed(struct srv *s, struct rect r, int *bw)
+{
+	struct rect c = EMPTY;
+	*bw = 1;
+	for (int y = 0; y < clk.h; y++) {
+		const uint8_t *scr = s->scr + (size_t)(r.y0 + y) * s->lw + r.x0, *p = clk.prev + (size_t)y * clk.w;
+		if (!memcmp(scr, p, (size_t)clk.w)) continue;
+		for (int x = 0; x < clk.w; x++) {
+			if (scr[x] == p[x]) continue;
+			if (scr[x] != 0 && scr[x] != 255) *bw = 0;
+			c = rect_union(c, (struct rect){ r.x0 + x, r.y0 + y, r.x0 + x, r.y0 + y });
+		}
+	}
+	return c;
 }
 
 /* Take the clock out of scr: what the visible surfaces show there (wake: einkd's own sleep screen is composed
@@ -2597,6 +2681,17 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 			else if (++s->clock_ticks % CLOCK_FULL_EVERY == 0) mode = EINKD_GC16;
 			r = clock_draw(s);
 			if (rect_empty(r)) { ctl_reply(c, ENOENT, "no clock digits"); return; }
+			int bw;
+			struct rect ch = clock_changed(s, r, &bw);
+			if (mode == EINKD_HD && rect_empty(s->p.pend)) {
+				if (rect_empty(ch)) { ctl_reply(c, 0, "same"); return; }
+				ch = srv_panel_rect(s, ch);
+				flush_x(&s->p, bw ? EINKD_FAST : EINKD_HD, ch, 0, CODE_CHANGED, bw ? 3 : 4);
+				s->p.dirty = rect_union(s->p.dirty, ch);
+				s->p.last_flush = now;
+				s->clock_ctl = i;
+				return;
+			}
 		}
 		/* asleep = the pipeline holds everything: this one update goes out now. Not panel_request: no
 		 * follow-up pass is left behind for the wake. */
@@ -3224,16 +3319,20 @@ static int hw_send(void *ctx, int buf, uint32_t code, uint32_t dither, struct re
 		return 0;
 	}
 	if (hw->kms) {
-		uint32_t fl = code & (CODE_FLASH | CODE_OWN_DITHER);
+		uint32_t fl = code & (CODE_FLASH | CODE_OWN_DITHER | CODE_CHANGED);
 		code &= ~fl;
+		int changed = (fl & CODE_CHANGED) && (hw->k.stock_max & KMS_STOCK_CHANGED);
+		if ((fl & CODE_CHANGED) && !changed) { code = MODES[EINKD_HD].code; dither = MODES[EINKD_HD].dither; }
 		int wf = kms_wf(code);
-		uint64_t stock = kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p);
-		if (stock && (fl & CODE_FLASH)) stock |= 1ull << 20;
-		if (stock && (fl & CODE_OWN_DITHER)) stock |= 1ull << 21;
+		/* changed pixels only: not a stock request, the area stays (kms_stock widens some modes to the screen) */
+		uint64_t stock = changed ? KMS_STOCK_CHANGED : kms_stock(hw->k.P.stock != 0, code, dither, kms_ca, kms_af, &p);
+		if (stock && !changed && (fl & CODE_FLASH)) stock |= 1ull << 20;
+		if (stock && !changed && (fl & CODE_OWN_DITHER)) stock |= 1ull << 21;
 		struct rect c = to_screen(p);
 		hw_join(hw);
 		if (!hw->k.active) {           /* after a sleep: output on first (nothing shown), then this update as it is */
-			kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
+			/* the clock's minute: the buffer has everything sent before (every update went through here) */
+			if (!changed) kms_fill(hw->k.map, hw->k.pitch, hw->screen, SCREEN);
 			if (kms_enable(&hw->k) < 0) return -1;
 		}
 		if (!hw->k.active || stock)    /* enabling commit: whole plane; stock: the driver dithers, true greys */
@@ -3426,6 +3525,7 @@ int main(int argc, char **argv)
 	s.sleep_held = s.sleep_draw = EMPTY;
 	idle_off_ms = getenv("EINKD_IDLE_OFF_MS") ? atoll(getenv("EINKD_IDLE_OFF_MS")) : fake ? 0 : IDLE_OFF_MS;
 	hw.fake_off = fake && idle_off_ms > 0;     /* as KMS: the output is off until the first update */
+	if (getenv("EINKD_CLOCK_DOTS")) clock_dots = atoi(getenv("EINKD_CLOCK_DOTS")) != 0;
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
 	/* start value only: options stored by CTL_SLEEP_SCREEN (prof_load) win */

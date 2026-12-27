@@ -307,6 +307,33 @@ void eink_frame_rows(u8 *out, const u8 *tab, const u16 *idx, const struct eink_r
 	}
 }
 
+struct eink_rows eink_area_rows(const struct eink_rect *area)
+{
+	struct eink_rect a = eink_align(*area);
+	struct eink_rows r = { a.t > 0 ? a.t - 1 : 0, a.b < EINK_LH ? a.b : EINK_LH - 1 };
+
+	return r;
+}
+
+struct eink_rows eink_rows_union(struct eink_rows a, struct eink_rows b)
+{
+	struct eink_rows r = { a.t < b.t ? a.t : b.t, a.b > b.b ? a.b : b.b };
+
+	return r;
+}
+
+unsigned long eink_rows_off(struct eink_rows r)
+{
+	const struct eink_timing *t = &eink_b6_timing;
+
+	return r.t > r.b ? 0 : (unsigned long)(t->fsl + t->fbl + r.t) * EINK_FW * 3;
+}
+
+unsigned long eink_rows_len(struct eink_rows r)
+{
+	return r.t > r.b ? 0 : (unsigned long)(r.b - r.t + 1) * EINK_FW * 3;
+}
+
 void eink_screen_to_layer(u8 *layer, const u8 *screen)
 {
 	for (int py = 0; py < EINK_LH; py++)

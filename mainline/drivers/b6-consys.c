@@ -181,6 +181,7 @@ static const char *const rom_patches[] = {
 /* fault record only: SPM power status, CONN power control; infracfg bus protection; TOPRGU software resets */
 #define DIAG_SPM		0x10006000
 #define DIAG_SPM_PWR_STA	0x180
+#define DIAG_SPM_PWR_STA_CONN	BIT(1)
 #define DIAG_SPM_PWR_STA_2ND	0x184
 #define DIAG_SPM_CONN_PWR_CON	0x32c
 #define DIAG_INFRA		0x10001000
@@ -1394,6 +1395,12 @@ static void consys_diag(struct b6_consys *c, char *t, bool chip)
 			  c->hw_id, c->fw_id);
 }
 
+/* without the register window: assume it is (one power cycle too many does no harm) */
+static bool conn_domain_on(struct b6_consys *c)
+{
+	return !c->spm || (readl(c->spm + DIAG_SPM_PWR_STA) & DIAG_SPM_PWR_STA_CONN);
+}
+
 /* for user space (status bar, Settings): sysfs attribute "fault" 0/1, a change uevent when it flips */
 static ssize_t fault_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -2284,6 +2291,12 @@ static int b6_consys_probe(struct platform_device *pdev)
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)
 		return ret;
+	/*
+	 * The PM core leaves this device and its power domain alone in a system sleep: genpd_finish_resume() switches
+	 * every domain on at each resume, also one that runtime PM had switched off, here without the CONNSYS supplies.
+	 * CONNSYS is off in every sleep (b6_consys_pm_notify), so there is nothing to suspend, resume or restore.
+	 */
+	dev_pm_syscore_device(dev, true);
 	platform_set_drvdata(pdev, c);
 	c->tx_mode = 2;		/* W3b trial 3: modes 0 and 1 lose patch bytes, byte-wise TX works */
 	c->dbg = debugfs_create_dir("b6consys", NULL);
@@ -2388,17 +2401,16 @@ static int b6_consys_pm_notify(struct notifier_block *nb, unsigned long action, 
 	case PM_POST_HIBERNATION:
 		mutex_lock(&c->lock);
 		/*
-		 * genpd powers the CONN domain on in every system resume (genpd_finish_resume), with the CONNSYS
-		 * supplies off, and cannot switch it off again: the scpsys power-off fails without the supplies
-		 * (pm_genpd idle_states "Rejected"). The chip then holds its 26 MHz request (SPM r13 CONN_STATE |
-		 * CONN_SRCCLKENA, req_sta bit 10; debug_flag 0x110fc instead of 0x110ff) and every sleep after the
-		 * first timed wake drew ~20 mA instead of ~7 mA (2026-12-18: battery empty in standby). So: the
-		 * normal power-on to the chip ID (supplies, reset, domain) and off again, as debugfs power 1, 0;
-		 * here, before user space can suspend again. A WiFi restart then begins from a clean power-on.
-		 * A power-on without the chip ID is repeated once (as a start for a user does); a standing fault
-		 * (b6consys/fault) gets one attempt per wake.
+		 * The CONN domain stays off across a system sleep (dev_pm_syscore_device in the probe). Should it be on
+		 * nevertheless while nobody uses CONNSYS: genpd cannot switch it off without the CONNSYS supplies, and
+		 * the chip then holds its 26 MHz request (SPM r13 CONN_STATE | CONN_SRCCLKENA, req_sta bit 10; debug_flag
+		 * 0x110fc instead of 0x110ff): every sleep drew ~20 mA instead of ~7 mA (2026-12-18: battery empty in
+		 * standby). So: the normal power-on to the chip ID (supplies, reset, domain) and off again, as debugfs
+		 * power 1, 0; here, before user space can suspend again. A power-on without the chip ID is repeated once
+		 * (as a start for a user does); a standing fault (b6consys/fault) gets one attempt per wake.
 		 */
-		if (!c->on) {
+		if (!c->on && conn_domain_on(c)) {
+			dev_warn(c->dev, "CONN domain on after a system sleep: switching it off\n");
 			for (i = 0; i < 2; i++) {
 				if (consys_on(c, 1)) {
 					dev_warn(c->dev, "CONN domain off after resume failed\n");
