@@ -866,8 +866,9 @@ seven sleep runs, 6.04 mA. One phase is good to about ±1.5 µAh per wake.
   panel's resume). 0 registers differ in all wakes; a mismatch still repeats the init with the board's timing.
 
 A wake now: 90 ms to the bridge, 90 ms to the rails, 0.43 s drive (34 frames at 21-24 °C, 29 from 25 °C), 0.12 s rails down.
-The drive is what is left. `EINKD_CLOCK_DOTS=1` makes every minute a DU (18 / 10 frames): it needs black and white pixels
-wherever a digit can be, so the sleep screen shows in dots there. Off by default until the owner has seen it. (White
+The drive is what is left. The option "Lower-power clock" (Settings → Sleep screen, `einkctl sleep-screen digits=dots`)
+makes every minute a DU (18 / 10 frames): it needs black and white pixels wherever a digit can be, so the sleep
+screen shows in dots there. Off by default: seen on the reader by the owner 2026-12-27, looks a bit worse. (White
 plates behind the digits do the same and were rejected for the look.) A first DU comparison was wrong: einkd widened
 these updates to the whole screen (auto clean rule in `kms_stock`).
 

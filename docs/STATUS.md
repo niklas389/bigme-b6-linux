@@ -106,7 +106,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   notice with Restart / Later, warning on Settings → WiFi; no automatic reboot, the owner's decision; seen
   on the panel with an injected fault, the owner 2026-12-25). No cure
   yet: needs one recorded occurrence.
-  Clock cost: measured and cut 2026-12-27 on v1.2.0 → #239 (37 → 24 µAh per minute wake, 8.3 → 7.5 mA calculated; long sleep still to confirm; 16 µAh with the picture behind the digits in dots, `EINKD_CLOCK_DOTS`, the owner to decide): `docs/power-mainline.md` "Clock wake". Kernel
+  Clock cost: measured and cut 2026-12-27 on v1.2.0 → #239 (37 → 24 µAh per minute wake, 8.3 → 7.5 mA calculated; long sleep still to confirm; 16 µAh with the option "Lower-power clock", `digits=dots`, off by default by the owner's decision): `docs/power-mainline.md` "Clock wake". Kernel
   slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,

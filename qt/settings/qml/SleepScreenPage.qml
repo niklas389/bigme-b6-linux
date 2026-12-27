@@ -13,7 +13,9 @@ Column {
     property bool page: S.sleepScreenOption("wake") === "page"
     property string clock: S.sleepScreenOption("clock")
     property bool frost: S.sleepScreenOption("cover") === "frost"
+    property bool dots: S.sleepScreenOption("digits") === "dots"
     function read() {
+        d.dots = S.sleepScreenOption("digits") === "dots"
         d.frost = S.sleepScreenOption("cover") === "frost"
         d.clock = S.sleepScreenOption("clock")
         d.sleepMode = S.sleepMode()
@@ -79,6 +81,15 @@ Column {
         model: [[qsTr("Off"), "off"], [qsTr("While charging"), "charging"], [qsTr("Always"), "always"]]
         current: d.clock
         onPicked: (v) => { S.setSleepScreenOption("clock", v); d.read() }
+    }
+    Item { width: 1; height: 12; visible: d.clock !== "off" }
+    SwitchRow {
+        objectName: "switch-clock-dots"
+        visible: d.clock !== "off"
+        label: qsTr("Lower-power clock")
+        sub: qsTr("The clock uses about a third less energy. The picture behind the digits is then shown in fine dots.")
+        checked: d.dots
+        onToggled: (on) => { S.setSleepScreenOption("digits", on ? "dots" : "fine"); d.read() }
     }
     Item { width: 1; height: 24 }
     Note {

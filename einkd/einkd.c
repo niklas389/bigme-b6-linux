@@ -850,6 +850,7 @@ struct srv {
 	int sleep_frost;           /* cover=frost: einkd's blur, fade and picture also over an app's own sleep screen */
 	int sleep_frosted;         /* this sleep: einkd's screen lies over an app's own (wake=page still applies) */
 	int sleep_clock;           /* clock=off|charging|always (0..2): the setting b6-suspend reads; einkd only keeps it */
+	int sleep_dots;            /* digits=dots: the clock in the lower-power look (clock_dots) */
 	int clock_want;            /* this sleep was asked for with the clock (CTL_SLEEP arg 1) */
 	int clock_shown;           /* the clock is on the sleep screen; clock_min = the minute it shows (h * 60 + m) */
 	int clock_min, clock_ticks;
@@ -1267,7 +1268,8 @@ static struct {
 	struct timespec mtime;
 	int own;                           /* einkd's own digits are loaded */
 } clk;
-static int clock_dots;                 /* EINKD_CLOCK_DOTS=1: black and white only where digits can be (DU) */
+static int clock_dots;                 /* the loaded digits: black and white only where digits can be (DU) */
+static int clock_dots_env = -1;        /* EINKD_CLOCK_DOTS (measurements, tests): instead of the setting digits=fine|dots */
 static const char *clock_font = "/run/b6-clock.pgm";
 static const char *clock_conf = "/etc/b6-time.conf";   /* CLOCK_FORMAT=12|24 (Settings; EINKD_TIME_CONF) */
 static const char *clock_fake;         /* EINKD_CLOCK_FILE: file with the seconds since the epoch (tests) */
@@ -1361,8 +1363,13 @@ static void clock_rims(void)
 }
 
 /* The digits: the atlas if there is one (again when the file changed), else einkd's own. Sets the area's size. */
-static void clock_font_load(void)
+static void clock_font_load(int dots)
 {
+	if (dots != clock_dots) {               /* the other look: ink and rims from the start */
+		clock_dots = dots;
+		free(clk.ink); clk.ink = NULL; clk.own = 0;
+		memset(&clk.mtime, 0, sizeof clk.mtime);
+	}
 	struct stat st;
 	uint8_t *had = clk.ink;
 	FILE *f = NULL;
@@ -1493,7 +1500,7 @@ static void clock_base(void)
  * the digits before are taken away with it. Returns the area (empty: no digits, nothing drawn). */
 static struct rect clock_draw(struct srv *s)
 {
-	if (!s->clock_shown) clock_font_load();
+	if (!s->clock_shown) clock_font_load(clock_dots_env >= 0 ? clock_dots_env : s->sleep_dots);
 	if (!clk.ink || !clk.under || !clk.base || !clk.prev || !clk.rim || clk.w > s->lw || clk.h > s->lh) return EMPTY;
 	struct rect r = clock_rect(s);
 	int h12, min = clock_now(&h12), h = min / 60, m = min % 60;
@@ -1660,12 +1667,13 @@ static int prof_add(struct srv *s, const char *name)
 	return k;
 }
 
-/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always" cover=keep|frost (any subset). 0 = all taken, -1 = a bad
- * word (nothing changed). */
+/* CTL_SLEEP_SCREEN options: "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always cover=keep|frost
+ * digits=fine|dots" (any subset). 0 = all taken, -1 = a bad word (nothing changed). */
 static int sleep_opts_set(struct srv *s, const char *text)
 {
 	int dim = s->sleep_dim, blur = s->sleep_blur, page = s->sleep_page, ck = s->sleep_clock, frost = s->sleep_frost;
-	char buf[96], *save = NULL;
+	int dots = s->sleep_dots;
+	char buf[128], *save = NULL;
 	snprintf(buf, sizeof buf, "%s", text);
 	for (char *w = strtok_r(buf, " \t\n", &save); w; w = strtok_r(NULL, " \t\n", &save)) {
 		if (!strcmp(w, "screen=dim")) dim = 1;
@@ -1674,6 +1682,8 @@ static int sleep_opts_set(struct srv *s, const char *text)
 		else if (!strcmp(w, "wake=page")) page = 1;
 		else if (!strcmp(w, "cover=keep")) frost = 0;
 		else if (!strcmp(w, "cover=frost")) frost = 1;
+		else if (!strcmp(w, "digits=fine")) dots = 0;
+		else if (!strcmp(w, "digits=dots")) dots = 1;
 		else if (!strcmp(w, "clock=off")) ck = 0;
 		else if (!strcmp(w, "clock=charging")) ck = 1;
 		else if (!strcmp(w, "clock=always")) ck = 2;
@@ -1681,14 +1691,16 @@ static int sleep_opts_set(struct srv *s, const char *text)
 		else return -1;
 	}
 	s->sleep_dim = dim; s->sleep_blur = blur; s->sleep_page = page; s->sleep_clock = ck; s->sleep_frost = frost;
+	s->sleep_dots = dots;
 	return 0;
 }
 
 static void sleep_opts_text(const struct srv *s, char *out, size_t n)
 {
 	static const char *const ck[3] = { "off", "charging", "always" };
-	snprintf(out, n, "screen=%s blur=%d wake=%s clock=%s cover=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
-		 s->sleep_page ? "page" : "app", ck[s->sleep_clock], s->sleep_frost ? "frost" : "keep");
+	snprintf(out, n, "screen=%s blur=%d wake=%s clock=%s cover=%s digits=%s", s->sleep_dim ? "dim" : "keep", s->sleep_blur,
+		 s->sleep_page ? "page" : "app", ck[s->sleep_clock], s->sleep_frost ? "frost" : "keep",
+		 s->sleep_dots ? "dots" : "fine");
 }
 
 /* State file: "NAME<TAB>PRESET[<TAB>custom policy]" per app (PRESET "-" = none). Without it, the
@@ -2715,7 +2727,8 @@ static void on_ctl(struct srv *s, int i, const struct einkd_ctl *q, const char *
 	case EINKD_CTL_SLEEP_SCREEN:
 		if (ctext && *ctext) {
 			if (sleep_opts_set(s, ctext) < 0) {
-				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always cover=keep|frost");
+				ctl_reply(c, EINVAL, "screen=dim|keep blur=0..4 wake=app|page clock=off|charging|always cover=keep|frost "
+					  "digits=fine|dots");
 				return;
 			}
 			s->sleep_opt_stored = 1;
@@ -3525,7 +3538,7 @@ int main(int argc, char **argv)
 	s.sleep_held = s.sleep_draw = EMPTY;
 	idle_off_ms = getenv("EINKD_IDLE_OFF_MS") ? atoll(getenv("EINKD_IDLE_OFF_MS")) : fake ? 0 : IDLE_OFF_MS;
 	hw.fake_off = fake && idle_off_ms > 0;     /* as KMS: the output is off until the first update */
-	if (getenv("EINKD_CLOCK_DOTS")) clock_dots = atoi(getenv("EINKD_CLOCK_DOTS")) != 0;
+	if (getenv("EINKD_CLOCK_DOTS")) clock_dots_env = atoi(getenv("EINKD_CLOCK_DOTS")) != 0;
 	if (getenv("EINKD_SLEEP_SETTLE_MS") && atoll(getenv("EINKD_SLEEP_SETTLE_MS")) > 0)
 		sleep_settle_ms = atoll(getenv("EINKD_SLEEP_SETTLE_MS"));
 	/* start value only: options stored by CTL_SLEEP_SCREEN (prof_load) win */

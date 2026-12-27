@@ -570,7 +570,7 @@ setting and draws; `b6-suspend` decides and drives (`rootfs/overlay/usr/local/sb
   "charging" = USB power connected at that moment.
 - once a minute `einkctl sleep-clock` (CTL_SLEEP_CLOCK): einkd redraws the digits over the kept sleep screen
   and sends the box of the changed pixels as a local GC16 ("eink stock" bit 23 = only pixels whose source value changed
-  are driven, since 2026-12-27; HD update of the area on older kernels; `EINKD_CLOCK_DOTS=1`: DU, the picture below
+  are driven, since 2026-12-27; HD update of the area on older kernels; option `digits=dots`: DU, the picture below
   the digits in black and white dots), every 60th as a GC16 of the clock's area (ghosts); the output goes off again and
   the reply comes when the driver has finished. Who calls it: the charging wait and `watch` (screen off on a
   computer's USB port) from their loops; across a system sleep an RTC alarm at the next full minute (`rtc0`

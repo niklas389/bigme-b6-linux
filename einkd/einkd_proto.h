@@ -132,8 +132,9 @@ enum einkd_ctl_op {
 	                                follows), clock=off|charging|always (clock on the sleep screen: for
 	                                b6-suspend, which asks for it with CTL_SLEEP arg 1 and CTL_SLEEP_CLOCK).
 	                                cover=keep|frost (frost: einkd's blur, fade and picture also over a sleep
-	                                screen the app drew, e.g. a book cover). Stored in the policy file. Reply
-	                                text: all five */
+	                                screen the app drew, e.g. a book cover), digits=fine|dots (dots: the clock's lower-power look,
+	                                the picture behind the digits in black and white dots). Stored in the
+	                                policy file. Reply text: all six */
 	EINKD_CTL_SLEEP_CLOCK = 18,  /* while asleep: arg 1 = the clock on the sleep screen shows the time of now
 	                                (drawn or updated: HD update of its area, every 60th update and the first
 	                                one a GC16; nothing when it shows that minute), arg 0 = the clock is taken off

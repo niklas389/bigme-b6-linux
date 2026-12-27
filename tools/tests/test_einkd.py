@@ -1072,8 +1072,8 @@ def test_sleep_frost(exe, ctl, tmp):
         ups, v = sleep_with_cover()
         assert ups and v == 0, (ups, v)                               # cover=keep: the cover as drawn
         einkctl(srv, "resume"); until(b, RESUMED); srv.drain(0.4)
-        assert einkctl(srv, "sleep-screen", "cover=frost").stdout.split()[-1] == "cover=frost"
-        assert "cover=frost\n" in open(srv.state).read()
+        assert einkctl(srv, "sleep-screen", "cover=frost").stdout.split()[-2] == "cover=frost"
+        assert " cover=frost " in open(srv.state).read()
         page()
         ups, v = sleep_with_cover()
         assert len(ups) <= 2 and "mode=0x4 " in ups[0] and ups[0].endswith(FULL) and v == 128, (ups, v)   # faded cover
@@ -1143,9 +1143,9 @@ def test_sleep_clock(exe, ctl, tmp):
         page = srv.screen()
         assert einkctl(srv, "sleep-clock").returncode != 0            # awake: refused
         srv.no_update(0.2)
-        assert einkctl(srv, "sleep-screen").stdout.split()[-2] == "clock=off"
-        assert einkctl(srv, "sleep-screen", "clock=charging").stdout.split()[-2] == "clock=charging"
-        assert einkctl(srv, "sleep-screen", "clock=always").stdout.split() == ["screen=keep", "blur=2", "wake=app", "clock=always", "cover=keep"]
+        assert einkctl(srv, "sleep-screen").stdout.split()[-3] == "clock=off"
+        assert einkctl(srv, "sleep-screen", "clock=charging").stdout.split()[-3] == "clock=charging"
+        assert einkctl(srv, "sleep-screen", "clock=always").stdout.split() == ["screen=keep", "blur=2", "wake=app", "clock=always", "cover=keep", "digits=fine"]
         assert einkctl(srv, "sleep-screen", "clock=on").returncode != 0
         # asleep with the clock (no atlas: einkd's own digits): one GC16 of its area (the screen itself is
         # kept: EINKD_SLEEP_SCREEN=keep)
@@ -1249,8 +1249,9 @@ def test_sleep_clock(exe, ctl, tmp):
 
 
 def test_sleep_clock_dots(exe, ctl, tmp):
-    """EINKD_CLOCK_DOTS=1: every minute's changed pixels are black or white (a DU of their box), the digits keep their
-    rim, the screen behind them is in dots only where a digit can be, and all of it is gone when the clock goes."""
+    """digits=dots (the lower-power clock): every minute's changed pixels are black or white (a DU of their box), the digits keep their
+    rim, the screen behind them is in dots only where a digit can be, and all of it is gone when the clock goes. The setting is
+    kept over a restart and changes the look of the next sleep, both ways."""
     d = os.path.join(tmp, "sleepclockdots")
     os.makedirs(d)
     nowf, conf = os.path.join(d, "now"), os.path.join(d, "time.conf")
@@ -1264,7 +1265,7 @@ def test_sleep_clock_dots(exe, ctl, tmp):
     at(9 * 60 + 58)
     open(conf, "w").write("CLOCK_FORMAT=24\n")
     srv = Server(exe, d, env={"TZ": "UTC", "EINKD_CLOCK_FILE": nowf, "EINKD_TIME_CONF": conf, "EINKD_IDLE_OFF_MS": "0",
-                              "EINKD_CLOCK_FONT": os.path.join(d, "none.pgm"), "EINKD_CLOCK_DOTS": "1"})
+                              "EINKD_CLOCK_FONT": os.path.join(d, "none.pgm")})
     try:
         srv.drain()
         a = Client(srv.sock, LAUNCHER, 0, "launcher")
@@ -1272,6 +1273,18 @@ def test_sleep_clock_dots(exe, ctl, tmp):
         a.damage(0, 0, a.w, a.h, RF_FULL)
         srv.drain()
         page = srv.screen()
+
+        def sleep_look():
+            assert einkctl(srv, "sleep", "clock").returncode == 0
+            srv.drain(0.4)
+            scr = srv.screen()
+            return scr, {scr[i] for i in range(W * H) if scr[i] != page[i]} <= {0, 255}
+        fine, bw = sleep_look()
+        assert not bw                                                      # default: grey edges
+        einkctl(srv, "resume")
+        srv.drain(0.4)
+        assert einkctl(srv, "sleep-screen", "digits=dots").stdout.split()[-1] == "digits=dots"
+        assert " digits=dots\n" in open(srv.state).read()
         assert einkctl(srv, "sleep", "clock").returncode == 0
         srv.drain(0.4)
         old = srv.screen()
@@ -1291,6 +1304,11 @@ def test_sleep_clock_dots(exe, ctl, tmp):
         assert einkctl(srv, "sleep-clock", "off").returncode == 0
         srv.drain(0.4)
         assert srv.screen() == page
+        einkctl(srv, "resume")
+        srv.drain(0.4)
+        at(9 * 60 + 58)
+        assert einkctl(srv, "sleep-screen", "digits=fine").returncode == 0
+        assert sleep_look()[0] == fine                                     # and back: the same picture as before
         einkctl(srv, "resume")
     finally:
         srv.stop()
@@ -1873,12 +1891,12 @@ def test_sleep_screen(exe, ctl, tmp):
         until(b, RESUMED)
         srv.drain(0.4)
         # options (CTL_SLEEP_SCREEN): query, set, stored; a bad word changes nothing
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep"
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep digits=fine"
         assert einkctl(srv, "sleep-screen", "blur=9").returncode != 0
         assert einkctl(srv, "sleep-screen", "wake=page", "blur=x").returncode != 0
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep"
-        assert einkctl(srv, "sleep-screen", "wake=page").stdout.strip() == "screen=dim blur=2 wake=page clock=off cover=keep"
-        assert "!sleepscreen\tscreen=dim blur=2 wake=page clock=off cover=keep\n" in open(srv.state).read()
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep digits=fine"
+        assert einkctl(srv, "sleep-screen", "wake=page").stdout.strip() == "screen=dim blur=2 wake=page clock=off cover=keep digits=fine"
+        assert "!sleepscreen\tscreen=dim blur=2 wake=page clock=off cover=keep digits=fine\n" in open(srv.state).read()
         # wake=page: after the app's own sleep screen, einkd puts the screen from before the sleep back at once,
         # drawn as a page (HD, no flash); the app's redraw comes later
         b.fill(0, 0, b.w, b.h, 255)
@@ -1903,7 +1921,7 @@ def test_sleep_screen(exe, ctl, tmp):
         b.fill(0, 0, b.w, b.h, 255)                               # the app redraws: as always
         b.damage(0, 0, b.w, b.h, RF_FULL)
         assert srv.drain(0.4)
-        assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep"
+        assert einkctl(srv, "sleep-screen", "wake=app").stdout.strip() == "screen=dim blur=2 wake=app clock=off cover=keep digits=fine"
         # an app whose own sleep screen from the sleep before is still up (presses back to back) and that draws
         # nothing for this sleep: the screen stays as it is, einkd's own is not laid over it
         b.fill(0, 0, b.w, b.h, 0x80)
@@ -1945,7 +1963,7 @@ def test_sleep_screen(exe, ctl, tmp):
         srv.drain()
         ramps = {}
         for blur in (0, 2, 4):
-            assert einkctl(srv, "sleep-screen", "blur=%d" % blur).stdout.strip() == "screen=dim blur=%d wake=app clock=off cover=keep" % blur
+            assert einkctl(srv, "sleep-screen", "blur=%d" % blur).stdout.strip() == "screen=dim blur=%d wake=app clock=off cover=keep digits=fine" % blur
             th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
             th.start()
             serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
@@ -1959,7 +1977,7 @@ def test_sleep_screen(exe, ctl, tmp):
             until(b, RESUMED)
             srv.drain(0.4)
         assert ramps[0] == 2 and ramps[0] < ramps[2] < ramps[4], ramps
-        assert einkctl(srv, "sleep-screen", "screen=keep", "blur=2").stdout.strip() == "screen=keep blur=2 wake=app clock=off cover=keep"
+        assert einkctl(srv, "sleep-screen", "screen=keep", "blur=2").stdout.strip() == "screen=keep blur=2 wake=app clock=off cover=keep digits=fine"
         th = threading.Thread(target=lambda: res.__setitem__("r", einkctl(srv, "sleep")))
         th.start()
         serial, _ = struct.unpack("<II", until(b, PREPARE_SLEEP))
@@ -1973,7 +1991,7 @@ def test_sleep_screen(exe, ctl, tmp):
     # stored options win over EINKD_SLEEP_SCREEN at the next start
     srv = Server(exe, d, env={"EINKD_SLEEP_SCREEN": "dim", "EINKD_SLEEP_IMAGE": pam})
     try:
-        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=keep blur=2 wake=app clock=off cover=keep"
+        assert einkctl(srv, "sleep-screen").stdout.strip() == "screen=keep blur=2 wake=app clock=off cover=keep digits=fine"
     finally:
         srv.stop()
     # no picture file: blurred and faded only; EINKD_SLEEP_SCREEN=keep: nothing is drawn, no update on resume

@@ -280,6 +280,14 @@
         <translation>Immer</translation>
     </message>
     <message>
+        <source>Lower-power clock</source>
+        <translation>Stromsparende Uhr</translation>
+    </message>
+    <message>
+        <source>The clock uses about a third less energy. The picture behind the digits is then shown in fine dots.</source>
+        <translation>Die Uhr braucht etwa ein Drittel weniger Energie. Das Bild hinter den Ziffern wird dann in feinen Punkten dargestellt.</translation>
+    </message>
+    <message>
         <source>The reader wakes once a minute to update the clock. This uses considerably more battery during sleep.</source>
         <translation>Der Reader wacht einmal pro Minute auf, um die Uhr zu aktualisieren. Das verbraucht im Ruhezustand deutlich mehr Akku.</translation>
     </message>
