@@ -242,6 +242,74 @@ static int gadget(char *udc, size_t len)
 	return 0;
 }
 
+/*
+ * This reader's VCOM (panel voltage, different for every panel): the text in its own partition `vcom` (0x200-byte
+ * MediaTek header, then e.g. "-1234\n") to the PMIC driver, which compares it with the boot loader's value. Done here
+ * and not by a root file system, so that every root (main, rescue, any package version) fits the kernel. The value
+ * is not logged. Returns the length of the text in out, 0 = not a valid partition.
+ */
+static int vcom_text(const unsigned char *b, size_t n, char *out, size_t len)
+{
+	static const unsigned char magic[4] = { 0x88, 0x16, 0x88, 0x58 };
+	unsigned size, i, k = 0;
+
+	if (n < 0x210 || memcmp(b, magic, 4))
+		return 0;
+	size = b[4] | b[5] << 8 | b[6] << 16 | (unsigned)b[7] << 24;
+	if (size < 4 || size > 8)
+		return 0;
+	b += 0x200;
+	for (i = 0; i < size && b[i] && b[i] != '\n' && b[i] != '\r'; i++) {
+		if (i ? b[i] < '0' || b[i] > '9' : b[i] != '-')
+			return 0;
+		if (k + 1 >= len)
+			return 0;
+		out[k++] = b[i];
+	}
+	out[k] = 0;
+	return k >= 4 ? (int)k : 0;
+}
+
+#define EPD_DRV "/sys/bus/i2c/drivers/b6-epd-pmic"
+
+static void panel_vcom(void)
+{
+	unsigned char b[0x400];
+	char dev[64], txt[16], path[320] = "";
+	struct dirent *e;
+	ssize_t n = -1;
+	DIR *d;
+	int fd, i, ok;
+
+	for (i = 0; i < 50 && !find_part("vcom", dev, sizeof(dev)); i++)	/* partitions appear one by one */
+		usleep(20000);
+	if (i == 50) {
+		say("vcom: no partition: no display\n");
+		return;
+	}
+	if ((fd = open(dev, O_RDONLY | O_CLOEXEC)) >= 0) {
+		n = read(fd, b, sizeof(b));
+		close(fd);
+	}
+	if (n != (ssize_t)sizeof(b) || !vcom_text(b, n, txt, sizeof(txt))) {
+		say("vcom: partition %s not valid: no display\n", dev);
+		return;
+	}
+	if ((d = opendir(EPD_DRV))) {
+		while ((e = readdir(d)))
+			if (strstr(e->d_name, "-0068"))
+				snprintf(path, sizeof(path), EPD_DRV "/%s/vcom", e->d_name);
+		closedir(d);
+	}
+	if (!path[0] || (fd = open(path, O_WRONLY | O_CLOEXEC)) < 0) {
+		say("vcom: no panel supply driver: no display\n");
+		return;
+	}
+	ok = write(fd, txt, strlen(txt)) == (ssize_t)strlen(txt);
+	say(ok ? "vcom: accepted\n" : "vcom: refused (%m): no display\n");
+	close(fd);
+}
+
 /* Alpine root for the shell: read-only, nothing written; 0 when usable */
 static int alpine(void)
 {
@@ -595,6 +663,7 @@ int main(void)
 	wdt_pinger();
 	report("at init");
 	wait_ready();
+	panel_vcom();			/* before any root starts einkd */
 	{
 		char udc[64], st[64] = "";
 		int i, up = 0;

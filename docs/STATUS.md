@@ -42,8 +42,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
-- **Installer for other readers (plan written 2026-12-27: `docs/installer.md`; first step: VCOM, CPU bin and panel type
-  from the reader itself instead of built-in values):** a way for others to switch their B6 to this system.
+- **Installer for other readers (plan written 2026-12-27: `docs/installer.md`; first step built, not yet run on the
+  reader: VCOM, CPU bin and panel type from the reader itself instead of built-in values):** a way for others to switch their B6 to this system.
   Needs at least: a full backup first, unlocking, the storage layout, the reader's own waveform and WiFi firmware from its
   own partitions, both roots, both kernel slots, a tested way back. The owner's decisions are open (end of the plan).
 - **Factory reset** (2026-12-26): run on the reader through Settings by the owner, worked (`docs/debian.md` "Factory reset").

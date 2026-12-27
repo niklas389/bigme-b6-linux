@@ -81,6 +81,7 @@
  * when user space first asks for the display (modeset or plane check), not when the driver binds.
  */
 #define EINK_FW_NAME	"b6/waveform.bin"
+#define EINK_PANEL	"ED060KC6C1"	/* the panel type of our timing, bridge table and power sequence */
 #define EINK_FW_MAX	SZ_8M		/* size of the waveform partition */
 /* Stock dither type 2's 512x512 threshold map (from the stock kernel Image, tools/b6_dither2.py; Bigme
  * data, never in git). Optional: without it the plane refuses dither 2. */
@@ -654,6 +655,11 @@ static int eink_fw_load(struct mtk_eink *e)
 	mutex_lock(&e->fw_lock);
 	if (e->fw_ok)
 		goto out;
+	r = b6_epd_ready();
+	if (r) {
+		drm_err_ratelimited(e->drm, "eink: this reader's VCOM is not confirmed (%d): no display\n", r);
+		goto out;
+	}
 	if (!e->wfbuf)
 		e->wfbuf = vmalloc(EINK_FW_MAX);
 	if (!e->wfbuf) {
@@ -669,6 +675,8 @@ static int eink_fw_load(struct mtk_eink *e)
 	r = eink_wf_parse(&e->wf, e->fw->data, e->fw->size);
 	if (!r)
 		r = eink_wf_check(&e->wf);	/* every drive value 0..2 */
+	if (!r)
+		r = eink_wf_panel(&e->wf, EINK_PANEL);	/* timing and power sequence are this panel's */
 	if (r) {
 		drm_err_ratelimited(e->drm, "eink: %s rejected (%d): no display\n", EINK_FW_NAME, r);
 		release_firmware(e->fw);

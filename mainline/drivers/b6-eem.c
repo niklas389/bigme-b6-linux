@@ -511,6 +511,9 @@ static int b6eem_start(struct b6eem *e)
 	bool have01;
 	int i, j, ret;
 
+	ret = b6cf_check_bin();		/* the signoff limits are one speed bin's */
+	if (ret)
+		return ret;
 	mutex_lock(&e->lock);
 	if (e->state != ST_IDLE || !e->efuse_ok) {
 		ret = e->efuse_ok ? -EBUSY : -ENODATA;

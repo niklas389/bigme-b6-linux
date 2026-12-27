@@ -92,6 +92,11 @@ def main():
         for p in (wfpath, mtkpath):
             assert run(exe, "info", p).stdout.split("\n")[:-1] == exp, run(exe, "info", p).stdout
 
+        # panel type = part of the waveform's name (plain and MTK-wrapped); never matched past the name's end
+        for p in (wfpath, mtkpath):
+            for name, want in (("test.awf", 0), ("awf 1.0", 0), ("ED060KC6C1", -22), ("test.awf 1.0x", -22), ("", -22)):
+                assert int(run(exe, "panel", p, name).stdout) == want, (p, name)
+
         # temperature ranges (stock clamp 1..48, breakpoint i < t <= i+1, max 13)
         for t in (-5, 0, 1, 9, 10, 11, 20, 21, 47, 60):
             got = int(run(exe, "range", wfpath, t).stdout)
@@ -169,6 +174,7 @@ def main():
         if real:
             rwf = A.load(open(real, "rb").read())
             assert run(exe, "info", real).stdout.split("\n")[1] == "check 0"      # real waveform: drives 0..2 only
+            assert run(exe, "panel", real, "ED060KC6C1").stdout == "0\n"
             ramp = E.named_image("ramp16")
             white = bytes([0xff]) * (E.LW * E.LH)
             check_update(exe, d, real, rwf, "GC16", 8, white, ramp)

@@ -6,9 +6,46 @@ watchdog) and never disables it (WDIOC_SETOPTIONS); kernel side: patch 0014 (sta
 pretimeout panic governor in b6.config; frames bind for M4-2."""
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mainline", "init-test.c")
+
+
+def vcom_cases(code):
+    """vcom_text() compiled on the host, on made-up partitions."""
+    fn = re.search(r"static int vcom_text\(.*?\n\}\n", code, re.S).group(0)
+    prog = """#include <stdio.h>
+#include <string.h>
+%s
+int main(void)
+{
+	static unsigned char b[0x400];
+	char t[16];
+	size_t n = fread(b, 1, sizeof(b), stdin);
+	int k = vcom_text(b, n, t, sizeof(t));
+
+	printf("%%d %%s", k, k ? t : "");
+	return 0;
+}
+""" % fn
+    magic = bytes.fromhex("88168858")
+
+    def part(text, size=None, m=magic, total=0x400):
+        size = len(text) if size is None else size
+        return (m + size.to_bytes(4, "little") + b"vcom").ljust(0x200, b"\0").ljust(0x200) + text.ljust(total - 0x200, b"\0")
+    cases = [(part(b"-1230\n"), "5 -1230"), (part(b"-990\n"), "4 -990"), (part(b"-1230"), "5 -1230"),
+             (part(b"-1230\r\n"), "5 -1230"), (part(b"1230\n"), "0 "), (part(b"-12a0\n"), "0 "), (part(b"--123\n"), "0 "),
+             (part(b"-12\n"), "0 "), (part(b""), "0 "), (part(b"-1230\n", 0xffffffff), "0 "),
+             (part(b"-1230\n", m=b"\0" * 4), "0 "), (b"\0" * 0x400, "0 "), (b"\xff" * 0x400, "0 "),
+             (part(b"-1230\n")[:0x200], "0 "), (part(b"-1230\n", 3), "0 ")]
+    with tempfile.TemporaryDirectory() as d:
+        exe = os.path.join(d, "v")
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-x", "c", "-", "-o", exe],
+                       input=prog, text=True, check=True)
+        return [(i, got, want) for i, (data, want) in enumerate(cases)
+                if (got := subprocess.run([exe], input=data, capture_output=True, check=True).stdout.decode()) != want]
 
 
 def main():
@@ -60,6 +97,12 @@ def main():
           and mn.find('report("at init")') < mn.find("wait_ready();") < mn.find("gadget(udc"))
     check("mainroot after the pinger and the gadget bind",
           mn.find("wdt_pinger();") < mn.find("gadget(udc") < mn.find("mainroot();"))
+    bad = vcom_cases(code)
+    check("vcom partition: valid texts read, everything else refused %s" % (bad or ""), not bad)
+    pv = fn("void panel_vcom(void)")
+    check("vcom handed to the PMIC driver before a root is started; found by name, value never logged",
+          mn.find("wait_ready();") < mn.find("panel_vcom();") < mn.find("mainroot();")
+          and 'find_part("vcom"' in pv and '"/%s/vcom"' in pv and not re.search(r"say\([^;]*txt", pv))
     pdb = fn("int pick_debian(void)")
     check("pick_debian (legacy p42): once-file renamed and synced before use, b6root otherwise",
           'rename("/newroot/b6root.once", "/newroot/b6root.used")' in pdb and pdb.index("rename(") < pdb.index("sync();")

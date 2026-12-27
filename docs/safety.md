@@ -26,7 +26,8 @@
    (LK then clears the state itself), or hold the right-most soft key at power-on.
 6. **EPD PMIC voltages are dangerous for the panel**: never drive TPS65185 or the
    source drivers with guessed timing/voltages; keep VCOM at the stored −2840 mV (this reader's value; every panel
-   has its own, and `b6-epd-pmic.c` has it built in: not for other readers yet, `docs/installer.md`).
+   has its own). The kernel takes it from the reader's `vcom` partition and only if the boot loader set the same; never
+   build a value in again. Packages up to v1.2.0 still have it built in: not for other readers (`docs/installer.md`).
    A panel left powered with DC bias can be permanently damaged.
    Driver debugfs (`/sys/kernel/debug/eink_debug/`): never write `vcom`, `wf_ota`, `waveform`, `dc_balance`,
    `frame_data`; image settings (contrast, anti_flicker, …) only after reading the handler (`docs/eink-driver.md`).

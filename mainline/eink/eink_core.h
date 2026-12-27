@@ -66,6 +66,11 @@ int eink_wf_parse(struct eink_wf *wf, const u8 *data, u32 len);
 int eink_wf_table(const struct eink_wf *wf, int slot, int ti, const u8 **frames, int *nframes);
 /* Every drive value of every table must be 0..2 (3 and above are not valid drives): 0 or EINK_EINVAL. */
 int eink_wf_check(const struct eink_wf *wf);
+/*
+ * The waveform was made for this panel type: its file name (payload 0x01.., NUL-terminated) contains panel.
+ * Timing, bridge table and power sequence of the kernel belong to one panel type. 0 or EINK_EINVAL.
+ */
+int eink_wf_panel(const struct eink_wf *wf, const char *panel);
 /* Stock temperature rule: clamp to 1..48 C, range i with breakpoint i < t <= breakpoint i+1, at most 13. */
 int eink_temp_range(const struct eink_wf *wf, int temp_c);
 /* Bigme / einkd mode code -> slot (docs/eink-engine.md): HD falls back to GC16, A2 from the file, 0x11 refused. */

@@ -62,8 +62,9 @@ does that, LK apparently not) (strong evidence). The upstream TPS65185 probe dri
 3. **Fail-safe on panic, reboot, shutdown, watchdog.** Notifiers that set VCOM_CTRL low and WAKEUP low (GPIO
    only, safe in panic context; WAKEUP low = SLEEP, the chip sequences all rails down). F2 means LK will not
    clean up after a reset; until the GPIO reset defaults are known, the watchdog path stays a software duty.
-4. **VCOM registers set and verified before every power-on, never programmed.** Write VCOM1/VCOM2 = 0x1c/0x01
-   (−2840 mV from the `vcom` partition) and read back; refuse to continue on a mismatch. PROG is never set (F10:
+4. **VCOM registers set and verified before every power-on, never programmed.** Write VCOM1/VCOM2 = this reader's value
+   (0x1c/0x01 = −2840 mV here; since 2026-12-27 read from the `vcom` partition by the init, accepted only if equal to
+   the boot loader's registers, else no power-on) and read back; refuse to continue on a mismatch. PROG is never set (F10:
    the NVM default is past its specified 100 writes and must not be relied on). No regulator-core VCOM
    constraints (the driver does the write explicitly). Before STANDBY: VCOM_CTRL low first (active discharge
    while VN is up), as stock.

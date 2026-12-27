@@ -9,6 +9,7 @@
 #define B6CF_EEM_STEP_UV(s)	(518750 + 6250 * (s))	/* MT6357 VPROC step -> uV */
 
 bool b6cf_started(void);
+int b6cf_check_bin(void);		/* 0 = the tables belong to this chip's speed bin */
 /* cluster 0 = L (cpu0-3), 1 = LL (cpu4-7); OPP 0 = fastest */
 unsigned int b6cf_signoff_step(unsigned int cluster, unsigned int opp);
 unsigned int b6cf_opp_mhz(unsigned int cluster, unsigned int opp);

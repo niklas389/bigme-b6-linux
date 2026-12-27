@@ -106,7 +106,7 @@ def check_engine():
     for bad in ("i2c", "gpio", "regulator", "writel", "readl", "ioremap", "b6epd", "tps65185"):
         assert bad not in code.lower(), bad
     assert set(re.findall(r"b6_epd_\w+", code)) == {"b6_epd_temperature", "b6_epd_power_on", "b6_epd_power_off",
-                                                   "b6_epd_status", "b6_epd_power_extend", "b6_epd_rails"}
+                                                   "b6_epd_status", "b6_epd_power_extend", "b6_epd_rails", "b6_epd_ready"}
     # rail status of the drive in the report and the log; the range of an update is always the range of the
     # temperature read (the test switch "colder" for the tables of a colder range is gone since 2026-12-21,
     # docs/eink-engine.md "Test switch b6eink/colder"); both range decisions go through eink_range
@@ -303,6 +303,10 @@ def check_engine():
     # (user space is up then), never at init; without it no modeset and no commit with a framebuffer
     fl = body(code, "eink_fw_load")
     assert "request_firmware_into_buf(&e->fw, EINK_FW_NAME, e->drm->dev, e->wfbuf, EINK_FW_MAX)" in fl
+    # only with this reader's own VCOM confirmed and a waveform made for our panel type
+    assert fl.index("b6_epd_ready()") < fl.index("eink_wf_parse(") < fl.index("eink_wf_panel(&e->wf, EINK_PANEL)") < fl.index(
+        "WRITE_ONCE(e->fw_ok, true)")
+    assert re.search(r'#define EINK_PANEL\s+"ED060KC6C1"', code)
     assert fl.index("eink_wf_parse(") < fl.index("eink_wf_check(") < fl.index("eink_dither2_load(e)") < fl.index(
         "WRITE_ONCE(e->fw_ok, true)")
     assert "request_firmware(" not in fl and re.search(r"#define EINK_FW_MAX\s+SZ_8M\b", code)

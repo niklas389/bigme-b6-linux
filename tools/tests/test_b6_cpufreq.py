@@ -56,6 +56,15 @@ def main():
     order = [start.index(s) for s in ("b6cf_csram_init(c)", "IPI_INIT_PTBL", "IPI_INIT,", "CS_SCHED_DIS",
                                       "cpufreq_register_driver")]
     assert order == sorted(order), order
+    # only on the speed bin the table belongs to, checked before anything is written
+    assert start.index("b6cf_check_bin()") < start.index("b6cf_csram_init(c)")
+    assert re.search(r"#define B6CF_SPEED_BIN\s+0x24\b", code)
+    cb = code[code.index("int b6cf_check_bin(void)"):]
+    cb = cb[:cb.index("\n}\n")]
+    assert 'nvmem_cell_read_u32(b6cf->dev, "speed-bin", &bin)' in cb and "bin != B6CF_SPEED_BIN" in cb
+    eem = open(os.path.join(REPO, "mainline/drivers/b6-eem.c")).read()
+    es = eem[eem.index("static int b6eem_start("):]
+    assert es.index("b6cf_check_bin()") < es.index("mutex_lock(")
     # requests outside [top, 15] are refused; nothing touches PLLs or regulators
     assert "if (opp < c->top || opp >= B6CF_NR_OPP)" in code
     # compact table without invalid entries (cpufreq_cooling indexes it by cooling state)
@@ -95,6 +104,7 @@ def main():
     node = dts[dts.index("sspm-dvfs@110c00"):]
     node = node[:node.index("};")]
     assert 'compatible = "b6,mt6765-sspm-dvfs"' in node
+    assert "nvmem-cells = <&cpu_segment>;" in node and 'nvmem-cell-names = "speed-bin";' in node
     assert "<0 0x00110c00 0 0x1400>, <0 0x10450000 0 0x100>, <0 0x10451000 0 0x8>" in node
     assert "<0 0x10471000 0 0x8>" in node and "GIC_SPI 207 IRQ_TYPE_LEVEL_HIGH" in node
     assert 'reg-names = "csram", "mbox0", "mbox0_ctrl", "mbox2_ctrl"' in node

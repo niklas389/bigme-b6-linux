@@ -25,6 +25,9 @@
  * from V1's EEM results plus a margin, b6-pm): each step must be <= signoff + 10 steps (stock EEM's cap,
  * MARGIN_ADD_OFF: V1 runs the lowest OPPs above signoff), <= B6CF_PMIC_MAX and >= B6CF_PMIC_MIN, and
  * non-increasing with the OPP index, else the line is refused. The CCI keeps the signoff voltages (as stock EEM).
+ * The table is that of one speed bin: eFuse word 30 = 0x24, which the stock kernel maps to "level 10" whatever the
+ * other words say (_mt_cpufreq_get_cpu_level, disassembled 2026-12-27; no other code gives level 10). Any other code:
+ * neither DVFS nor voltage tracking starts, the CPU keeps the boot loader's clocks and voltage.
  * Not started at probe: debugfs b6cpufreq/start "start [TOP]" (TOP = highest allowed OPP index, default 8:
  * L 1750 MHz / LL 1050 MHz at 850 mV signoff; until thermal limits exist), then the cpufreq driver registers.
  * debugfs b6cpufreq/state: requests, SSPM's current OPPs and voltages, IPI results, mailbox 2 notices.
@@ -42,6 +45,7 @@
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/uaccess.h>
@@ -49,6 +53,7 @@
 #include "b6-cpufreq.h"
 
 #define B6CF_NR_OPP		16
+#define B6CF_SPEED_BIN		0x24	/* eFuse word 30 of the bin b6cf_tbl belongs to */
 #define B6CF_PMIC_UV(s)		(518750 + 6250 * (s))	/* MT6357 VPROC step -> uV */
 #define B6CF_PMIC_MAX		0x6d	/* 1200 mV: highest signoff step */
 #define B6CF_PMIC_EEM_CAP	10	/* stock mtk_eem.c MARGIN_ADD_OFF: signoff + 62.5 mV */
@@ -337,11 +342,34 @@ static struct cpufreq_driver b6cf_driver = {
 	.register_em	= b6cf_register_em,
 };
 
+/* 0 when this chip is of the bin the table was made for */
+int b6cf_check_bin(void)
+{
+	u32 bin;
+	int ret;
+
+	if (!b6cf)
+		return -ENODEV;
+	ret = nvmem_cell_read_u32(b6cf->dev, "speed-bin", &bin);
+	if (ret) {
+		dev_err(b6cf->dev, "speed bin not readable (%d): not started\n", ret);
+		return ret;
+	}
+	if (bin != B6CF_SPEED_BIN) {
+		dev_err(b6cf->dev, "speed bin 0x%x has no table here: not started\n", bin);
+		return -ENODEV;
+	}
+	return 0;
+}
+
 static int b6cf_start(struct b6cf *c, unsigned int top)
 {
 	unsigned int cl, i;
 	int ret;
 
+	ret = b6cf_check_bin();
+	if (ret)
+		return ret;
 	mutex_lock(&c->lock);
 	if (c->started) {
 		mutex_unlock(&c->lock);

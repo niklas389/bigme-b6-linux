@@ -257,6 +257,8 @@
 			      <0 0x10471000 0 0x8>;
 			reg-names = "csram", "mbox0", "mbox0_ctrl", "mbox2_ctrl";
 			interrupts = <GIC_SPI 207 IRQ_TYPE_LEVEL_HIGH>;
+			nvmem-cells = <&cpu_segment>;
+			nvmem-cell-names = "speed-bin";
 		};
 
 		/* AP AUXADC (stock auxadc@11001000); channel 11 = the thermal controller's sensor input */

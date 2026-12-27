@@ -18,6 +18,10 @@
  *          values); WAKEUP high again at the resume. GPIO only. Nothing is restored: every power on writes all
  *          registers. Refused (-EBUSY) while the rails are on. Parameter sleep_in_suspend=0 keeps STANDBY
  *          (comparison measurements of the sleep current).
+ *   VCOM belongs to the single panel and is never built in: sysfs "vcom" takes the text of this reader's own
+ *          partition `vcom` (mV, written by the init in the same boot image) and accepts it only when it is
+ *          plausible and equal to what the boot loader left in VCOM1/VCOM2 (read at probe). Without it
+ *          b6_epd_ready() fails and no power on happens. Any other value is refused: user space cannot choose one.
  * In-kernel interface (one power owner at a time):
  *   b6_epd_temperature() always; b6_epd_power_on(window ms, &temp) / b6_epd_power_off() / b6_epd_status() only with
  *   CONFIG_B6_EPD_PMIC_POWER (the e-ink engine, mtk_eink.c, calls them).
@@ -83,10 +87,14 @@
 #define TEMP_MIN	0
 #define TEMP_MAX	50
 
-/* stock power-on register set, in the stock order (VCOM from the vcom partition: -2840 mV) */
+#define VCOM_STEP_MV	10
+#define VCOM_MIN_MV	500	/* plausible range of a panel's VCOM (negative); the chip can do 0..5110 */
+#define VCOM_MAX_MV	4500
+
+/* stock power-on register set, in the stock order; the last two = this reader's VCOM (power_reg) */
 static const u8 stock_regs[][2] = {
 	{ REG_VADJ, 0x03 }, { REG_UPSEQ0, 0xe1 }, { REG_UPSEQ1, 0x00 }, { REG_DWNSEQ0, 0x1e },
-	{ REG_DWNSEQ1, 0x00 }, { REG_VCOM1, 0x1c }, { REG_VCOM2, 0x01 },
+	{ REG_DWNSEQ1, 0x00 }, { REG_VCOM1, 0 }, { REG_VCOM2, 0 },
 };
 
 struct b6epd {
@@ -94,6 +102,8 @@ struct b6epd {
 	struct gpio_desc *wakeup, *vcom, *pwrup;
 	struct mutex lock;		/* I2C sequences, state */
 	bool on;
+	int boot_vcom;			/* VCOM steps the boot loader left in the registers, < 0 = read error */
+	int vcom_steps;			/* confirmed VCOM (-10 mV each), 0 = unknown: no power on */
 	bool slept;			/* the suspend put the chip to SLEEP: the resume wakes it */
 	atomic_t tripped;		/* window timer or notifier dropped the rails */
 	struct notifier_block panic_nb, reboot_nb;
@@ -221,6 +231,16 @@ static void trip_work_fn(struct work_struct *w)
 	dev_warn(&e->client->dev, "power window expired: rails dropped (WAKEUP low)\n");
 }
 
+/* value of stock_regs entry i: VCOM1 = the low 8 bits of the confirmed VCOM, VCOM2 = bit 8 only (never PROG) */
+static u8 power_reg(const struct b6epd *e, int i)
+{
+	if (stock_regs[i][0] == REG_VCOM1)
+		return e->vcom_steps & 0xff;
+	if (stock_regs[i][0] == REG_VCOM2)
+		return (e->vcom_steps >> 8) & 0x01;
+	return stock_regs[i][1];
+}
+
 static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 {
 	int i, v, temp, ret;
@@ -231,6 +251,11 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 	mutex_lock(&e->lock);
 	if (e->on) {
 		ret = -EBUSY;
+		goto out;
+	}
+	if (!e->vcom_steps) {
+		dev_err_ratelimited(&e->client->dev, "VCOM not confirmed: rails stay off\n");
+		ret = -ENODATA;
 		goto out;
 	}
 	off_ms = ktime_ms_delta(ktime_get(), e->off_at);
@@ -257,13 +282,15 @@ static int power_on(struct b6epd *e, u32 ms, int *temp_out)
 		goto fail;
 	}
 	for (i = 0; i < ARRAY_SIZE(stock_regs); i++) {
-		ret = wr(e, stock_regs[i][0], stock_regs[i][1]);
+		u8 want = power_reg(e, i);
+
+		ret = wr(e, stock_regs[i][0], want);
 		if (ret)
 			goto fail;
 		v = rd(e, stock_regs[i][0]);
-		if (v != stock_regs[i][1]) {
+		if (v != want) {
 			dev_err(&e->client->dev, "reg 0x%02x = 0x%02x, wrote 0x%02x\n",
-				stock_regs[i][0], v, stock_regs[i][1]);
+				stock_regs[i][0], v, want);
 			ret = v < 0 ? v : -EIO;
 			goto fail;
 		}
@@ -439,6 +466,17 @@ static const struct file_operations b6epd_fops = {
 #endif /* B6EPD_UAPI */
 #endif /* CONFIG_B6_EPD_PMIC_POWER */
 
+/* 0 when this reader's VCOM is confirmed (sysfs vcom), else no update may be driven; any build */
+int b6_epd_ready(void)
+{
+	struct b6epd *e = READ_ONCE(the_epd);
+
+	if (!e)
+		return -ENODEV;
+	return READ_ONCE(e->vcom_steps) ? 0 : -ENODATA;
+}
+EXPORT_SYMBOL_GPL(b6_epd_ready);
+
 /* panel temperature (TPS65185 NTC, one conversion), deg C; any build */
 int b6_epd_temperature(int *temp)
 {
@@ -511,8 +549,45 @@ static ssize_t power_state_show(struct device *dev, struct device_attribute *a, 
 }
 static DEVICE_ATTR_RO(power_state);
 
+static ssize_t vcom_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+	int s = READ_ONCE(e->vcom_steps);
+
+	return s ? sysfs_emit(buf, "%d\n", -s * VCOM_STEP_MV) : sysfs_emit(buf, "unknown\n");
+}
+
+/* the value of the partition `vcom` in mV; no register write here: power_on writes and verifies it */
+static ssize_t vcom_store(struct device *dev, struct device_attribute *a, const char *buf, size_t len)
+{
+	struct b6epd *e = dev_get_drvdata(dev);
+	int mv, ret;
+
+	ret = kstrtoint(buf, 10, &mv);
+	if (ret)
+		return ret;
+	if (mv > -VCOM_MIN_MV || mv < -VCOM_MAX_MV) {
+		dev_err(dev, "VCOM %d mV not plausible: no display\n", mv);
+		return -ERANGE;
+	}
+	mutex_lock(&e->lock);
+	if (e->boot_vcom != -mv / VCOM_STEP_MV) {
+		dev_err(dev, "VCOM: partition %d mV, boot loader %d mV: no display\n", mv,
+			e->boot_vcom < 0 ? 0 : -e->boot_vcom * VCOM_STEP_MV);
+		ret = -EINVAL;
+	} else {
+		WRITE_ONCE(e->vcom_steps, e->boot_vcom);
+	}
+	mutex_unlock(&e->lock);
+	if (ret)
+		return ret;
+	dev_info(dev, "VCOM confirmed (partition = boot loader)\n");
+	return len;
+}
+static DEVICE_ATTR_RW(vcom);
+
 static struct attribute *b6epd_attrs[] = {
-	&dev_attr_registers.attr, &dev_attr_temperature.attr, &dev_attr_power_state.attr, NULL,
+	&dev_attr_registers.attr, &dev_attr_temperature.attr, &dev_attr_power_state.attr, &dev_attr_vcom.attr, NULL,
 };
 ATTRIBUTE_GROUPS(b6epd);
 
@@ -561,6 +636,10 @@ static int b6epd_probe(struct i2c_client *client)
 		v = rd(e, r);
 		dev_info(dev, "reg %02x = %02x\n", r, v);
 	}
+	/* the boot loader writes VCOM from the partition at every boot; nothing of ours has touched it yet */
+	v = rd(e, REG_VCOM1);
+	r = rd(e, REG_VCOM2);
+	e->boot_vcom = v < 0 || r < 0 ? -EIO : v | (r & 0x01) << 8;
 	i2c_set_clientdata(client, e);
 
 	e->panic_nb.notifier_call = b6epd_panic;

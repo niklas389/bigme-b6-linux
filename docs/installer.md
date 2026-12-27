@@ -1,7 +1,7 @@
 # Installer for other readers (plan, 2026-12-27)
 
 Goal: the owner of another Bigme B6 replaces Android by this system with one guided program, and can go back to their
-own Android. Status: **plan, nothing built.** Decisions needed from the owner are at the end.
+own Android. Status: **work package I1 built 2026-12-27, not yet run on the reader; everything else is a plan.** Decisions needed from the owner are at the end.
 
 Principles:
 1. No verified backup, no installation. There is no switch to skip it.
@@ -18,18 +18,24 @@ Our packages were made and tested on one reader. Found while planning:
 |---|---|---|
 | **`b6-epd-pmic.c` writes a fixed VCOM (0x1c/0x01 = -2840 mV), this reader's value.** VCOM belongs to the single panel; every reader has its own in the partition `vcom` (512-byte MediaTek header, then text) | wrong panel voltage at every update: poor contrast, possibly lasting damage | certain (code); damage = strong evidence |
 | Slot B can be empty: in the dump of March 2026, before the first update, `lk_b`, `tee_b`, `boot_b` and the other `*_b` firmware were all zeros | making slot B active starts a slot without a boot loader | certain (content); result = strong evidence |
-| `b6-cpufreq` uses the voltage table of this reader's CPU speed bin; the stock kernel has four | wrong voltages for the CPU | certain (four tables); that other B6 have another bin = unknown |
+| `b6-cpufreq` uses the voltage table of this reader's CPU speed bin; the stock kernel has four | wrong voltages for the CPU | certain (four tables; the stock rule disassembled: eFuse word 30 = 0x24 always and alone selects ours); that other B6 have another bin = unknown |
 | Panel timing, bridge table and power sequence belong to the panel ED060KC6C1 | another panel type must not be driven | certain; whether B6 with other panels exist = unknown |
+| `b6-pm` starts the power firmware variant for LPDDR4X-3200 memory; stock chooses it by the memory type | another memory chip would get the wrong variant: crashes or no deep sleep possible | certain (code); that other B6 have other memory = unknown |
 | WiFi firmware, waveform and the type 2 dither map come from the reader's own partitions; today partly through dumps on the development computer | no WiFi without them | certain |
 | Both boot loaders program the VCOM memory of the panel supply at every boot (rated for 100 writes); only this reader's is patched | the same as with Android; the driver writes the value itself and does not rely on that memory | certain |
 
-**Until the VCOM is read from the reader itself, the published packages must not be used on another reader.**
+**The published packages up to v1.2.0 have the VCOM built in and must not be used on another reader.**
 
-Changes (all can be tested on the present reader, where the result has to be identical to today):
-- VCOM: `b6-panel-data` also hands over the `vcom` partition. The PMIC driver takes the value from it and compares it with what
-  the boot loader left in the chip's registers at start. Missing, implausible or different: the rails stay off.
-- CPU: frequency control starts only for the known speed bin (eFuse word 30). Otherwise the CPU stays at the boot loader's clocks.
+Built (I1; on the present reader the result has to be identical to before):
+- VCOM: no value in the code any more. The init of the boot image reads the partition `vcom` and hands the text to the PMIC
+  driver (sysfs `vcom`), which compares it with what the boot loader left in the chip's registers at start. Missing,
+  implausible (outside -500 to -4500 mV) or different: the rails stay off and the engine refuses every modeset. The init does it and not
+  `b6-panel-data`, because a new kernel can start an older root (the rescue system), which would then have no display.
+- CPU: frequency control and voltage tracking start only for speed bin 0x24. Otherwise the CPU keeps the boot loader's clocks.
 - Panel: the engine accepts only waveforms made for ED060KC6C1 (name in the file).
+
+Open: the memory type. The compatibility report (I2) has to show it; another type is refused until the variant is chosen
+from it.
 
 ## How it works
 
@@ -112,7 +118,7 @@ was done here one by one in December 2026), unlocking through the program, and A
 first and the last, I4 works on a copy of this reader's complete dump of 2026-12-06 (original table, both slots filled): installation, then restore, then
 every partition must be byte-equal to the dump. The rest is first seen in I7, which is why 7b comes before anything is erased there.
 
-I2 is useful early: other owners can send the report without changing anything, which shows whether panel, CPU bin and layout differ
+I2 is useful early: other owners can send the report without changing anything, which shows whether panel, CPU bin, memory type and layout differ
 between readers. It contains versions, sizes, panel name and speed bin, but no serial number, address or key.
 
 ## Decisions for the owner

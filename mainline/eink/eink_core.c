@@ -104,6 +104,18 @@ int eink_wf_check(const struct eink_wf *wf)
 	return 0;
 }
 
+int eink_wf_panel(const struct eink_wf *wf, const char *panel)
+{
+	u32 n = strlen(panel);
+
+	if (!wf->p || wf->len < 0x80 || !n)
+		return EINK_EINVAL;
+	for (u32 i = 1; i + n <= 0x80 && wf->p[i]; i++)
+		if (!memcmp(wf->p + i, panel, n))
+			return 0;
+	return EINK_EINVAL;
+}
+
 int eink_temp_range(const struct eink_wf *wf, int temp_c)
 {
 	int t = temp_c < 1 ? 1 : temp_c > 48 ? 48 : temp_c, i = 0;

@@ -55,10 +55,26 @@ def main():
         fails += not cond
 
     regs = dict(re.findall(r"#define (REG_\w+)\s+(0x[0-9a-f]+)", code))
-    pairs = re.findall(r"\{ (REG_\w+), (0x[0-9a-f]+) \}", code.split("stock_regs[][2] = {")[1].split("};")[0])
+    pairs = re.findall(r"\{ (REG_\w+), (0x[0-9a-f]+|0) \}", code.split("stock_regs[][2] = {")[1].split("};")[0])
     vals = [(int(regs[r], 16), int(v, 16)) for r, v in pairs]
     check("stock register set and order (VADJ, UPSEQ0/1, DWNSEQ0/1, VCOM1, VCOM2)",
-          vals == [(0x02, 0x03), (0x09, 0xe1), (0x0a, 0x00), (0x0b, 0x1e), (0x0c, 0x00), (0x03, 0x1c), (0x04, 0x01)])
+          vals == [(0x02, 0x03), (0x09, 0xe1), (0x0a, 0x00), (0x0b, 0x1e), (0x0c, 0x00), (0x03, 0), (0x04, 0)])
+    pr = func(code, "power_reg")
+    check("VCOM per reader: low 8 bits / bit 8 of the confirmed value, no built-in value left",
+          "return e->vcom_steps & 0xff;" in pr and "return (e->vcom_steps >> 8) & 0x01;" in pr
+          and "0x1c" not in code and "2840" not in s)
+    st = func(code, "vcom_store")
+    check("vcom: plausible range, equal to the boot loader's registers, no register write",
+          st.index("mv > -VCOM_MIN_MV || mv < -VCOM_MAX_MV") < st.index("e->boot_vcom != -mv / VCOM_STEP_MV")
+          < st.index("WRITE_ONCE(e->vcom_steps, e->boot_vcom)") and not re.search(r"\b(wr|rd)\(", st)
+          and code.count("vcom_steps, ") == 1 and "vcom_steps =" not in code
+          and int(re.search(r"#define VCOM_MIN_MV\s+(\d+)", code).group(1)) >= 500
+          and int(re.search(r"#define VCOM_MAX_MV\s+(\d+)", code).group(1)) <= 5110)
+    pb = func(code, "b6epd_probe")
+    check("the boot loader's VCOM is read at probe, a read error never matches",
+          "e->boot_vcom = v < 0 || r < 0 ? -EIO : v | (r & 0x01) << 8;" in pb and code.count("boot_vcom = ") == 1)
+    check("engine asks before the first modeset", "return READ_ONCE(e->vcom_steps) ? 0 : -ENODATA;"
+          in func(code, "b6_epd_ready"))
     check("VCOM2 value without PROG (bit 6)", all(not (v & 0x40) for r, v in vals if r == 0x04))
     check("wr() refuses VCOM2 with PROG", re.search(r"reg == REG_VCOM2 && \(val & VCOM2_PROG\)\)\s*return -EPERM",
                                                     func(code, "wr")) is not None)
@@ -73,9 +89,10 @@ def main():
           re.search(r"#define PG_MASK\s+0x5a", code) and re.search(r"#define PG_POLLS\s+100\b", code)
           and "usleep_range(2000, 2100)" in func(code, "power_on"))
     on = func(code, "power_on")
-    order = [on.find(x) for x in ("stock_regs[i][0], stock_regs[i][1]", "rd(e, stock_regs[i][0])", "hrtimer_start",
+    order = [on.find(x) for x in ("if (!e->vcom_steps)", "power_reg(e, i)", "wr(e, stock_regs[i][0], want)",
+                                  "rd(e, stock_regs[i][0])", "v != want", "hrtimer_start",
                                   "wr(e, REG_ENABLE, ENABLE_ON)", "rd(e, REG_PG)", "gpiod_set_value(e->vcom, 1)")]
-    check("power on order: write, verify, arm window, ENABLE, PG, VCOM_CTRL", all(o >= 0 for o in order)
+    check("power on order: VCOM known, write, verify, arm window, ENABLE, PG, VCOM_CTRL", all(o >= 0 for o in order)
           and order == sorted(order))
     check("temperature 0..50 C checked before power on", on.find("temp < TEMP_MIN || temp > TEMP_MAX")
           < on.find("wr(e, REG_ENABLE, ENABLE_ON)") and re.search(r"#define TEMP_MIN\s+0\b", code)

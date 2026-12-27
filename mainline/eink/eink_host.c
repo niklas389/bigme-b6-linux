@@ -95,6 +95,11 @@ int main(int argc, char **argv)
 			}
 		return 0;
 	}
+	if (argc == 4 && !strcmp(argv[1], "panel")) {
+		load_wf(&wf, argv[2]);
+		printf("%d\n", eink_wf_panel(&wf, argv[3]));
+		return 0;
+	}
 	if (argc == 4 && !strcmp(argv[1], "range")) {
 		load_wf(&wf, argv[2]);
 		printf("%d\n", eink_temp_range(&wf, atoi(argv[3])));
