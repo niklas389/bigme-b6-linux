@@ -1,7 +1,7 @@
 # Installer for other readers (plan, 2026-12-27)
 
 Goal: the owner of another Bigme B6 replaces Android by this system with one guided program, and can go back to their
-own Android. Status: **work package I1 built 2026-12-27, not yet run on the reader; everything else is a plan.** Decisions needed from the owner are at the end.
+own Android. Status: **work package I1 built and run on the owner's reader 2026-12-27 (kernel #240: VCOM from the partition accepted, wrong values refused, waveform and speed bin accepted; `work/device/2026-12-27_night/`); everything else is a plan.** Decisions needed from the owner are at the end.
 
 Principles:
 1. No verified backup, no installation. There is no switch to skip it.

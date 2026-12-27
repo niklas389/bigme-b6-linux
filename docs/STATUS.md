@@ -42,8 +42,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 
 ## Not yet verified (needs the device)
 
-- **Installer for other readers (plan written 2026-12-27: `docs/installer.md`; first step built, not yet run on the
-  reader: VCOM, CPU bin and panel type from the reader itself instead of built-in values):** a way for others to switch their B6 to this system.
+- **Installer for other readers (plan written 2026-12-27: `docs/installer.md`; first step built and run on this
+  reader 2026-12-27 (#240: own VCOM accepted, six wrong values refused, trial boot marked good): VCOM, CPU bin and panel type from the reader itself instead of built-in values):** a way for others to switch their B6 to this system.
   Needs at least: a full backup first, unlocking, the storage layout, the reader's own waveform and WiFi firmware from its
   own partitions, both roots, both kernel slots, a tested way back. The owner's decisions are open (end of the plan).
 - **Factory reset** (2026-12-26): run on the reader through Settings by the owner, worked (`docs/debian.md` "Factory reset").
@@ -107,7 +107,7 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   notice with Restart / Later, warning on Settings → WiFi; no automatic reboot, the owner's decision; seen
   on the panel with an injected fault, the owner 2026-12-25). No cure
   yet: needs one recorded occurrence.
-  Clock cost: measured and cut 2026-12-27 on v1.2.0 → #239 (37 → 24 µAh per minute wake, 8.3 → 7.5 mA calculated; long sleep still to confirm; 16 µAh with the option "Lower-power clock", `digits=dots`, off by default by the owner's decision): `docs/power-mainline.md` "Clock wake". Kernel
+  Clock cost: measured and cut 2026-12-27 on v1.2.0 → #239 (37 → 24 µAh per minute wake, 8.3 → 7.5 mA calculated; night of 2026-12-27: 7.3–7.5 mA measured in the undisturbed stretches (certain), but 14 mA on average: once an hour a wakeup event of the battery gauge aborted a suspend entry and `b6-clocksleep` gave up, 10 minutes awake each time; fixed the same day (retry), a full night with the fix still to confirm; 16 µAh with the option "Lower-power clock", `digits=dots`, off by default by the owner's decision): `docs/power-mainline.md` "Clock wake". Kernel
   slots (2026-12-21): A = #209 (active), B = #208.
 - [x] **Live CPU voltage tracking** (2026-12-20, #184–#186): stock's EEM ported (`mainline/drivers/b6-eem.c`, started by
   `b6-pm` before the DVFS start, `EEM=on|dry|off`, `EEM_MARGIN` default 2 steps); values within one step of V1's,

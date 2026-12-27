@@ -872,6 +872,13 @@ screen shows in dots there. Off by default: seen on the reader by the owner 2026
 plates behind the digits do the same and were rejected for the look.) A first DU comparison was wrong: einkd widened
 these updates to the whole screen (auto clean rule in `kms_stock`).
 
+Night of 2026-12-27 (clock "Always", fine digits, on battery, `work/device/2026-12-27_night/`): asleep 7.26 mA
+(24 min) and 7.45 mA (22 min) by the gauge's charge counter (certain). The whole night averaged 14 mA: at 7 of the
+suspend entries a wakeup event of the source "battery" (the gauge's `power_supply_changed` for a new level) aborted
+the entry, `b6-clocksleep` returned the abort and `b6-suspend` gave up at once (its 60 s limit counted from before
+the helper's sleeps): awake with WiFi until the auto sleep 10 minutes later. Fixed: the helper tries again up to 3
+times unless a wake source fired, and its sleeps reset the limit (`test_b6clocksleep.py`).
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
