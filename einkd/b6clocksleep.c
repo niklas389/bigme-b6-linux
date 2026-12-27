@@ -36,6 +36,7 @@
 
 #define SYNC_EVERY 30
 #define BATTERY_EVERY 10
+#define ABORT_TRIES 3             /* attempts aborted by a kernel wakeup event that is none of b6-suspend's wake sources */
 #define EARLY_S 3                /* less than this to the minute: waited for awake */
 #define MAXIRQ 512
 
@@ -240,6 +241,7 @@ int main(void)
 	hhmm(cur, buf);
 	snprintf(p, sizeof p, "%s/b6-suspend.clock", rund);
 	cur = !rd(p, cnt, sizeof cnt) && !strcmp(cnt, buf) ? cur / period : -1;
+	int tries = 0;
 	for (;;) {
 		time_t t = now_s();
 		int left = period - (int)(t % period);
@@ -273,7 +275,18 @@ int main(void)
 		if (run_has("b6-suspend.cancel")) { rc = 3; break; }
 		run_rm("b6-suspend.pressed");
 		run_wr("b6-suspend.asleep", "");
-		if (sys_wr("power/wakeup_count", cnt) || sys_wr("power/state", "mem")) break;
+		if (sys_wr("power/wakeup_count", cnt) || sys_wr("power/state", "mem")) {
+			/* Aborted. The battery gauge reports a new level as a wakeup event (power_supply_changed;
+			 * night of 2026-12-27: once an hour, and the reader then stayed awake for 10 minutes):
+			 * again, unless a wake source fired or the key was pressed. */
+			irq_read(&b);
+			if (fired(&a, &b, wake) || run_has("b6-suspend.pressed") || run_has("b6-suspend.cancel") ||
+			    ++tries >= ABORT_TRIES) break;
+			run_rm("b6-suspend.asleep");
+			nap_ms(200);
+			continue;
+		}
+		tries = 0;
 		rc = 0;
 		n++;
 		irq_read(&b);

@@ -270,6 +270,8 @@ clock_sleeps() {
 	k=$(WAKE_ON="$WAKE_ON" "$CLOCKSLEEP" 2>/dev/null 9>&-)
 	SLEPT=$?
 	n=$((n + ${k:-0}))
+	# its sleeps count as ours: the time limit for aborted attempts starts at the last sleep, not an hour ago
+	[ "${k:-0}" -gt 0 ] && { aborts=0; start=$(cut -d. -f1 "$UPTIME"); }
 	case $SLEPT in 0|1|3) ;; *) SLEPT= ;; esac
 }
 

@@ -195,6 +195,74 @@ def main():
             r = f.go()
             assert r.returncode == 1 and "suspend aborted" in f.text(f.log) and "giving up" in f.text(f.log), (r, f.text(f.log))
             assert not os.path.exists(os.path.join(f.run, "b6-suspend.asleep"))
+
+        # an attempt aborted by a wakeup event that is no wake source (battery gauge): tried again, nobody notices
+        with tempfile.TemporaryDirectory() as t:
+            f = Rig(t, exe)
+            st = os.path.join(f.sys, "power/state")
+            wc = os.path.join(f.sys, "power/wakeup_count")
+            os.remove(st)
+            os.mkdir(st)                                   # the first attempt fails
+            os.remove(wc)
+            os.mkfifo(wc)
+
+            def kernel():
+                for k in range(2):
+                    with open(wc, "w") as fh:
+                        fh.write("7\n")
+                    with open(wc) as fh:
+                        fh.read()
+                    if k == 0:
+                        os.rmdir(st)
+                        open(st, "w").close()
+                f.irq[KEY] += 1                            # the second attempt sleeps; the power key ends it
+                f.w_irqs()
+                f.set_now(f.t_now + 20)
+            threading.Thread(target=kernel, daemon=True).start()
+            r = f.go()
+            log = f.text(f.log)
+            assert r.returncode == 0 and "aborted" not in log and "awake after 1 suspend" in log and f.text(st).strip() == "mem", (r, log)
+
+        # after the helper's own sleeps an aborted attempt is not "giving up" at once (the limit counts from the last sleep)
+        with tempfile.TemporaryDirectory() as t:
+            f = Rig(t, exe)
+            st = os.path.join(f.sys, "power/state")
+            open(f.uptime, "w").write("1000.5 900.0\n")
+
+            wc = os.path.join(f.sys, "power/wakeup_count")
+            for x in (st, wc):
+                os.remove(x)
+                os.mkfifo(x)
+
+            def hs():
+                with open(wc, "w") as fh:
+                    fh.write("7\n")
+                with open(wc) as fh:
+                    fh.read()
+
+            def kernel():
+                hs()
+                f.irq[RTC] += 1                                # the alarm of the next minute
+                f.w_irqs()
+                f.set_now(f.t_now + 30)
+                open(f.uptime, "w").write("5000.5 900.0\n")     # an hour of clock sleeps later
+                with open(st) as fh:                           # the helper's "mem": it goes on in the same call
+                    assert fh.read().strip() == "mem"
+                os.remove(st)
+                os.mkdir(st)                                   # from now on every attempt fails
+                while True:
+                    hs()
+            threading.Thread(target=kernel, daemon=True).start()
+
+            def cancel():
+                import time
+                while "suspend aborted" not in f.text(f.log):
+                    time.sleep(0.05)
+                open(os.path.join(f.run, "b6-suspend.cancel"), "w").close()
+            threading.Thread(target=cancel, daemon=True).start()
+            r = f.go()
+            log = f.text(f.log)
+            assert "suspend aborted" in log and "giving up" not in log, (r, log)
     print("b6-clocksleep self-test OK")
 
 
