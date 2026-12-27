@@ -58,6 +58,7 @@ Then the doc for the step you work on.
 ## Tools
 
 - `tools/device_check.sh` — read-only inventory via adb or fastboot → `work/device/`.
+- `installer/b6_install.py check|backup DIR|verify DIR|report DIR` + `installer/b6compat.py` — installer for other readers, steps 1–4 (reads only, through mtkclient; report without identifiers); test `tools/tests/test_b6_install.py` (`B6_DUMP=dumps/2026-12-06/full` adds the real dump); `docs/installer.md`.
 - `tools/bootimg_extract.py` — unpack boot (header v0–v2) or dtbo images; writes Image, ramdisk, DTB/DTS, kernel config.
 - `tools/lpextract.py` — extract logical partitions from raw `super.bin`.
 - `tools/collect_vendor.sh super.bin [slot]` — extract vendor/system_ext (`EXTRA_PARTS="system product"` for more), unpack, list e-ink related files.

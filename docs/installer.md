@@ -1,7 +1,7 @@
 # Installer for other readers (plan, 2026-12-27)
 
 Goal: the owner of another Bigme B6 replaces Android by this system with one guided program, and can go back to their
-own Android. Status: **work package I1 built and run on the owner's reader 2026-12-27 (kernel #240: VCOM from the partition accepted, wrong values refused, waveform and speed bin accepted; `work/device/2026-12-27_night/`); everything else is a plan.** Decisions needed from the owner are at the end.
+own Android. Status: **work package I1 built and run on the owner's reader 2026-12-27 (kernel #240: VCOM from the partition accepted, wrong values refused, waveform and speed bin accepted; `work/device/2026-12-27_night/`). I2 built the same day (`installer/b6_install.py`), tested with a simulated reader and the dump of 2026-12-06, not yet with a real one. The rest is a plan.** Decisions needed from the owner are at the end.
 
 Principles:
 1. No verified backup, no installation. There is no switch to skip it.
@@ -34,8 +34,24 @@ Built (I1; on the present reader the result has to be identical to before):
 - CPU: frequency control and voltage tracking start only for speed bin 0x24. Otherwise the CPU keeps the boot loader's clocks.
 - Panel: the engine accepts only waveforms made for ED060KC6C1 (name in the file).
 
-Open: the memory type. The compatibility report (I2) has to show it; another type is refused until the variant is chosen
-from it.
+Memory type: the report (I2) reads it from the preloader's log in `expdb` (`found:1,i:18` and that entry's type; low
+byte 6 = LPDDR4X: strong evidence, it fits the variant the stock kernel chooses). Another type is refused until `b6-pm` chooses the variant from it.
+
+## The program so far (I2)
+
+`installer/b6_install.py check | backup DIR | verify DIR | report DIR [-o FILE]`; checks in `installer/b6compat.py`. It only reads.
+- `backup`: `mtk rf` for `boot1`/`boot2`, `mtk rs` for both copies of the partition table (`mtk rl` stores the first copy
+  twice, without its last sector), `mtk rl --skip` for the rest. `mtkclient` ends with status 0 after failed reads too, so only
+  sizes, contents and the second reading (everything up to 128 MiB, i.e. all but `super`) count. Run again = go on with
+  what is missing; a directory of another reader is refused (`boot1`, partition table).
+- `verify`: sizes, formats, table copies, SHA-256 of every file.
+- `report`: the values of `REPORT_KEYS` only. The panel voltage itself is not in it, only "valid" (readable, plausible, and
+  the same as in the boot loader's log).
+- December 2026 the full reading took 10 minutes (certain: file times); the second one adds about 1.4 GB.
+- Test: `tools/tests/test_b6_install.py` (`B6_DUMP=DIR` adds a real dump).
+
+Open: a run on a real reader; whether connecting the cable to a switched-off reader is enough to reach the preloader (guess: yes);
+an Android update that was not finished (the first dump holds `-cow` partitions; `vendor` was readable all the same).
 
 ## How it works
 
