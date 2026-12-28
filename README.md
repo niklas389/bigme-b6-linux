@@ -6,13 +6,15 @@ the reader's Android completely: a mainline Linux kernel, Debian 13, and a user 
 
 This is an independent project and has no connection to Bigme.
 
-> **There is no installer for other readers yet.** The system runs every day on one reader. Installing it on another one
-> still takes manual steps, an unlocked boot loader and files taken from that reader's own firmware, and a mistake can
-> leave a reader that does not start. Bigme publishes no firmware images: **without your own full backup there is no way back
-> to Android.** An installer is planned ([docs/installer.md](docs/installer.md)).
+> **Not ready for other readers yet.** The system runs every day on one reader and has never been tested on another one.
+> The installer is not finished: so far it can only back up a reader and report whether it is supported
+> ([docs/installer.md](docs/installer.md)). Installing by hand needs an unlocked boot loader and files from that reader's own
+> firmware, and a mistake can leave a reader that does not start. Bigme publishes no firmware images: **without your own
+> full backup there is no way back to Android.**
 >
-> **Do not run these packages on another reader yet:** the display driver sets the panel voltage (VCOM) of the one reader it was
-> made on. Every panel has its own value, and a wrong one can damage it. Read [docs/safety.md](docs/safety.md) before you try anything.
+> **Never use packages older than 1.2.1 on another reader:** they set the panel voltage (VCOM) of the one reader they were made
+> on, and a wrong one can damage the panel. Since 1.2.1 it is read from the reader itself, and the display stays off if it does not
+> match the boot loader's. Read [docs/safety.md](docs/safety.md) before you try anything.
 
 ## What works
 
