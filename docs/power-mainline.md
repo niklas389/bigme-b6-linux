@@ -879,6 +879,10 @@ the entry, `b6-clocksleep` returned the abort and `b6-suspend` gave up at once (
 the helper's sleeps): awake with WiFi until the auto sleep 10 minutes later. Fixed: the helper tries again up to 3
 times unless a wake source fired, and its sleeps reset the limit (`test_b6clocksleep.py`).
 
+With the fix (#240, 2026-12-27 12:29 to 2026-12-28 01:43, same settings, `work/device/2026-12-28_night/`): one sleep of 13 h 14 min
+with 795 suspends, 94.4 mAh = **7.1 mA on average** (certain, charge counter; 8.2 with v1.2.0's code before the cheaper
+clock, 14 with the fault). The kernel aborted 7 entries in it; each was tried again and the reader stayed asleep.
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
