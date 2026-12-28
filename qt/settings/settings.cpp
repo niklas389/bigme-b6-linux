@@ -432,7 +432,7 @@ QVariantList Settings::info() const
     }
     add(tr("Kernel"), readLine(sys(QStringLiteral("/proc/sys/kernel/osrelease"))));
     add(tr("Debian"), readLine(sys(QStringLiteral("/etc/debian_version"))));
-    add(tr("System build"), readLine(sys(QStringLiteral("/etc/b6-release"))));
+    add(tr("System version"), systemVersion());
     const long up = long(readLine(sys(QStringLiteral("/proc/uptime"))).section(QLatin1Char(' '), 0, 0).toDouble());
     add(tr("Uptime"), ago(up));
     return out;
@@ -501,6 +501,48 @@ QString Settings::updateChecked() const
     const QString clock = QLocale().toString(t.time(), h12 ? QStringLiteral("h:mm AP") : QStringLiteral("HH:mm"));
     if (t.date() == QDate::currentDate()) return tr("today, %1").arg(clock);
     return QLocale().toString(t.date(), QLocale::ShortFormat) + QStringLiteral(", ") + clock;
+}
+
+// The USB network keeps its default route without a cable (a serial line has no carrier): requests would then wait for
+// their timeouts. It counts only while a computer has configured the USB device.
+bool Settings::online() const
+{
+    QFile f(sys(QStringLiteral("/proc/net/route")));
+    if (!f.open(QIODevice::ReadOnly)) return true;                 // not known: apt finds out
+    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+    for (const QString &l : lines) {
+        const QStringList c = l.split(QLatin1Char('\t'));
+        if (c.size() < 4 || c[1] != QLatin1String("00000000") || !(c[3].toUInt(nullptr, 16) & 1)) continue;
+        if (!c[0].startsWith(QLatin1String("usb"))) return true;
+        const QDir udc(sys(QStringLiteral("/sys/class/udc")));
+        for (const QString &u : udc.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (readLine(udc.filePath(u) + QStringLiteral("/state")) == QLatin1String("configured")) return true;
+    }
+    return false;
+}
+
+// /etc/b6-release is written once, with the image; the packages carry the version from then on. Read again only when
+// dpkg's status file changed (the Info page asks every 5 s).
+QString Settings::systemVersion() const
+{
+    static QDateTime at;
+    static QString version;
+    const QString path = sys(QStringLiteral("/var/lib/dpkg/status"));
+    const QDateTime now = QFileInfo(path).lastModified();
+    if (!at.isValid() || at != now) {
+        at = now;
+        version.clear();
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            bool base = false;
+            while (!f.atEnd()) {
+                const QByteArray l = f.readLine().trimmed();
+                if (l.startsWith("Package: ")) base = l == "Package: b6-base";
+                else if (base && l.startsWith("Version: ")) { version = QString::fromUtf8(l.mid(9)); break; }
+            }
+        }
+    }
+    return version.isEmpty() ? readLine(sys(QStringLiteral("/etc/b6-release"))) : version;
 }
 
 bool Settings::restartAdvised() const { return QFile::exists(sys(QStringLiteral("/run/reboot-required"))); }
@@ -588,6 +630,7 @@ void Settings::updateOpen()
     if (line.isEmpty()) {
         m_updPoll.stop();
         if (was) { m_updState = QStringLiteral("unknown"); checkUpdates(); }
+        else if (m_updState == QLatin1String("offline") && online()) updSet(QStringLiteral("unknown"));
         return;
     }
     m_updState = QStringLiteral("installing");
@@ -608,6 +651,7 @@ void Settings::checkUpdates()
     m_updDl = m_updPm = -1;
     m_updStage = tr("Loading the package lists …");
     m_updateCount = -1;
+    if (!online()) { updSet(QStringLiteral("offline")); return; }
     updSet(QStringLiteral("checking"));
     const bool started = m_helper->stream({ QStringLiteral("apt"), QStringLiteral("check") },
         [this](const QByteArray &o) { updOutput(o); },
@@ -638,6 +682,7 @@ void Settings::installUpdates()
     m_updProgress = 0;
     m_updDl = m_updPm = -1;
     m_updStage = tr("Preparing …");
+    if (!online()) { updSet(QStringLiteral("offline")); return; }
     updSet(QStringLiteral("installing"));
     const bool started = m_helper->stream({ QStringLiteral("apt"), QStringLiteral("upgrade") },
         [this](const QByteArray &o) { updOutput(o); },

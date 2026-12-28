@@ -20,10 +20,14 @@ Item {
         : st === "done" ? qsTr("Updates installed")
         : st === "check-failed" ? qsTr("The check failed")
         : st === "install-failed" ? qsTr("The update failed")
+        : st === "offline" ? qsTr("No network connection")
+        : S.updateChecked ? qsTr("Last check: %1").arg(S.updateChecked)
         : qsTr("Not checked yet")
     readonly property string sub: {
         if (S.updateBusy) return qsTr("Keep the reader switched on.")
         if (failed) return S.updateError
+        if (st === "offline") return qsTr("Connect to WiFi, then check again.")
+        if (st === "unknown") return ""             // the title says it
         let parts = []
         if (st === "done" && S.restartAdvised) parts.push(qsTr("Restart the reader to finish."))
         if (st === "available" && S.updateSize) parts.push(qsTr("Download: %1").arg(S.updateSize))
@@ -93,6 +97,12 @@ Item {
                     text: qsTr("Check for updates")
                     enabled: !S.updateBusy
                     onClicked: { u.details = false; S.checkUpdates() }
+                }
+                Btn {
+                    objectName: "wifi"
+                    visible: u.st === "offline"
+                    text: qsTr("WiFi")
+                    onClicked: win.push("Wifi", qsTr("WiFi"))
                 }
                 Btn {
                     objectName: "install"
@@ -165,6 +175,7 @@ Item {
         id: foot
         anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         small: true
-        text: qsTr("Debian and Bigme B6 Linux packages")
+        text: (u.failed || u.st === "offline") && S.updateChecked
+              ? qsTr("Last successful check: %1").arg(S.updateChecked) : qsTr("Debian and Bigme B6 Linux packages")
     }
 }

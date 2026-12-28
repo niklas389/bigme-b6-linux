@@ -584,8 +584,8 @@
         <translation>Debian</translation>
     </message>
     <message>
-        <source>System build</source>
-        <translation>Systemstand</translation>
+        <source>System version</source>
+        <translation>Systemversion</translation>
     </message>
     <message>
         <source>Uptime</source>
@@ -782,6 +782,22 @@
     <message>
         <source>The update failed</source>
         <translation>Update fehlgeschlagen</translation>
+    </message>
+    <message>
+        <source>No network connection</source>
+        <translation>Keine Netzwerkverbindung</translation>
+    </message>
+    <message>
+        <source>Connect to WiFi, then check again.</source>
+        <translation>Mit einem WLAN verbinden, dann erneut suchen.</translation>
+    </message>
+    <message>
+        <source>Last successful check: %1</source>
+        <translation>Letzte erfolgreiche Suche: %1</translation>
+    </message>
+    <message>
+        <source>WiFi</source>
+        <translation>WLAN</translation>
     </message>
     <message>
         <source>Not checked yet</source>

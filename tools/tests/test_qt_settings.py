@@ -255,6 +255,7 @@ exit 0
           "Package: libfoo1\nStatus: install ok installed\nVersion: 1.0\n\n"
           "Package: bar\nStatus: install ok installed\nArchitecture: all\nVersion: 1:2\n\n"
           "Package: libnew2\nStatus: deinstall ok config-files\nVersion: 0.1\n\n"
+          "Package: b6-base\nStatus: install ok installed\nVersion: 1.2.1\n\n"
           "Package: other\nStatus: install ok installed\nVersion: 9\n")
     now = int(time.time())
     log = "".join("%d %d Discharging %s\n" % (now - 86000 + i * 600, 90 - i // 4, "asleep" if i % 10 == 9 else "awake")
@@ -559,6 +560,7 @@ def app(exe):
         run_app("Info", ["texts:%s/info.txt" % TT, "shot:%s/info.png" % TT], sock=sock)
         t = texts("info")
         assert "7.3.8-b6" in t and "13.3" in t and "Check for updates" not in t, t
+        assert fact(t, "System version") == "1.2.1" and not any("2026-12-12" in x for x in t), t   # not the image's
         # Storage: books, KOReader, the rest, system; a link in the books folder is not followed; then with an SD card
         for f, n in (("Books/a.epub", 30), ("Books/b.pdf", 12), (".config/koreader/x", 5), (".cache/y", 3)):
             write(os.path.join(T, "home", f), "")
@@ -664,6 +666,27 @@ def app(exe):
         t = texts("upd6")
         assert "The check failed" in t and any(x.startswith("E: Failed to fetch") for x in t), t
         assert "Packages" in t, t
+        assert any(x.startswith("Last successful check: today") for x in t), t
+        # a new start of the app: the time of the last check is the headline
+        run_app("Update", ["texts:%s/upd8.txt" % TT, "shot:%s/upd8.png" % TT], sock=sock)
+        t = texts("upd8")
+        assert any(x.startswith("Last check: today") for x in t) and "Not checked yet" not in t, t
+        # no WiFi: said at once, apt is not started; the USB network's route counts only with a computer on the cable
+        route = os.path.join(T, "sys", "proc", "net", "route")
+        udc = os.path.join(T, "sys", "sys", "class", "udc", "musb", "state")
+        routes = rd(route)
+        n = len(rd(T, "apt.log"))
+        write(route, "".join(l + "\n" for l in routes.splitlines() if not l.startswith("wlan0")))
+        write(udc, "not attached\n")
+        run_app("Update", ["obj:check", "texts:%s/upd9.txt" % TT, "shot:%s/upd9.png" % TT, "obj:wifi",
+                           "texts:%s/upd10.txt" % TT], sock=sock)
+        t = texts("upd9")
+        assert "No network connection" in t and "Connect to WiFi, then check again." in t and "WiFi" in t, t
+        assert "Networks" in texts("upd10") and len(rd(T, "apt.log")) == n, texts("upd10")
+        write(udc, "configured\n")
+        run_app("Update", ["obj:check", "wait1500", "texts:%s/upd11.txt" % TT], sock=sock)
+        assert "3 updates available" in texts("upd11"), texts("upd11")
+        write(route, routes)
         # an upgrade still running for an app that is gone (the helper's status file): shown when the page opens
         write(os.path.join(T, "sys", "run", "b6-update.status"), "pmstatus:libfoo1:50.0000:Unpacking libfoo1 (arm64)\n")
         run_app("Update", ["texts:%s/upd7.txt" % TT], sock=sock)

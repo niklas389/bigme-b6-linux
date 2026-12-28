@@ -24,7 +24,7 @@ class Settings : public QObject
     Q_PROPERTY(QVariantMap power READ power NOTIFY powerChanged)
     Q_PROPERTY(QVariantMap time READ time NOTIFY timeChanged)
     // System updates. updateState: unknown (not checked), checking, uptodate, available, installing, done,
-    // check-failed, install-failed
+    // check-failed, install-failed, offline (no way to the network: nothing was started)
     // storage: {total, free, used, parts: [{key, name, bytes, text}], card: {total, used, text} (only with a card)};
     // parts are counted in a thread: "counting" until they are there
     Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
@@ -98,6 +98,8 @@ public:
     QString updateError() const { return m_updError; }
     QString updateLog() const;
     QString updateChecked() const;
+    bool online() const;             // a route that leads somewhere: any but the USB network's without a computer
+    QString systemVersion() const;   // version of the package b6-base (follows the updates), else the image's release
     bool restartAdvised() const;
     Q_INVOKABLE void updateOpen();                       // the page opens: an upgrade still running? (helper's status file)
     Q_INVOKABLE void checkUpdates();
