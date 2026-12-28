@@ -49,6 +49,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - **Factory reset** (2026-12-26): run on the reader through Settings by the owner, worked (`docs/debian.md` "Factory reset").
 - **Partitions** (2026-12-26): rescue root 4 GiB, main root 53.3 GiB; small partitions incl. `vcom` moved, LK finds them by
   name (certain; `docs/debian.md` "Small partitions moved").
+- **Release v1.2.1** (2026-12-28): published, signature and checksums verified; not yet installed on the reader. VCOM, CPU bin
+  and panel type from the reader itself, sleep fix, cheaper clock.
 - **Release v1.2.0** (2026-12-26): published, installed through Settings, kernel trial marked good, factory image on the
   reader = v1.2.0.
 - **Rescue system** (the owner's request 2026-12-26): minimal image with its own home screen and a mark in the status bar;
