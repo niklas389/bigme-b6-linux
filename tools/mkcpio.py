@@ -30,7 +30,8 @@ class Writer:
 
 
 def build(root, out, devs):
-    with gzip.open(out, "wb", compresslevel=9) as gz:
+    # no time and no file name in the header: the same tree gives the same bytes (tools/pkgsame.py)
+    with open(out, "wb") as raw, gzip.GzipFile("", "wb", compresslevel=9, fileobj=raw, mtime=0) as gz:
         w = Writer(gz)
         seen = set()
         for dirpath, dirnames, filenames in os.walk(root):

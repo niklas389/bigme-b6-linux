@@ -255,7 +255,8 @@ exit 0
           "Package: libfoo1\nStatus: install ok installed\nVersion: 1.0\n\n"
           "Package: bar\nStatus: install ok installed\nArchitecture: all\nVersion: 1:2\n\n"
           "Package: libnew2\nStatus: deinstall ok config-files\nVersion: 0.1\n\n"
-          "Package: b6-base\nStatus: install ok installed\nVersion: 1.2.1\n\n"
+          "Package: b6-base\nStatus: install ok installed\nVersion: 1.2.0\n\n"
+          "Package: b6-release\nStatus: install ok installed\nVersion: 1.2.1\n\n"
           "Package: other\nStatus: install ok installed\nVersion: 9\n")
     now = int(time.time())
     log = "".join("%d %d Discharging %s\n" % (now - 86000 + i * 600, 90 - i // 4, "asleep" if i % 10 == 9 else "awake")

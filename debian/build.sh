@@ -39,7 +39,7 @@ B6_UID=1000
 #    B6_PKGDIR=DIR: finished packages (a published release) instead of building them; exactly one version of each
 if [ -n "${B6_PKGDIR:-}" ]; then
 	PKGDIR=$B6_PKGDIR
-	for p in b6-base b6-einkd b6-ui b6-koreader-port b6-kernel koreader; do
+	for p in b6-release b6-base b6-einkd b6-ui b6-ui-fonts b6-koreader-port b6-kernel koreader; do
 		n=$(find "$PKGDIR" -maxdepth 1 -name "${p}_*.deb" | wc -l)
 		[ "$n" = 1 ] || { echo "$PKGDIR: $n packages ${p}_*.deb, expected 1" >&2; exit 1; }
 	done
@@ -52,7 +52,8 @@ mkdir -p "$STAGE/etc" "$STAGE/var/log/journal" "$STAGE/var/cache/b6/pkgs"
 for f in etc/fstab etc/hostname etc/hosts etc/b6-mainline etc/default/dropbear; do
 	install -D -m 0644 "$REPO/debian/overlay/$f" "$STAGE/$f"
 done
-cp "$PKGDIR"/b6-base_*.deb "$PKGDIR"/b6-einkd_*.deb "$PKGDIR"/b6-ui_*.deb "$STAGE/var/cache/b6/pkgs/"
+cp "$PKGDIR"/b6-release_*.deb "$PKGDIR"/b6-base_*.deb "$PKGDIR"/b6-einkd_*.deb "$PKGDIR"/b6-ui_*.deb \
+	"$PKGDIR"/b6-ui-fonts_*.deb "$STAGE/var/cache/b6/pkgs/"
 if [ $KIND = main ]; then
 cp "$PKGDIR"/b6-koreader-port_*.deb "$STAGE/var/cache/b6/pkgs/"
 # the kernel package too when it was built: apt then knows the installed version (its install step does nothing

@@ -5,10 +5,17 @@
 #
 #   b6-base            scripts, configuration, units, small static helpers, MTP responder
 #   b6-einkd           e-ink display server (einkd, einkctl, einkterm, b6-clocksleep)
-#   b6-ui              Qt system app, launcher, Settings, einkd Qt platform plugin, icon fonts
+#   b6-ui              Qt system app, launcher, Settings, einkd Qt platform plugin
+#   b6-ui-fonts        icon fonts (large and rarely changed: a package of their own)
+#   b6-release         only the version of the release; the one package that is new in every release
 #   b6-koreader-port   KOReader port (frontend, plugins) and its start script; needs the koreader package
 #   b6-kernel          mainline boot image; installing it writes the slot that is not booted as a trial
 #                      (b6-kernel install); only with B6_KERNEL_IMAGE or an image in work/mainline/
+#
+# B6_PREV=DIR (packages of the published archive, tools/aptrepo.py pull): a package with the same content as the
+# newest one there is not released again; its published file is put into OUTDIR (tools/pkgsame.py). Only for a
+# tagged version; other builds only say which packages are unchanged. Our packages therefore have different
+# versions, and depend on each other with ">=" the version that was current when they were built.
 #
 # b6-base carries the APT source of the project's archive (B6_APT_URL) when debian/b6-archive.asc exists.
 # Version: B6_VERSION, else from git: tag vX on HEAD -> X, otherwise 0~git<commit count>.<hash> (sorts below
@@ -93,11 +100,11 @@ rm -rf "$U/uMTP-Responder-$UC"
 tar -xzf "$U/src.tar.gz" -C "$U"
 patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/reopen-endpoints.patch"
 patch -d "$U/uMTP-Responder-$UC" -p1 -s < "$REPO/rootfs/umtp/endpoint-shutdown.patch"
-make -s -C "$U/uMTP-Responder-$UC" CC="$CC" CFLAGS="-I./inc -Wall -Os" LDFLAGS="-static -lpthread -lrt" > /dev/null
+# (it prints its build date: the last change of our patches)
+SOURCE_DATE_EPOCH=$("$REPO/tools/src_epoch.sh" rootfs/umtp) make -s -C "$U/uMTP-Responder-$UC" CC="$CC" CFLAGS="-I./inc -Wall -Os" LDFLAGS="-static -lpthread -lrt" > /dev/null
 install -m 0755 "$U/uMTP-Responder-$UC/umtprd" "$B/usr/local/bin/umtprd"
 "$STRIP" "$B/usr/local/bin/umtprd"
 mkdir -p "$B/usr/share/b6" "$B/var/lib/b6-wifi" "$B/etc/wpa_supplicant" "$B/mnt/main"
-echo "$V" > "$B/usr/share/b6/version"
 # APT source of this project's archive, once its public key is in the repository (docs/packages.md): the reader
 # then gets new versions through Settings -> System updates. The key is the only one this source trusts.
 APT_URL=${B6_APT_URL:-https://niklas389.github.io/bigme-b6-linux}
@@ -133,7 +140,8 @@ python3 "$REPO/tools/b6_sleep_image.py" -o "$E_/usr/share/b6/sleep.pam"
 
 # ---- b6-ui
 Q=$W/ui
-mkdir -p "$Q/usr/local/bin" "$Q/usr/share/fonts"
+F=$W/uifonts
+mkdir -p "$Q/usr/local/bin" "$Q/usr/share/fonts" "$F"
 CC=$CC STRIP=$STRIP bash "$REPO/ui/build.sh" aarch64 > /dev/null
 install -m 0755 "$REPO/work/ui/aarch64/b6-screen" "$Q/usr/local/bin/b6-screen"
 "$REPO/qt/build.sh" arm64 > /dev/null
@@ -145,12 +153,12 @@ done
 install -D -m 0755 "$REPO/work/qt/stage-arm64/usr/local/libexec/b6-settings-helper" "$Q/usr/local/libexec/b6-settings-helper"
 "$REPO/qt/fetch-icons.sh" > /dev/null
 MAT=$REPO/work/src/fonts/material
-install -D -m 0644 "$MAT/MaterialSymbolsRounded.ttf" "$Q/usr/share/fonts/material/MaterialSymbolsRounded.ttf"
-install -D -m 0644 "$MAT/LICENSE" "$Q/usr/share/doc/b6-ui/LICENSE.material-symbols"
+install -D -m 0644 "$MAT/MaterialSymbolsRounded.ttf" "$F/usr/share/fonts/material/MaterialSymbolsRounded.ttf"
+install -D -m 0644 "$MAT/LICENSE" "$F/usr/share/doc/b6-ui-fonts/LICENSE.material-symbols"
 sh "$REPO/ui/fetch-fonts.sh" 2> /dev/null
 TABLER=$REPO/work/src/fonts/x/usr/share/fonts/tabler
-for f in tabler-icons-200.ttf tabler-icons.ttf; do install -D -m 0644 "$TABLER/$f" "$Q/usr/share/fonts/tabler/$f"; done
-install -D -m 0644 "$TABLER/LICENSE" "$Q/usr/share/doc/b6-ui/LICENSE.tabler-icons"
+for f in tabler-icons-200.ttf tabler-icons.ttf; do install -D -m 0644 "$TABLER/$f" "$F/usr/share/fonts/tabler/$f"; done
+install -D -m 0644 "$TABLER/LICENSE" "$F/usr/share/doc/b6-ui-fonts/LICENSE.tabler-icons"
 ln -sfn ../../lib/koreader/fonts/noto "$Q/usr/share/fonts/noto"
 ln -sfn truetype/dejavu "$Q/usr/share/fonts/dejavu"
 
@@ -159,6 +167,10 @@ K=$W/koreader
 mkdir -p "$K/usr/local/share/koreader-b6" "$K/usr/local/sbin"
 cp -r "$REPO/koreader/frontend" "$REPO/koreader/plugins" "$K/usr/local/share/koreader-b6/"
 install -m 0755 "$REPO/rootfs/overlay/usr/local/sbin/b6-koreader" "$K/usr/local/sbin/b6-koreader"
+
+# ---- b6-release
+mkdir -p "$W/release/usr/share/b6"
+echo "$V" > "$W/release/usr/share/b6/release"
 
 # ---- maintainer scripts
 postinst() {	# package, units to enable, units to mask
@@ -185,6 +197,7 @@ sed -i 's|^exit 0$|rm -f /etc/systemd/system/multi-user.target.wants/einkterm.se
 postinst b6-ui "$UNITS_ui" ""
 postinst b6-koreader-port "$UNITS_koreader" ""
 
+v() { cat "$W/$1.version"; }	# version of a package of this build (an older one when it is unchanged)
 deb() {	# stage name arch depends description [mkdeb options...]
 	s=$1; n=$2; a=$3; d=$4; desc=$5; shift 5
 	conf=$( (cd "$W/$s" && find etc -type f 2>/dev/null) | grep -v -e '^etc/systemd/system/' -e '^etc/udev/' \
@@ -193,19 +206,34 @@ deb() {	# stage name arch depends description [mkdeb options...]
 	python3 "$REPO/tools/mkdeb.py" "$W/$s" -o "$OUT/${n}_${V}_$a.deb" --name "$n" --version "$V" --arch "$a" \
 		--depends "$d" --description "$desc" --section misc \
 		--field "Homepage: https://github.com/niklas389/bigme-b6-linux" $conf "$@"
-	echo "$OUT/${n}_${V}_$a.deb"
+	v=$V
+	if [ -n "${B6_PREV:-}" ] && same=$(python3 "$REPO/tools/pkgsame.py" "$OUT/${n}_${V}_$a.deb" "$B6_PREV"); then
+		echo "$n: unchanged since ${same##*/}" >&2
+		case $V in
+		0~*) ;;
+		*)	rm "$OUT/${n}_${V}_$a.deb"
+			cp "$same" "$OUT/"
+			v=$(python3 "$REPO/tools/aptrepo.py" fields "$same" | sed -n 's/^Version: //p') ;;
+		esac
+	fi
+	echo "$v" > "$W/$n.version"
+	echo "$OUT/${n}_${v}_$a.deb"
 }
-rm -f "$OUT"/b6-base_*.deb "$OUT"/b6-einkd_*.deb "$OUT"/b6-ui_*.deb "$OUT"/b6-koreader-port_*.deb "$OUT"/b6-kernel_*.deb
-deb base b6-base arm64 "systemd, udev, dbus, iproute2, iw, wpasupplicant, rfkill, bluez, kmod, util-linux, e2fsprogs" \
+rm -f "$OUT"/b6-release_*.deb "$OUT"/b6-base_*.deb "$OUT"/b6-einkd_*.deb "$OUT"/b6-ui_*.deb "$OUT"/b6-ui-fonts_*.deb "$OUT"/b6-koreader-port_*.deb "$OUT"/b6-kernel_*.deb
+deb release b6-release all "" \
+	"Bigme B6: release version\nThe version of the whole system (Settings, Info). The other packages keep the version of the release that\nlast changed them."
+deb base b6-base arm64 "b6-release, systemd, udev, dbus, iproute2, iw, wpasupplicant, rfkill, bluez, kmod, util-linux, e2fsprogs" \
 	"Bigme B6: system scripts, configuration and units\nPower, sleep, WiFi, USB, battery gauge, kernel slots and the small helpers of the Bigme B6 e-ink reader\non the mainline kernel." \
 	--script "postinst=$W/b6-base.postinst"
 deb einkd b6-einkd arm64 "libc6" \
 	"Bigme B6: e-ink display server\neinkd owns the panel and the input devices; einkctl controls it; einkterm is a terminal." \
 	--script "postinst=$W/b6-einkd.postinst"
-deb ui b6-ui arm64 "b6-base (= $V), b6-einkd (= $V), polkitd, $("$REPO/qt/sdk.sh" arm64 --print-runtime | tr ' ' '\n' | paste -sd, | sed 's/,/, /g')" \
-	"Bigme B6: system app, launcher and Settings\nStatus bar, quick menu, power menu, home screen and Settings (Qt 6) with the einkd platform plugin\nand the icon fonts." \
+deb uifonts b6-ui-fonts all "" \
+	"Bigme B6: icon fonts of the system app\nMaterial Symbols Rounded and Tabler Icons." --field "Replaces: b6-ui"
+deb ui b6-ui arm64 "b6-base (>= $(v b6-base)), b6-einkd (>= $(v b6-einkd)), b6-ui-fonts (>= $(v b6-ui-fonts)), polkitd, $("$REPO/qt/sdk.sh" arm64 --print-runtime | tr ' ' '\n' | paste -sd, | sed 's/,/, /g')" \
+	"Bigme B6: system app, launcher and Settings\nStatus bar, quick menu, power menu, home screen and Settings (Qt 6) with the einkd platform plugin." \
 	--script "postinst=$W/b6-ui.postinst"
-deb koreader b6-koreader-port all "b6-base (= $V), b6-einkd (= $V), koreader" \
+deb koreader b6-koreader-port all "b6-base (>= $(v b6-base)), b6-einkd (>= $(v b6-einkd)), koreader" \
 	"Bigme B6: KOReader port\nDevice, screen and input support for KOReader on einkd, the B6 plugins and the start script." \
 	--script "postinst=$W/b6-koreader-port.postinst"
 
@@ -226,7 +254,7 @@ if [ "$1" = configure ] && [ -e /dev/disk/by-partlabel/boot_a ] && grep -q andro
 fi
 exit 0
 EOF
-	deb kernel b6-kernel arm64 "b6-base (>= $V)" \
+	deb kernel b6-kernel arm64 "b6-base (>= $(v b6-base))" \
 		"Bigme B6: mainline Linux kernel (boot image)\nLinux with the B6 device tree and drivers as a signed boot image. Carries no panel data: the e-ink\nengine reads the waveform from the device's own partition (b6-panel-data in b6-base)." \
 		--script "postinst=$W/b6-kernel.postinst" --section kernel
 else

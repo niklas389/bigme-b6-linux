@@ -50,7 +50,8 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
 - **Partitions** (2026-12-26): rescue root 4 GiB, main root 53.3 GiB; small partitions incl. `vcom` moved, LK finds them by
   name (certain; `docs/debian.md` "Small partitions moved").
 - **Release v1.2.1** (2026-12-28): published, signature and checksums verified, installed through Settings, kernel trial marked good. After it (not released): the update page says at once that there is no network
-  (the USB network keeps a default route without a cable, so `apt` waited), shows the last check as its headline, and Info shows the version of `b6-base`. VCOM, CPU bin
+  (the USB network keeps a default route without a cable, so `apt` waited), shows the last check as its headline, and Info shows the version of `b6-release`.
+  Releases carry only the packages that changed (`docs/packages.md`, from 1.2.2). VCOM, CPU bin
   and panel type from the reader itself, sleep fix, cheaper clock.
 - **Release v1.2.0** (2026-12-26): published, installed through Settings, kernel trial marked good, factory image on the
   reader = v1.2.0.

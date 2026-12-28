@@ -521,7 +521,7 @@ bool Settings::online() const
     return false;
 }
 
-// /etc/b6-release is written once, with the image; the packages carry the version from then on. Read again only when
+// /etc/b6-release is written once, with the image; the package b6-release carries the version from then on. Read again only when
 // dpkg's status file changed (the Info page asks every 5 s).
 QString Settings::systemVersion() const
 {
@@ -534,11 +534,11 @@ QString Settings::systemVersion() const
         version.clear();
         QFile f(path);
         if (f.open(QIODevice::ReadOnly)) {
-            bool base = false;
+            QByteArray package;
             while (!f.atEnd()) {
                 const QByteArray l = f.readLine().trimmed();
-                if (l.startsWith("Package: ")) base = l == "Package: b6-base";
-                else if (base && l.startsWith("Version: ")) { version = QString::fromUtf8(l.mid(9)); break; }
+                if (l.startsWith("Package: ")) package = l.mid(9);
+                else if (l.startsWith("Version: ") && package == "b6-release") version = QString::fromUtf8(l.mid(9));
             }
         }
     }

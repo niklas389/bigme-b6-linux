@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.join(REPO, "tools"))
 import aptrepo  # noqa: E402
 
 PKGS = os.path.join(REPO, "work", "debian", "pkgs")
-NAMES = ["b6-base", "b6-einkd", "b6-ui", "b6-koreader-port"]
+NAMES = ["b6-release", "b6-base", "b6-einkd", "b6-ui", "b6-ui-fonts", "b6-koreader-port"]
+NO_SCRIPT = ("b6-release", "b6-ui-fonts")      # nothing to do at the installation: no restart advised
 FORBIDDEN = re.compile(r"waveform|dither2|g_c001|amazon|bookerly|authorized_keys|host_key|wpa_supplicant-wlan0|"
                        r"soc1_0_|WIFI_RAM_CODE|b6-cpufreq-volt|\.pem$|/mac$", re.I)
 
@@ -76,9 +77,15 @@ def built():
                 continue
             return "no built packages"
         debs[n] = os.path.join(PKGS, max(c, key=lambda f: os.path.getmtime(os.path.join(PKGS, f))))
-    vers = {aptrepo.field(aptrepo.fields(d), "Version") for d in debs.values()}
-    assert len(vers) == 1, vers
-    v = vers.pop()
+    # a release holds unchanged packages with their older version (tools/pkgsame.py), never a newer one; b6-release
+    # is always new
+    vers = {n: aptrepo.field(aptrepo.fields(d), "Version") for n, d in debs.items()}
+    v = vers["b6-release"]
+    assert all(aptrepo.vercmp(x, v) <= 0 for x in vers.values()), vers
+    for n, d in debs.items():                              # dependencies among them hold
+        dep = aptrepo.field(aptrepo.fields(d), "Depends") or ""
+        for m, op, want in re.findall(r"(b6-[a-z0-9-]+) \((>?=) ([^)]*)\)", dep):
+            assert op == ">=" and aptrepo.vercmp(vers[m], want) >= 0, (n, m, op, want, vers[m])
     seen = {}
     for n in NAMES:
         data, conf, ctl = members(debs[n])
@@ -93,7 +100,7 @@ def built():
         for c in conf:
             assert c[1:] in seen and c.startswith("/etc/"), c
             assert not c.startswith(("/etc/systemd/system/", "/etc/udev/", "/etc/polkit-1/")), c
-        assert "./postinst" in ctl.getnames(), n
+        assert ("./postinst" in ctl.getnames()) == (n not in NO_SCRIPT), n
     for want in ("etc/b6-wifi.conf", "etc/b6-pm.conf", "etc/b6-power.conf", "etc/default/einkd"):
         n = seen[want]
         assert "/" + want in members(debs[n])[1], want
@@ -119,7 +126,10 @@ def built():
         assert "Signed-By: /usr/share/keyrings/b6-archive.asc\n" in src and "URIs: https://" in src
         assert "Suites: stable\n" in src and "Architectures: arm64\n" in src
     ui = aptrepo.fields(debs["b6-ui"])
-    assert "b6-einkd (= %s)" % v in ui and "qml6-module-qtquick" in ui
+    assert "b6-einkd (>= " in ui and "b6-ui-fonts (>= " in ui and "qml6-module-qtquick" in ui
+    assert "b6-release, " in aptrepo.fields(debs["b6-base"]) and "Replaces: b6-ui\n" in aptrepo.fields(debs["b6-ui-fonts"]) + "\n"
+    assert members(debs["b6-release"])[0].extractfile("./usr/share/b6/release").read().decode() == v + "\n"
+    assert not any(p.startswith("usr/share/fonts/") and seen[p] == "b6-ui" and p.endswith(".ttf") for p in seen)
     how = "packages %s" % v
     if "b6-kernel" in debs:
         data, _, ctl = members(debs["b6-kernel"])

@@ -17,7 +17,9 @@ Decisions (owner, 2026-12-25): public repository, archive on GitHub Pages, kerne
 |---|---|
 | `b6-base` | scripts (`/usr/local/sbin`), configuration, units, udev and tmpfiles rules, static helpers, MTP responder, APT source + archive key |
 | `b6-einkd` | `einkd`, `einkctl`, `einkterm`, console font, sleep picture |
-| `b6-ui` | `b6-system`, `b6-launcher`, `b6-settings` + helper, `b6-clockfont`, einkd Qt platform plugin, icon fonts, polkit rules |
+| `b6-release` | only the version of the release (Settings → Info → System version); new in every release |
+| `b6-ui` | `b6-system`, `b6-launcher`, `b6-settings` + helper, `b6-clockfont`, einkd Qt platform plugin, polkit rules |
+| `b6-ui-fonts` | icon fonts (6.7 MB of what was an 8 MB `b6-ui`) |
 | `b6-koreader-port` | KOReader port (frontend, plugins), `b6-koreader`, unit; needs `koreader` |
 | `b6-kernel` | the signed mainline boot image; installing it runs `b6-kernel install` (other slot, trial boot) |
 | `koreader` | KOReader's official arm64 release repacked without desktop dependencies (`debian/koreader-deb.sh`) |
@@ -25,8 +27,17 @@ Decisions (owner, 2026-12-25): public repository, archive on GitHub Pages, kerne
 Rules:
 
 - Version: a tag `vX` on the commit gives `X` (e.g. `v2026.12.1` → `2026.12.1`); every other commit gives
-  `0~git<count>.<hash>`, which sorts below every tagged version. `b6-ui` and `b6-koreader-port` need exactly
-  the same version of `b6-base` and `b6-einkd`.
+  `0~git<count>.<hash>`, which sorts below every tagged version. The packages depend on each other
+  with `>=` the version that was current when they were built (exactly the same version up to 1.2.1).
+- **Only changed packages are released** (since 1.2.2). CI fetches the published archive and builds everything; `tools/pkgsame.py`
+  compares each package with its newest published version (files, modes, scripts, control fields; not: version, file times,
+  AVB data of the boot image). Same content: the published `.deb` is used again. So the packages have different versions;
+  `b6-release` says which release a reader runs. A change of Settings only is a 1.4 MB update instead of 35 MB, and
+  no new kernel is written.
+  This needs builds that give the same bytes again: dates inside binaries come from the last commit of their sources
+  (`tools/src_epoch.sh`), the kernel gets a fixed builder name with `B6_REPRODUCIBLE=1` (CI). A build that still differs is
+  released as changed: larger update, nothing wrong. Checked 2026-12-28: kernel built twice gives the same image (certain; an incremental
+  build), two CI runs of one commit differed only in those dates and the builder name (certain).
 - Paths are the ones the image has always had (`/usr/local`, `/etc`, `/usr/share/b6`).
 - Configuration that a user changes (`/etc/b6-*.conf`, `/etc/default/einkd`, …) is a conffile: an update keeps
   the local file (Settings' updater runs apt with `--force-confdef --force-confold`). Units, udev rules and
@@ -46,7 +57,7 @@ fonts, the boot logo, waveform and dither map (`b6-panel-data` copies the wavefo
 partition), SSH keys, WiFi networks, per-chip CPU voltages.
 
 `B6_PKGDIR=DIR sh debian/build.sh` builds the image from finished packages (a published release: one version of each
-of the six) instead of building them.
+of the eight) instead of building them.
 
 ## Archive
 

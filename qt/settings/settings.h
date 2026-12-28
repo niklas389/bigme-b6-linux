@@ -99,7 +99,7 @@ public:
     QString updateLog() const;
     QString updateChecked() const;
     bool online() const;             // a route that leads somewhere: any but the USB network's without a computer
-    QString systemVersion() const;   // version of the package b6-base (follows the updates), else the image's release
+    QString systemVersion() const;   // version of the package b6-release, else the image's
     bool restartAdvised() const;
     Q_INVOKABLE void updateOpen();                       // the page opens: an upgrade still running? (helper's status file)
     Q_INVOKABLE void checkUpdates();

@@ -92,6 +92,13 @@ while IFS= read -r l; do
 done < "$REPO/mainline/b6.config"
 [ $miss = 0 ] || exit 1
 
+# CI: builder and date of the version text ("#1 SMP ... DATE") from the sources, so that an unchanged kernel is the
+# same image again (tools/pkgsame.py). Local builds keep their number and the current date.
+if [ "${B6_REPRODUCIBLE:-}" = 1 ]; then
+	export KBUILD_BUILD_USER=b6 KBUILD_BUILD_HOST=b6-linux KBUILD_BUILD_VERSION=1
+	KBUILD_BUILD_TIMESTAMP=$(LC_ALL=C date -u -d "@$("$REPO/tools/src_epoch.sh" mainline initramfs)")
+	export KBUILD_BUILD_TIMESTAMP
+fi
 "${MK[@]}" -s Image.gz mediatek/mt6765-bigme-b6.dtb
 DTB=$O/arch/arm64/boot/dts/mediatek/mt6765-bigme-b6.dtb
 grep -q __symbols__ "$DTB" || { echo "DTB has no __symbols__" >&2; exit 1; }
@@ -118,11 +125,14 @@ cp "$BUSYBOX" "$R/bin/busybox"
 "${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -I "$REPO/mainline/eink" -o "$R/bin/b6e2" "$REPO/initramfs/b6e2.c" \
 	"$REPO/mainline/eink/eink_core.c"
 "${CROSS}strip" "$R/bin/b6e2"
-# E3a: einkd (KMS backend), einkctl, einkterm, run from /run/b6bin in the chroot
-for p in einkd einkctl einkterm; do
-	"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -o "$R/bin/$p" "$REPO/einkd/$p.c" -lm
-	"${CROSS}strip" "$R/bin/$p"
-done
+# E3a: einkd (KMS backend), einkctl, einkterm, run from /run/b6bin in the chroot: only in a local test image. The
+# system uses the ones of the package b6-einkd; a copy here would make every change of einkd a new kernel.
+if [ "${B6_PANEL_TESTS:-}" = 1 ]; then
+	for p in einkd einkctl einkterm; do
+		"${CROSS}gcc" -static -O2 -Wall -Wextra -Werror -o "$R/bin/$p" "$REPO/einkd/$p.c" -lm
+		"${CROSS}strip" "$R/bin/$p"
+	done
+fi
 # M4-2: control-line template frame with drive 0 (derived from the DT timing, no panel data)
 mkdir -p "$R/frames"
 python3 "$REPO/tools/eink_frames.py" template -o "$R/frames/template.raw"
