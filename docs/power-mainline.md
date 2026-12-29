@@ -883,6 +883,11 @@ With the fix (#240, 2026-12-27 12:29 to 2026-12-28 01:43, same settings, `work/d
 with 795 suspends, 94.4 mAh = **7.1 mA on average** (certain, charge counter; 8.2 with v1.2.0's code before the cheaper
 clock, 14 with the fault). The kernel aborted 7 entries in it; each was tried again and the reader stayed asleep.
 
+**Clock "While charging", v1.2.1 on battery (2026-12-28/29, `work/device/2026-12-29_battery/`):** 22.5 h asleep in four
+sleeps, 134 mAh = **5.95 mA** (certain, charge counter; 5.93-6.01 per sleep), wakes only every 90 min, two aborted
+entries retried at once. With the clock the day before: 7.1-7.2 mA. So 7 % per day without the clock, 8.3 % with it;
+about 14 days asleep from full to empty (2054 mAh usable). The same as the floor above within the variation between runs.
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:
