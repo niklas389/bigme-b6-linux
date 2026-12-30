@@ -233,6 +233,13 @@ A better visual design of the system apps is planned for later. References:
      (awake gaps > 20 min left out as "off"; charger intervals left out; ≥ 30 min per state needed), time
      since the last charge, 24 h graph (LVGL chart, 10 min steps), "Sleep after" Off/2/5/10/15/30/60, "Stay
      awake while USB is connected to a computer". Analysis in `ui/battlog.h` (`test_battlog.py`).
+     2026-12-30: "0.0 % per hour" asleep after a day of sleep with the clock on the sleep screen. The clock's minute wakes add up to the
+     logger's 5 minutes about every 5.5 h; its sample then wrote "awake" inside the sleep, and the rest of the sleep counted
+     as "device off" (36 min of the last 24 h were left, without a drop). Sleeps without the clock were logged correctly.
+     Real value of these sleeps (journal, charge counter): 84.8 mAh in 11.5 h and 122.4 mAh in 16.4 h = 7.4-7.5 mA, 0.36 % per hour.
+     Now it writes "asleep" while `b6-suspend` sleeps (`/run/b6-suspend.sleeping` = its PID), and no drop at all in less than
+     4 h is "not enough data", not 0.0 %. The logger also starts after `b6-gauge` (its first sample of a
+     boot was the voltage estimate: 77 % instead of 62 %).
    - Auto sleep: einkd counts time since the last touch/soft key (`AUTO_SLEEP` from `/etc/b6-power.conf`,
      default 10; `CTL_IDLE`, `einkctl idle [MIN]`) and then runs `b6-suspend auto`, which does nothing on
      USB to a computer or with the screen already off. Settings writes the config atomically and tells

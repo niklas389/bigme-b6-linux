@@ -593,6 +593,7 @@ case ${1:-now} in
 		pre                                      # the sleep screen first, then the bookkeeping
 		log "suspending, battery $(battery)"
 		wake_setup
+		echo $$ > "$RUN/b6-suspend.sleeping"     # b6-battlog's own samples in the clock's wakes count as asleep
 		battlog asleep
 		[ -x "$GAUGE" ] && "$GAUGE" save > /dev/null 2>&1 8>&- 9>&-   # the state of charge survives a sleep that ends empty
 		sleep_loop
@@ -604,6 +605,7 @@ case ${1:-now} in
 		: > "$RUN/b6-suspend.woke"               # a press from here on: sleep again when this is done
 		rm -f "$RUN/b6-suspend.waking"
 		wifi_restore
+		rm -f "$RUN/b6-suspend.sleeping"
 		battlog awake
 		awake_log
 		rm -f "$RUN/b6-suspend.cancel" "$RUN/b6-suspend.woke"

@@ -13,6 +13,8 @@
 
 #define BATT_AWAKE_GAP (20 * 60)     /* awake samples further apart: device off or logger stopped */
 #define BATT_MIN_SPAN (30 * 60)      /* less time than this in a state: no rate shown */
+#define BATT_ZERO_SPAN (4 * 3600)    /* no drop at all in less time than this: no rate either (1 % steps, asleep
+				      * about 0.3 % per hour: "0.0 %" would be the step size, not the drain) */
 
 struct batt_rec {
 	long t;
@@ -57,6 +59,12 @@ static inline int batt_read(const char *path, struct batt_rec *r, int max)
 	return n;
 }
 
+static inline double batt_rate(long drop, long s)
+{
+	if (s < BATT_MIN_SPAN || (!drop && s < BATT_ZERO_SPAN)) return -1;
+	return drop * 3600.0 / (double)s;
+}
+
 /* Drain per hour awake and asleep over the intervals that start within [now - window, now]. An
  * interval from an "asleep" sample to the next sample is sleep; awake intervals longer than
  * BATT_AWAKE_GAP are left out (device off), as are intervals on a charger or with a rise. */
@@ -73,8 +81,8 @@ static inline void batt_usage(const struct batt_rec *r, int n, long now, long wi
 		if (a->asleep) { u->asleep_s += dt; drop_s += drop; }
 		else if (dt <= BATT_AWAKE_GAP) { u->awake_s += dt; drop_a += drop; }
 	}
-	u->awake_ph = u->awake_s >= BATT_MIN_SPAN ? drop_a * 3600.0 / (double)u->awake_s : -1;
-	u->asleep_ph = u->asleep_s >= BATT_MIN_SPAN ? drop_s * 3600.0 / (double)u->asleep_s : -1;
+	u->awake_ph = batt_rate(drop_a, u->awake_s);
+	u->asleep_ph = batt_rate(drop_s, u->asleep_s);
 	for (int i = n - 1; i >= 0; i--)
 		if (r[i].charging) { u->last_charge = r[i].t; break; }
 	u->charging_now = n > 0 && r[n - 1].charging;

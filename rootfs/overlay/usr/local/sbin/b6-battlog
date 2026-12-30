@@ -3,15 +3,26 @@
 # Usage: b6-battlog [awake|asleep|loop]
 #   awake / asleep  append one line "EPOCH CAPACITY STATUS STATE" (STATUS from sysfs, spaces as _);
 #                   b6-suspend writes "asleep" before the first suspend and "awake" after the wake
-#   loop            "awake" every INTERVAL s (service b6-battlog); frozen while the device sleeps
+#   loop            a line every INTERVAL s (service b6-battlog); frozen while the device sleeps. Its time
+#                   goes on in the short wakes inside a sleep (the clock's, once a minute): "asleep" while b6-suspend sleeps (its marker
+#                   $RUN/b6-suspend.sleeping = its PID), else "awake". An "awake" there made the rest of the
+#                   sleep count as "device off" (2026-12-30: 0.0 % per hour shown)
 # The log keeps the last MAX lines (about 10 days at 5 min). Nothing is written without a valid
 # capacity (fuelgauged not up yet).
-# Env (tests): B6_SYS, B6_BATTLOG_FILE (default /var/lib/b6/battery.log), B6_BATTLOG_MAX (4000),
+# Env (tests): B6_SYS, B6_RUN, B6_BATTLOG_FILE (default /var/lib/b6/battery.log), B6_BATTLOG_MAX (4000),
 # B6_BATTLOG_INTERVAL (300).
 SYS=${B6_SYS:-/sys}
+RUN=${B6_RUN:-/run}
 LOG=${B6_BATTLOG_FILE:-/var/lib/b6/battery.log}
 MAX=${B6_BATTLOG_MAX:-4000}
 INTERVAL=${B6_BATTLOG_INTERVAL:-300}
+
+# asleep: a b6-suspend that is still alive is between its "asleep" and "awake"
+state() {
+	pid=
+	read -r pid 2>/dev/null < "$RUN/b6-suspend.sleeping"
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo asleep; else echo awake; fi
+}
 
 sample() {
 	b=$SYS/class/power_supply/battery
@@ -27,6 +38,6 @@ sample() {
 
 case ${1:-awake} in
 	awake | asleep) sample "${1:-awake}" ;;
-	loop) while :; do sample awake; sleep "$INTERVAL"; done ;;
+	loop) while :; do sample "$(state)"; sleep "$INTERVAL"; done ;;
 	*) echo "usage: b6-battlog [awake|asleep|loop]" >&2; exit 2 ;;
 esac

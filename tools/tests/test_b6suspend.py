@@ -10,6 +10,7 @@ timeout), USB_WAKE (plug ends a sleep, unplug or a charger event does not), no s
 wake sources power/wakeup), policy script (debounce, USB, cancel while running); mainline wake reason from interrupt counts;
 b6-battlog."""
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -740,7 +741,8 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         f = Fake(t)
         bl = os.path.join(t, "battlog")
-        open(bl, "w").write('#!/bin/sh\necho "battlog $*" >> %s\n' % f.calls)
+        open(bl, "w").write('#!/bin/sh\necho "battlog $*" >> %s\necho "$1 $(cat $B6_RUN/b6-suspend.sleeping 2>/dev/null)" >> %s/marks\n'
+                            % (f.calls, t))
         os.chmod(bl, 0o755)
         th = f.wakes([KEY])
         assert subprocess.run(SH + [SUSPEND], env=f.env(B6_BATTLOG=bl), capture_output=True, timeout=30).returncode == 0
@@ -749,6 +751,9 @@ def main():
         # the screen comes first on both edges: the battery log runs after it (2026-12-18)
         assert calls.index("-t off") < calls.index("battlog asleep") < calls.index("einkctl resume") < \
             calls.index("battlog awake"), calls
+        # the marker for b6-battlog's own samples: b6-suspend's PID during the sleep, gone before "awake"
+        marks = f.text(os.path.join(t, "marks")).split("\n")
+        assert re.fullmatch(r"asleep \d+", marks[0]) and marks[1].strip() == "awake", marks
 
     # 9. auto (idle timeout): sleeps; not on USB to a computer; not if the screen is already off
     with tempfile.TemporaryDirectory() as t:
@@ -820,6 +825,16 @@ def main():
         time.sleep(1.0)
         p.kill()
         assert len(f.text(logf).splitlines()) >= 3
+        # the loop during a sleep (b6-suspend's marker): "asleep"; a marker of a dead process: "awake"
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        for pid, want in ((os.getpid(), "asleep"), (dead.pid, "awake")):
+            open(os.path.join(env["B6_RUN"], "b6-suspend.sleeping"), "w").write("%d\n" % pid)
+            os.unlink(logf)
+            p = subprocess.Popen(SH + [bl, "loop"], env=dict(env, B6_BATTLOG_INTERVAL="5"))
+            time.sleep(0.5)
+            p.kill()
+            assert f.text(logf).split()[3] == want, (pid, want, f.text(logf))
 
     # 9. clock on the sleep screen (einkd's option clock=, read from its policy file)
     def clock_fake(t, mode, **kw):

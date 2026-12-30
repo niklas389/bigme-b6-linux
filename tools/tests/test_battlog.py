@@ -78,6 +78,16 @@ def main():
         out = subprocess.run([exe, log, "9", str(T + 3600)], capture_output=True, text=True, check=True).stdout.split("\n")
         assert out[1].endswith("charge %d now 1" % (now + 60)), out
         assert out[2].split()[1] == "-1", out
+        # 2026-12-30: samples inside a sleep are "asleep" and the sleep counts in full; a short time without a
+        # drop is no rate, a long one is
+        def rate(span, step, drop):
+            open(log, "w").write("".join("%d %d Discharging asleep\n" % (T + k, 70 - drop * k // span)
+                                         for k in range(0, span, step)) + "%d %d Discharging awake\n" % (T + span, 70 - drop))
+            return subprocess.run([exe, log, "16", str(T + span)], capture_output=True, text=True,
+                                  check=True).stdout.split("\n")[1]
+        assert "asleep 0.33 32400" in rate(32400, 5400, 3), rate(32400, 5400, 3)
+        assert "asleep -1.00 2151" in rate(2151, 5400, 0)
+        assert "asleep 0.00 16200" in rate(16200, 5400, 0)
         # missing file
         out = subprocess.run([exe, os.path.join(t, "none"), "8", str(now)], capture_output=True, text=True,
                              check=True).stdout.split("\n")

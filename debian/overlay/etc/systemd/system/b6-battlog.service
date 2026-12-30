@@ -1,6 +1,8 @@
 # Battery history (b6-battlog loop: /var/lib/b6/battery.log, for the Settings app's graph)
 [Unit]
 Description=Battery history logger
+# the first sample after the saved state of charge is back (before: the voltage estimate, a false drop of 10 %)
+After=b6-gauge.service
 
 [Service]
 ExecStart=/usr/local/sbin/b6-battlog loop
