@@ -49,6 +49,10 @@ def main():
     pw = open(os.path.join(OVL, "etc/systemd/system/b6-power@.service")).read()
     assert "ExecStart=/usr/local/sbin/b6-power %i" in pw and "[Install]" not in pw
     usb = open(os.path.join(OVL, "usr/local/sbin/b6-usb")).read()
+    # journal: kernel warnings and errors only, once the boot is good; no line per wake from resolved
+    ok = units()["b6-boot-ok.service"]
+    assert ok.index("b6slot mark") < ok.index("echo 5 > /sys/module/printk/parameters/devkmsg_level")
+    assert "LogLevelMax=notice" in open(os.path.join(OVL, "etc/systemd/system/systemd-resolved.service.d/b6.conf")).read()
     # battery history: no sample before the saved state of charge is restored
     assert "After=b6-gauge.service" in units()["b6-battlog.service"]
     assert 'OFF=${B6_USB_OFF:-/var/lib/b6/usb-off}' in usb and '[ -e "$OFF" ] || bind' in usb

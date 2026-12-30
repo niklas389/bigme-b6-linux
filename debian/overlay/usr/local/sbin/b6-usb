@@ -1,5 +1,5 @@
 #!/bin/sh
-# b6-usb start|stop (Debian, b6-usb.service): MTP (books, /home/b6/Books; KOReader settings) through FunctionFS and
+# b6-usb start|stop|network [on|off|check] (Debian, b6-usb.service): MTP (books, /home/b6/Books; KOReader settings) through FunctionFS and
 # umtprd, added to the gadget the mainline init bound (2 x ACM: shell on ttyGS0, b6net on ttyGS1). Logic as the
 # Alpine service rootfs/overlay/etc/init.d/b6-usb: unbind (serial ports drop for a moment), FunctionFS + umtprd,
 # wait for its descriptors, bind again; without MTP the serial ports alone. umtprd runs in this unit's cgroup
@@ -7,17 +7,42 @@
 # USB off (quick menu, docs/system-app.md section 12): while /var/lib/b6/usb-off exists the whole gadget stays
 # unbound (no MTP, no serial ports, no USB network; charging is not affected); kept across replugs and reboots
 # until the quick menu (or removing the file + systemctl restart b6-usb) switches it on again.
-G=/sys/kernel/config/usb_gadget/b6
+# USB network (IP over the second serial port, b6net): a development tool, off unless switched on ("network on",
+# USB_NETWORK=yes in /etc/b6-usb.conf; Settings -> WiFi -> Advanced settings). Off: b6net does not run and the
+# computer does not see its port. The rescue system has it on by default: a way in without WiFi.
+G=${B6_GADGET:-/sys/kernel/config/usb_gadget/b6}
+CONF_USB=${B6_USB_CONF:-/etc/b6-usb.conf}
+RESCUE=${B6_RESCUE_MARK:-/etc/b6-rescue}
+SYSTEMCTL=${B6_SYSTEMCTL:-systemctl}
+UDCS=${B6_UDC:-/sys/class/udc}
 OFF=${B6_USB_OFF:-/var/lib/b6/usb-off}
 FFS=/dev/ffs-mtp
 CONF=/etc/umtprd/umtprd.conf
-LOG=/var/log/b6-usb.log
+LOG=${B6_USB_LOG:-/var/log/b6-usb.log}
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+net_on() {
+	v=$(sed -n 's/^USB_NETWORK=//p' "$CONF_USB" 2>/dev/null | tail -n 1)
+	[ -n "$v" ] || { [ -e "$RESCUE" ] && v=yes; }
+	[ "$v" = yes ]
+}
+
+# the network's serial port in the configuration (only while the gadget is unbound); sets PORTS
+net_port() {
+	if net_on; then
+		PORTS=acm+acm
+		[ -e "$G/configs/c.1/acm.GS1" ] || ln -s "$G/functions/acm.GS1" "$G/configs/c.1/"
+	else
+		PORTS=acm
+		rm -f "$G/configs/c.1/acm.GS1"
+	fi
+	echo "$PORTS" > "$G/configs/c.1/strings/0x409/configuration"
+}
 
 bind() {
 	i=0
 	while :; do
-		udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+		udc=$(ls "$UDCS" 2>/dev/null | head -n1)
 		[ -n "$udc" ] && echo "$udc" 2>> "$LOG" > "$G/UDC" && [ -n "$(cat "$G/UDC")" ] && return 0
 		i=$((i + 1))
 		log "bind attempt $i failed (udc '$udc')"
@@ -38,7 +63,7 @@ mtp_setup() {
 	i=0
 	while [ ! -e "$FFS/ep1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 	[ -e "$FFS/ep1" ] || { log "umtprd did not set up $FFS"; return 1; }
-	echo "acm+acm+mtp" > "$G/configs/c.1/strings/0x409/configuration"
+	echo "$PORTS+mtp" > "$G/configs/c.1/strings/0x409/configuration"
 	log "MTP ready"
 }
 
@@ -62,6 +87,7 @@ start)
 	[ -e "$G/configs/c.1/ffs.mtp" ] && exit 0
 	[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC" 2>> "$LOG"
 	log "unbound the init's gadget to add MTP"
+	net_port 2>> "$LOG"
 	mtp_setup >> "$LOG" 2>&1 || mtp_remove >> "$LOG" 2>&1
 	bind || { log "gadget not bound"; exit 1; }
 	log "bound: $(cat "$G/configs/c.1/strings/0x409/configuration")"
@@ -70,8 +96,24 @@ stop)
 	# unbind, stop umtprd, bind the serial ports again (the shell and b6net live on them); USB off: stays unbound
 	[ -n "$(cat "$G/UDC" 2>/dev/null)" ] && echo "" > "$G/UDC"
 	mtp_remove >> "$LOG" 2>&1
-	echo "acm+acm" > "$G/configs/c.1/strings/0x409/configuration"
+	net_port 2>> "$LOG"
 	[ -e "$OFF" ] || bind
 	;;
-*) echo "usage: b6-usb start|stop" >&2; exit 2 ;;
+network)
+	case ${2:-} in
+	check) net_on; exit $? ;;               # b6net.service's condition
+	on|off)
+		v=no; [ "$2" = on ] && v=yes
+		{ grep -v '^USB_NETWORK=' "$CONF_USB" 2>/dev/null; echo "USB_NETWORK=$v"; } > "$CONF_USB.new" &&
+			mv "$CONF_USB.new" "$CONF_USB" || exit 1
+		[ $v = yes ] || $SYSTEMCTL stop b6net.service
+		$SYSTEMCTL restart b6-usb.service       # the computer sees the USB device again with the other ports
+		[ $v = no ] || $SYSTEMCTL restart b6net.service
+		;;
+	'') ;;
+	*) echo "usage: b6-usb network [on|off|check]" >&2; exit 2 ;;
+	esac
+	if net_on; then echo "network: on"; else echo "network: off"; fi
+	;;
+*) echo "usage: b6-usb start|stop|network [on|off|check]" >&2; exit 2 ;;
 esac

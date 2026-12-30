@@ -1025,6 +1025,14 @@
         <source>The radio sleeps between the access point&apos;s beacons and wakes up for waiting data. Incoming data can be delayed by up to a beacon interval (about 0.1 s). Switching power save on restarts WiFi when the running session was started without it.</source>
         <translation>Das Funkmodul schläft zwischen den Beacons des Zugangspunkts und wacht für wartende Daten auf. Eingehende Daten können sich um bis zu ein Beacon-Intervall (etwa 0,1 s) verzögern. Das Einschalten des Energiesparens startet WLAN neu, wenn die laufende Sitzung ohne es gestartet wurde.</translation>
     </message>
+    <message>
+        <source>Network over USB</source>
+        <translation>Netzwerk über USB</translation>
+    </message>
+    <message>
+        <source>For development: a network connection to a computer that runs the project&apos;s tool. Not needed for charging or for copying books.</source>
+        <translation>Für die Entwicklung: eine Netzwerkverbindung zu einem Computer, auf dem das Werkzeug des Projekts läuft. Zum Laden und zum Kopieren von Büchern nicht nötig.</translation>
+    </message>
 </context>
 <context>
     <name>WifiPage</name>

@@ -4,6 +4,8 @@ i=0
 while [ ! -d /sys/class/net/usbnet0 ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 ip addr add 172.16.42.1 peer 172.16.42.2 dev usbnet0 2>/dev/null
 ip link set usbnet0 up mtu 1500 || exit 1
+# no computer on the other side = no carrier (b6net): the route does not count then
+echo 1 > /proc/sys/net/ipv4/conf/usbnet0/ignore_routes_with_linkdown 2>/dev/null
 ip route add default via 172.16.42.2 dev usbnet0 metric 500 2>/dev/null
 resolvectl dns usbnet0 172.16.42.2 2>/dev/null
 exit 0

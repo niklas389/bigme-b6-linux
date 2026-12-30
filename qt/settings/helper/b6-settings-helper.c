@@ -12,6 +12,7 @@
  *   factory check|reset   b6-factory-reset check | request (the main system back to the clean installation; restarts)
  *   rescue status|start   b6-rescue (only does something on the rescue system: state of the main system; restart into it)
  *   powersave on|off   b6-wifi powersave (WiFi power save; without an argument: the setting)
+ *   usbnet on|off      b6-usb network (IP over USB for development; without an argument: the setting)
  *   apt check|upgrade  check: apt-get update, then upgrade --print-uris with an empty archive directory: one line
  *                      per package an upgrade installs (file name with the new version, size; a simulated
  *                      upgrade for the same list takes 8.6 s on the B6, this 5.8 s);
@@ -28,7 +29,7 @@
  * Protocol: request = one line, fields separated by TAB. Reply frames "STATUS<TAB>LEN\n" + LEN bytes, STATUS
  * OK | ERR | OUT | STA (OUT: streamed output, STA: one status line; more frames follow; OK/ERR ends the request).
  * Env (tests): B6_POWER_CONF, B6_TIME_CONF, B6_WPA_CTRL (ui/wpa.h), B6_WIFI_CMD (default
- * /usr/local/sbin/b6-wifi), B6_APT (default apt-get), B6_APT_STAMP (default /var/lib/b6/apt-checked: touched by a
+ * /usr/local/sbin/b6-wifi), B6_USB_CMD (default /usr/local/sbin/b6-usb), B6_APT (default apt-get), B6_APT_STAMP (default /var/lib/b6/apt-checked: touched by a
  * successful check), B6_APT_EMPTY (default /run/b6-apt-empty: the empty archive directory of the check),
  * B6_UPDATE_STATUS (default /run/b6-update.status), B6_HELPER_ANY_PEER=1 (no peer check: the
  * test's client runs in a user namespace). The helper's environment comes from its unit, never from the client.
@@ -336,6 +337,14 @@ static void do_powersave(const char *v)
 	run(argv, NULL);
 }
 
+static void do_usbnet(const char *v)
+{
+	if (strcmp(v, "on") && strcmp(v, "off") && *v) { reply("ERR", "not allowed"); return; }
+	char *argv[] = { (char *)env_or("B6_USB_CMD", "/usr/local/sbin/b6-usb"), "network", (char *)v, NULL };
+	if (!*v) argv[2] = NULL;                     /* query */
+	run(argv, NULL);
+}
+
 static void phase(const char *name)
 {
 	char l[64];
@@ -429,6 +438,7 @@ int main(void)
 		else if (!strcmp(f[0], "wpa") && f[1]) do_wpa(f[1]);
 		else if (!strcmp(f[0], "country")) do_country(f[1] ? f[1] : "");
 		else if (!strcmp(f[0], "powersave")) do_powersave(f[1] ? f[1] : "");
+		else if (!strcmp(f[0], "usbnet")) do_usbnet(f[1] ? f[1] : "");
 		else if (!strcmp(f[0], "factory") && f[1]) do_factory(f[1]);
 		else if (!strcmp(f[0], "rescue") && f[1]) do_rescue(f[1]);
 		else if (!strcmp(f[0], "apt") && f[1]) do_apt(f[1]);

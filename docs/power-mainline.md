@@ -888,6 +888,30 @@ sleeps, 134 mAh = **5.95 mA** (certain, charge counter; 5.93-6.01 per sleep), wa
 entries retried at once. With the clock the day before: 7.1-7.2 mA. So 7 % per day without the clock, 8.3 % with it;
 about 14 days asleep from full to empty (2054 mAh usable). The same as the floor above within the variation between runs.
 
+### eMMC during the clock (2026-12-30, `work/device/2026-12-30_usb/`)
+
+Before: a 16.4 h night with the clock (982 sleeps) wrote 47,345 journal lines and started the eMMC again 186 times (`PAD_DS_TUNE`,
+about 0.16 s each), so in most minutes it stayed off already. The writers, and what changed:
+
+| Writer | Change |
+|---|---|
+| journald: about 45 kernel information lines per wake | patch 0035 `printk.devkmsg_level`; `b6-boot-ok` sets 5 after a good boot: only warnings and errors reach the journal, `dmesg` and the RAM console keep all. A boot that is not marked good is logged in full |
+| "HFP + HBP less than d-phy" warning per output enable | patch 0036: once per boot |
+| systemd-resolved "Clock change detected" per wake | `LogLevelMax=notice` |
+| systemd-timesyncd: saved the time to `/var/lib/systemd/timesync/clock` every minute | `SaveIntervalSec=6h` (`timesyncd.conf.d/b6.conf`) |
+| `b6-clocksleep`: file system sync before every 30th sleep | every 360th (6 h); the first sleep still syncs |
+
+A failed panel update is now a warning of its own ("b6eink: update N failed"), so the journal keeps it.
+
+Measured with 3 s sleeps on USB power (short sleeps, not the clock itself): log level 8 / 5 = 399 / 19 journal lines for 8 sleeps;
+10 sleeps after all changes, with battery logger, gauge timer, MTP and WiFi stopped = 0 writes, 0 file system transactions (certain);
+12 sleeps with logger and timer running = 2 reads, 2 writes, 2 eMMC starts (origin not identified). `umtprd` logs two errors per
+sleep only with a computer on the cable (few such lines from the 982 sleeps on battery).
+
+Saving: small, under 1 % of the sleep current (estimate from 0.16 s per start; not measured). The 64 MB journal now covers far more
+than two boots. Cost: a crash during a sleep leaves no information lines in the journal, only in the RAM console; a sudden loss
+of power can lose what was written since the last sync (at the first sleep). Open: a night on battery with the clock.
+
 ## Awake budget (2026-12-20, #174, `work/device/2026-12-19_nightsleep/awake-174.log`)
 
 Battery, launcher in front, untouched, 100 s per phase (`awake.sh`), coulomb counter; one run, about ±2 mA:

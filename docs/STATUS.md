@@ -53,6 +53,11 @@ controller on i2c0 and frontlight (LM3630A) on i2c2 and charger (MT6371) on i2c5
   without a cable (USB PHY force bits; patch 0034, `docs/mainline.md` "USB cable"); Settings showed 0.0 % per hour asleep
   (`docs/settings-app.md` step 5). Both installed on the reader (kernel #241, slot b). Open: a real boot without a cable, the
   usage shown after a night.
+- **USB network optional, quiet journal** (2026-12-30, not released): the network over USB is off by default on the main root
+  (Settings → WiFi → Advanced settings, `b6-usb network on|off`; the rescue root keeps it on) and has a carrier only while
+  the computer's side answers, so no DNS requests go there otherwise (`docs/debian.md` "USB network"). After a good boot the
+  journal gets only the kernel's warnings and errors; the clock's minute wakes no longer write to the eMMC
+  (`docs/power-mainline.md` "eMMC during the clock"). On the reader: kernel #242, slot a, marked good. Open: a night on battery.
 - **Release v1.2.1** (2026-12-28): published, signature and checksums verified, installed through Settings, kernel trial marked good. After it (not released): the update page says at once that there is no network
   (the USB network keeps a default route without a cable, so `apt` waited), shows the last check as its headline, and Info shows the version of `b6-release`.
   Releases carry only the packages that changed (`docs/packages.md`, from 1.2.2). VCOM, CPU bin

@@ -167,6 +167,7 @@ def helper_env():
     return dict(os.environ, B6_POWER_CONF=os.path.join(T, "etc", "b6-power.conf"),
                 B6_TIME_CONF=os.path.join(T, "etc", "b6-time.conf"), B6_WPA_CTRL=os.path.join(T, "wpa"),
                 B6_WIFI_CMD=os.path.join(T, "hostbin", "b6-wifi"), B6_FACTORY_CMD=os.path.join(T, "hostbin", "b6-factory-reset"),
+                B6_USB_CMD=os.path.join(T, "hostbin", "b6-usb"),
                 B6_RESCUE_CMD=os.path.join(T, "hostbin", "b6-rescue"), B6_APT=os.path.join(T, "hostbin", "apt-get"),
                 B6_APT_STAMP=os.path.join(T, "sys", "var", "lib", "b6", "apt-checked"),
                 B6_UPDATE_STATUS=os.path.join(T, "sys", "run", "b6-update.status"),
@@ -189,6 +190,9 @@ def setup():
           'if [ "$1" = powersave ]; then\n\t[ -z "$2" ] || echo "$2" > %s/ps\n'
           '\tif [ "$(cat %s/ps 2>/dev/null)" = on ]; then echo "powersave: on (restart needed)"; else echo "powersave: off"; fi\n'
           '\texit 0\nfi\necho "country: DE (automatic)"\n' % (T, T, T), 0o755)
+    write(os.path.join(T, "hostbin", "b6-usb"),
+          '#!/bin/sh\necho "$*" >> %s/usb.log\n[ -z "$2" ] || echo "$2" > %s/usbnet\n'
+          'echo "network: $(cat %s/usbnet 2>/dev/null || echo off)"\n' % (T, T, T), 0o755)
     write(os.path.join(T, "hostbin", "b6-factory-reset"),
           '#!/bin/sh\necho "$1" >> %s/factory.log\n[ ! -e %s/factory.low ] || { echo "battery below 30 %%" >&2; exit 1; }\n'
           'if [ "$1" = check ]; then echo "ok 2026-12-26 v9 debian"; else echo restarting; fi\n' % (T, T), 0o755)
@@ -297,6 +301,9 @@ def helper_unit(exe):
         assert [s for s, _ in f] == ["OUT", "OK", "OUT", "OK", "OUT", "OK", "ERR", "ERR"], f
         assert f[0][1] == "powersave: on (restart needed)\n" and f[4][1] == "powersave: off\n", f
         assert rd(T, "wifi.log").split("\n")[3:6] == ["args: powersave on", "args: powersave", "args: powersave off"]
+        f = helper_req(exe, "usbnet\ton", "usbnet", "usbnet\toff", "usbnet\tcheck")
+        assert [s for s, _ in f] == ["OUT", "OK", "OUT", "OK", "OUT", "OK", "ERR"] and f[2][1] == "network: on\n", f
+        assert rd(T, "usb.log") == "network on\nnetwork\nnetwork off\n", rd(T, "usb.log")
         # apt check: two commands, one final frame; phases and apt's status lines as STA; the stamp is touched
         f = helper_req(exe, "apt\tcheck", "apt\tinstall\tfoo")
         assert f[-1] == ("ERR", "not allowed") and [x for x in f if x[0] == "OK"] == [("OK", "0")], f
@@ -457,10 +464,11 @@ def app(exe):
         calls()
         n = len(wpa.got)
         run_app("Top", ["obj:top-wifi", "wait1500", "obj:action-scan", "wait300", "texts:%s/scan.txt" % TT, "obj:action-more", "wait500",
-                        "texts:%s/adv.txt" % TT, "obj:power-save", "wait500", "texts:%s/adv2.txt" % TT,
+                        "texts:%s/adv.txt" % TT, "obj:power-save", "wait500", "obj:usb-net", "wait500", "texts:%s/adv2.txt" % TT,
                         "shot:%s/adv.png" % TT, "obj:country", "wait500", "texts:%s/country.txt" % TT], sock=sock)
         t = texts("adv")
         assert t[1] == "Advanced settings" and fact(t, "Country") == "DE (auto)", t
+        assert "Network over USB" in t and rd(T, "usb.log").endswith("network\nnetwork on\nnetwork\n"), rd(T, "usb.log")
         assert "Power save" in t and "Experimental" not in t and "Networks" not in t, t
         assert "SCAN" in wpa.got[n:], wpa.got[n:]
         assert "Networks" in texts("scan") and "Scanning …" in texts("scan"), texts("scan")   # the scan tap stays on the page
@@ -672,19 +680,19 @@ def app(exe):
         run_app("Update", ["texts:%s/upd8.txt" % TT, "shot:%s/upd8.png" % TT], sock=sock)
         t = texts("upd8")
         assert any(x.startswith("Last check: today") for x in t) and "Not checked yet" not in t, t
-        # no WiFi: said at once, apt is not started; the USB network's route counts only with a computer on the cable
+        # no WiFi: said at once, apt is not started; the USB network's route counts only while its interface has a carrier
         route = os.path.join(T, "sys", "proc", "net", "route")
-        udc = os.path.join(T, "sys", "sys", "class", "udc", "musb", "state")
+        carrier = os.path.join(T, "sys", "sys", "class", "net", "usbnet0", "carrier")
         routes = rd(route)
         n = len(rd(T, "apt.log"))
         write(route, "".join(l + "\n" for l in routes.splitlines() if not l.startswith("wlan0")))
-        write(udc, "not attached\n")
+        write(carrier, "0\n")
         run_app("Update", ["obj:check", "texts:%s/upd9.txt" % TT, "shot:%s/upd9.png" % TT, "obj:wifi",
                            "texts:%s/upd10.txt" % TT], sock=sock)
         t = texts("upd9")
         assert "No network connection" in t and "Connect to WiFi, then check again." in t and "WiFi" in t, t
         assert "Networks" in texts("upd10") and len(rd(T, "apt.log")) == n, texts("upd10")
-        write(udc, "configured\n")
+        write(carrier, "1\n")
         run_app("Update", ["obj:check", "wait1500", "texts:%s/upd11.txt" % TT], sock=sock)
         assert "3 updates available" in texts("upd11"), texts("upd11")
         write(route, routes)

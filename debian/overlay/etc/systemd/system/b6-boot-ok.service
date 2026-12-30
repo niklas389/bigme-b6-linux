@@ -14,6 +14,9 @@ ExecStartPre=/bin/sh -c 's=/sys/kernel/debug/b6eink/state; [ ! -e $$s ] || grep 
 ExecStart=/usr/local/bin/b6slot mark
 ExecStart=/bin/rm -f /b6boot.count
 ExecStart=/bin/sync
+# From here on the journal (eMMC) gets only the kernel's warnings and errors; dmesg still shows everything (patch 0035).
+# A boot that is not good is logged in full. All lines for a test: echo 8 > /sys/module/printk/parameters/devkmsg_level
+ExecStart=/bin/sh -c 'echo 5 > /sys/module/printk/parameters/devkmsg_level || true'
 
 [Install]
 WantedBy=multi-user.target

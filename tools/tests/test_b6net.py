@@ -85,6 +85,10 @@ def interop(exe):
             if select.select([master], [], [], 0.2)[0]:
                 out += dec.feed(os.read(master, 65536))
         assert out == pkts, [len(x) for x in out]
+        # the interface has a carrier only while the host is heard (at the first bytes; never at the start)
+        os.set_blocking(p.stderr.fileno(), False)
+        err = p.stderr.read()
+        assert err.index("host not there") < err.index("host connected"), err
     finally:
         a.close()                                # b6net exits on socket hangup
         try:
@@ -96,8 +100,29 @@ def interop(exe):
         os.close(slave)
 
 
+def keepalive():
+    """tools/b6net.py announces itself with empty frames, which the device's decoder ignores"""
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    old, b6net.KEEPALIVE_S = b6net.KEEPALIVE_S, 0.2
+
+    def side():
+        try:
+            b6net.bridge(b.fileno(), slave)
+        except OSError:
+            pass
+    threading.Thread(target=side, daemon=True).start()
+    time.sleep(0.7)
+    got = os.read(master, 100)
+    b6net.KEEPALIVE_S = old
+    assert 2 <= got.count(b"\xc0\xc0") <= 4 and not got.strip(b"\xc0"), got
+    assert b6net.SlipDecoder().feed(got) == [] and old * 3 <= 15      # HOST_GONE_MS in b6net.c
+
+
 def main():
     codec()
+    keepalive()
     timeserver()
     if not shutil.which("cc"):
         print("b6net self-test OK (codec only, no host cc)")

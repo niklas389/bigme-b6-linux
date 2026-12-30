@@ -38,6 +38,7 @@ class Wifi : public QObject
     Q_PROPERTY(QString country READ country NOTIFY countryChanged)
     Q_PROPERTY(bool countryAuto READ countryAuto NOTIFY countryChanged)
     Q_PROPERTY(bool powerSave READ powerSave NOTIFY powerSaveChanged)
+    Q_PROPERTY(bool usbNet READ usbNet NOTIFY usbNetChanged)
 
 public:
     Wifi(Helper *helper, QObject *parent = nullptr);
@@ -55,6 +56,7 @@ public:
     QString country() const { return m_country; }
     bool countryAuto() const { return m_countryAuto; }
     bool powerSave() const { return m_powerSave; }
+    bool usbNet() const { return m_usbNet; }
 
     Q_INVOKABLE void update();
     Q_INVOKABLE void setOn(bool on);
@@ -68,6 +70,8 @@ public:
     Q_INVOKABLE void readCountry();
     Q_INVOKABLE void setCountry(const QString &code);       // "XX", "00" or "auto"
     Q_INVOKABLE void readPowerSave();
+    Q_INVOKABLE void readUsbNet();
+    Q_INVOKABLE void setUsbNet(bool on);                    // b6-usb network: the USB device comes back with other ports
     Q_INVOKABLE void setPowerSave(bool on);                 // restarts WiFi when that is needed for it
     Q_INVOKABLE QVariantList countries() const;             // [[code, name], ...] from zone.tab/iso3166.tab
     Q_INVOKABLE static QString ssidText(const QString &escaped);   // wpa_supplicant's escaped SSID → text
@@ -76,6 +80,7 @@ signals:
     void changed();
     void countryChanged();
     void powerSaveChanged();
+    void usbNetChanged();
     void connected();                                      // a connection attempt succeeded (page goes back)
 
 private:
@@ -85,7 +90,7 @@ private:
 
     Helper *m_helper;
     QTimer m_poll;
-    bool m_active = false, m_on = false, m_up = false, m_fault = false, m_wasUp = false, m_countryAuto = true, m_powerSave = false;
+    bool m_active = false, m_on = false, m_up = false, m_fault = false, m_wasUp = false, m_countryAuto = true, m_powerSave = false, m_usbNet = false;
     int m_want = -1, m_pending = -1;
     bool m_pendingNew = false;
     qint64 m_pendingUntil = 0, m_scanUntil = 0;

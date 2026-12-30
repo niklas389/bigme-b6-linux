@@ -115,7 +115,7 @@ def main():
                         os.path.join(ROOT, "einkd/b6clocksleep.c")], check=True)
 
         # 32 minutes, then the power key: one tick each over one connection, no process for them (einkctl is only
-        # called for the sleep and the resume), alarms at the minute, the sync before sleep 1 and 31, no journal lines
+        # called for the sleep and the resume), alarms at the minute, the sync only before the first (then every 6 h), no journal lines
         with tempfile.TemporaryDirectory() as t:
             f = Rig(t, exe)
             f.serve([(31, RTC, None)] + [(60, RTC, None)] * 31 + [(10, KEY, None)])
@@ -125,7 +125,7 @@ def main():
             assert f.e.ticks == 32 and f.e.conns == 1, (f.e.ticks, f.e.conns)
             assert f.ectl() == ["einkctl sleep clock", "einkctl resume"], f.ectl()
             assert [s[0] for s in f.seen] == ["+30"] + ["+59"] * 32, f.seen
-            assert [i for i, s in enumerate(f.seen) if s[1] == "1"] == [0, 30], f.seen
+            assert [i for i, s in enumerate(f.seen) if s[1] == "1"] == [0], f.seen
             assert all(s[2] and s[3] == "7" for s in f.seen)
             assert "sleeping again" not in log and "awake after 33 suspend(s)" in log and "mtk-pmic-keys" in log, log
             assert f.rtext("power/sync_on_suspend") == "1" and f.rtext("class/rtc/rtc0/wakealarm") == "0"

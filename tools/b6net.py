@@ -184,10 +184,17 @@ def time_server(sock, stop):
     sock.close()
 
 
+KEEPALIVE_S = 5
+
+
 def bridge(tun, ser):
-    dec = SlipDecoder()
+    dec, sent = SlipDecoder(), 0.0
     while True:
-        r, _, _ = select.select([tun, ser], [], [])
+        # an empty frame tells the device that this side is there (its interface has a carrier only then)
+        if time.monotonic() - sent >= KEEPALIVE_S:
+            os.write(ser, b"\xc0\xc0")
+            sent = time.monotonic()
+        r, _, _ = select.select([tun, ser], [], [], KEEPALIVE_S)
         if tun in r:
             os.write(ser, slip_encode(os.read(tun, MAXPKT)))
         if ser in r:

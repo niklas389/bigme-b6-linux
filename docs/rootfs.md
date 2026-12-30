@@ -34,7 +34,7 @@ Shells on the panel and on USB serial are root shells without login (as in the R
 ## Network: IP over the second USB serial port (2026-12-06)
 
 RNDIS drops every host packet (`docs/first-boot.md`), the kernel has no ECM/NCM/PPP_ASYNC, but TUN.
-The gadget is 2 × ACM: `ttyGS0` = shell (host `/dev/serial/by-id/usb-Bigme_bigme-b6-linux-if00`),
+(Debian: off by default since 2026-12-30, `docs/debian.md` "USB network".) The gadget is 2 × ACM: `ttyGS0` = shell (host `/dev/serial/by-id/usb-Bigme_bigme-b6-linux-if00`),
 `ttyGS1` = tunnel (`…-if02`). `b6net` (device, OpenRC service, `provide net`) and `sudo tools/b6net.py`
 (host) carry IP packets in SLIP frames: device `usbnet0` 172.16.42.1 ↔ host `b6net0` 172.16.42.2.
 The host script adds NAT (firewalld runtime changes, else nftables), relays DNS from 172.16.42.2:53 to

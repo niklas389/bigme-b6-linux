@@ -1,0 +1,17 @@
+drm/mediatek: dsi: porch warning once
+
+The B6's hardware timing always takes this branch: one warning per output enable, which is one per minute with the
+clock on the sleep screen.
+
+diff -urN a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -554,7 +554,7 @@
+ 					     horizontal_backporch_byte /
+ 					     horizontal_front_back_byte;
+ 	} else {
+-		drm_warn(drm, "HFP + HBP less than d-phy, FPS will under 60Hz\n");
++		drm_warn_once(drm, "HFP + HBP less than d-phy, FPS will under 60Hz\n");
+ 	}
+ 
+ 	if ((dsi->mode_flags & MIPI_DSI_HS_PKT_END_ALIGNED) &&

@@ -392,6 +392,7 @@ and Settings.
 - WPA3 auto-upgrade of networks saved as WPA2 (requirement in `docs/settings-app.md`): not done. wpa_supplicant
   never shows whether a saved psk is the passphrase (SAE needs it) or the derived 64-hex key, so an automatic
   upgrade could break a working network; re-entering the network (Forget, Connect) stores it with SAE.
+- "Network over USB" (2026-12-30) on the WiFi page's Advanced settings: helper verb `usbnet [on|off]` → `b6-usb network`.
 - WiFi page layout (2026-12-20): the header carries icon buttons for the page: refresh = scan, three dots =
   "Advanced settings" (opens the page directly: a one-entry menu would cost a tap and a panel update). That page
   holds the country and the power-save switch ("Experimental", off by default; `b6-wifi powersave`; switching it

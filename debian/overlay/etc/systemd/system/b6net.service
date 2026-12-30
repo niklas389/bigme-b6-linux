@@ -1,9 +1,11 @@
 # IP over the second USB serial port (SLIP <-> TUN; host: sudo tools/b6net.py). Device 172.16.42.1.
+# Only when the USB network is switched on (b6-usb network on; Settings -> WiFi -> Advanced settings).
 [Unit]
 Description=USB serial IP tunnel to the host
 After=systemd-udevd.service
 
 [Service]
+ExecCondition=/usr/local/sbin/b6-usb network check
 ExecStartPre=/bin/sh -c 'i=0; while [ ! -c /dev/ttyGS1 ] && [ $i -lt 40 ]; do sleep 0.5; i=$((i + 1)); done; [ -c /dev/ttyGS1 ]'
 ExecStart=/usr/local/bin/b6net -s /dev/ttyGS1 -i usbnet0
 ExecStartPost=/usr/local/lib/b6/b6net-up

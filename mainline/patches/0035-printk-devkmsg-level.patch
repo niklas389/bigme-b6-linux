@@ -1,0 +1,58 @@
+printk: level filter for journald (printk.devkmsg_level)
+
+systemd-journald reads /dev/kmsg and writes every record to the eMMC; journald has no level limit of its own for
+storing kernel records that can be changed while it runs. With the clock on the sleep screen a minute wake is
+about 45 information lines (suspend, CPU hotplug, panel): 47000 lines a night, and the write-back wakes the eMMC.
+Records of printk.devkmsg_level and above are skipped for readers that opened /dev/kmsg read-write (journald);
+dmesg opens it read-only and still sees all of them, as does the RAM console. Default 8: nothing is skipped.
+b6-boot-ok.service sets 5 (warnings and errors only) once a boot is good.
+
+diff -urN a/kernel/printk/printk.c b/kernel/printk/printk.c
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -798,6 +798,29 @@
+ 	return ret;
+ }
+ 
++/*
++ * B6: records of this level and above (less severe) are not handed to readers that opened /dev/kmsg for reading
++ * and writing: that is systemd-journald, which writes every line to the eMMC. dmesg (read only) and the
++ * RAM console still get everything. 8 = no filter.
++ */
++static int devkmsg_level = LOGLEVEL_DEBUG + 1;
++module_param(devkmsg_level, int, 0644);
++MODULE_PARM_DESC(devkmsg_level, "read-write readers of /dev/kmsg (journald) get only records below this level");
++
++static bool devkmsg_skip(struct file *file, struct devkmsg_user *user)
++{
++	int level = READ_ONCE(devkmsg_level);
++	u64 seq = atomic64_read(&user->seq);
++	struct printk_info info;
++
++	if (level > LOGLEVEL_DEBUG || !(file->f_mode & FMODE_WRITE))
++		return true;
++	while (prb_read_valid_info(prb, seq, &info, NULL) && info.seq == seq && info.level >= level)
++		seq++;
++	atomic64_set(&user->seq, seq);
++	return true;
++}
++
+ static ssize_t devkmsg_read(struct file *file, char __user *buf,
+ 			    size_t count, loff_t *ppos)
+ {
+@@ -812,6 +835,7 @@
+ 	if (ret)
+ 		return ret;
+ 
++	devkmsg_skip(file, user);
+ 	if (!printk_get_next_message(&pmsg, atomic64_read(&user->seq), true, false)) {
+ 		if (file->f_flags & O_NONBLOCK) {
+ 			ret = -EAGAIN;
+@@ -829,6 +853,7 @@
+ 		 * This pairs with __wake_up_klogd:A.
+ 		 */
+ 		ret = wait_event_interruptible(log_wait,
++				devkmsg_skip(file, user) &&
+ 				printk_get_next_message(&pmsg, atomic64_read(&user->seq), true,
+ 							false)); /* LMM(devkmsg_read:A) */
+ 		if (ret)

@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/if.h>
 #include <linux/if_tun.h>
@@ -99,6 +100,29 @@ static int open_serial(const char *path)
 	return fd;
 }
 
+/*
+ * The interface has a carrier only while the host's side (tools/b6net.py) is heard: it sends an empty frame every
+ * 5 s. Without one, systemd-resolved would ask the host's DNS forwarder that is not there, again and again.
+ */
+#define HOST_GONE_MS 15000
+static int carrier = -1;
+static long long heard;
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void set_carrier(int tun, int on)
+{
+	if (on == carrier) return;
+	carrier = on;
+	ioctl(tun, TUNSETCARRIER, &on);              /* fails on the test's socket: only the interface has one */
+	fprintf(stderr, "b6net: host %s\n", on ? "connected" : "not there");
+}
+
 /* Write a whole frame; give up after 1 s without progress (host not reading): the next frame
  * starts with END, so the receiver resynchronises. */
 static int write_frame(int fd, const uint8_t *p, size_t n)
@@ -132,14 +156,18 @@ int main(int argc, char **argv)
 	static struct slip_dec dec;
 	static uint8_t pkt[MAXPKT], frame[2 * MAXPKT + 2], rbuf[4096];
 	int ser = -1;
+	set_carrier(tun, 0);
 	for (;;) {
 		if (ser < 0) {
+			set_carrier(tun, 0);
 			ser = open_serial(ser_path);
 			if (ser < 0) { sleep(1); continue; }
 			dec.len = 0; dec.esc = dec.overflow = 0;
 		}
 		struct pollfd p[2] = { { tun, POLLIN, 0 }, { ser, POLLIN, 0 } };
-		if (poll(p, 2, -1) < 0) { if (errno == EINTR) continue; break; }
+		int wait = carrier ? (int)(heard + HOST_GONE_MS - now_ms()) : -1;
+		if (carrier && wait <= 0) { set_carrier(tun, 0); wait = -1; }
+		if (poll(p, 2, wait) < 0) { if (errno == EINTR) continue; break; }
 		if (p[0].revents & (POLLHUP | POLLERR)) break;            /* test socket closed */
 		if (p[0].revents & POLLIN) {
 			ssize_t n = read(tun, pkt, sizeof pkt);
@@ -154,6 +182,8 @@ int main(int argc, char **argv)
 			ssize_t n = read(ser, rbuf, sizeof rbuf);
 			if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
 			if (n <= 0) { close(ser); ser = -1; sleep(1); continue; }
+			heard = now_ms();
+			set_carrier(tun, 1);
 			for (ssize_t i = 0; i < n; i++)
 				if (slip_feed(&dec, rbuf[i])) {
 					if (write(tun, dec.buf, dec.len) < 0 && errno != EINVAL && errno != EIO)

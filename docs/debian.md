@@ -96,6 +96,25 @@ The owner's request: recognisable on the screen, and minimal. An image of its ow
   While `run` checks, the request is put aside: a reader switched off then does not erase at a later rescue boot.
 - Tests: `test_b6_rescue.py`, `test_b6_factory_reset.py`, `test_qt_settings.py`, `test_qt_system.py`, `test_debian_build.py`.
 
+## USB network (2026-12-30)
+
+The network over the second serial port (`b6net`, `sudo tools/b6net.py` on the computer) was always on. Now:
+
+- `b6-usb network [on|off]`, Settings → WiFi → Advanced settings → "Network over USB"; stored as `USB_NETWORK=yes|no` in
+  `/etc/b6-usb.conf` (written on the reader, not shipped). Default: off on the main root, on on the rescue root
+  (`/etc/b6-rescue`), where it is a way in without WiFi.
+- Off: `b6net.service` does not run (`ExecCondition`), no `usbnet0`, the computer sees one serial port + MTP. SSH then needs
+  the WiFi address: `debian/install.sh … HOST` and `work/ssh/b6 ADDR` default to 172.16.42.1.
+- On: `b6net` gives `usbnet0` a carrier (`TUNSETCARRIER`) only while the computer's side is heard: `tools/b6net.py` sends an
+  empty SLIP frame every 5 s, 15 s of silence = no carrier. systemd-resolved then does not use its DNS server, and the
+  route does not count (`ignore_routes_with_linkdown`). Before, the interface always had a carrier: resolved kept asking
+  172.16.42.2 with nobody there (19 server switches in the minutes after one wake).
+- An older `tools/b6net.py` sends no such frames: the carrier comes and goes with its traffic. Use the current one.
+- The first serial port (`ttyGS0`, a root shell without a password) is not affected: whoever has the cable has root.
+
+Checked on the reader (certain): off = `acm.GS0` + `ffs.mtp`, no interface; on = carrier 0 and resolved scope "none" without
+the computer's side, carrier 1 with its frames, 0 again after 15 s. Not checked: a full session with `sudo tools/b6net.py`.
+
 ## Factory reset (2026-12-26)
 
 Settings → Factory reset (two steps) → helper `factory reset` → `b6-factory-reset request`: checks battery (30 % or

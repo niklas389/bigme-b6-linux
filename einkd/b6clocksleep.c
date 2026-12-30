@@ -34,7 +34,7 @@
 #include "einkd.h"
 #include "einkd_client.h"
 
-#define SYNC_EVERY 30
+#define SYNC_EVERY 360           /* 6 h: nothing is written in between, and the sync alone wakes the eMMC (0.16 s) */
 #define BATTERY_EVERY 10
 #define ABORT_TRIES 3             /* attempts aborted by a kernel wakeup event that is none of b6-suspend's wake sources */
 #define EARLY_S 3                /* less than this to the minute: waited for awake */

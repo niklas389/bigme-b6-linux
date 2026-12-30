@@ -503,8 +503,8 @@ QString Settings::updateChecked() const
     return QLocale().toString(t.date(), QLocale::ShortFormat) + QStringLiteral(", ") + clock;
 }
 
-// The USB network keeps its default route without a cable (a serial line has no carrier): requests would then wait for
-// their timeouts. It counts only while a computer has configured the USB device.
+// The USB network keeps its default route without a computer; it counts only while its interface has a carrier
+// (b6net: the computer's side answers), else requests would wait for their timeouts.
 bool Settings::online() const
 {
     QFile f(sys(QStringLiteral("/proc/net/route")));
@@ -514,9 +514,7 @@ bool Settings::online() const
         const QStringList c = l.split(QLatin1Char('\t'));
         if (c.size() < 4 || c[1] != QLatin1String("00000000") || !(c[3].toUInt(nullptr, 16) & 1)) continue;
         if (!c[0].startsWith(QLatin1String("usb"))) return true;
-        const QDir udc(sys(QStringLiteral("/sys/class/udc")));
-        for (const QString &u : udc.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
-            if (readLine(udc.filePath(u) + QStringLiteral("/state")) == QLatin1String("configured")) return true;
+        if (readLine(sys(QStringLiteral("/sys/class/net/")) + c[0] + QStringLiteral("/carrier")) == QLatin1String("1")) return true;
     }
     return false;
 }

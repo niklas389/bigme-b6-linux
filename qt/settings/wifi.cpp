@@ -392,6 +392,21 @@ void Wifi::setCountry(const QString &code)
     readCountry();
 }
 
+// "network: off" / "network: on"
+void Wifi::readUsbNet()
+{
+    QByteArray r;
+    m_helper->call({ QStringLiteral("usbnet") }, &r);
+    m_usbNet = r.contains("network: on");
+    emit usbNetChanged();
+}
+
+void Wifi::setUsbNet(bool on)
+{
+    m_helper->call({ QStringLiteral("usbnet"), on ? QStringLiteral("on") : QStringLiteral("off") });
+    readUsbNet();
+}
+
 // "powersave: off" / "powersave: on (active)" / "powersave: on (restart needed)"
 void Wifi::readPowerSave()
 {

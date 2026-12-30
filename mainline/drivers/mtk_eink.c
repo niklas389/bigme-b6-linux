@@ -1760,6 +1760,9 @@ static void eink_report(struct mtk_eink *e, struct eink_job *j, int r, int strea
 		 j->area.l, j->area.t, j->area.r, j->area.b, j->ti, j->n,
 		 j->chain ? " (chained)" : "", skipped ? (j->driven ? "a few pixels of a follow-up pass, skipped" : "nothing to drive, skipped") : ok ? "ok" : "fail",
 		 j->why[0] ? ": " : "", j->why, streamed == REP_STREAMED && (j->rails & 1) ? ", rails fault" : "");
+	/* the line above is information; the journal keeps only warnings and errors (patch 0035) */
+	if (!skipped && !ok)
+		drm_warn(e->drm, "b6eink: update %u failed: %s\n", j->seq, j->why[0] ? j->why : "no reason noted");
 }
 
 /* ------------------------------------------------------------------ E4: next update prepared while streaming */
