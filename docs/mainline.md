@@ -270,7 +270,12 @@ Goal: kernel updates without manual flashing, for the later Debian base system (
    USB cable: since #129 the MT6371 charger sets the musb role from VBUS/BC1.2 (patches 0027/0028, DT
    `usb-role-switch`): device on a computer port, none on unplug or a wall charger (PHY off, UDC "not attached");
    unplug/replug verified (MTP back without a manual step). Before #129 VBUS was forced valid and the UDC never
-   saw an unplug. A cable absent at boot and plugged in later: not tested yet (expected to work, strong evidence).
+   saw an unplug. A cable absent at boot and plugged in later: did **not** work until 2026-12-30 (certain, `work/device/2026-12-30_usb/`):
+   role device and gadget bound, but UDC "not attached", DEVCTL 0x80, no musb interrupt, nothing on the host. The PHY's VBUS
+   comparator sees nothing on this board; the session bits in U2PHYDTM1 (0x11cc086c) count only with their force bits,
+   and those were set by the boot loader alone, only with a cable at power-on (0x3f2f; without 0x226). Writing 0x3f2f on the running
+   reader brought USB up at once. Patch 0034 (DT `bigme,force-vbus` on `u2port0`) forces them in the PHY driver: verified by
+   clearing the bits in role none, then role device: 0x3e2e, enumerated. Open: a real boot without a cable.
    Open: after an s2idle resume with a computer connected the host lost the device until a replug (#128;
    `b6-suspend` does not sleep on a computer port by default). SPM sleep with a computer connected works since
    2026-12-13 (patch 0029: glue interrupt mask and PHY restored after the wake; umtprd `endpoint-shutdown.patch`;

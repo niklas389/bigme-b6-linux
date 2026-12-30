@@ -1,0 +1,86 @@
+phy: mtk-tphy: optional forced VBUS state (bigme,force-vbus)
+
+On the B6 the USB2 PHY's own VBUS comparator sees nothing; VBUSVALID/AVALID/BVALID/SESSEND in U2PHYDTM1 count
+only with their force bits set. The boot loader sets those when it brings USB up itself, which it does only with
+a cable at power-on: a reader started without a cable was never seen by a computer until the next reboot
+(DTM1 0x226 instead of 0x3f2f, musb DEVCTL 0x80, no interrupt; 2026-12-30). With the property the driver forces
+them: valid while the PHY is on, session end while it is off (docs/mainline.md, USB cable).
+
+diff -urN a/drivers/phy/mediatek/phy-mtk-tphy.c b/drivers/phy/mediatek/phy-mtk-tphy.c
+--- a/drivers/phy/mediatek/phy-mtk-tphy.c
++++ b/drivers/phy/mediatek/phy-mtk-tphy.c
+@@ -111,9 +111,14 @@
+ 
+ #define U3P_U2PHYDTM1		0x06C
+ #define P2C_RG_UART_EN			BIT(16)
++#define P2C_FORCE_VBUSVALID		BIT(13)
++#define P2C_FORCE_SESSEND		BIT(12)
++#define P2C_FORCE_BVALID		BIT(11)
++#define P2C_FORCE_AVALID		BIT(10)
+ #define P2C_FORCE_IDDIG		BIT(9)
+ #define P2C_RG_VBUSVALID		BIT(5)
+ #define P2C_RG_SESSEND			BIT(4)
++#define P2C_RG_BVALID			BIT(3)
+ #define P2C_RG_AVALID			BIT(2)
+ #define P2C_RG_IDDIG			BIT(1)
+ 
+@@ -334,6 +339,7 @@
+ 	int pre_emphasis;
+ 	bool bc12_en;
+ 	bool type_force_mode;
++	bool force_vbus;	/* B6: see u2_phy_instance_force_vbus() */
+ };
+ 
+ struct mtk_tphy {
+@@ -864,6 +870,27 @@
+ 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
+ }
+ 
++/*
++ * B6: the PHY's own VBUS comparator sees nothing on this board, the session bits count only while they are
++ * forced. The boot loader sets the force bits when it brings USB up itself, which it does only with a cable
++ * at power-on: a reader started without one never saw a computer afterwards. Force them here, valid with the
++ * PHY on (role device or host), session end with it off.
++ */
++static void u2_phy_instance_force_vbus(struct mtk_phy_instance *instance, bool valid)
++{
++	void __iomem *com = instance->u2_banks.com;
++	u32 tmp;
++
++	if (!instance->force_vbus)
++		return;
++
++	tmp = readl(com + U3P_U2PHYDTM1);
++	tmp &= ~(P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID | P2C_RG_SESSEND);
++	tmp |= valid ? P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID : P2C_RG_SESSEND;
++	tmp |= P2C_FORCE_VBUSVALID | P2C_FORCE_AVALID | P2C_FORCE_BVALID | P2C_FORCE_SESSEND;
++	writel(tmp, com + U3P_U2PHYDTM1);
++}
++
+ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
+ 	struct mtk_phy_instance *instance)
+ {
+@@ -877,6 +904,7 @@
+ 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+ 
+ 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
++	u2_phy_instance_force_vbus(instance, true);
+ 
+ 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
+ 		mtk_phy_set_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+@@ -899,6 +927,7 @@
+ 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+ 
+ 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
++	u2_phy_instance_force_vbus(instance, false);
+ 
+ 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
+ 		mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
+@@ -1128,6 +1157,7 @@
+ 
+ 	if (instance->type == PHY_TYPE_USB3)
+ 		instance->type_force_mode = device_property_read_bool(dev, "mediatek,force-mode");
++	instance->force_vbus = device_property_read_bool(dev, "bigme,force-vbus");
+ 
+ 	if (instance->type != PHY_TYPE_USB2)
+ 		return;
